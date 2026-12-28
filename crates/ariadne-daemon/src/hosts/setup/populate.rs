@@ -1,5 +1,7 @@
-//! Install registry packages and copy explicitly selected credentials over SSH stdin.
+//! Prepare the worker for the selected agents, and copy explicitly selected credentials over SSH stdin.
+use super::plan::{Origin, find, package_name, provider_cli, provider_command};
 use super::*;
+use ariadne_api::agents::AgentInstallKind;
 use ariadne_api::hosts::SetupTools;
 
 pub(super) fn selection_steps(request: &SetupRequest) -> Vec<String> {
@@ -169,20 +171,15 @@ bounded() {
 
 const MISSING_NODE: &str = "__ARIADNE_MISSING_NODE__";
 const MISSING_UV: &str = "__ARIADNE_MISSING_UV__";
-const MISSING_PACKAGE: &str = "__ARIADNE_MISSING_PACKAGE__";
 const MISSING_PROVIDER: &str = "__ARIADNE_MISSING_PROVIDER__";
 
 /// What a finished agent script reports as missing, in words for the user.
 fn missing_error(output: &str, id: &str) -> Option<String> {
-    let provider = super::plan::provider_cli(id).unwrap_or("the provider CLI");
+    let provider = provider_cli(id).unwrap_or("the provider CLI");
     if output.contains(MISSING_NODE) {
         Some("Node.js and npm are missing on the worker; install them, or provide user-owned Homebrew, and resume setup".into())
     } else if output.contains(MISSING_UV) {
         Some("uv is missing on the worker; install uv, or provide user-owned Homebrew, and resume setup".into())
-    } else if output.contains(MISSING_PACKAGE) {
-        Some(format!(
-            "the ACP package of {id} is missing on the worker and its installation failed; install it and resume setup"
-        ))
     } else if output.contains(MISSING_PROVIDER) {
         Some(format!(
             "the provider CLI {provider} is missing on the worker and its installation failed; install it and resume setup"
@@ -196,7 +193,7 @@ fn missing_error(output: &str, id: &str) -> Option<String> {
 /// the package is there. An update leaves a program that the user installed by hand alone.
 fn npm_package(package: &str, command: &str, update: bool, failure: &str) -> String {
     let spec = quote(package);
-    let name = quote(super::plan::package_name(package));
+    let name = quote(package_name(package));
     let command = quote(command);
     let list = "npm list --global --prefix \"$HOME/.local\" --depth=0";
     let check = format!("{list} {spec} >/dev/null 2>&1");
@@ -218,7 +215,7 @@ fn npm_package(package: &str, command: &str, update: bool, failure: &str) -> Str
 fn npm_needed(package: &str, command: &str, update: bool) -> String {
     let command = quote(command);
     if update {
-        let name = quote(super::plan::package_name(package));
+        let name = quote(package_name(package));
         format!(
             "! runs {command} || {{ command -v npm >/dev/null 2>&1 && npm list --global --prefix \"$HOME/.local\" --depth=0 {name} >/dev/null 2>&1; }}"
         )
@@ -230,20 +227,45 @@ fn npm_needed(package: &str, command: &str, update: bool) -> String {
     }
 }
 
-/// The shell test that is true when the uv tool `package` (`name==version`) runs its install.
-fn uv_needed(package: &str, command: &str, update: bool) -> String {
-    let (tool, version) = package.split_once("==").unwrap_or((package, ""));
-    let command = quote(command);
-    if update {
-        format!(
-            "! runs {command} || {{ command -v uv >/dev/null 2>&1 && uv tool list 2>/dev/null | grep -q \"^{tool} \"; }}"
-        )
-    } else {
-        format!(
-            "! {{ runs {command} || uv tool list 2>/dev/null | grep -Fqx -- {}; }}",
-            quote(&format!("{tool} v{version}"))
-        )
+/// The script that finds or installs what `agent` needs on the worker (043, rule 62), and
+/// each runtime that it uses with the shell test that says so. The script installs no
+/// agent: the sync does.
+fn prepare_script(
+    id: &str,
+    kind: AgentInstallKind,
+    update: bool,
+) -> (String, Vec<(String, &'static str)>) {
+    let mut needs = Vec::new();
+    let mut script = format!(
+        "{PREREQUISITE}\n{RUNTIME}\nexport npm_config_cache=\"$HOME/.cache/ariadne/npm\"\n"
+    );
+    match kind {
+        AgentInstallKind::Npx => {
+            needs.push(("true".to_owned(), "node"));
+            script.push_str(if update {
+                "upgrade_runtime node NODE\nruntime npm node NODE\n"
+            } else {
+                "runtime node node NODE\nruntime npm node NODE\n"
+            });
+        }
+        AgentInstallKind::Uvx => {
+            needs.push(("true".to_owned(), "uv"));
+            script.push_str(if update {
+                "upgrade_runtime uv UV\n"
+            } else {
+                "runtime uv uv UV\n"
+            });
+        }
+        AgentInstallKind::Binary => {}
     }
+    if let (Some(cli), Some(command)) = (provider_cli(id), provider_command(id)) {
+        // An npx agent asked for Node.js above, and an update must not download it twice.
+        if kind != AgentInstallKind::Npx {
+            needs.push((npm_needed(cli, command, update), "node"));
+        }
+        script.push_str(&npm_package(cli, command, update, "PROVIDER"));
+    }
+    (script, needs)
 }
 
 /// What a runtime install that failed reports, in words for the user.
@@ -433,57 +455,19 @@ impl Hosts {
                 }
                 let result: Result<(), String> = async {
                     self.begin(name, &step)?;
-                    // Configured custom commands override registry discovery. Do not infer their installer.
-                    if self.0.cfg.acp_agents.iter().any(|a| &a.id == id) {
-                        return Err("custom agent commands require manual installation; no installation instructions are available".into());
-                    }
-                    let index: serde_json::Value =
-                        serde_json::from_str(crate::acp_discovery::SHIPPED_INDEX).unwrap();
-                    let distribution = index["agents"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|a| a["id"] == *id)
-                        .map(|a| &a["distribution"]);
-                    let Some(distribution) = distribution else {
-                        return Err(
-                            "unsupported agent; manual installation and worker login are required"
-                                .into(),
-                        );
+                    let agent = find(&self.0.setup.lock().unwrap()[name].agents, id).cloned();
+                    let Some(agent) = agent else {
+                        return Err(format!("{id} is not installed on this machine; install it here first, then resume setup"));
                     };
-                    let mut needs: Vec<(String, &str)> = Vec::new();
-                    let script = if let Some(package) = distribution["npx"]["package"].as_str() {
-                        needs.push((npm_needed(package, super::plan::registry_command(id), update), "node"));
-                        format!(
-                            "{PREREQUISITE}\n{RUNTIME}\nexport npm_config_cache=\"$HOME/.cache/ariadne/npm\"\n{}",
-                            npm_package(package, super::plan::registry_command(id), update, "PACKAGE")
-                        )
-                    } else if let Some(package) = distribution["uvx"]["package"].as_str() {
-                        let (tool, version) = package.split_once("==").unwrap_or((package, ""));
-                        needs.push((uv_needed(package, super::plan::registry_command(id), update), "uv"));
-                        let command = quote(super::plan::registry_command(id));
-                        let package = quote(package);
-                        let body = if update {
-                            format!("if ! runs {command} || {{ command -v uv >/dev/null 2>&1 && uv tool list 2>/dev/null | grep -q \"^{tool} \"; }}; then\nupgrade_runtime uv UV\nexport UV_TOOL_BIN_DIR=\"$HOME/.local/bin\"\nuv python install >/dev/null 2>&1 || missing PACKAGE\nuv tool install --upgrade -- {package} >/dev/null 2>&1 || uv tool upgrade -- {package} >/dev/null 2>&1 || missing PACKAGE\nfi")
-                        } else {
-                            format!("if runs {command} || uv tool list 2>/dev/null | grep -Fqx -- {listed}; then :; else\nruntime uv uv UV\nexport UV_TOOL_BIN_DIR=\"$HOME/.local/bin\"\nuv python install >/dev/null 2>&1 || missing PACKAGE\nuv tool install -- {package} >/dev/null 2>&1 || uv tool upgrade -- {package} >/dev/null 2>&1 || missing PACKAGE\necho {INSTALLED}\nfi", listed = quote(&format!("{tool} v{version}")))
-                        };
-                        format!("{PREREQUISITE}\n{RUNTIME}\n{body}")
-                    } else {
-                        return Err("unsupported distribution; manual installation and worker login are required".into());
+                    let kind = match agent.origin {
+                        Origin::Installed(kind) => kind,
+                        // Do not infer the installer of a configured command.
+                        Origin::Custom => return Err("custom agent commands require manual installation; no installation instructions are available".into()),
+                        Origin::NoKind => return Err(format!("the agent registry has no build of {} for the worker", agent.name)),
                     };
-                    let script = match super::plan::provider_cli(id) {
-                        Some(cli) => {
-                            needs.push((npm_needed(cli, super::plan::provider_command(id).unwrap(), update), "node"));
-                            format!(
-                            "{script}\n{}",
-                            npm_package(cli, super::plan::provider_command(id).unwrap(), update, "PROVIDER")
-                            )
-                        }
-                        None => script,
-                    };
+                    let (script, needs) = prepare_script(id, kind, update);
                     let installed = self.install_runtimes(request, path, update, &needs).await?;
-                    let output = self.population_command(request, path, &script, None).await.map_err(|_| "agent installation or runtime check failed; provide user-owned Homebrew or ask an administrator for Node/npm or uv prerequisites".to_owned())?;
+                    let output = self.population_command(request, path, &script, None).await.map_err(|_| "the preparation for the agent failed on the worker; provide user-owned Homebrew or ask an administrator for Node/npm or uv prerequisites".to_owned())?;
                     if let Some(error) = missing_error(&output, id) {
                         return Err(error);
                     }

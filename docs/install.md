@@ -71,7 +71,8 @@ version it started with. Its next launch or resume uses the new one.
 An uninstall removes the files of the agent. It keeps your flags, pins and
 model settings, and it is refused while a session runs the agent.
 
-These three commands run on `local`. The complete rules are in
+These three commands run on `local`. Each host then gets [the same
+agents](hosts.md#the-agents-of-a-host). The complete rules are in
 [Agent install](../specs/043-agent-install.md).
 
 ### Add an agent the registry does not name

@@ -1,7 +1,8 @@
 //! Plain titles and manual work for setup items. Review and progress share them,
 //! so a step that waits for the user says what its plan item says.
 use super::*;
-pub(super) use crate::acp_index::registry_command;
+use crate::acp_index::{IndexAgent, platform_key};
+use ariadne_api::agents::AgentInstallKind;
 use ariadne_api::hosts::{ManualAction, SetupGroup, SignIn};
 
 const GITHUB_LOGIN: &str = "gh auth login --hostname github.com";
@@ -13,62 +14,91 @@ const NODE_INSTALL: &str = r#"v=$(curl -fsSL https://nodejs.org/dist/index.json 
 const UV_INSTALL: &str =
     "curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL=\"$HOME/.local/bin\" sh";
 
-/// How Ariadne gets one registry or configured agent onto a worker.
-pub(super) enum Install {
+/// An agent of this daemon that a worker can be prepared for (043, rule 63).
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct SourceAgent {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) origin: Origin,
+}
+
+/// Where the program of an agent on the worker comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Origin {
     /// A command from this daemon's configuration. Nobody can infer its installer.
     Custom,
-    Npm,
-    Uv,
-    /// A binary download, or an ID the registry does not know.
-    Unsupported,
+    /// The sync installs it with this kind.
+    Installed(AgentInstallKind),
+    /// The registry has no kind for the platform of the worker.
+    NoKind,
 }
 
-pub(super) fn index() -> serde_json::Value {
-    serde_json::from_str(crate::acp_discovery::SHIPPED_INDEX).unwrap()
-}
-
-pub(super) fn install(cfg: &Config, id: &str) -> Install {
-    if cfg.acp_agents.iter().any(|a| a.id == id) {
-        return Install::Custom;
+impl SourceAgent {
+    pub(super) fn kind(&self) -> Option<AgentInstallKind> {
+        match self.origin {
+            Origin::Installed(kind) => Some(kind),
+            Origin::Custom | Origin::NoKind => None,
+        }
     }
-    let index = index();
-    let Some(agent) = index["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["id"] == id)
-    else {
-        return Install::Unsupported;
-    };
-    if agent["distribution"]["npx"]["package"].is_string() {
-        Install::Npm
-    } else if agent["distribution"]["uvx"]["package"].is_string() {
-        Install::Uv
+}
+
+/// The agent `id` of `agents`, or `None` for one that this daemon does not have.
+pub(super) fn find<'a>(agents: &'a [SourceAgent], id: &str) -> Option<&'a SourceAgent> {
+    agents.iter().find(|agent| agent.id == id)
+}
+
+/// The index key of a worker with the platform `target`.
+pub(super) fn worker_platform(target: &str, musl: bool) -> Option<String> {
+    let arch = target.split('-').next().unwrap_or_default();
+    let os = if target.ends_with("apple-darwin") {
+        "macos"
     } else {
-        Install::Unsupported
+        "linux"
+    };
+    platform_key(os, arch, musl)
+}
+
+/// Prints `musl` on a worker that [`crate::acp_index::is_musl`] would call one.
+pub(super) const MUSL_PROBE: &str = "for arch in x86_64 aarch64; do if [ -e \"/lib/ld-musl-$arch.so.1\" ]; then echo musl; fi; done\n";
+
+impl Hosts {
+    /// The agents that are installed on this daemon, then its custom entries.
+    /// `platform` is the index key of the worker.
+    pub(super) async fn source_agents(&self, platform: &str) -> Result<Vec<SourceAgent>, String> {
+        let custom = &self.0.cfg.acp_agents;
+        let records = self
+            .0
+            .store
+            .installed_agents()
+            .await
+            .map_err(|_| "cannot read the installed agents of this machine")?;
+        let mut agents: Vec<_> = records
+            .into_iter()
+            .filter(|record| !custom.iter().any(|entry| entry.id == record.id))
+            .map(|record| {
+                let entry = serde_json::from_str(&record.entry).unwrap_or_default();
+                let entry = IndexAgent::read(&entry).ok();
+                let kind = entry
+                    .as_ref()
+                    .and_then(|entry| entry.distribution(platform));
+                SourceAgent {
+                    name: entry.map_or_else(|| record.id.clone(), |entry| entry.name),
+                    id: record.id,
+                    origin: kind.map_or(Origin::NoKind, |kind| Origin::Installed(kind.kind())),
+                }
+            })
+            .collect();
+        agents.extend(custom.iter().map(|entry| SourceAgent {
+            id: entry.id.clone(),
+            name: entry.id.clone(),
+            origin: Origin::Custom,
+        }));
+        Ok(agents)
     }
 }
 
-/// The npm or uv packages that setup installs for an agent, as setup names
-/// them, or `None` for an agent that setup cannot install.
-pub(super) fn packages(cfg: &Config, id: &str) -> Option<Vec<String>> {
-    let index = index();
-    let agent = index["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["id"] == id)?;
-    let package = match install(cfg, id) {
-        Install::Npm => agent["distribution"]["npx"]["package"].as_str()?,
-        Install::Uv => agent["distribution"]["uvx"]["package"].as_str()?,
-        Install::Custom | Install::Unsupported => return None,
-    };
-    let mut all = vec![package.to_owned()];
-    all.extend(provider_cli(id).map(String::from));
-    Some(all)
-}
-
-/// The provider CLI that setup installs beside an agent's ACP package.
+/// The provider CLI that an agent needs on its machine.
 pub(super) fn provider_cli(id: &str) -> Option<&'static str> {
     match id {
         "codex-acp" => Some("@openai/codex"),
@@ -95,31 +125,10 @@ pub(super) fn package_name(package: &str) -> &str {
     }
 }
 
-/// A read-only probe that prints `package:<name>` for each package that setup
-/// would find installed and reuse: a package in the `.local` prefix or a uv tool
-/// of the registry version, or its command that runs on the PATH. It prints no package manager output.
-pub(super) fn packages_script(cfg: &Config) -> String {
-    let index = index();
-    let mut npm = Vec::new();
-    let mut uv = Vec::new();
-    for agent in index["agents"].as_array().unwrap() {
-        let Some(id) = agent["id"].as_str() else {
-            continue;
-        };
-        match install(cfg, id) {
-            Install::Npm => npm.extend(
-                agent["distribution"]["npx"]["package"]
-                    .as_str()
-                    .map(|p| quote(&format!("{p}:{}", registry_command(id)))),
-            ),
-            Install::Uv => uv.extend(
-                agent["distribution"]["uvx"]["package"]
-                    .as_str()
-                    .map(|p| quote(&format!("{p}:{}", registry_command(id)))),
-            ),
-            Install::Custom | Install::Unsupported => {}
-        }
-    }
+/// A read-only probe that prints `package:<name>` for each provider CLI that
+/// setup would find and reuse: its command runs on the PATH, or its package is
+/// in the `.local` prefix. It prints no package manager output.
+pub(super) fn packages_script() -> String {
     let providers = ["codex-acp", "claude-acp"]
         .into_iter()
         .filter_map(|id| {
@@ -131,47 +140,25 @@ pub(super) fn packages_script(cfg: &Config) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    // npm prints `path:name@version` lines. setup checks the exact registry version, or
-    // any version of a provider CLI, in the same `.local` prefix.
+    // npm prints `path:name@version` lines. Any version of a provider CLI counts.
     format!(
         r#"runs() {{ command -v "$1" >/dev/null 2>&1 && "$1" --version </dev/null >/dev/null 2>&1; }}
-for pair in {npm} {uvs} {providers}; do
+for pair in {providers}; do
     if runs "${{pair#*:}}"; then printf 'package:%s
 ' "${{pair%%:*}}"; fi
 done
 if command -v npm >/dev/null 2>&1; then
     listing="$(npm list --global --prefix "$HOME/.local" --depth=0 --parseable --long 2>/dev/null || true)
 "
-    for pair in {npm}; do spec=${{pair%%:*}}; case "$listing" in *":$spec
-"*) printf 'package:%s
-' "$spec";; esac; done
     for pair in {providers}; do name=${{pair%%:*}}; case "$listing" in *":$name@"*) printf 'package:%s
 ' "$name";; esac; done
 fi
-if command -v uv >/dev/null 2>&1; then
-    tools="
-$(uv tool list 2>/dev/null || true)
-"
-    for pair in {uvs}; do spec=${{pair%%:*}}; case "$tools" in *"
-${{spec%%==*}} v${{spec#*==}}
-"*) printf 'package:%s
-' "$spec";; esac; done
-fi
-"#,
-        npm = npm.join(" "),
-        uvs = uv.join(" "),
+"#
     )
 }
 
-pub(super) fn agent_name(id: &str) -> String {
-    index()["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["id"] == id)
-        .and_then(|a| a["name"].as_str())
-        .unwrap_or(id)
-        .to_owned()
+pub(super) fn agent_name<'a>(agents: &'a [SourceAgent], id: &'a str) -> &'a str {
+    find(agents, id).map_or(id, |agent| &agent.name)
 }
 
 /// The sign-in an agent uses, as an ID of [`sign_ins`].
@@ -215,7 +202,7 @@ fn manual(reason: impl Into<String>, command: Option<&str>) -> Option<ManualActi
 }
 
 /// The step that does one plan item, or the item itself, in plain words.
-pub(super) fn title(id: &str) -> String {
+pub(super) fn title(agents: &[SourceAgent], id: &str) -> String {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match (kind, rest) {
         ("probe", _) => "Check the new machine".into(),
@@ -233,13 +220,13 @@ pub(super) fn title(id: &str) -> String {
         ("prerequisite", "git") => "Check for Git".into(),
         ("tool", "git") => "Install Git".into(),
         ("tool", "github") => "Install GitHub CLI".into(),
-        ("tool", agent) => format!("Install {}", agent_name(agent)),
+        ("tool", agent) => format!("Prepare {}", agent_name(agents, agent)),
         ("credential", id) => format!(
             "Copy the {} sign-in",
             sign_in(id).map_or(id.to_owned(), |s| s.name)
         ),
         ("authentication", "github") => "Check the GitHub sign-in".into(),
-        ("authentication", agent) => format!("Check the {} sign-in", agent_name(agent)),
+        ("authentication", agent) => format!("Check the {} sign-in", agent_name(agents, agent)),
         ("clone", repository) => format!("Clone repository {repository}"),
         ("repository", repository) => format!("Register repository {repository}"),
         ("service", _) => "Start the Ariadne service".into(),
@@ -253,7 +240,11 @@ pub(super) fn title(id: &str) -> String {
 /// The work by hand that an item needs when Ariadne cannot do it. `os` is the
 /// first part of `uname -s` on the worker, where known. No value depends on
 /// command output or on a credential.
-pub(super) fn manual_for(cfg: &Config, id: &str, os: Option<&str>) -> Option<ManualAction> {
+pub(super) fn manual_for(
+    agents: &[SourceAgent],
+    id: &str,
+    os: Option<&str>,
+) -> Option<ManualAction> {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match (kind, rest) {
         ("validate" | "install", _) => manual(
@@ -277,30 +268,49 @@ pub(super) fn manual_for(cfg: &Config, id: &str, os: Option<&str>) -> Option<Man
             None,
         ),
         ("tool", agent) => {
-            let name = agent_name(agent);
-            match install(cfg, agent) {
-                Install::Custom => manual(
+            let name = agent_name(agents, agent);
+            let node = |needs: String| {
+                manual(
+                    format!(
+                        "{needs} The new machine has no Node.js and npm, and Ariadne could not install them in ~/.local. That install needs access to nodejs.org, curl and tar. Install Node.js on the new machine, then resume setup."
+                    ),
+                    Some(NODE_INSTALL),
+                )
+            };
+            match find(agents, agent).map(|agent| agent.origin) {
+                None => manual(
+                    format!(
+                        "{name} is not installed on this machine, so no host gets it. Install {name} on this machine first, then resume setup."
+                    ),
+                    None,
+                ),
+                Some(Origin::Custom) => manual(
                     format!(
                         "This daemon runs {name} with a command from its own configuration. Ariadne cannot install that command. Install it on the new machine."
                     ),
                     None,
                 ),
-                Install::Npm => manual(
+                Some(Origin::NoKind) => manual(
                     format!(
-                        "Ariadne installs {name} with npm. The new machine has no Node.js and npm, and Ariadne could not install them in ~/.local. That install needs access to nodejs.org, curl and tar. Install Node.js on the new machine, then resume setup."
+                        "The agent registry has no build of {name} for the new machine. Ariadne cannot install it there."
                     ),
-                    Some(NODE_INSTALL),
+                    None,
                 ),
-                Install::Uv => manual(
+                Some(Origin::Installed(AgentInstallKind::Npx)) => {
+                    node(format!("{name} needs Node.js."))
+                }
+                Some(Origin::Installed(AgentInstallKind::Uvx)) => manual(
                     format!(
-                        "Ariadne installs {name} with uv. The new machine has no uv, and Ariadne could not install it in ~/.local. That install needs access to astral.sh and curl. Install uv on the new machine, then resume setup."
+                        "{name} needs uv. The new machine has no uv, and Ariadne could not install it in ~/.local. That install needs access to astral.sh and curl. Install uv on the new machine, then resume setup."
                     ),
                     Some(UV_INSTALL),
                 ),
-                Install::Unsupported => manual(
-                    format!("Ariadne cannot install {name}. Install it on the new machine."),
-                    None,
-                ),
+                Some(Origin::Installed(AgentInstallKind::Binary)) => {
+                    let provider = provider_cli(agent)?;
+                    node(format!(
+                        "{name} needs the provider CLI {provider}, which Ariadne installs with npm."
+                    ))
+                }
             }
         }
         ("credential", "codex") => manual(
@@ -340,7 +350,7 @@ pub(super) fn manual_for(cfg: &Config, id: &str, os: Option<&str>) -> Option<Man
             manual(
                 format!(
                     "Ariadne cannot check the sign-in of {}. Sign in on the new machine.",
-                    agent_name(agent)
+                    agent_name(agents, agent)
                 ),
                 command.as_deref(),
             )
@@ -414,13 +424,13 @@ impl Record {
                     .flatten()
                     .map(|name| format!("{kind}:{name}"))
             });
-            step.title = title(named.as_deref().unwrap_or(&step.name));
+            step.title = title(&self.agents, named.as_deref().unwrap_or(&step.name));
             step.manual = step
                 .error
                 .as_ref()
                 .filter(|_| step.name != "validate" || local)
                 .and_then(|_| {
-                    manual_for(cfg, &step.name, os)
+                    manual_for(&self.agents, &step.name, os)
                         .or_else(|| build_manual(&step.name, os, self.manager.as_deref()))
                 });
             if step.name == "validate" && build {
@@ -440,35 +450,5 @@ impl Record {
             });
         }
         progress
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_npm_or_uv_registry_agent_has_its_executable_named() {
-        for agent in index()["agents"].as_array().unwrap() {
-            let distribution = &agent["distribution"];
-            if distribution["npx"].is_object() || distribution["uvx"].is_object() {
-                let id = agent["id"].as_str().unwrap();
-                assert!(!registry_command(id).is_empty(), "{id} has no executable");
-            }
-        }
-    }
-
-    #[test]
-    fn every_named_executable_belongs_to_a_shipped_npm_or_uv_agent() {
-        let index = index();
-        let agents = index["agents"].as_array().unwrap();
-        for (id, _) in crate::acp_index::REGISTRY_COMMANDS {
-            assert!(
-                agents.iter().any(|agent| agent["id"] == *id
-                    && (agent["distribution"]["npx"].is_object()
-                        || agent["distribution"]["uvx"].is_object())),
-                "{id} is not an npm or uv agent of the shipped index"
-            );
-        }
     }
 }

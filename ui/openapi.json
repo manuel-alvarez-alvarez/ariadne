@@ -33,6 +33,59 @@
         }
       }
     },
+    "/v1/acp-agents/installed": {
+      "get": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "How far this host is with the set of its source.",
+        "operationId": "set_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSetStatusDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Take the agents of a source, and install, upgrade and remove agents\nuntil this host has the same ones.",
+        "description": "The answer comes when the set is saved. `GET` on the same path tells\nhow far the work is.",
+        "operationId": "put_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "the set is saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSetStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an agent of the set is refused, and nothing changed"
+          }
+        }
+      }
+    },
     "/v1/acp-agents/refresh": {
       "post": {
         "tags": [
@@ -135,7 +188,7 @@
             "description": "`unknown_agent`"
           },
           "409": {
-            "description": "`custom_agent`, `agent_installed` or `agent_busy`"
+            "description": "`custom_agent`, `agent_installed`, `agent_busy` or `agent_managed`"
           }
         }
       },
@@ -170,7 +223,7 @@
             "description": "`unknown_agent` or `agent_not_installed`"
           },
           "409": {
-            "description": "`agent_busy` or `agent_in_use`"
+            "description": "`agent_busy`, `agent_in_use` or `agent_managed`"
           }
         }
       }
@@ -208,7 +261,7 @@
             "description": "`unknown_agent` or `agent_not_installed`"
           },
           "409": {
-            "description": "`custom_agent`, `agent_current` or `agent_busy`"
+            "description": "`custom_agent`, `agent_current`, `agent_busy` or `agent_managed`"
           }
         }
       }
@@ -7492,6 +7545,96 @@
           "failed"
         ]
       },
+      "AgentSetDto": {
+        "type": "object",
+        "description": "Body of `PUT /v1/acp-agents/installed`: every agent that the source\ninstalled, at the version that each host installs too.",
+        "required": [
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSetEntryDto"
+            }
+          }
+        }
+      },
+      "AgentSetEntryDto": {
+        "type": "object",
+        "description": "One agent of the set.",
+        "required": [
+          "id",
+          "version",
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "type": "object",
+            "description": "The entry of the ACP registry index at this version, with the\ndistributions of all platforms."
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentSetRowDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the agent is `blocked` or `failed`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentSetState"
+          },
+          "version": {
+            "type": "string",
+            "description": "The version of the set, or the installed one of a removal."
+          }
+        }
+      },
+      "AgentSetState": {
+        "type": "string",
+        "enum": [
+          "installed",
+          "custom",
+          "pending",
+          "removing",
+          "blocked",
+          "failed"
+        ]
+      },
+      "AgentSetStatusDto": {
+        "type": "object",
+        "description": "How far a host is with the set that it took last. Empty where it has none.",
+        "required": [
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSetRowDto"
+            },
+            "description": "Each agent of the set, then each removal that waits."
+          }
+        }
+      },
       "AgentUsageDto": {
         "type": "object",
         "description": "What one staffed agent spent on a task, named the way a reader addresses\nit: an agent has no name of its own, so its column and its skills are what\nidentify it.",
@@ -11189,7 +11332,7 @@
       },
       "InspectedAgent": {
         "type": "object",
-        "description": "One agent that setup can install or that the user installs by hand.",
+        "description": "One agent that setup can prepare the inspected machine for (043). Setup\ninstalls what the agent needs there, and the sync installs the agent.",
         "required": [
           "id",
           "name",
@@ -11199,7 +11342,7 @@
         "properties": {
           "group": {
             "$ref": "#/components/schemas/SetupGroup",
-            "description": "Who installs the agent on the inspected machine."
+            "description": "Who installs what the agent needs on the inspected machine."
           },
           "id": {
             "type": "string"
@@ -11302,7 +11445,7 @@
             "items": {
               "$ref": "#/components/schemas/InspectedAgent"
             },
-            "description": "Each agent that a setup request can name."
+            "description": "The installed agents of this daemon, then its custom entries."
           },
           "binaries": {
             "$ref": "#/components/schemas/InspectedBinaries"
@@ -11328,7 +11471,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The installed agents that have a kind for the inspected machine."
           },
           "supported_credentials": {
             "type": "array",

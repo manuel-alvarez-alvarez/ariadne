@@ -31,7 +31,9 @@ use crate::acp::{apply_agent_launch_environment, find_config_option};
 use crate::acp_calls::call;
 use crate::acp_index::{self, IndexAgent};
 use crate::acp_transport::pipes;
-use crate::agent_install::{ArchiveFetch, ArchiveLimits, Failure, Installer, Operations};
+use crate::agent_install::{
+    ArchiveFetch, ArchiveLimits, Failure, Installer, Operations, SyncedSet,
+};
 use crate::bus::EventBus;
 use crate::timeouts::Timeouts;
 
@@ -63,6 +65,8 @@ pub struct AgentRegistry {
     fetch: Arc<dyn IndexFetch>,
     pub(crate) installer: Installer,
     pub(crate) operations: Operations,
+    /// What a source commands on this host (043, rule 54).
+    pub(crate) set: SyncedSet,
     /// Read by a launch until its session names the version it runs, and
     /// written by whoever moves or removes a version directory (043, rule 33).
     pub(crate) files: Arc<RwLock<()>>,
@@ -239,6 +243,7 @@ impl AgentRegistry {
             fetch: Arc::new(HttpsFetch),
             installer,
             operations: Operations::default(),
+            set: SyncedSet::default(),
             files: Arc::default(),
             events: None,
         }
@@ -265,10 +270,12 @@ impl AgentRegistry {
                             registry
                                 .remove_unused(agent_of(&session.model), false)
                                 .await;
+                            registry.set_may_have_work();
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         registry.remove_unused_everywhere().await;
+                        registry.set_may_have_work();
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }

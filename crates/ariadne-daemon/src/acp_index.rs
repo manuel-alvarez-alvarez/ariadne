@@ -422,47 +422,6 @@ fn uses_env_split_string(command: &[String]) -> bool {
         })
 }
 
-/// The executable that host setup expects each npm or uv registry agent to
-/// install on the PATH of a new machine (037, rule 47), from the
-/// `bin` of its npm package or the console script of its Python package. The
-/// registry names none, and it is not the package name: `@google/gemini-cli`
-/// installs `gemini`. A test checks that every such agent has one here.
-pub(crate) const REGISTRY_COMMANDS: &[(&str, &str)] = &[
-    ("auggie", "auggie"),
-    ("bob", "bob"),
-    ("claude-acp", "claude-agent-acp"),
-    ("cline", "cline"),
-    ("codebuddy-code", "codebuddy"),
-    ("codex-acp", "codex-acp"),
-    ("deepagents", "deepagents-acp"),
-    ("dimcode", "dimcode"),
-    ("dirac", "dirac"),
-    ("factory-droid", "droid"),
-    ("fast-agent", "fast-agent-acp"),
-    ("gemini", "gemini"),
-    ("github-copilot-cli", "copilot"),
-    ("glm-acp-agent", "glm-acp-agent"),
-    ("grok-build", "grok"),
-    ("kilo", "kilo"),
-    ("kimi-code", "kimi"),
-    ("minimax-code", "code-acp"),
-    ("minion-code", "minion-code"),
-    ("nova", "nova"),
-    ("pi-acp", "pi-acp"),
-    ("qoder", "qodercli"),
-    ("qwen-code", "qwen"),
-    ("sigit", "sigit"),
-];
-
-/// The command that a registry agent installs on the PATH, or none for an agent
-/// that the table does not list.
-pub(crate) fn registry_command(id: &str) -> &'static str {
-    REGISTRY_COMMANDS
-        .iter()
-        .find(|(agent, _)| *agent == id)
-        .map_or("", |(_, command)| command)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

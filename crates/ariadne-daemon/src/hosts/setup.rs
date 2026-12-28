@@ -37,6 +37,9 @@ pub(super) struct Record {
     /// The short name of each selected repository, by id, for step titles.
     #[serde(default)]
     repository_names: BTreeMap<String, String>,
+    /// The agents of this daemon at the last run, for step titles and manual work.
+    #[serde(default)]
+    agents: Vec<plan::SourceAgent>,
 }
 
 fn with_binaries() -> bool {
@@ -573,6 +576,7 @@ impl Hosts {
                     present: Default::default(),
                     manager: None,
                     repository_names: BTreeMap::new(),
+                    agents: Vec::new(),
                     progress: SetupDto {
                         name: worker.clone(),
                         state: SetupState::Pending,
@@ -871,10 +875,19 @@ impl Hosts {
             .await
     }
 
+    /// Keep what a run needs of the agents of this daemon. Before the probe
+    /// `platform` is empty, and only the names are right.
+    async fn read_source_agents(&self, name: &str, platform: &str) -> Result<(), String> {
+        let agents = self.source_agents(platform).await?;
+        self.0.setup.lock().unwrap().get_mut(name).unwrap().agents = agents;
+        Ok(())
+    }
+
     async fn run_setup(&self, name: &str, request: &SetupRequest) -> Result<(), String> {
         let worker = self.0.setup.lock().unwrap()[name].progress.name.clone();
         let update = name.starts_with("update:");
         self.name_repositories(name, request).await;
+        self.read_source_agents(name, "").await?;
         self.begin(name, "probe")?;
         // The first three lines identify the platform and home. The remaining bytes
         // carry the selected PATH verbatim, without an added terminator.
@@ -912,6 +925,12 @@ printf '%s\n' "$HOME"
             }
         };
         self.0.setup.lock().unwrap().get_mut(name).unwrap().target = Some(target.into());
+        if request.tools.as_ref().is_some_and(|t| !t.agents.is_empty()) {
+            let musl = self.ssh(request, plan::MUSL_PROBE, None).await?;
+            let platform = plan::worker_platform(target, !musl.is_empty());
+            self.read_source_agents(name, &platform.unwrap_or_default())
+                .await?;
+        }
         self.checkpoint(name, "probe")?;
         let home = lines[2];
         let service_path = if captured_path.is_empty() {

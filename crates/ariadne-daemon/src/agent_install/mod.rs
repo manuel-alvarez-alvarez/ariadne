@@ -5,12 +5,14 @@
 //! directory is always complete.
 //!
 //! [`Installer`] makes the files of one version. The operations of the user
-//! — install, upgrade, uninstall — are in `operations`.
+//! — install, upgrade, uninstall — are in `operations`. What a source commands
+//! on this host is in `set`.
 
 mod archive;
 mod download;
 mod operations;
 mod package;
+mod set;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,6 +30,7 @@ use crate::timeouts::Timeouts;
 pub use crate::acp_index::{is_musl, platform_key};
 pub use download::{ArchiveFetch, ArchiveResponse};
 pub(crate) use operations::{Operations, Refusal};
+pub(crate) use set::{Refused, SyncedSet, set_of};
 
 /// The first part of the name of a temporary directory.
 const TEMPORARY: &str = ".tmp-";
@@ -131,6 +134,21 @@ impl Installer {
             .join(&record.program)
     }
 
+    /// Why this machine cannot install `agent` before it
+    /// asks for a file: the agent has no kind here, or its package runner is missing.
+    pub(crate) fn blocked(&self, agent: &IndexAgent) -> Option<String> {
+        match agent.distribution(&self.platform) {
+            None => Some(self.no_build(&agent.id)),
+            Some(Distribution::Binary(_)) => None,
+            Some(Distribution::Npx(_)) => package::without_npm(&agent.id, &self.path),
+            Some(Distribution::Uvx(_)) => package::without_uv(&agent.id, &self.path),
+        }
+    }
+
+    fn no_build(&self, id: &str) -> String {
+        format!("{id} has no build for {}", self.platform)
+    }
+
     /// Install `agent` for this machine, up to the rename.
     pub(crate) async fn install(
         &self,
@@ -138,9 +156,9 @@ impl Installer {
         stop: &CancellationToken,
         reporter: &dyn Reporter,
     ) -> Result<Staged, Failure> {
-        let distribution = agent.distribution(&self.platform).ok_or_else(|| {
-            Failure::Failed(format!("{} has no build for {}", agent.id, self.platform))
-        })?;
+        let distribution = agent
+            .distribution(&self.platform)
+            .ok_or_else(|| Failure::Failed(self.no_build(&agent.id)))?;
         let dir = self.agent_dir(&agent.id);
         std::fs::create_dir_all(&dir)?;
         let temporary = tempfile::Builder::new()

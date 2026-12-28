@@ -26,6 +26,21 @@ pub(super) struct Runner<'a> {
     pub(super) stop: &'a CancellationToken,
 }
 
+/// Why `path` cannot install an npm package for the agent `id`, where it
+/// cannot.
+pub(super) fn without_npm(id: &str, path: &OsStr) -> Option<String> {
+    (which(path, "npm").is_none() || which(path, "node").is_none())
+        .then(|| format!("{id} needs Node.js and npm, and this machine does not have them"))
+}
+
+/// Why `path` cannot install a Python package for the agent `id`, where it
+/// cannot.
+pub(super) fn without_uv(id: &str, path: &OsStr) -> Option<String> {
+    which(path, "uv")
+        .is_none()
+        .then(|| format!("{id} needs uv, and this machine does not have it"))
+}
+
 /// Install the npm package `package` into the new directory `out`: the path
 /// of its program, relative to `out`.
 pub(super) async fn npm(
@@ -34,13 +49,10 @@ pub(super) async fn npm(
     out: &Path,
 ) -> Result<PathBuf, Failure> {
     let pin = Pin::npm(package).ok_or_else(|| inexact(package))?;
-    let npm = which(runner.path, "npm").filter(|_| which(runner.path, "node").is_some());
-    let npm = npm.ok_or_else(|| {
-        Failure::Failed(format!(
-            "{} needs Node.js and npm, and this machine does not have them",
-            runner.id
-        ))
-    })?;
+    let npm = match without_npm(runner.id, runner.path) {
+        Some(cause) => return Err(Failure::Failed(cause)),
+        None => which(runner.path, "npm").unwrap_or_else(|| "npm".into()),
+    };
     std::fs::create_dir(out)?;
     // npm 12 runs an install script only where `allowScripts` names its
     // package, and some agents get their program from one. It names the
@@ -74,12 +86,10 @@ pub(super) async fn npm(
 /// path of its program, relative to `out`.
 pub(super) async fn uv(runner: &Runner<'_>, package: &str, out: &Path) -> Result<PathBuf, Failure> {
     let pin = Pin::python(package).ok_or_else(|| inexact(package))?;
-    let uv = which(runner.path, "uv").ok_or_else(|| {
-        Failure::Failed(format!(
-            "{} needs uv, and this machine does not have it",
-            runner.id
-        ))
-    })?;
+    let uv = match without_uv(runner.id, runner.path) {
+        Some(cause) => return Err(Failure::Failed(cause)),
+        None => which(runner.path, "uv").unwrap_or_else(|| "uv".into()),
+    };
     // The directory gets another name later, so its scripts must find their
     // interpreter from their own place.
     let mut command = Command::new(&uv);

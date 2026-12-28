@@ -211,6 +211,13 @@ async fn install(store: &Store, home: &Path, index: &str, id: &str, stub: &Path)
     let index: serde_json::Value = serde_json::from_str(index).unwrap();
     let agents = index["agents"].as_array().unwrap();
     let entry = agents.iter().find(|entry| entry["id"] == id).unwrap();
+    let version = entry["version"].as_str().unwrap();
+    acp::stub_at(stub).install_into(&home.join("agents").join(id).join(version));
+    record_installed(store, entry).await;
+}
+
+/// Record the index entry `entry` as installed, with no files.
+pub(crate) async fn record_installed(store: &Store, entry: &serde_json::Value) {
     let ways = &entry["distribution"];
     let (kind, way) = [
         ("binary", &ways["binary"][PLATFORM]),
@@ -219,17 +226,15 @@ async fn install(store: &Store, home: &Path, index: &str, id: &str, stub: &Path)
     ]
     .into_iter()
     .find(|(_, way)| way.is_object())
-    .unwrap();
-    let version = entry["version"].as_str().unwrap();
-    acp::stub_at(stub).install_into(&home.join("agents").join(id).join(version));
+    .unwrap_or(("binary", &serde_json::Value::Null));
     let or = |value: &serde_json::Value, empty: &str| match value.is_null() {
         true => empty.to_string(),
         false => value.to_string(),
     };
     store
         .put_installed_agent(&ariadne_store::InstalledAgent {
-            id: id.into(),
-            version: version.into(),
+            id: entry["id"].as_str().unwrap().into(),
+            version: entry["version"].as_str().unwrap().into(),
             kind: kind.into(),
             entry: entry.to_string(),
             program: "agent".into(),
@@ -557,6 +562,7 @@ impl HarnessBuilder {
         } else if self.discover_agents {
             agent_registry.discover().await;
         }
+        agent_registry.start_set().await;
         let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
             store.clone(),
             bus.clone(),

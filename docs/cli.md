@@ -1064,12 +1064,13 @@ Only a source build on a worker without Rust needs curl.
 Maintenance prevents new task starts and lets running tasks finish.
 The operation then changes selected programs, restarts the service, and checks health.
 Successful maintenance restores scheduling.
-Automatic configuration synchronization never updates worker programs.
+Automatic configuration synchronization never updates the Ariadne programs of a worker.
 
 Selected tool updates require user-owned Homebrew for Git and optional GitHub CLI.
 A required Node or uv runtime uses Homebrew, or an install in the user's home directory (see setup below).
 An update upgrades a runtime that setup installed there, and leaves one that you installed.
-npm packages use the worker user's prefix.
+The provider CLIs use the npm prefix of the worker user.
+An update installs, upgrades and removes no agent: the sync does that.
 Unsupported programs require manual installation.
 No update runs administrator commands.
 
@@ -1095,13 +1096,14 @@ See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for 
    It reports the platform, available commands, credential-file presence, and user-service prerequisites.
    Provider login verification runs during setup because provider commands can create files.
    Each prerequisite names the missing capability, its resolution, and the recheck procedure.
-   Inspection also lists supported agent packages and credential transfers.
+   Inspection also lists the agents that are installed or configured on this machine, and credential transfers.
    It prints each agent, and GitHub CLI, under one of three groups:
 
    - **Ariadne installs**: setup installs the item.
    - **Already present**: the item is on the worker, and nobody installs it.
    - **Manual**: you install the item or sign in by hand on the worker.
 
+   For an agent, the group is about what the agent needs on the worker: its runtime and its provider CLI.
    A manual item gives the reason and, where one exists, the command to run on the worker.
    An agent that this daemon can run on its own machine says `on this machine`.
    Inspection lists each sign-in, whether Ariadne can copy it, and the command that signs in on the worker.
@@ -1158,8 +1160,9 @@ See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for 
    "credentials": ["codex", "github"]
    ```
 
-   Use shipped ACP registry IDs for agents. Setup installs their npm or uv packages in user-owned locations.
-   It also installs Git, selected GitHub tooling, and required Node/npm or uv runtimes.
+   Select agents that are installed on this machine. Setup prepares the worker for each one: Node.js for an `npx` agent, uv for a `uvx` agent, and the provider CLI of Codex or Claude.
+   Setup installs no agent. The sync [installs the agents of this machine](hosts.md#the-agents-of-a-host) after setup connects the worker.
+   Setup also installs Git and selected GitHub tooling.
    Missing Git and GitHub CLI use an existing user-owned Homebrew installation.
    A missing Node.js or uv uses Homebrew when it is user-owned. Otherwise setup installs it in `~/.local`, with no administrator command:
    Node.js from the current LTS archive on nodejs.org, checked against its `SHASUMS256.txt`, and uv with the installer from astral.sh.
@@ -1167,8 +1170,7 @@ See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for 
    The worker needs `/bin/bash` for runtime process supervision, `curl`, and for Node.js `tar`, and network access to nodejs.org or astral.sh.
    A failed install shows the network access and the command to run by hand.
    Otherwise, setup reports administrator prerequisites without running administrator commands.
-   uv can install its required Python runtime.
-   Custom commands and unsupported distributions require manual installation.
+   Custom commands require manual installation.
 
    Credential selections reference credentials on the source daemon machine.
    `codex` copies its default `.codex/auth.json` through SSH with private file permissions.
@@ -1184,7 +1186,7 @@ See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for 
    Complete their login separately; setup does not automate provider login flows.
    Progress names each tool, credential transfer, and authentication check.
    Retries preserve successful installations and credential transfers. Authentication checks run again.
-   npm checks the selected package in the worker user's global installation prefix and preserves installed packages.
+   npm checks the provider CLI in the worker user's global installation prefix and preserves installed packages.
    Retry with exactly the original request, including its selections.
 
    Add selected source repository IDs and worker destinations:
@@ -1287,7 +1289,7 @@ Use `ariadne host ls` to list configured hosts. The columns are `name`, `kind`, 
 A held host starts no new task and no next column. See [Host limits](configuration.md#host-limits).
 A host that is down, or that sends no stats, shows `-` in these columns.
 The `sync` column is `in_sync`, `pending`, `pending_restart` or `failed`.
-`pending_restart` means the worker waits for admitted tasks before applying registry changes. `missing` counts the repositories the host lacks. `skipped` counts the learned permissions not pushed. `remote` is the far address of an `ssh` host. `sync_error` is why the last push failed. `--columns` selects them, and `--format json` prints the host objects.
+`pending_restart` means the worker waits for admitted tasks before applying registry changes. `missing` counts the repositories the host lacks. `skipped` counts the learned permissions not pushed. `remote` is the far address of an `ssh` host. `sync_error` is why the last push failed, or the warnings of a host that is `in_sync`, for example an agent that the host cannot install. `--columns` selects them, and `--format json` prints the host objects.
 Use `ariadne host reconnect NAME` to reconnect one named host, or `ariadne host reconnect all` for each named host.
 The command waits until each host is `ready` or `down`, up to `--timeout SECONDS` (default 30).
 It then prints one row per host, with the columns of `host ls`; `--format json` prints the hosts.

@@ -112,6 +112,58 @@ pub enum AgentOperationPhase {
     Probing,
 }
 
+/// Body of `PUT /v1/acp-agents/installed`: every agent that the source
+/// installed, at the version that each host installs too.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AgentSetDto {
+    pub agents: Vec<AgentSetEntryDto>,
+}
+
+/// One agent of the set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AgentSetEntryDto {
+    pub id: String,
+    pub version: String,
+    /// The entry of the ACP registry index at this version, with the
+    /// distributions of all platforms.
+    #[schema(value_type = Object)]
+    pub entry: serde_json::Value,
+}
+
+/// How far a host is with the set that it took last. Empty where it has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AgentSetStatusDto {
+    /// Each agent of the set, then each removal that waits.
+    pub agents: Vec<AgentSetRowDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AgentSetRowDto {
+    pub id: String,
+    /// The version of the set, or the installed one of a removal.
+    pub version: String,
+    pub state: AgentSetState,
+    /// Why the agent is `blocked` or `failed`.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSetState {
+    /// The version of the set is installed.
+    Installed,
+    /// An `[[acp_agents]]` entry of the host holds the id.
+    Custom,
+    /// The work runs, or waits to run.
+    Pending,
+    /// The removal waits for a live session of the agent.
+    Removing,
+    /// The host has no build of the agent, or not its package runner.
+    Blocked,
+    /// The install or the upgrade failed.
+    Failed,
+}
+
 /// Where one registry entry came from: an agent of the ACP registry index,
 /// or an `[[acp_agents]]` entry of the daemon config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

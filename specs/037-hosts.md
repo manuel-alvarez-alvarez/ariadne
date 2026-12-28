@@ -15,6 +15,7 @@ tests:
   - ui/scripts/host-events.test.mjs
   - crates/ariadne-client/src/endpoint.rs
   - crates/ariadne-daemon/tests/it/hosts.rs
+  - crates/ariadne-daemon/tests/it/agent_set_sync.rs
   - crates/ariadne-daemon/src/hosts/clone.rs
   - crates/ariadne-daemon/tests/it/ssh_forward.rs
   - crates/ariadne-daemon/tests/it/portable_config.rs
@@ -234,7 +235,8 @@ picker, the Hosts screen and one stream per host — is spec
     (the same with the workflow routes), the repositories (rule 26), every
     learned permission (rule 27), the model ranks and disabled models
     (rule 120), every dashboard (rule 121), the tunnel switch (rule 123),
-    every AI gateway (rule 145), the AI permission settings (rule 28) and the portable configuration
+    every AI gateway (rule 145), the set of installed agents (043, rule 58),
+    the AI permission settings (rule 28) and the portable configuration
     (rule 64).
     Each item is a push of its own (rule 25). A host item with the same name
     or key is overwritten. An item that only the host has stays as it is.
@@ -244,7 +246,8 @@ picker, the Hosts screen and one stream per host — is spec
     one with `DELETE` (a 404 counts as done), and any repository event
     with rule 26. A dashboard event is pushed as rule 121 states, and a
     `forge_settings_updated` event as rule 123, and an AI gateway event as
-    rule 145. Each host check reads the
+    rule 145. An `acp_agent_updated` event pushes the set of installed agents
+    where the set changed (043, rule 58). Each host check reads the
     model ranks and disabled models again, and pushes them where they moved
     (rule 120). The host is `pending` while a push runs. A bus that lags
     is answered with the whole push of rule 23 again.
@@ -381,7 +384,7 @@ picker, the Hosts screen and one stream per host — is spec
     A local source contains `kind: local`, `cli`, and `daemon`.
     Both paths refer to files on the source daemon machine that runs the settings daemon.
     A release source contains `kind: release`, `repository`, and an explicit `tag`.
-    Optional `tools` selects shipped registry agent IDs and GitHub tooling.
+    Optional `tools` selects the agents that the worker is prepared for (043, rule 62) and GitHub tooling.
     Optional `credentials` contains source references only. Repository installation remains outside this operation.
 46a. A source build packs its build commit with `git archive` from the recorded checkout on this machine.
     It sends the archive through SSH stdin to `~/.ariadne/worker-source` on the worker.
@@ -414,20 +417,17 @@ picker, the Hosts screen and one stream per host — is spec
 47. Setup probes the remote OS, architecture, and home before transfer.
     Setup finds tools that the user installed by hand on the PATH of rule 48.
     A runtime is present when its command runs: `node --version`, `npm --version`, `uv --version`.
-    A registry agent with an `npx` or `uvx` distribution is present when its registry command runs on that PATH (`<command> --version` with stdin from `/dev/null`), such as `claude-agent-acp`.
-    The registry command is the executable that the agent's package installs, from the `bin` of its npm package or the console script of its Python package.
-    `plan.rs` lists it for each agent, since the registry does not name it and it is not the package name: `@google/gemini-cli` installs `gemini`.
-    A unit test requires an entry for each npm or uv agent of the shipped registry.
-    An npm package of the registry version in `~/.local`, or a `uv tool` of the registry version, also counts.
-    A provider CLI is present when its command runs on that PATH, as above: `claude` for `claude-acp`, `codex` for `codex-acp`.
+    A provider CLI is present when its command runs on that PATH (`<command> --version` with stdin from `/dev/null`): `claude` for `claude-acp`, `codex` for `codex-acp`.
     An npm package in `~/.local` also counts.
     A command that exists but does not run is missing.
     A present item is reused, is not installed again, and shows in `already_present`; a missing item is installed.
-    An update upgrades the npm and uv packages that setup installed, and leaves an agent or provider CLI that the user installed by hand.
+    Setup installs no ACP agent package. The sync installs the agents (043, rule 61).
+    An update upgrades the provider CLIs that setup installed, and leaves one that the user installed by hand.
     An update upgrades a runtime, Git or GitHub CLI with user-owned Homebrew only where Homebrew installed it.
     An update reuses one that runs and that Homebrew does not own, with or without Homebrew, and installs none beside it.
     After an update upgrades or installs it, the command must run on the PATH, whatever Homebrew reported; if it does not, the step names the missing runtime.
-    A failed agent step names what is missing: Node.js and npm, uv, the ACP package, or the provider CLI.
+    A failed agent step names what is missing: Node.js and npm, uv, or the provider CLI.
+    For an agent that is not installed on the source daemon, it says to install the agent there first.
     The runtime presence check is one shell function, `runtime`, in `setup/populate.rs`.
     Setup installs a missing Node.js or uv in this order, for an agent step that needs it.
     First, a user-owned Homebrew installs it, as before.
@@ -505,11 +505,11 @@ picker, the Hosts screen and one stream per host — is spec
     Its Install step shows each step by its title and its failure, and polls active setup.
     "Check again" resumes a stopped setup with the same request (rule 78).
 
-53. Tool selections install Git and optional `gh`, plus npm or uv distributions from the shipped ACP registry.
+53. Tool selections install Git and optional `gh`, plus what each selected agent needs (043, rule 62): its runtime and its provider CLI.
     User-configured commands override registry IDs and receive manual installation guidance.
-    Unsupported IDs and distributions receive manual installation guidance without generated commands.
-    npm uses the worker user's `.local` prefix. uv manages user tools and Python.
-    Setup verifies npm packages with `npm list --global` in that prefix after installation and during retries.
+    An agent that is not installed on the source daemon, or that has no kind for the worker, receives guidance without generated commands.
+    npm installs the provider CLIs in the worker user's `.local` prefix.
+    Setup verifies them with `npm list --global` in that prefix after installation and during retries.
     Missing Git and gh use existing user-owned Homebrew without administrator commands.
     Missing Node/npm or uv use it too, else the user-home install of rule 47.
     Without those installation paths, progress reports the prerequisite and remains incomplete.
@@ -522,7 +522,7 @@ picker, the Hosts screen and one stream per host — is spec
     Other references report unsupported transfer and separate worker login.
     Successful transfers survive retries without another source read or write.
 55. Selected GitHub tooling requires successful `gh auth status` and `gh auth setup-git` for github.com.
-    Codex and Claude agents install their provider CLIs and require successful provider authentication status.
+    The prepare step of the Codex and Claude agents installs their provider CLIs, and their sign-in checks require successful provider authentication status.
     Other agent authentication checks remain unsupported and leave setup incomplete with worker login guidance.
     Retries check required tools and authentication again. Daemon health alone does not complete selected tool setup.
 
@@ -578,7 +578,8 @@ picker, the Hosts screen and one stream per host — is spec
     Source defaults participate. Worker-only agents and flag entries remain.
     Paths, listeners, origins, webhook addresses, hardware choices, sleep prevention,
     executable locations, hosts, and other settings remain the worker's.
-65. Custom agents match by identifier. An existing worker command takes precedence over the source command.
+65. This rule is about custom agents. The host reports a registry agent apart from `skipped_agents` (043, rules 56 and 59).
+    Custom agents match by identifier. An existing worker command takes precedence over the source command.
     Without a mapping, the worker skips an agent whose command is absent from its PATH.
     It reports the identifier and command in `skipped_agents` and applies the other settings
     (`portable_config::missing_agent_is_skipped_while_other_settings_apply`).
@@ -647,8 +648,8 @@ picker, the Hosts screen and one stream per host — is spec
     Automatic configuration synchronization cannot release the hold or upgrade programs.
 72. Selected tools upgrade only during an explicit update.
     User-owned Homebrew upgrades selected Git, GitHub CLI, and required Node or uv runtimes.
-    npm reinstalls selected registry packages and provider CLIs in the user prefix.
-    uv explicitly upgrades installed selected tools within their registry version constraints and provides Python.
+    npm reinstalls the provider CLIs of the selected agents in the user prefix.
+    An update upgrades and removes no ACP agent package that an earlier setup installed (043, rule 64).
     Unsupported tools and unavailable user-owned prerequisites report per-step failures without administrator commands.
     Successful tool steps survive retries without another upgrade.
 73. After successful service restart and health checks, the update releases maintenance and restores scheduling.
@@ -718,19 +719,18 @@ picker, the Hosts screen and one stream per host — is spec
 ### Setup groups
 
 82. `SetupGroup` is `ariadne_installs`, `already_present`, `manual`, or `skipped`. It says who installs an item on the worker.
+    For an agent, the item is its preparation (043, rule 62), not the agent.
     Only a progress step is `skipped` (rule 49). A plan item never is.
     `ManualAction` is `{reason, command}`. `reason` is plain words. `command` is the exact worker command, or null.
     No manual action contains a credential value or provider command output.
-83. `InspectionDto.agents` lists each shipped registry agent, then each agent that only this daemon's configuration names.
+83. `InspectionDto.agents` lists the agents that are installed on this daemon, then its custom entries (043, rule 63).
     Each entry has `id`, display `name`, `on_this_machine`, `group`, `manual`, and `sign_in`.
     `on_this_machine` is true when this daemon's agent registry reports the agent ready.
-    An npm agent is `ariadne_installs` when the worker has Node.js and npm, or user-owned Homebrew.
-    A uv agent is `ariadne_installs` when the worker has uv, or user-owned Homebrew.
-    Either agent is also `ariadne_installs` when the worker has `curl`, for the user-home install of rule 47.
-    An agent is `already_present` when setup would reuse its packages without installing them, or when its registry command and its provider CLI command run on the worker PATH (rule 47).
-    For npm, the `.local` prefix holds the exact registry version, and any Codex or Claude CLI that setup adds.
-    For uv, `uv tool list` shows the exact registry version. The probe prints only fixed package markers.
-    Configured commands, binary distributions, and unknown agents are `manual`.
+    An agent is `already_present` when the worker has its runtime and its provider CLI (rule 47).
+    Else it is `ariadne_installs` when the worker has user-owned Homebrew, or `curl` for the user-home install of rule 47.
+    For a missing provider CLI alone, Node.js and npm are sufficient too. The probe prints only fixed package markers.
+    An agent with no kind for the worker, and a configured command, are `manual`.
+    `supported_agents` has the installed agents that have a kind for the worker.
     `sign_in` names the `sign_ins` entry of the agent: `codex`, `claude`, `opencode`, or null.
 84. `InspectionDto.github` is `{group, manual}`. GitHub CLI on the worker is `already_present`.
     Without it, user-owned Homebrew makes it `ariadne_installs`; otherwise it is `manual`.
@@ -743,11 +743,12 @@ picker, the Hosts screen and one stream per host — is spec
     Rust is `already_present` when the worker has `cargo`, else `ariadne_installs`.
     A missing compiler, linker, or curl is `manual`, with the command of rule 46a.
     Git is `prerequisite:git` without tool selections and `tool:git` with them.
+    The item of an agent is `tool:<agent>`, with the title `Prepare <name>` (043, rule 62).
     `manual` is set exactly for items in the `manual` group.
 87. `SetupStep.title` is a plain-words title for every step. `SetupStep.manual` is set when a failed step needs manual work.
     `SetupStep.skipped` is true for a step that the user skipped (rule 49). Its `group` is then `skipped`.
     Otherwise `SetupStep.group` is `manual` when `manual` is set. It is `already_present` for a complete step that installed nothing:
-    a found Git, GitHub CLI, or agent package, and a sign-in check that no copy preceded. Otherwise it is `ariadne_installs`.
+    a found Git, GitHub CLI, or everything that an agent needs, and a sign-in check that no copy preceded. Otherwise it is `ariadne_installs`.
     Updates always install, so their steps are never `already_present`.
     It equals the `manual` of the plan item with the same id. `validate` uses the `install` item.
     A failed `validate` step of a release source has no manual action.
@@ -1341,7 +1342,9 @@ picker, the Hosts screen and one stream per host — is spec
      repairs them. While the host is `in_sync` or `pending_restart`, each
      skill warning of rule 44 is a problem too: `kind` `warning`, `item`
      `skill NAME`, the warning as `message`, the time the warning appeared as
-     `at`, and `attempts` 0. A sync request keeps warnings for matching skills
+     `at`, and `attempts` 0. Each `blocked` agent (043, rule 59) is such a
+     problem too, with the item `agent ID` and the cause as `message`. A sync
+     request keeps warnings for matching skills
      and preserves their times. `last_in_sync_at` is the RFC 3339 time of the
      last change of `state` to `in_sync`, or null where none occurred. It
      stays when the host leaves `ready`. `next_retry_at` is the RFC 3339 time
@@ -1375,6 +1378,8 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::a_repository_batch_clears_a_repaired_problem_while_another_stays`).
 - Rule 143, warnings for matching skills after a sync request
   (`host_sync.rs::a_sync_request_keeps_warnings_for_matching_skills`).
+- Rule 143, a blocked agent as a problem
+  (`agent_set_sync.rs::a_blocked_agent_warns_and_a_failed_one_fails_the_host`).
 - Rule 144, the push at once
   (`host_sync.rs::a_sync_request_pushes_everything_at_once`).
 - Rule 144, the backoff reset
@@ -1476,7 +1481,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rules 70 and 73: hosts.rs::unsupported_tools_can_be_removed_on_retry_without_reinstalling_binaries and
   hosts.rs::invalid_binary_sources_can_change_on_retry prove both review recovery cases.
 - Rule 70: hosts.rs::revised_binary_sources_invalidate_the_install_checkpoint proves source-dependent checkpoint invalidation.
-- Rule 72: hosts.rs::explicit_updates_upgrade_already_installed_uv_tools proves installed uv tools receive an explicit upgrade.
+- Rule 72: hosts.rs::an_update_leaves_the_agent_packages_of_an_earlier_setup proves that an update upgrades the provider CLI alone.
 - Rule 70: hosts.rs::tools_only_updates_preserve_worker_binaries proves independent tool selection.
 - Rules 70 and 74: hosts.rs::updates_use_saved_ssh_and_allow_binary_only_selection proves saved SSH and binary-only updates.
 - Rule 73: hosts.rs::failed_updates_keep_maintenance_when_worker_health_fails proves failed health recovery.
@@ -1684,14 +1689,11 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 46, shell fallback: `hosts.rs::setup_uses_the_ssh_path_when_the_login_shell_fails_or_returns_no_path`.
 - Rules 47 and 48, PATH order: `hosts.rs::setup_reads_the_interactive_shell_path_first_and_falls_back_in_order`.
 - Rule 48, real bash, zsh and sh without a terminal: `setup.rs::tests::the_path_probe_reads_the_path_of_real_shells_without_a_terminal`.
-- Rule 47, a command that differs from its package name: `hosts.rs::an_agent_whose_command_differs_from_its_package_name_is_found_by_its_command` and `plan.rs::tests::every_npm_or_uv_registry_agent_has_its_executable_named`.
-- Rule 47, no executable for an agent that the shipped index does not have: `plan.rs::tests::every_named_executable_belongs_to_a_shipped_npm_or_uv_agent`.
-- Rule 47, a command that exists but does not run: `hosts.rs::inspection_does_not_count_an_agent_or_provider_command_that_does_not_run` and the last two cases of `hosts.rs::a_failed_agent_step_names_what_is_missing`.
+- Rule 47, a command that exists but does not run: `hosts.rs::inspection_lists_the_installed_agents_of_the_source` and the last case of `hosts.rs::a_failed_agent_step_names_what_is_missing`.
 - Rule 48, control characters of the interactive PATH: `hosts.rs::setup_rejects_a_control_character_in_the_interactive_shell_path`.
-- Rule 47, runtimes, agents and provider CLIs on the PATH: `hosts.rs::inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_shell_path`.
-- Rule 47, reuse of items installed by hand: `hosts.rs::setup_reuses_agents_and_provider_clis_that_the_user_installed_by_hand`.
+- Rule 47, runtimes and provider CLIs on the PATH: `hosts.rs::inspection_finds_runtimes_and_provider_clis_on_the_interactive_shell_path`.
+- Rule 47, reuse of items installed by hand: `hosts.rs::a_runtime_that_was_present_shows_as_already_present`.
 - Rule 47, what a failed agent step names: `hosts.rs::a_failed_agent_step_names_what_is_missing`.
-- Rule 47, an update still upgrades what setup installed: `hosts.rs::explicit_updates_upgrade_already_installed_uv_tools`.
 - Rule 47, an update reuses runtimes without Homebrew: `hosts.rs::an_update_reuses_hand_installed_node_and_npm_without_homebrew`, `hosts.rs::an_update_reuses_a_hand_installed_uv_without_homebrew` `hosts.rs::an_update_installs_no_second_runtime_beside_a_hand_installed_one` and `hosts.rs::an_update_names_the_runtime_that_homebrew_did_not_provide`.
 - Rule 47, Node.js installs from the nodejs.org LTS archive into `~/.local` without Homebrew (criteria 2, 6): `hosts.rs::setup_installs_the_node_js_lts_archive_into_the_home_when_no_homebrew_exists`.
   The fixture serves a tar archive with links to shared programs. The worker
@@ -1787,8 +1789,10 @@ Desktop proof: `ui/src/features/hosts/add-machine.test.tsx::reviews the plan in 
 - Rules 79–82: `hosts.rs::inspection_names_who_installs_each_agent_github_and_each_sign_in`.
 - Rules 79 and 83: `hosts.rs::review_plans_each_requested_item_in_one_of_three_groups`.
 - Rule 84: `hosts.rs::a_step_that_waits_for_manual_work_says_what_its_plan_item_says`.
-- Rules 80, 83 and 84, present packages: `hosts.rs::an_agent_package_already_on_the_worker_is_already_present`
-  and `hosts.rs::progress_puts_a_step_that_reused_a_present_item_in_already_present`.
+- Rules 53 and 83: `hosts.rs::setup_prepares_an_agent_and_installs_no_agent_package`
+  and `hosts.rs::inspection_lists_the_installed_agents_of_the_source`.
+- Rules 80, 83 and 84, a present provider CLI:
+  `hosts.rs::progress_puts_a_step_that_reused_a_present_item_in_already_present`.
 - Rules 85 and 86: `crates/ariadne-cli/tests/hosts.rs::worker_inspection_review_and_status_print_three_groups_with_manual_commands`
   and `::worker_inspection_review_and_resume_use_the_local_setup_contract`, which reads responses without the new fields.
 

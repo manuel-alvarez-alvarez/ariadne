@@ -189,6 +189,7 @@ async fn main() -> Result<()> {
 
     let config = std::sync::Arc::new(config);
     agent_registry.discover().await;
+    agent_registry.start_set().await;
     let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
         store.clone(),
         events.clone(),

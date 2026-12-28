@@ -1,10 +1,11 @@
 //! Read-only worker inspection and a review of explicitly selected actions.
 use super::build::BUILD_PROBE;
 use super::plan::{
-    Install, agent_name, agent_sign_in, build_manual, index, install, manual_for, packages,
-    packages_script, sign_ins, title,
+    MUSL_PROBE, SourceAgent, agent_name, agent_sign_in, build_manual, find, manual_for,
+    packages_script, provider_cli, sign_ins, title, worker_platform,
 };
 use super::*;
+use ariadne_api::agents::AgentInstallKind;
 use ariadne_api::hosts::{
     InspectRequest, InspectedAgent, InspectedGithub, InspectionDto, ManualAction, PlanItem,
     SetupCheck, SetupGroup, SetupReviewDto,
@@ -35,6 +36,14 @@ fn connection(ssh: String) -> SetupRequest {
     }
 }
 
+/// An inspection, and what the review reads beside it.
+struct Inspected {
+    inspection: InspectionDto,
+    /// The worker's system package manager, where one was found.
+    manager: Option<String>,
+    agents: Vec<SourceAgent>,
+}
+
 impl Hosts {
     pub(crate) async fn inspect_setup(
         &self,
@@ -42,16 +51,15 @@ impl Hosts {
         request: InspectRequest,
         local_agents: &[String],
     ) -> Result<InspectionDto, String> {
-        Ok(self.inspect(name, request, local_agents).await?.0)
+        Ok(self.inspect(name, request, local_agents).await?.inspection)
     }
 
-    /// The inspection, and the worker's system package manager where one was found.
     async fn inspect(
         &self,
         name: &str,
         request: InspectRequest,
         local_agents: &[String],
-    ) -> Result<(InspectionDto, Option<String>), String> {
+    ) -> Result<Inspected, String> {
         let request = connection(request.ssh);
         validate(name, &request)?;
         // Suppress all provider output. Only fixed capability identifiers leave the worker.
@@ -78,9 +86,9 @@ if [ -s "$HOME/.codex/auth.json" ]; then echo credential-file:codex; fi
 if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; fi
 "#;
         let script = format!(
-            "{head}{}{tail}{BUILD_PROBE}{}exit 0\n",
+            "{head}{}{tail}{BUILD_PROBE}{MUSL_PROBE}{}exit 0\n",
             path_probe(&path_token()?),
-            packages_script(&self.0.cfg)
+            packages_script()
         );
         let output = self.ssh(&request, &script, None).await.map_err(|_| {
             "Inspection failed. Check the worker account, SSH keys, and configured host trust."
@@ -156,18 +164,6 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                 "Sign in on the worker. Setup verifies authentication after installation.",
             ));
         }
-        let index = index();
-        let supported_agents = index["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|a| {
-                (a["distribution"]["npx"]["package"].is_string()
-                    || a["distribution"]["uvx"]["package"].is_string())
-                    && !self.0.cfg.acp_agents.iter().any(|c| a["id"] == c.id)
-            })
-            .filter_map(|a| a["id"].as_str().map(String::from))
-            .collect();
         let os = if target.ends_with("apple-darwin") {
             "Darwin"
         } else {
@@ -175,28 +171,27 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
         };
         let has = |tool: &str| available.contains(&tool);
         let brew = has("brew");
-        let mut ids: Vec<String> = index["agents"]
-            .as_array()
-            .unwrap()
+        let platform = worker_platform(target, has("musl")).unwrap_or_default();
+        let source = self.source_agents(&platform).await?;
+        let supported_agents = source
             .iter()
-            .filter_map(|a| a["id"].as_str().map(String::from))
+            .filter(|agent| agent.kind().is_some())
+            .map(|agent| agent.id.clone())
             .collect();
-        for custom in &self.0.cfg.acp_agents {
-            if !ids.contains(&custom.id) {
-                ids.push(custom.id.clone());
-            }
-        }
-        let agents = ids
-            .into_iter()
-            .map(|id| {
-                let present = packages(&self.0.cfg, &id)
-                    .is_some_and(|all| all.iter().all(|p| has(&format!("package:{p}"))));
-                let installs = match install(&self.0.cfg, &id) {
-                    Install::Npm => brew || (has("node") && has("npm")) || has("curl"),
-                    Install::Uv => brew || has("uv") || has("curl"),
-                    Install::Custom | Install::Unsupported => false,
+        let node = has("node") && has("npm");
+        let agents = source
+            .iter()
+            .map(|agent| {
+                let id = &agent.id;
+                let provider = provider_cli(id).is_none_or(|cli| has(&format!("package:{cli}")));
+                // Whether each thing that the agent needs is there, and
+                // whether setup can get it.
+                let (present, installs) = match agent.kind() {
+                    Some(AgentInstallKind::Npx) => (node && provider, node || brew || has("curl")),
+                    Some(AgentInstallKind::Uvx) => (has("uv"), brew || has("curl")),
+                    Some(AgentInstallKind::Binary) => (provider, node || brew || has("curl")),
+                    None => (false, false),
                 };
-                let key = format!("tool:{id}");
                 let group = if present {
                     SetupGroup::AlreadyPresent
                 } else if installs {
@@ -205,14 +200,14 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                     SetupGroup::Manual
                 };
                 InspectedAgent {
-                    name: agent_name(&id),
-                    on_this_machine: local_agents.contains(&id),
+                    id: id.clone(),
+                    name: agent.name.clone(),
+                    on_this_machine: local_agents.contains(id),
                     group,
                     manual: (group == SetupGroup::Manual)
-                        .then(|| manual_for(&self.0.cfg, &key, Some(os)))
+                        .then(|| manual_for(&source, &format!("tool:{id}"), Some(os)))
                         .flatten(),
-                    sign_in: agent_sign_in(&id).map(String::from),
-                    id,
+                    sign_in: agent_sign_in(id).map(String::from),
                 }
             })
             .collect();
@@ -229,11 +224,11 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
         } else {
             InspectedGithub {
                 group: SetupGroup::Manual,
-                manual: manual_for(&self.0.cfg, "tool:github", Some(os)),
+                manual: manual_for(&source, "tool:github", Some(os)),
             }
         };
-        Ok((
-            InspectionDto {
+        Ok(Inspected {
+            inspection: InspectionDto {
                 binaries: self.0.cfg.build.binaries(),
                 target: target.into(),
                 checks,
@@ -244,7 +239,8 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                 sign_ins: sign_ins(),
             },
             manager,
-        ))
+            agents: source,
+        })
     }
 
     pub(crate) async fn review_setup(
@@ -254,7 +250,11 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
         local_agents: &[String],
     ) -> Result<SetupReviewDto, String> {
         validate(name, &request)?;
-        let (inspection, manager) = self
+        let Inspected {
+            inspection,
+            manager,
+            agents,
+        } = self
             .inspect(
                 name,
                 InspectRequest {
@@ -339,9 +339,11 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
             }
             for id in &tools.agents {
                 if inspection.supported_agents.contains(id) {
-                    actions.push(format!("Install the shipped npm or uv package for {id}."));
+                    actions.push(format!("Prepare the new machine for {}: its runtime and its provider CLI. The sync installs the agent after setup.", agent_name(&agents, id)));
                 } else {
-                    prerequisites.push(check(&format!("tool:{id}"), false, "Automatic installation is unsupported.", "Install the configured command on the worker. Review the worker configuration before retrying."));
+                    let reason = manual_for(&agents, &format!("tool:{id}"), None)
+                        .map_or_else(String::new, |manual| manual.reason);
+                    prerequisites.push(check(&format!("tool:{id}"), false, &reason, "Install a registry agent on this machine first. Install a configured command on the worker."));
                 }
                 let key = format!("authentication:{id}");
                 prerequisites.push(inspection.checks.iter().find(|c| c.id == key).cloned().unwrap_or_else(|| check(&key, false, "Authentication verification is unsupported.", "Sign in on the worker. Use a supported authentication check before setup can complete.")));
@@ -364,21 +366,11 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
             if tools.github {
                 required.push("gh");
             }
-            let index: serde_json::Value =
-                serde_json::from_str(crate::acp_discovery::SHIPPED_INDEX).unwrap();
             for id in &tools.agents {
-                if let Some(agent) = index["agents"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|a| a["id"] == *id)
-                {
-                    if agent["distribution"]["npx"]["package"].is_string() {
-                        required.extend(["node", "npm"]);
-                    }
-                    if agent["distribution"]["uvx"]["package"].is_string() {
-                        required.push("uv");
-                    }
+                match find(&agents, id).and_then(SourceAgent::kind) {
+                    Some(AgentInstallKind::Npx) => required.extend(["node", "npm"]),
+                    Some(AgentInstallKind::Uvx) => required.push("uv"),
+                    Some(AgentInstallKind::Binary) | None => {}
                 }
             }
         }
@@ -446,6 +438,7 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
         let plan = self.plan(
             &request,
             &inspection,
+            &agents,
             &prerequisites,
             manager.as_deref(),
             &names,
@@ -473,7 +466,7 @@ fn item(
     manual: Option<ManualAction>,
 ) -> PlanItem {
     PlanItem {
-        title: title(&id),
+        title: title(&[], &id),
         manual: (group == SetupGroup::Manual).then_some(manual).flatten(),
         id,
         group,
@@ -487,17 +480,17 @@ impl Hosts {
         &self,
         request: &SetupRequest,
         inspection: &InspectionDto,
+        agents: &[SourceAgent],
         prerequisites: &[SetupCheck],
         manager: Option<&str>,
         names: &BTreeMap<String, String>,
     ) -> Vec<PlanItem> {
-        let cfg = &self.0.cfg;
         let os = Some(if inspection.target.ends_with("apple-darwin") {
             "Darwin"
         } else {
             "Linux"
         });
-        let manual = |id: &str| manual_for(cfg, id, os);
+        let manual = |id: &str| manual_for(agents, id, os);
         let present = |id: &str| inspection.checks.iter().any(|c| c.id == id && c.satisfied);
         let met = |id: &str| prerequisites.iter().any(|c| c.id == id && c.satisfied);
         let mut plan = Vec::new();
@@ -614,7 +607,7 @@ impl Hosts {
             }
             for id in &tools.agents {
                 let key = format!("tool:{id}");
-                let name = agent_name(id);
+                let name = agent_name(agents, id);
                 let (group, manual) = inspection
                     .agents
                     .iter()
@@ -624,13 +617,13 @@ impl Hosts {
                     });
                 let detail = match group {
                     SetupGroup::AriadneInstalls => {
-                        format!("Install {name} from the shipped agent registry.")
+                        format!("Install what {name} needs. The sync installs {name} after setup.")
                     }
-                    SetupGroup::AlreadyPresent => {
-                        format!("{name} is already on the new machine. Setup reuses it.")
-                    }
+                    SetupGroup::AlreadyPresent => format!(
+                        "The new machine has what {name} needs. The sync installs {name} after setup."
+                    ),
                     SetupGroup::Manual | SetupGroup::Skipped => {
-                        format!("Ariadne cannot install {name}.")
+                        format!("Ariadne cannot prepare the new machine for {name}.")
                     }
                 };
                 plan.push(item(key, group, detail, manual));
@@ -709,11 +702,18 @@ impl Hosts {
                     item(
                         key,
                         SetupGroup::Manual,
-                        format!("Ariadne cannot check the sign-in of {}.", agent_name(id)),
+                        format!(
+                            "Ariadne cannot check the sign-in of {}.",
+                            agent_name(agents, id)
+                        ),
                         manual,
                     )
                 }
             });
+        }
+        // `item` knows no agent names.
+        for item in &mut plan {
+            item.title = title(agents, &item.id);
         }
         for (id, destination) in &request.repositories {
             let shown = names.get(id).unwrap_or(id);

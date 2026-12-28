@@ -5,8 +5,10 @@
  *
  * Select has two independent choices. "Ariadne programs" updates them to the
  * version of this machine, and its Advanced section names other programs: two
- * program paths or a release. "Agents and tools" lists each agent by name and
- * GitHub CLI; the saved selection of the setup starts selected. Update sends
+ * program paths or a release. "Agents and tools" lists each agent of this
+ * machine that is installed or configured, and GitHub CLI; the saved selection
+ * of the setup starts selected. It updates what an agent needs, not the agent:
+ * the sync does that. Update sends
  * `POST /v1/hosts/{name}/update`, which waits for running tasks, and the
  * dialog then shows the live progress (`setup-progress.tsx`). A failed update
  * goes back to Select with the selections kept, and Update tries again.
@@ -70,9 +72,8 @@ function UpdateFlow({
     github: setup.tools?.github ?? false,
   }))
   const registry = useQuery(acpAgentsQueryOptions(LOCAL_HOST))
-  const ids = [
-    ...new Set([...(registry.data ?? []).map((agent) => agent.id), ...Object.keys(draft.agents)]),
-  ]
+  const here = (registry.data ?? []).filter((agent) => agent.status !== "not_installed")
+  const ids = [...new Set([...here.map((agent) => agent.id), ...Object.keys(draft.agents)])]
 
   const selectedAgents = ids.filter((id) => draft.agents[id])
   const toolsSelected = selectedAgents.length > 0 || draft.github
@@ -152,7 +153,7 @@ function UpdateFlow({
               </Section>
               <Section
                 title="Agents and tools"
-                description="The update installs or updates each one you select. Leave all empty to keep them."
+                description="The update prepares the machine for each one you select: its runtime and its provider CLI. The sync keeps the agents at the versions of this machine."
               >
                 {ids.map((id) => (
                   <CheckLine

@@ -553,9 +553,10 @@ pub struct InspectionDto {
     pub binaries: InspectedBinaries,
     pub target: String,
     pub checks: Vec<SetupCheck>,
+    /// The installed agents that have a kind for the inspected machine.
     pub supported_agents: Vec<String>,
     pub supported_credentials: Vec<String>,
-    /// Each agent that a setup request can name.
+    /// The installed agents of this daemon, then its custom entries.
     #[serde(default)]
     #[schema(required = true)]
     pub agents: Vec<InspectedAgent>,
@@ -586,7 +587,8 @@ pub struct InspectedBinaries {
     pub uncommitted: bool,
 }
 
-/// One agent that setup can install or that the user installs by hand.
+/// One agent that setup can prepare the inspected machine for (043). Setup
+/// installs what the agent needs there, and the sync installs the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InspectedAgent {
     pub id: String,
@@ -594,7 +596,7 @@ pub struct InspectedAgent {
     pub name: String,
     /// Whether this daemon can run the agent on its own machine now.
     pub on_this_machine: bool,
-    /// Who installs the agent on the inspected machine.
+    /// Who installs what the agent needs on the inspected machine.
     pub group: SetupGroup,
     pub manual: Option<ManualAction>,
     /// The `id` of the `sign_ins` entry the agent uses, or null.
