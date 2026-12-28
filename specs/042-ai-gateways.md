@@ -13,6 +13,7 @@ tests:
   - crates/ariadne-cli/src/commands/events.rs
   - ui/src/events/dispatch.test.ts
   - ui/src/features/ai-gateways/queries.test.tsx
+  - ui/scripts/check-unused.test.mjs
 ---
 
 # AI gateways
@@ -55,7 +56,8 @@ pushes, which is spec 037's (rules 23 and 145).
 ### Key
 
 11. No answer and no event carries `api_key`. They carry `api_key_set`, which
-    says whether the gateway has one.
+    says whether the gateway has one. Where a gateway repeats the key in an
+    error, the message has `[key]` in its place.
 12. An update with no `api_key` keeps the stored key. An empty `api_key`
     clears it.
 
@@ -69,7 +71,8 @@ pushes, which is spec 037's (rules 23 and 145).
     true only where `model_type` is `decision`.
 15. A gateway that does not answer, refuses, or answers no model list is a
     `502` with the code `ai_gateway_unreachable`. The message has the reason:
-    the gateway's own words where it answered, up to 500 characters.
+    the gateway's own words where it answered, up to 500 characters. A
+    redirect is a refusal: the daemon does not follow it.
 16. The read ends after `Timeouts::ai_gateway_models`, 3 seconds.
 
 ### Hosts
@@ -97,6 +100,10 @@ pushes, which is spec 037's (rules 23 and 145).
 23. The AI Gateways page lists the gateways, adds, edits and removes them, and
     shows the models of each one with the decision models marked. It never
     shows a key. It says why a gateway does not answer.
+    Until the page exists, `AWAITED` in `ui/scripts/check-unused.mjs` names
+    `src/features/ai-gateways/queries.ts`. The change that adds the page
+    removes that entry and its test: the check fails while an awaited file has
+    a production import.
 
 ## Acceptance criteria
 
@@ -109,10 +116,12 @@ pushes, which is spec 037's (rules 23 and 145).
   `::openapi_carries_the_routes_the_dtos_and_the_events`
   and `commands/events.rs::an_ai_gateway_frame_names_the_gateway`.
 - Rules 11 and 12:
-  `ai_gateways.rs::an_update_keeps_or_clears_the_key_and_no_answer_carries_it`.
+  `ai_gateways.rs::an_update_keeps_or_clears_the_key_and_no_answer_carries_it`
+  and `::a_gateway_error_never_repeats_the_key`.
 - Rules 13 and 14:
   `ai_gateways.rs::models_marks_the_decision_models_and_sends_the_key`.
-- Rule 15: `ai_gateways.rs::a_refusal_is_a_502_with_the_gateways_own_words`.
+- Rule 15: `ai_gateways.rs::a_refusal_is_a_502_with_the_gateways_own_words`
+  and `::a_redirect_is_a_502_and_is_not_followed`.
 - Rule 16: `ai_gateways.rs::a_gateway_that_hangs_is_a_502_when_the_timeout_runs_out`
   and `::a_model_list_is_bounded_by_three_seconds`.
 - Rule 17: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged`
@@ -132,6 +141,7 @@ pushes, which is spec 037's (rules 23 and 145).
   `caches a created gateway and rereads the list`,
   `replaces a gateway with no key in the body, and rereads its models`
   and `drops a deleted gateway and its models`.
+- Rule 23, the awaited file: `ui/scripts/check-unused.test.mjs::allows an awaited module until the app imports it`.
 - Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
   `lists each gateway and whether it has a key` (unbuilt),
   `adds, edits and removes a gateway` (unbuilt),
@@ -140,8 +150,7 @@ pushes, which is spec 037's (rules 23 and 145).
 
 ## Known gap
 
-The page of rule 23 is not built. Its data layer is. `ui/scripts/check-unused.mjs`
-names that module in `AWAITED` until the page imports it.
+The page of rule 23 is not built. Its data layer is.
 
 ## Sources
 

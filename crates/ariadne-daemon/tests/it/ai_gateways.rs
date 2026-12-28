@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get as route_get;
 use serde_json::{Value, json};
 
@@ -16,6 +17,9 @@ use crate::common::{Harness, RUNS_OUT, delete, get, harness, next_event, post_js
 #[derive(Clone)]
 enum Answer {
     Json(StatusCode, Value),
+    Text(StatusCode, String),
+    /// A `302` with this text, to a path that lists models.
+    Moved(&'static str),
     Hang,
 }
 
@@ -37,6 +41,10 @@ impl Gateway {
         let keys = Arc::new(Mutex::new(Vec::new()));
         let app = axum::Router::new()
             .route("/v1/models", route_get(listed))
+            .route(
+                "/elsewhere",
+                route_get(|| async { axum::Json(json!({"data": [{"id": "moved"}]})) }),
+            )
             .with_state(Stub {
                 answer,
                 keys: keys.clone(),
@@ -58,14 +66,19 @@ impl Drop for Gateway {
     }
 }
 
-async fn listed(State(stub): State<Stub>, headers: HeaderMap) -> (StatusCode, axum::Json<Value>) {
+async fn listed(State(stub): State<Stub>, headers: HeaderMap) -> Response {
     stub.keys.lock().unwrap().push(
         headers
             .get("authorization")
             .map(|value| value.to_str().unwrap().to_owned()),
     );
     match stub.answer {
-        Answer::Json(status, body) => (status, axum::Json(body)),
+        Answer::Json(status, body) => (status, axum::Json(body)).into_response(),
+        Answer::Text(status, body) => (status, body).into_response(),
+        Answer::Moved(body) => {
+            let headers = Redirect::to("/elsewhere").into_response().headers().clone();
+            (StatusCode::FOUND, headers, body).into_response()
+        }
         Answer::Hang => std::future::pending().await,
     }
 }
@@ -310,6 +323,49 @@ async fn a_refusal_is_a_502_with_the_gateways_own_words() {
     let address = free.local_addr().unwrap();
     drop(free);
     unreachable(&h, &format!("http://{address}/v1")).await;
+}
+
+#[tokio::test]
+async fn a_gateway_error_never_repeats_the_key() {
+    let h = harness().await;
+    // JSON and debug text write this key with an escaped quote.
+    let key = "sk-first\"second-third";
+    let denied = StatusCode::UNAUTHORIZED;
+    let answers = [
+        Answer::Json(
+            denied,
+            json!({"error": {"message": format!("no key {key} here")}}),
+        ),
+        Answer::Json(denied, json!({"detail": format!("no key {key} here")})),
+        Answer::Text(denied, format!("no key {key} here")),
+        // The cut of a long answer falls inside the key.
+        Answer::Text(denied, format!("{}{key}", "x".repeat(470))),
+        Answer::Json(StatusCode::OK, json!({"data": key})),
+    ];
+    for answer in answers {
+        let gateway = Gateway::start(answer).await;
+        let _: Value = h
+            .json(
+                put_json(
+                    "/v1/ai-gateways/gw",
+                    json!({"base_url": gateway.base_url, "api_key": key}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        let message = unreachable(&h, &gateway.base_url).await;
+        assert!(!message.contains("sk-first"), "{message}");
+        assert!(!message.contains("second"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_is_a_502_and_is_not_followed() {
+    let h = harness().await;
+    let gateway = Gateway::start(Answer::Moved("the API moved")).await;
+    let message = unreachable(&h, &gateway.base_url).await;
+    assert!(message.contains("302"), "{message}");
+    assert!(message.contains("the API moved"), "{message}");
 }
 
 #[tokio::test]

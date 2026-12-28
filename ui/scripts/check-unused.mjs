@@ -26,7 +26,7 @@ const ENTRYPOINTS = new Set(["src/main.tsx"])
  * with the change that imports the file: the check fails on one that is left.
  */
 const AWAITED = new Set([
-  // The data layer of the AI Gateways page (specs/042-ai-gateways.md).
+  // The page task imports it next (specs/042-ai-gateways.md, rule 23).
   "src/features/ai-gateways/queries.ts",
 ])
 /** Generated; not ours to prune. */

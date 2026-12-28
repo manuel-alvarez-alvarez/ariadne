@@ -11,7 +11,7 @@ use serde::Deserialize;
 /// The `model_type` of a model that answers decisions.
 const DECISION: &str = "decision";
 
-/// The longest part of a gateway's own answer that an error repeats.
+/// The longest error text, which can repeat a gateway's own answer.
 const WORDS: usize = 500;
 
 /// The entries of `GET <base_url>/models`.
@@ -37,7 +37,8 @@ pub(crate) fn bearer(gateway: &StoredAiGateway) -> Option<HeaderValue> {
 }
 
 /// The models `gateway` lists, read within `timeout`. The error says why
-/// there are none, in the gateway's own words where it answered.
+/// there are none, in the gateway's own words where it answered, and never
+/// holds the key.
 pub(crate) async fn models(
     gateway: &StoredAiGateway,
     timeout: Duration,
@@ -45,13 +46,20 @@ pub(crate) async fn models(
     tokio::time::timeout(timeout, read_models(gateway))
         .await
         .unwrap_or_else(|_| Err(format!("no answer within {timeout:?}")))
+        // The key goes before the cut, which could leave a part of it.
+        .map_err(|error| redact(gateway, error).chars().take(WORDS).collect())
 }
 
 async fn read_models(gateway: &StoredAiGateway) -> Result<Vec<AiGatewayModelDto>, String> {
     // The alternate form of anyhow prints each cause: reqwest's own text
     // names only the URL.
     let failed = |error: reqwest::Error| format!("{:#}", anyhow::Error::from(error));
-    let mut request = reqwest::Client::new().get(format!("{}/models", gateway.base_url));
+    // A redirect is an answer that is not 2xx, so it is a refusal too.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(failed)?;
+    let mut request = client.get(format!("{}/models", gateway.base_url));
     if let Some(value) = bearer(gateway) {
         request = request.header(AUTHORIZATION, value);
     }
@@ -74,11 +82,20 @@ async fn read_models(gateway: &StoredAiGateway) -> Result<Vec<AiGatewayModelDto>
         .collect())
 }
 
+/// `text` with the gateway's key replaced, as it is and as JSON writes it.
+fn redact(gateway: &StoredAiGateway, text: String) -> String {
+    let Some(key) = gateway.api_key.as_deref() else {
+        return text;
+    };
+    let quoted = serde_json::Value::from(key).to_string();
+    text.replace(&quoted[1..quoted.len() - 1], "[key]")
+        .replace(key, "[key]")
+}
+
 /// What a refusal says: the message of an OpenAI error body, else its text.
 fn words(body: &[u8]) -> String {
     let message = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
         .and_then(|body| body["error"]["message"].as_str().map(str::to_owned));
-    let text = message.unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_owned());
-    text.chars().take(WORDS).collect()
+    message.unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_owned())
 }
