@@ -3110,3 +3110,67 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
         .await;
     }
 }
+
+/// One file is read at the worktree head with no base: no forge read and no
+/// fetch of the remote, so a request the forge cannot answer for still reads
+/// a file, and a missing `path` is 400, not 409.
+#[tokio::test]
+async fn a_file_read_needs_no_base_and_no_forge() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let record = h.store.get_repository(&repo).await.unwrap();
+    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let task = h
+        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .await;
+    h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
+    let task = h.store.get_task(&task.id).await.unwrap();
+    let current = h.store.current_column_agent(&task).await.unwrap().unwrap();
+    // No forge read is held, and the stub forge has no entry for this request.
+    let (pull, _) = h
+        .store
+        .upsert_pull_request(ariadne_store::NewPullRequest {
+            repository_id: repo.clone(),
+            number: 2,
+            url: "https://github.com/acme/widgets/pull/2".into(),
+            role: "author".into(),
+            origin_task_id: Some(task.id.clone()),
+        })
+        .await
+        .unwrap();
+    let worktree = h.at("current-worktree");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --detach {} {second}",
+            worktree.display()
+        ),
+    );
+    h.store
+        .create_session(ariadne_store::NewSession {
+            goal_id: Some(goal.id.clone()),
+            task_id: Some(task.id.clone()),
+            seat: Some(ariadne_core::Seat::Agent),
+            task_agent_id: Some(current.id.clone()),
+            model: PIN.into(),
+            effort: None,
+            worktree_path: Some(worktree.display().to_string()),
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{}/files?path=b.txt", pull.id))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    h.error(
+        get(&format!("/v1/pull-requests/{}/files", pull.id)),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+}

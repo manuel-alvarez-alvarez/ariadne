@@ -278,12 +278,14 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     session of the request, or the current agent of the task that opened it
     (030). A session that has ended is not read, though its worktree is left.
     There is no copy of the task's reads: `head_sha` is that head, and the base is the
-    one rule 12 picks. A request with no such worktree answers 409 with
+    one rule 12 picks. The file read needs no base: it reads no forge and
+    fetches no remote. A request with no such worktree answers 409 with
     `no live reviewer or keeper worktree to read`, on these routes and on the
     diff:
     `pull_request_reviews.rs::the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree`,
     `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_not_read`,
-    `pull_request_reviews.rs::the_reads_of_a_task_kept_request_use_its_current_agents_worktree`.
+    `pull_request_reviews.rs::the_reads_of_a_task_kept_request_use_its_current_agents_worktree`,
+    `pull_request_reviews.rs::a_file_read_needs_no_base_and_no_forge`.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
     `comments` of `path`, `line`, `title`, `body` and `priority` (`P0`, `P1`
     or `P2`). One call is one round of the review. `comments` are the
