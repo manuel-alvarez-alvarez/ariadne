@@ -203,10 +203,8 @@ async fn a_worktree_is_cut_from_a_base_branch_with_no_commits() {
     // left once the branch and the worktree are cleaned up. Its commit has no
     // parent to be read against, so it is read against the empty tree.
     let landed = sh(&repo, "git rev-parse HEAD");
-    let diff = git
-        .diff_against_first_parent(&repo, landed.trim())
-        .await
-        .unwrap();
+    let parent = git.first_parent(&repo, landed.trim()).await;
+    let diff = git.diff(&repo, &parent, landed.trim()).await.unwrap();
     assert!(diff.contains("+v1"), "{diff}");
 
     git.remove_worktree(&repo, &wt).await.unwrap();

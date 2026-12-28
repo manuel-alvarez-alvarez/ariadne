@@ -73,6 +73,7 @@ mod stub_lifetime;
 mod subagents;
 mod switch;
 mod task_branches;
+mod task_browse;
 mod task_failure;
 mod task_moves;
 mod telemetry_query;

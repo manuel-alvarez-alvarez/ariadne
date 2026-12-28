@@ -6,6 +6,7 @@ areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
+  - crates/ariadne-daemon/tests/it/task_browse.rs
   - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/docs.rs
   - crates/ariadne-daemon/tests/it/events.rs
@@ -476,7 +477,56 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
    Source aliases scope session routes to the recorded worker and task.
    `host_unreachable` marks stale source snapshots. Direct worker task reads retain their existing meanings.
 
+## Task read routes
+
+The types are in `ariadne-api/src/browse.rs`. A caller with no session can read all three routes.
+Each route reads a head commit against a base.
+
+1. Before the merge, the head is the task branch. The base is the base of 001 rule 16.
+   After the merge, the head is the merge commit. The base is its first parent.
+   Where the head has no earlier commit, the base is Git's empty tree (002 rule 7).
+   A task with no branch and no merge commit answers 409.
+2. `GET /v1/tasks/{id}/diff` answers the unified diff as plain text.
+   It takes `stat` and `path`, as `GET /v1/pull-requests/{id}/diff` does (029).
+3. `GET /v1/tasks/{id}/tree` answers `WorktreeTreeDto`: `head_sha`, `base_sha` and `entries`.
+   `base_sha` is the merge base of the base and the head.
+   `entries` holds one `TreeEntryDto` for each file at the head.
+   It also holds one for each file deleted since the base, and the entries are sorted by `path`.
+   An entry has `path`, `kind`, `change` and `from_path`.
+   `kind` is `file`, `symlink` or `submodule`.
+   `change` is `added`, `modified`, `deleted`, `renamed` or null.
+   `from_path` is the old path of a renamed file, else null.
+4. `GET /v1/tasks/{id}/files?path=` answers `FileContentsDto`.
+   Its fields are `path`, `head_sha`, `size`, `binary`, `truncated` and `text`.
+   A file above 1 MiB answers `truncated: true` and no text.
+   A file with a NUL in its first 8000 bytes answers `binary: true` and no text.
+   The text of a symlink is its target.
+   A path that names no file at the head answers 404. A directory and a submodule are no file.
+5. A `path` that is blank, absolute, or holds a `..` part or a NUL answers 400. A files read with no `path` answers 400.
+6. The tree and file routes run Git plumbing on commits. They read no working file.
+7. A path is served as it is. A path that is not UTF-8, or starts with `"`, is quoted as Git quotes it.
+   The quoted form is between `"` marks. It escapes `"`, `\` and each byte outside printable ASCII.
+   `path` and `from_path` use this form. A `path` query takes it, and rule 5 checks the unquoted path.
+
 ## Acceptance criteria
+
+- The tree lists each file at the head and each deleted file, against the merge base
+  (`task_browse.rs::the_tree_lists_each_file_at_the_head_and_each_file_deleted_since_the_base`,
+  `::the_tree_compares_the_head_with_the_merge_base`).
+- A merged task reads its merge commit against the first parent
+  (`task_browse.rs::a_merged_task_reads_its_merge_commit_against_its_first_parent`).
+  A branch on an unborn base reads against the empty tree
+  (`::a_task_on_an_unborn_base_reads_its_whole_branch_as_added`).
+- A file read answers the committed contents, and no text for a large or binary file
+  (`task_browse.rs::a_file_is_read_at_the_head_and_never_from_the_working_tree`,
+  `::a_large_or_binary_file_answers_no_text`).
+- A name that is not UTF-8 is listed quoted and reads back
+  (`task_browse.rs::a_name_that_is_not_utf8_is_listed_quoted_and_reads_back`).
+- The diff takes `stat` and `path` (`task_browse.rs::the_task_diff_takes_a_stat_and_a_path`).
+  A bad path and an absent file are refused (`::a_path_that_is_no_file_at_the_head_is_refused`).
+  A task with no branch answers 409 (`::a_task_with_no_branch_answers_a_conflict`).
+- The OpenAPI document names the routes and their types
+  (`task_browse.rs::the_openapi_document_names_the_task_reads`).
 
 - The question routes list the open questions with their forms, refuse a
   malformed, unknown or second answer, and answer 404 for an unknown session

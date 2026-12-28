@@ -5,18 +5,22 @@
 //! CLI is the canonical implementation.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 static WORKTREE_REGISTRATIONS: LazyLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
 use anyhow::{Context, Result, bail};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 /// Git's own hash of the empty tree: the "before" of a branch that starts from
 /// no commit at all.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Debug, Clone, Default)]
 pub struct GitManager;
@@ -26,23 +30,123 @@ pub struct GitManager;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DiffView<'a> {
     pub stat: bool,
-    pub path: Option<&'a str>,
+    /// The file name, byte for byte.
+    pub path: Option<&'a [u8]>,
+    /// Name renamed files as [`path_name`] does, not as they are.
+    pub quoted: bool,
+}
+
+/// One path a change touches, as [`GitManager::changed_paths`] lists it.
+#[derive(Debug, Clone)]
+pub(crate) struct ChangedPath {
+    /// Git's status letter: `A`, `M`, `D`, `R` or `T`.
+    pub status: char,
+    /// The name ([`path_name`]) of the path after the change; of the deleted
+    /// path for `D`.
+    pub path: String,
+    /// The path before a rename.
+    pub from_path: Option<String>,
+    /// The file mode before the change.
+    pub old_mode: String,
+}
+
+/// One entry of a commit's tree.
+#[derive(Debug, Clone)]
+pub(crate) struct TreeFile {
+    pub mode: String,
+    pub oid: String,
+    pub path: String,
+}
+
+impl TreeFile {
+    /// Whether the entry holds contents of its own: a file or a symlink, not
+    /// a directory or a submodule.
+    pub(crate) fn is_blob(&self) -> bool {
+        self.mode != "040000" && self.mode != "160000"
+    }
+}
+
+/// The name a path of Git's is served by: the path itself, or, where it is not
+/// UTF-8 or starts with `"`, the path quoted as Git quotes it, so that two
+/// paths never share a name and [`path_bytes`] reads each one back.
+fn path_name(path: &[u8]) -> String {
+    if !path.starts_with(b"\"")
+        && let Ok(name) = std::str::from_utf8(path)
+    {
+        return name.to_string();
+    }
+    let mut name = String::from("\"");
+    for &byte in path {
+        match byte {
+            b'"' | b'\\' => name.extend(['\\', byte as char]),
+            b' '..=b'~' => name.push(byte as char),
+            _ => name.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    name.push('"');
+    name
+}
+
+/// The path `name` stands for: the bytes a quoted name spells, else `name`
+/// as it is. Reads every escape Git writes.
+pub(crate) fn path_bytes(name: &str) -> Vec<u8> {
+    unquoted(name).unwrap_or_else(|| name.as_bytes().to_vec())
+}
+
+fn unquoted(name: &str) -> Option<Vec<u8>> {
+    let mut rest = name.strip_prefix('"')?.strip_suffix('"')?.bytes();
+    let mut path = Vec::new();
+    while let Some(byte) = rest.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        path.push(match rest.next()? {
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 0x0b,
+            b'f' => 0x0c,
+            b'r' => b'\r',
+            byte @ (b'"' | b'\\') => byte,
+            first @ b'0'..=b'3' => {
+                let digit = |byte: u8| matches!(byte, b'0'..=b'7').then(|| byte - b'0');
+                (first - b'0') * 64 + digit(rest.next()?)? * 8 + digit(rest.next()?)?
+            }
+            _ => return None,
+        });
+    }
+    Some(path)
+}
+
+/// The file `path` names, as Git holds it: `./a//b` and `a/b` name one file.
+fn normal_path(path: &[u8]) -> Vec<u8> {
+    let parts: Vec<&[u8]> = path
+        .split(|byte| *byte == b'/')
+        .filter(|part| !part.is_empty() && *part != b".")
+        .collect();
+    parts.join(&b'/')
 }
 
 impl DiffView<'_> {
     /// `git diff` arguments for `revs`: the options, the revisions, then
     /// the paths after `--` so a leading `-` is data. Paths match literally,
     /// and `--stat` names each file in full so a caller can pass it back.
-    fn args<'a>(&self, revs: &[&'a str], paths: &[&'a str]) -> Vec<&'a str> {
-        let mut args = vec!["--literal-pathspecs", "diff"];
+    fn args(&self, revs: &[&str], paths: &[&str]) -> Vec<OsString> {
+        let mut args: Vec<OsString> = vec!["--literal-pathspecs".into(), "diff".into()];
         if self.stat {
-            args.push("--stat=100000,100000");
+            args.push("--stat=100000,100000".into());
         }
-        args.push("--end-of-options");
-        args.extend(revs);
+        args.push("--end-of-options".into());
+        args.extend(revs.iter().map(OsString::from));
         if !paths.is_empty() {
-            args.push("--");
-            args.extend(paths);
+            args.push("--".into());
+            args.extend(
+                paths
+                    .iter()
+                    .map(|name| OsString::from_vec(path_bytes(name))),
+            );
         }
         args
     }
@@ -53,42 +157,35 @@ impl GitManager {
     /// rename carries its other name too, so Git still sees the rename, and
     /// a `--stat` lists each rename's names, since its own label is no path.
     async fn view_diff(&self, dir: &Path, revs: &[&str], view: DiffView<'_>) -> Result<String> {
-        // `./a//b` and `a/b` name one file: match the name Git lists.
-        let normal = view.path.map(|path| {
-            path.split('/')
-                .filter(|part| !part.is_empty() && *part != ".")
-                .collect::<Vec<_>>()
-                .join("/")
-        });
-        let path = normal.as_deref().filter(|path| !path.is_empty());
+        let wanted = view.path.map(normal_path);
+        let wanted = wanted
+            .filter(|path| !path.is_empty())
+            .map(|path| path_name(&path));
+        let path = wanted.as_deref();
         if path.is_none() && !view.stat {
-            return self.git(dir, &view.args(revs, &[])).await;
+            return self.git_text(dir, &view.args(revs, &[])).await;
         }
-        let mut names = vec!["--literal-pathspecs", "diff", "--name-status", "-M", "-z"];
-        names.push("--end-of-options");
-        names.extend(revs);
-        let listing = self.git(dir, &names).await?;
+        let changes = self.changes(dir, revs).await?;
         let mut paths: Vec<&str> = path.into_iter().collect();
         let mut renames = Vec::new();
-        let mut fields = listing.split('\0');
-        while let Some(status) = fields.next() {
-            let count = match status.chars().next() {
-                Some('R' | 'C') => 2,
-                Some(_) => 1,
-                None => break,
-            };
-            let files: Vec<&str> = fields.by_ref().take(count).collect();
-            if path.is_some_and(|path| !files.contains(&path)) {
-                continue;
+        for change in &changes {
+            let from = change.from_path.as_deref();
+            let files = from.into_iter().chain([change.path.as_str()]);
+            if let Some(path) = path {
+                if !files.clone().any(|file| file == path) {
+                    continue;
+                }
+                paths.extend(files.filter(|file| *file != path));
             }
-            if path.is_some() {
-                paths.extend(files.iter().filter(|file| Some(**file) != path));
-            }
-            if status.starts_with('R') {
-                renames.push(format!("{} => {}", files[0], files[1]));
+            if let Some(from) = from {
+                let shown = |name: &str| match view.quoted {
+                    true => name.to_string(),
+                    false => String::from_utf8_lossy(&path_bytes(name)).into_owned(),
+                };
+                renames.push(format!("{} => {}", shown(from), shown(&change.path)));
             }
         }
-        let mut diff = self.git(dir, &view.args(revs, &paths)).await?;
+        let mut diff = self.git_text(dir, &view.args(revs, &paths)).await?;
         if view.stat && !renames.is_empty() {
             if !diff.ends_with('\n') {
                 diff.push('\n');
@@ -99,6 +196,141 @@ impl GitManager {
             }
         }
         Ok(diff)
+    }
+
+    /// The paths `revs` change, renames found.
+    async fn changes(&self, dir: &Path, revs: &[&str]) -> Result<Vec<ChangedPath>> {
+        let mut args = vec!["--literal-pathspecs", "diff", "--raw", "-M", "-z"];
+        args.push("--end-of-options");
+        args.extend(revs);
+        let listing = self.git_bytes(dir, &args).await?;
+        let mut fields = listing.split(|byte| *byte == 0);
+        let mut changes = Vec::new();
+        // `:<old mode> <new mode> <old id> <new id> <status>`, then the path,
+        // or the two paths of a rename.
+        while let Some(header) = fields.next().and_then(|field| field.strip_prefix(b":")) {
+            let header = String::from_utf8_lossy(header);
+            let mut parts = header.split(' ');
+            let old_mode = parts.next().unwrap_or_default().to_string();
+            let status = parts
+                .nth(3)
+                .and_then(|status| status.chars().next())
+                .with_context(|| format!("unreadable diff entry: {header}"))?;
+            let mut name = || {
+                fields
+                    .next()
+                    .map(path_name)
+                    .with_context(|| format!("diff entry without a path: {header}"))
+            };
+            let (from_path, path) = match status {
+                'R' | 'C' => (Some(name()?), name()?),
+                _ => (None, name()?),
+            };
+            changes.push(ChangedPath {
+                status,
+                path,
+                from_path,
+                old_mode,
+            });
+        }
+        Ok(changes)
+    }
+
+    /// The paths `head` changes against `base`, as
+    /// [`diff`](Self::diff) reads the two.
+    pub(crate) async fn changed_paths(
+        &self,
+        repo: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<ChangedPath>> {
+        let revs = self.change_revs(repo, base, head).await;
+        let revs: Vec<&str> = revs.iter().map(String::as_str).collect();
+        self.changes(repo, &revs).await
+    }
+
+    /// The revisions `git diff` reads the change of `head` against `base` by:
+    /// `base...head`, or the empty tree and `head` where the two share no
+    /// commit.
+    async fn change_revs(&self, repo: &Path, base: &str, head: &str) -> Vec<String> {
+        match self.merge_base(repo, base, head).await {
+            Some(_) => vec![format!("{base}...{head}")],
+            None => vec![EMPTY_TREE.to_string(), head.to_string()],
+        }
+    }
+
+    /// The commit `base` and `head` part at, where they share one.
+    pub(crate) async fn merge_base(&self, repo: &Path, base: &str, head: &str) -> Option<String> {
+        self.git(repo, &["merge-base", "--end-of-options", base, head])
+            .await
+            .ok()
+    }
+
+    /// The full sha of the commit `rev` names.
+    pub(crate) async fn commit_id(&self, repo: &Path, rev: &str) -> Result<String> {
+        let commit = format!("{rev}^{{commit}}");
+        self.git(
+            repo,
+            &["rev-parse", "--verify", "--end-of-options", &commit],
+        )
+        .await
+    }
+
+    /// Every file of `commit`'s tree.
+    pub(crate) async fn tree_files(&self, repo: &Path, commit: &str) -> Result<Vec<TreeFile>> {
+        let listing = self
+            .git_bytes(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])
+            .await?;
+        Ok(parse_tree(&listing))
+    }
+
+    /// What stands at `path` in `commit`'s tree. `path` is a file name as
+    /// Git holds it.
+    pub(crate) async fn tree_entry(
+        &self,
+        repo: &Path,
+        commit: &str,
+        path: &[u8],
+    ) -> Result<Option<TreeFile>> {
+        let path = normal_path(path);
+        if path.is_empty() {
+            return Ok(None);
+        }
+        let mut args: Vec<OsString> = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree"]
+            .map(OsString::from)
+            .to_vec();
+        args.extend([commit.into(), "--".into()]);
+        args.push(OsString::from_vec(path.clone()));
+        let listing = self.git_bytes(repo, &args).await?;
+        Ok(parse_tree(&listing)
+            .into_iter()
+            .find(|file| file.path == path_name(&path)))
+    }
+
+    /// The size in bytes of the blob `oid`.
+    pub(crate) async fn blob_size(&self, repo: &Path, oid: &str) -> Result<u64> {
+        Ok(self.git(repo, &["cat-file", "-s", oid]).await?.parse()?)
+    }
+
+    /// The first `length` bytes of the blob `oid`, as they are stored. The
+    /// rest of a larger blob is never read into memory.
+    pub(crate) async fn blob_start(&self, repo: &Path, oid: &str, length: u64) -> Result<Vec<u8>> {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["cat-file", "blob", oid])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .context("git could not start")?;
+        let stdout = child.stdout.take().context("git has no output")?;
+        let mut bytes = Vec::new();
+        stdout.take(length).read_to_end(&mut bytes).await?;
+        if (bytes.len() as u64) < length {
+            bail!("git cat-file cut the blob {oid} short");
+        }
+        Ok(bytes)
     }
 
     /// Whether `branch` holds a commit `base` does not, and the worktree is
@@ -207,6 +439,32 @@ impl GitManager {
             );
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// What `git <args>` writes, untouched: a path is bytes, and need not be
+    /// UTF-8.
+    async fn git_bytes(&self, repo: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .await
+            .context("git could not start")?;
+        if !output.status.success() {
+            bail!(
+                "git failed in {}: {}",
+                repo.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(output.stdout)
+    }
+
+    /// [`git_bytes`](Self::git_bytes) as trimmed text.
+    async fn git_text(&self, repo: &Path, args: &[impl AsRef<OsStr>]) -> Result<String> {
+        let output = self.git_bytes(repo, args).await?;
+        Ok(String::from_utf8_lossy(&output).trim().to_string())
     }
 
     /// Create a task worktree on `branch` (created at `base` when new).
@@ -809,53 +1067,55 @@ impl GitManager {
         branch: &str,
         view: DiffView<'_>,
     ) -> Result<String> {
-        if self
-            .git(repo, &["merge-base", "--end-of-options", base, branch])
-            .await
-            .is_err()
-        {
-            return self.view_diff(repo, &[EMPTY_TREE, branch], view).await;
-        }
-        let range = format!("{base}...{branch}");
-        self.view_diff(repo, &[&range], view).await
+        let revs = self.change_revs(repo, base, branch).await;
+        let revs: Vec<&str> = revs.iter().map(String::as_str).collect();
+        self.view_diff(repo, &revs, view).await
     }
 
-    /// What `commit` brought into the branch it landed on: the diff against
-    /// its first parent. For a task's merge commit that is the task's whole
-    /// change as merged; works for fast-forward (single-parent) commits too.
+    /// What `commit` is read against to show what it brought into the branch
+    /// it landed on: its first parent. For a task's merge commit the diff of
+    /// the two is the task's whole change as merged; this holds for a
+    /// fast-forward (single-parent) commit too.
     ///
     /// A root commit has no first parent, and `{commit}^1` names nothing at
     /// all there — git refuses the revision rather than reading it as empty.
     /// It is reachable: a repository with no commits is one Ariadne works in
     /// (002), and the first task to land in one lands the commit the whole
     /// repository starts from. So the empty tree stands in, the same way it
-    /// does for the orphan branch that commit was written on ([`diff`]) —
-    /// without it the diff of that task is a 409 for as long as the task
-    /// exists, and after the cleanup there is nothing else left to read.
-    pub async fn diff_against_first_parent(&self, repo: &Path, commit: &str) -> Result<String> {
+    /// does for the orphan branch that commit was written on
+    /// ([`diff`](Self::diff)) — without it the diff of that task is a 409 for
+    /// as long as the task exists, and after the cleanup there is nothing
+    /// else left to read.
+    pub async fn first_parent(&self, repo: &Path, commit: &str) -> String {
         let parent = format!("{commit}^1");
         // `--verify --quiet` answers the question and prints nothing when the
         // answer is no: a root commit is not an error to report, it is the
         // other branch of this method.
-        let before = match self
-            .git(
-                repo,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    "--end-of-options",
-                    &parent,
-                ],
-            )
-            .await
-        {
+        let args = ["rev-parse", "--verify", "--quiet", "--end-of-options"];
+        match self.git(repo, &[&args[..], &[&parent]].concat()).await {
             Ok(_) => parent,
             Err(_) => EMPTY_TREE.to_string(),
-        };
-        self.git(repo, &["diff", "--end-of-options", &before, commit])
-            .await
+        }
     }
+}
+
+/// The records of `git ls-tree -z`: `<mode> <type> <id>\t<path>`.
+fn parse_tree(listing: &[u8]) -> Vec<TreeFile> {
+    listing
+        .split(|byte| *byte == 0)
+        .filter_map(|record| {
+            let tab = record.iter().position(|byte| *byte == b'\t')?;
+            let header = std::str::from_utf8(&record[..tab]).ok()?;
+            let mut parts = header.split(' ');
+            let mode = parts.next()?.to_string();
+            let oid = parts.nth(1)?.to_string();
+            Some(TreeFile {
+                mode,
+                oid,
+                path: path_name(&record[tab + 1..]),
+            })
+        })
+        .collect()
 }
 
 /// Whether `branch` is a plain branch name: letters, digits, `-`, `_`, `.`
@@ -1149,7 +1409,11 @@ mod tests {
         git_in(dir, &["add", "."]);
         git_in(dir, &["commit", "-q", "-m", "two"]);
         let git = GitManager;
-        let view = |stat, path| DiffView { stat, path };
+        let view = |stat, path: Option<&'static str>| DiffView {
+            stat,
+            path: path.map(str::as_bytes),
+            quoted: false,
+        };
 
         let literal = git
             .diff_since(dir, "HEAD~1", view(true, Some("a[1].txt")))

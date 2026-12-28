@@ -991,7 +991,8 @@ pub(super) async fn diff(
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
         stat: q.stat.unwrap_or(false),
-        path: diff_path(q.path.as_deref())?,
+        path: diff_path(q.path.as_deref())?.map(str::as_bytes),
+        quoted: false,
     };
     if let Some(since) = q.since.as_deref() {
         if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
@@ -1016,7 +1017,7 @@ pub(super) async fn diff(
 
 /// The `path` of a diff query, where it is a path inside the repository:
 /// not blank, not absolute, and with no `..` part.
-fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
+pub(super) fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
     let Some(path) = path else { return Ok(None) };
     let bad = path.trim().is_empty()
         || std::path::Path::new(path).is_absolute()
