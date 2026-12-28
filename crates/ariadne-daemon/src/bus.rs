@@ -173,6 +173,16 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::HostDeleted(host)));
     }
 
+    /// Publish an AI gateway that was added or changed (042).
+    pub fn ai_gateway_updated(&self, gateway: ariadne_api::ai_gateways::AiGatewayDto) {
+        self.publish(unscoped(DomainEvent::AiGatewayUpdated(gateway)));
+    }
+
+    /// Publish an AI gateway that was removed (042).
+    pub fn ai_gateway_deleted(&self, gateway: ariadne_api::ai_gateways::AiGatewayDto) {
+        self.publish(unscoped(DomainEvent::AiGatewayDeleted(gateway)));
+    }
+
     /// Publish the fleet state a source pushed to this host (041).
     pub fn fleet_updated(&self, state: ariadne_api::fleet::FleetStateDto) {
         self.publish(unscoped(DomainEvent::FleetUpdated(state)));

@@ -606,6 +606,32 @@ describe("dashboard events", () => {
   })
 })
 
+describe("AI gateway events", () => {
+  it("patches an updated gateway and rereads its models, then drops a deleted one", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const gateway = {
+      name: "omlx",
+      base_url: "http://127.0.0.1:8000/v1",
+      api_key_set: true,
+      created_at: "2026-12-28T00:00:00Z",
+      updated_at: "2026-12-28T00:00:00Z",
+    }
+    queryClient.setQueryData(qk.aiGateways.list("local"), [])
+    queryClient.setQueryData(qk.aiGateways.models("local", "omlx"), [])
+
+    dispatch(queryClient, { event: "ai_gateway_updated", data: gateway })
+    expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toEqual(gateway)
+    expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
+    expect(stale(queryClient, qk.aiGateways.models("local", "omlx"))).toBe(true)
+
+    queryClient.setQueryData(qk.aiGateways.list("local"), [gateway])
+    dispatch(queryClient, { event: "ai_gateway_deleted", data: gateway })
+    expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toBeUndefined()
+    expect(queryClient.getQueryData(qk.aiGateways.models("local", "omlx"))).toBeUndefined()
+    expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
+  })
+})
+
 it("invalidates shared attention when another client dismisses an item", () => {
   const queryClient = new QueryClient()
   queryClient.setQueryData(qk.attention.list("local"), { items: [], complete: true })

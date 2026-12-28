@@ -7,6 +7,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 pub(crate) mod values;
 
 use crate::commands::agent::AgentCommand;
+use crate::commands::ai_gateway::AiGatewayCommand;
 use crate::commands::completions::CompletionsCommand;
 use crate::commands::dashboard::DashboardCommand;
 use crate::commands::goal::GoalCommand;
@@ -37,6 +38,7 @@ Examples:
   ariadne attach <id>                      # a session, task or goal id
 ";
 const QUERY_EXAMPLES: &str = "Examples:\n  ariadne query 'sum by (seat) (ariadne_tokens_total)'\n  ariadne query 'rate(ariadne_tokens_total[5m])' --since 6h --step 1m\n  ariadne query up --at 2026-01-01T10:00:00Z --format json";
+const AI_GATEWAY_EXAMPLES: &str = "Examples:\n  ariadne ai-gateway ls\n  ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1\n  ariadne ai-gateway models omlx";
 const DASHBOARD_EXAMPLES: &str = "Examples:\n  ariadne dashboard ls\n  ariadne dashboard get default\n  ariadne dashboard set mine dashboard.json";
 
 /// What each group's help ends with: what that group is most often asked to
@@ -388,6 +390,14 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: WorkflowCommand,
     },
+    /// Manage OpenAI-compatible AI gateways
+    ///
+    /// The daemon stores each gateway with its key and pushes it to every host.
+    #[command(after_help = AI_GATEWAY_EXAMPLES)]
+    AiGateway {
+        #[command(subcommand)]
+        command: AiGatewayCommand,
+    },
     /// Manage editable Perses dashboards
     #[command(about = "Manage editable Perses dashboards", long_about = "Manage editable Perses dashboards that the daemon stores and serves.", after_help = DASHBOARD_EXAMPLES)]
     Dashboard {
@@ -615,6 +625,8 @@ const LISTINGS: &[&str] = &[
     "pr search",
     "agent ls",
     "agent refresh",
+    "ai-gateway ls",
+    "ai-gateway models",
     "attention",
     "goal ls",
     "models ls",
@@ -632,6 +644,8 @@ const QUIET_OUTPUT: &[&str] = &[
     "agent ls",
     "agent refresh",
     "agent update",
+    "ai-gateway ls",
+    "ai-gateway models",
     "attention",
     "goal cancel",
     "goal complete",

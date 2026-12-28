@@ -1,0 +1,164 @@
+---
+id: 042
+status: draft
+updated: 2026-12-28
+areas: [store, api, daemon, cli, docs, ui]
+commits: []
+tests:
+  - crates/ariadne-store/tests/store.rs
+  - crates/ariadne-daemon/tests/it/ai_gateways.rs
+  - crates/ariadne-daemon/tests/it/host_sync.rs
+  - crates/ariadne-cli/tests/ai_gateways.rs
+  - crates/ariadne-cli/src/hosts.rs
+  - crates/ariadne-cli/src/commands/events.rs
+  - ui/src/events/dispatch.test.ts
+  - ui/src/features/ai-gateways/queries.test.tsx
+  - ui/scripts/check-unused.test.mjs
+---
+
+# AI gateways
+
+An AI gateway is an OpenAI-compatible API that the user names. The daemon
+keeps its address and its key, lists its models, and marks the decision models.
+
+## Scope
+
+In: the stored gateways, their routes and events, the read of their models,
+the sync digest item, `ariadne ai-gateway`, and the desktop app's data layer
+and page. Out: what a decision model is used for, and the order of the host
+pushes, which is spec 037's (rules 23 and 145).
+
+## Behavior
+
+### Gateways
+
+1. A gateway is a row of `ai_gateways`: `name` (the key), `base_url`,
+   `api_key` (or none), `created_at` and `updated_at`.
+2. `GET /v1/ai-gateways` lists the gateways by name.
+   `GET /v1/ai-gateways/{name}` reads one.
+3. `POST /v1/ai-gateways` creates one and answers `201`. A name that exists
+   is a `409`.
+4. `PUT /v1/ai-gateways/{name}` writes the whole row, and adds it where no
+   gateway has the name. It answers `200` in both cases.
+5. `DELETE /v1/ai-gateways/{name}` answers `204`.
+6. A name that no gateway has is a `404` with the code `unknown_ai_gateway`,
+   on every route but the `PUT`.
+7. A name follows the host name rule (037, rule 3): letters, digits, `-` and
+   `_`, and neither `local` nor `all`.
+8. `base_url` is an `http` or `https` URL with no user, query or fragment. It
+   is stored without a trailing slash.
+9. A bad field is a `400` whose message names `ai_gateways.{name}.{field}`.
+   A key that an HTTP header cannot carry is a bad `api_key`.
+10. Every create, update and delete publishes `ai_gateway_updated` or
+    `ai_gateway_deleted` with the whole `AiGatewayDto`. The OpenAPI document
+    carries the routes, the DTOs and both kinds.
+
+### Key
+
+11. No answer and no event carries `api_key`. They carry `api_key_set`, which
+    says whether the gateway has one. Where a gateway repeats the key in an
+    error, the message has `[key]` in its place.
+12. An update with no `api_key` keeps the stored key. An empty `api_key`
+    clears it.
+
+### Models
+
+13. `GET /v1/ai-gateways/{name}/models` reads `<base_url>/models` from the
+    gateway at each request. It sends `Authorization: Bearer <api_key>` where
+    the gateway has a key, and no `Authorization` where it has none.
+14. The answer is `{items: [{id, model_type, decision}]}` in the order of the
+    gateway. `model_type` is the gateway's own value, or null. `decision` is
+    true only where `model_type` is `decision`.
+15. A gateway that does not answer, refuses, or answers no model list is a
+    `502` with the code `ai_gateway_unreachable`. The message has the reason:
+    the gateway's own words where it answered, up to 500 characters. A
+    redirect is a refusal: the daemon does not follow it.
+16. The read ends after `Timeouts::ai_gateway_models`, 3 seconds.
+
+### Hosts
+
+17. The digest item `ai_gateway:<name>` covers `base_url` and `api_key`, on
+    `local` and on the host (041, rule 33). A key that differs is a drift.
+    Spec 037, rule 145 states the push.
+
+### Command line
+
+18. `ariadne ai-gateway` has `ls`, `add NAME --base-url URL [--api-key KEY]`,
+    `edit NAME [--base-url URL] [--api-key KEY | --clear-api-key]`, `rm NAME`
+    and `models NAME`.
+19. `ls` prints the name, the base URL, and `set` or `—` for the key. `models`
+    prints the ID, the type and a mark for a decision model.
+20. `edit` changes only what a flag names, and needs one flag. It writes
+    nothing for a name that no gateway has.
+21. `add`, `edit` and `rm` run on `local` only, because `local` syncs them
+    (014, rule 45).
+
+### Desktop app
+
+22. `ai_gateway_updated` patches the gateway, and reads the gateway lists and
+    its models again. `ai_gateway_deleted` drops the gateway and its models.
+23. The AI Gateways page lists the gateways, adds, edits and removes them, and
+    shows the models of each one with the decision models marked. It never
+    shows a key. It says why a gateway does not answer.
+    Until the page exists, `AWAITED` in `ui/scripts/check-unused.mjs` names
+    `src/features/ai-gateways/queries.ts`. The change that adds the page
+    removes that entry and its test: the check fails while an awaited file has
+    a production import.
+
+## Acceptance criteria
+
+- Rules 1, 2 and 12, in the store:
+  `store.rs::ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key`.
+- Rules 2 to 6 and 8:
+  `ai_gateways.rs::the_routes_create_read_replace_and_delete_a_gateway`.
+- Rules 7 to 9: `ai_gateways.rs::a_bad_field_is_a_400_that_names_it`.
+- Rule 10: `ai_gateways.rs::each_change_publishes_the_gateway_without_its_key`,
+  `::openapi_carries_the_routes_the_dtos_and_the_events`
+  and `commands/events.rs::an_ai_gateway_frame_names_the_gateway`.
+- Rules 11 and 12:
+  `ai_gateways.rs::an_update_keeps_or_clears_the_key_and_no_answer_carries_it`
+  and `::a_gateway_error_never_repeats_the_key`.
+- Rules 13 and 14:
+  `ai_gateways.rs::models_marks_the_decision_models_and_sends_the_key`.
+- Rule 15: `ai_gateways.rs::a_refusal_is_a_502_with_the_gateways_own_words`
+  and `::a_redirect_is_a_502_and_is_not_followed`.
+- Rule 16: `ai_gateways.rs::a_gateway_that_hangs_is_a_502_when_the_timeout_runs_out`
+  and `::a_model_list_is_bounded_by_three_seconds`.
+- Rule 17: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged`
+  and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
+- Rules 18 to 20, in `crates/ariadne-cli/tests/ai_gateways.rs`:
+  `ls_prints_the_url_and_whether_a_key_is_set`,
+  `models_marks_only_the_decision_models`,
+  `add_posts_the_gateway_and_prints_its_row`,
+  `edit_changes_only_what_a_flag_names`,
+  `edit_writes_nothing_with_no_flag_two_key_flags_or_an_unknown_name`
+  and `rm_deletes_the_gateway_and_prints_its_name`.
+- Rule 21: `hosts.rs::tests::every_command_declares_one_kind`.
+- Rule 22: `dispatch.test.ts::patches an updated gateway and rereads its models, then drops a deleted one`.
+- Rule 23, the data layer, in `queries.test.tsx`:
+  `reads the gateways and the models of one gateway`,
+  `gives the reason of a gateway that does not answer`,
+  `caches a created gateway and rereads the list`,
+  `replaces a gateway with no key in the body, and rereads its models`
+  and `drops a deleted gateway and its models`.
+- Rule 23, the awaited file: `ui/scripts/check-unused.test.mjs::allows an awaited module until the app imports it`.
+- Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
+  `lists each gateway and whether it has a key` (unbuilt),
+  `adds, edits and removes a gateway` (unbuilt),
+  `marks the decision models of a gateway` (unbuilt)
+  and `says why a gateway does not answer` (unbuilt).
+
+## Known gap
+
+The page of rule 23 is not built. Its data layer is.
+
+## Sources
+
+`crates/ariadne-store/src/ai_gateways.rs`, `crates/ariadne-api/src/ai_gateways.rs`,
+`crates/ariadne-daemon/src/ai_gateways.rs`,
+`crates/ariadne-daemon/src/http/ai_gateways.rs`,
+`crates/ariadne-daemon/src/hosts/sync.rs`, `crates/ariadne-daemon/src/sync_digest.rs`,
+`crates/ariadne-cli/src/commands/ai_gateway.rs`,
+`ui/src/features/ai-gateways/queries.ts`.
+External: the OpenAI API reference, `GET /v1/models`. The `model_type` field is
+an extension of the gateway, for example oMLX.

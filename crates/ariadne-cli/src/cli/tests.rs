@@ -27,6 +27,7 @@ fn the_command_tree_is_well_formed() {
 /// `ariadne --help`, so every one of them has to read the same way.
 const GROUPS: &[&str] = &[
     "agent",
+    "ai-gateway",
     "dashboard",
     "daemon",
     "goal",
@@ -181,6 +182,11 @@ const LEAVES: &[(&str, bool)] = &[
     ("agent ls", true),
     ("agent refresh", true),
     ("agent update", true),
+    ("ai-gateway add", true),
+    ("ai-gateway edit", true),
+    ("ai-gateway ls", true),
+    ("ai-gateway models", true),
+    ("ai-gateway rm", true),
     ("attach", false),
     ("attention", true),
     ("attention dismiss", false),

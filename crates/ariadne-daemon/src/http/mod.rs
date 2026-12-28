@@ -2,6 +2,7 @@
 
 pub use events::{ingest_event, ingest_relay_event};
 
+mod ai_gateways;
 mod attention;
 mod caller;
 mod catalog;
@@ -177,6 +178,7 @@ impl AppState {
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
+        ai_gateways::list, ai_gateways::create, ai_gateways::get, ai_gateways::update, ai_gateways::delete, ai_gateways::models,
         fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::sync, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
         repositories::create, repositories::clone, repositories::list, repositories::get,
@@ -223,6 +225,9 @@ impl AppState {
         ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
         ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
+        ariadne_api::ai_gateways::AiGatewayDto, ariadne_api::ai_gateways::CreateAiGatewayRequest,
+        ariadne_api::ai_gateways::UpdateAiGatewayRequest, ariadne_api::ai_gateways::AiGatewayModelDto,
+        ariadne_api::ai_gateways::AiGatewayModelsResponse,
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
@@ -255,6 +260,7 @@ impl AppState {
         (name = "skills", description = "The documents an agent loads to do one kind of work"),
         (name = "workflows", description = "The kanban of columns a task is staged through"),
         (name = "hosts", description = "The daemons a client can address: this one and the configured others"),
+        (name = "ai-gateways", description = "The OpenAI-compatible AI gateways and the models each one lists"),
         (name = "dashboards", description = "Editable Perses dashboards"),
         (name = "repositories", description = "Git repositories registered with the daemon"),
         (name = "permissions", description = "The AI permission model: the local model the `ai` permission mode answers with"),
@@ -406,6 +412,17 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/hosts/{name}/version", get(hosts::version))
         .route("/v1/hosts/{name}/reconnect", post(hosts::reconnect))
         .route("/v1/hosts/{name}/sync", post(hosts::sync))
+        .route(
+            "/v1/ai-gateways",
+            get(ai_gateways::list).post(ai_gateways::create),
+        )
+        .route(
+            "/v1/ai-gateways/{name}",
+            get(ai_gateways::get)
+                .put(ai_gateways::update)
+                .delete(ai_gateways::delete),
+        )
+        .route("/v1/ai-gateways/{name}/models", get(ai_gateways::models))
         .route(
             "/v1/dashboards",
             post(dashboards::create).get(dashboards::list),

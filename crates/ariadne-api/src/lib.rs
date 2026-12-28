@@ -4,6 +4,7 @@
 //! client deserializes them, utoipa derives the OpenAPI schemas from them.
 
 pub mod agents;
+pub mod ai_gateways;
 pub mod attention;
 pub mod dashboards;
 pub mod doctor;

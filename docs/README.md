@@ -14,6 +14,7 @@ reads.
 | [Configuration](configuration.md) | every key of `~/.ariadne/config.toml`, and the environment that addresses a daemon |
 | [Telemetry](telemetry.md) | the telemetry database, what it keeps and for how long, and reading the daemon's log |
 | [Permission modes](permissions.md) | automatic, prompted, remembered, and AI-judged ACP permission answers |
+| [AI gateways](ai-gateways.md) | naming an OpenAI-compatible API, its key, its models and the decision models, and `ariadne ai-gateway` |
 | [Metrics](metrics.md) | daemon metrics, Prometheus names, queries, and the dashboard |
 | [Dashboards](dashboards.md) | the Dashboards screen's Perses dashboard: editing a panel, saving, resetting, and `ariadne dashboard` |
 | [Resuming a session](resuming-sessions.md) | listing Ariadne sessions and continuing a live or ended session |

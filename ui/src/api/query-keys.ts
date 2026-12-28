@@ -234,6 +234,18 @@ export const qk = {
     detail: (host: Host, id: string) => [host, "learned-permissions", "detail", id] as const,
   },
   /**
+   * The AI gateways (`GET /v1/ai-gateways`), keyed by name. `models` is what
+   * the gateway itself lists now, nested under its detail.
+   */
+  aiGateways: {
+    all: (host: Host) => [host, "ai-gateways"] as const,
+    lists: (host: Host) => [host, "ai-gateways", "list"] as const,
+    list: (host: Host) => [host, "ai-gateways", "list", {}] as const,
+    details: (host: Host) => [host, "ai-gateways", "detail"] as const,
+    detail: (host: Host, name: string) => [host, "ai-gateways", "detail", name] as const,
+    models: (host: Host, name: string) => [host, "ai-gateways", "detail", name, "models"] as const,
+  },
+  /**
    * Perses dashboard documents (`GET /v1/dashboards`), keyed by name rather
    * than id — `DashboardDto` carries no id of its own.
    */

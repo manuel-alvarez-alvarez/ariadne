@@ -21,6 +21,14 @@ const root = process.env.CHECK_UNUSED_ROOT ?? fileURLToPath(new URL("..", import
 
 /** Files whose exports are a public surface with no in-repo caller. */
 const ENTRYPOINTS = new Set(["src/main.tsx"])
+/**
+ * Modules that landed before the screen that imports them. Remove an entry
+ * with the change that imports the file: the check fails on one that is left.
+ */
+const AWAITED = new Set([
+  // The page task imports it next (specs/042-ai-gateways.md, rule 23).
+  "src/features/ai-gateways/queries.ts",
+])
 /** Generated; not ours to prune. */
 const GENERATED = new Set(["src/api/schema.d.ts"])
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".css"]
@@ -174,6 +182,7 @@ const unusedExports = []
 for (const [path, text] of sources) {
   if (!path.startsWith("src/") || GENERATED.has(path) || ENTRYPOINTS.has(path) || isTestFile(path))
     continue
+  if (AWAITED.has(path)) continue
   if (path.endsWith(".css")) continue
   for (const name of exportedNames(text)) {
     let seen = false
@@ -224,16 +233,30 @@ function importedFile(path, specifier) {
 }
 
 const importedFiles = new Set()
+const importedByApp = new Set()
 for (const [path, text] of sources) {
   for (const specifier of moduleSpecifiers(text)) {
     const target = importedFile(path, specifier)
-    if (target) importedFiles.add(target)
+    if (!target) continue
+    importedFiles.add(target)
+    if (!isTestFile(path)) importedByApp.add(target)
   }
+}
+
+const arrivedFiles = [...AWAITED].filter((path) => importedByApp.has(path))
+if (arrivedFiles.length > 0) {
+  failed = true
+  console.log(`\nawaited files that the app imports now (${arrivedFiles.length}):`)
+  for (const path of arrivedFiles) console.log(`  ${path}: remove it from AWAITED`)
 }
 
 const orphanFiles = files.filter(
   (path) =>
-    !GENERATED.has(path) && !ENTRYPOINTS.has(path) && !isTestFile(path) && !importedFiles.has(path),
+    !GENERATED.has(path) &&
+    !ENTRYPOINTS.has(path) &&
+    !AWAITED.has(path) &&
+    !isTestFile(path) &&
+    !importedFiles.has(path),
 )
 if (orphanFiles.length > 0) {
   failed = true

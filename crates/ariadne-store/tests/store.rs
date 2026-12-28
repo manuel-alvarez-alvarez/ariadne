@@ -7786,6 +7786,54 @@ async fn host_rows_survive_reopening_and_keep_local_color() {
     assert_eq!(reopened.list_hosts().await.unwrap().len(), 1);
 }
 
+/// A key is kept by `None` and cleared by an empty one, a taken name is a
+/// conflict, and an absent name is not found (042).
+#[tokio::test]
+async fn ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key() {
+    let (store, dir) = test_store().await;
+    store
+        .create_ai_gateway("omlx", "http://a/v1", Some("k"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.create_ai_gateway("omlx", "http://b/v1", None).await,
+        Err(StoreError::Conflict(_))
+    ));
+    store
+        .update_ai_gateway("added", "http://c/v1", None)
+        .await
+        .unwrap();
+    drop(store);
+    let store = Store::open(dir.path().join("test.db")).await.unwrap();
+    let names: Vec<String> = store
+        .list_ai_gateways()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(names, ["added", "omlx"]);
+    let kept = store
+        .update_ai_gateway("omlx", "http://b/v1", None)
+        .await
+        .unwrap();
+    assert_eq!(kept.base_url, "http://b/v1");
+    assert_eq!(kept.api_key.as_deref(), Some("k"));
+    let cleared = store
+        .update_ai_gateway("omlx", "http://b/v1", Some(""))
+        .await
+        .unwrap();
+    assert_eq!(cleared.api_key, None);
+    assert_eq!(cleared.created_at, kept.created_at);
+    store.delete_ai_gateway("omlx").await.unwrap();
+    for gone in [
+        store.get_ai_gateway("omlx").await,
+        store.delete_ai_gateway("omlx").await,
+    ] {
+        assert!(matches!(gone, Err(StoreError::NotFound { .. })));
+    }
+}
+
 /// The display state an agent reported is read back after the store is
 /// reopened, as a daemon restart reopens it (021 rule 24).
 #[tokio::test]

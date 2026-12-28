@@ -251,6 +251,19 @@ export function dispatchDomainEvent(
       void queryClient.invalidateQueries({ queryKey: qk.dashboards.lists(host) })
       break
     }
+    case "ai_gateway_updated": {
+      queryClient.setQueryData(qk.aiGateways.detail(host, event.data.name), event.data)
+      void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
+      // Another address or key lists other models.
+      void queryClient.invalidateQueries({ queryKey: qk.aiGateways.models(host, event.data.name) })
+      break
+    }
+    case "ai_gateway_deleted": {
+      // Fat, as `dashboard_deleted`: a gateway has only its name.
+      queryClient.removeQueries({ queryKey: qk.aiGateways.detail(host, event.data.name) })
+      void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
+      break
+    }
     case "host_deleted": {
       if (host !== LOCAL_HOST) {
         queryClient.setQueryData<HostDto[]>(qk.hosts.list(host), (rows) =>

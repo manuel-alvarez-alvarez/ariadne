@@ -1,0 +1,79 @@
+//! The OpenAI-compatible AI gateways the user registered (042).
+use crate::{Result, Store, StoreError, not_found, now};
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct StoredAiGateway {
+    pub name: String,
+    /// With no trailing slash.
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Store {
+    pub async fn list_ai_gateways(&self) -> Result<Vec<StoredAiGateway>> {
+        Ok(sqlx::query_as("SELECT * FROM ai_gateways ORDER BY name")
+            .fetch_all(self.r())
+            .await?)
+    }
+
+    pub async fn get_ai_gateway(&self, name: &str) -> Result<StoredAiGateway> {
+        sqlx::query_as("SELECT * FROM ai_gateways WHERE name=?")
+            .bind(name)
+            .fetch_optional(self.r())
+            .await?
+            .ok_or_else(|| not_found("AI gateway", name))
+    }
+
+    /// Add a gateway. An empty key is no key.
+    pub async fn create_ai_gateway(
+        &self,
+        name: &str,
+        base_url: &str,
+        api_key: Option<&str>,
+    ) -> Result<StoredAiGateway> {
+        let ts = now();
+        sqlx::query_as("INSERT INTO ai_gateways(name, base_url, api_key, created_at, updated_at) VALUES(?,?,NULLIF(?,''),?,?) RETURNING *")
+            .bind(name)
+            .bind(base_url)
+            .bind(api_key)
+            .bind(&ts)
+            .bind(&ts)
+            .fetch_one(self.w())
+            .await
+            .map_err(|error| match error {
+                sqlx::Error::Database(ref cause) if cause.is_unique_violation() => {
+                    StoreError::Conflict(format!("AI gateway name already exists: {name}"))
+                }
+                other => StoreError::Db(other),
+            })
+    }
+
+    /// Write the whole row, and add it where it is absent. `None` keeps the
+    /// stored key, and an empty key clears it.
+    pub async fn update_ai_gateway(
+        &self,
+        name: &str,
+        base_url: &str,
+        api_key: Option<&str>,
+    ) -> Result<StoredAiGateway> {
+        let ts = now();
+        Ok(sqlx::query_as("INSERT INTO ai_gateways(name, base_url, api_key, created_at, updated_at) VALUES(?1,?2,NULLIF(?3,''),?4,?4) ON CONFLICT(name) DO UPDATE SET base_url=excluded.base_url, api_key=NULLIF(COALESCE(?3, api_key),''), updated_at=excluded.updated_at RETURNING *")
+            .bind(name)
+            .bind(base_url)
+            .bind(api_key)
+            .bind(&ts)
+            .fetch_one(self.w())
+            .await?)
+    }
+
+    /// Remove a gateway, and answer the row that is gone.
+    pub async fn delete_ai_gateway(&self, name: &str) -> Result<StoredAiGateway> {
+        sqlx::query_as("DELETE FROM ai_gateways WHERE name=? RETURNING *")
+            .bind(name)
+            .fetch_optional(self.w())
+            .await?
+            .ok_or_else(|| not_found("AI gateway", name))
+    }
+}

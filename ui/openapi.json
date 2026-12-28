@@ -159,6 +159,241 @@
         }
       }
     },
+    "/v1/ai-gateways": {
+      "get": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AiGatewayDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiGatewayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a bad field; the message names it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the name exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ai-gateways/{name}": {
+      "get": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no gateway has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "summary": "Write the whole gateway, and add it where no gateway has the name. An\nabsent `api_key` keeps the stored key, and an empty one clears it.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiGatewayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a bad field; the message names it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "description": "no gateway has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ai-gateways/{name}/models": {
+      "get": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "summary": "The models the gateway lists now, read from the gateway itself.",
+        "operationId": "models",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayModelsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no gateway has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "the gateway did not answer or refused; the message says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/attention": {
       "get": {
         "tags": [
@@ -6907,6 +7142,76 @@
           }
         }
       },
+      "AiGatewayDto": {
+        "type": "object",
+        "description": "One OpenAI-compatible AI gateway. The key itself never leaves the daemon.",
+        "required": [
+          "name",
+          "base_url",
+          "api_key_set",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "api_key_set": {
+            "type": "boolean",
+            "description": "Whether the gateway has a key."
+          },
+          "base_url": {
+            "type": "string",
+            "description": "The address the API paths are added to, with no trailing slash."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "AiGatewayModelDto": {
+        "type": "object",
+        "description": "One model a gateway lists.",
+        "required": [
+          "id",
+          "model_type",
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "boolean",
+            "description": "Whether `model_type` is `decision`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "model_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The gateway's own `model_type`; null where it gives none."
+          }
+        }
+      },
+      "AiGatewayModelsResponse": {
+        "type": "object",
+        "description": "Body of `GET /v1/ai-gateways/{name}/models`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiGatewayModelDto"
+            }
+          }
+        }
+      },
       "AiPermissionsState": {
         "type": "string",
         "description": "Where the install has got to.",
@@ -8042,6 +8347,31 @@
             "type": "string"
           }
         }
+      },
+      "CreateAiGatewayRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/ai-gateways`.",
+        "required": [
+          "name",
+          "base_url"
+        ],
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": "string",
+            "description": "An `http` or `https` URL, for example `http://127.0.0.1:8000/v1`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Letters, digits, `-` and `_`."
+          }
+        },
+        "additionalProperties": false
       },
       "CreateDashboardRequest": {
         "type": "object",
@@ -9218,6 +9548,46 @@
                 "type": "string",
                 "enum": [
                   "host_deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An AI gateway was added or changed (042).",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AiGatewayDto",
+                "description": "An AI gateway was added or changed (042)."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "ai_gateway_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An AI gateway was removed (042): the row that is gone.",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AiGatewayDto",
+                "description": "An AI gateway was removed (042): the row that is gone."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "ai_gateway_deleted"
                 ]
               }
             }
@@ -16257,6 +16627,26 @@
         },
         "additionalProperties": false
       },
+      "UpdateAiGatewayRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/ai-gateways/{name}`: the whole row.",
+        "required": [
+          "base_url"
+        ],
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent keeps the stored key. An empty string clears it."
+          },
+          "base_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateAiPermissionsRequest": {
         "type": "object",
         "description": "Partial update of the AI permission settings; an absent field stays unchanged.",
@@ -16730,6 +17120,10 @@
     {
       "name": "hosts",
       "description": "The daemons a client can address: this one and the configured others"
+    },
+    {
+      "name": "ai-gateways",
+      "description": "The OpenAI-compatible AI gateways and the models each one lists"
     },
     {
       "name": "dashboards",

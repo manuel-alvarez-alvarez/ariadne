@@ -215,6 +215,7 @@ ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the dae
 | [Configuration](docs/configuration.md) | every key of `~/.ariadne/config.toml`, and the environment that addresses a daemon |
 | [Telemetry](docs/telemetry.md) | the telemetry database, what it keeps and for how long, and reading the daemon's log |
 | [Permission modes](docs/permissions.md) | automatic, prompted, remembered, and AI-judged ACP permission answers |
+| [AI gateways](docs/ai-gateways.md) | naming an OpenAI-compatible API, its key, its models and the decision models, and `ariadne ai-gateway` |
 | [Metrics](docs/metrics.md) | daemon metrics, Prometheus names, queries, and the dashboard |
 | [Dashboards](docs/dashboards.md) | the Dashboards screen's Perses dashboard: editing a panel, saving, resetting, and `ariadne dashboard` |
 | [Resuming a session](docs/resuming-sessions.md) | listing every session and continuing one, live, ended, or started outside Ariadne |

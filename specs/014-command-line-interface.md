@@ -1,7 +1,7 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-12-05
+updated: 2026-12-28
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
@@ -426,11 +426,12 @@ same binary also serves (013).
     one ID; a read that every host answers (`version`, `doctor`,
     `completions`, `forge tunnel` with no argument, `workflow check`,
     `permissions ai test`, `permissions ai show`, `daemon status`,
-    `models show`, `skill get`, `skill inspect`, `workflow show`); a stream
+    `models show`, `ai-gateway models`, `skill get`, `skill inspect`, `workflow show`); a stream
     (`events`, `session logs`, `task logs`, `daemon logs`); a write; a
     host-owned write (`repo add`, `repo update`, `repo rm`,
     `permissions ai set`); and local only. `forge tunnel on|off`,
-    `models rank|enable|disable` and `dashboard set|rm|reset` are local only:
+    `models rank|enable|disable`, `dashboard set|rm|reset` and
+    `ai-gateway add|edit|rm` (042) are local only:
     `local` writes them and syncs them to every host (037, rule 126).
 46. With `all`, the CLI reads a list from each ready host at the same time,
     and prints one list in registry order (rule 46a). A host that is not

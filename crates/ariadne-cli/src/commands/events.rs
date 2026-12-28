@@ -568,6 +568,22 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
+        DomainEvent::AiGatewayUpdated(g) => Line {
+            at: String::new(),
+            kind,
+            subject: g.name.clone(),
+            detail: format!("AI gateway {}", g.base_url),
+            session: None,
+            status: None,
+        },
+        DomainEvent::AiGatewayDeleted(g) => Line {
+            at: String::new(),
+            kind,
+            subject: g.name.clone(),
+            detail: "AI gateway deleted".into(),
+            session: None,
+            status: None,
+        },
         DomainEvent::HostDeleted(h) => Line {
             at: String::new(),
             kind,
@@ -1089,6 +1105,24 @@ mod tests {
         assert_eq!(lines[0].kind, "host_deleted");
         assert_eq!(lines[0].subject, "box");
         assert_eq!(lines[0].detail, "host deleted");
+    }
+
+    #[test]
+    fn an_ai_gateway_frame_names_the_gateway() {
+        let gateway = serde_json::json!({
+            "name": "omlx", "base_url": "http://127.0.0.1:8000/v1", "api_key_set": true,
+            "created_at": "", "updated_at": ""
+        });
+        for (kind, detail) in [
+            ("ai_gateway_updated", "AI gateway http://127.0.0.1:8000/v1"),
+            ("ai_gateway_deleted", "AI gateway deleted"),
+        ] {
+            let lines = frame_lines(&frame(kind, gateway.clone()));
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].kind, kind);
+            assert_eq!(lines[0].subject, "omlx");
+            assert_eq!(lines[0].detail, detail);
+        }
     }
 
     /// The control frames describe the connection, not the daemon's work: a

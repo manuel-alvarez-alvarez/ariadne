@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ariadne_api::ai_gateways::{AiGatewayDto, UpdateAiGatewayRequest};
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
     ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto,
@@ -126,6 +127,10 @@ enum Push {
     /// The local tunnel switch. Only the switch goes: the host opens its own
     /// channel and registers its own hooks (027).
     Tunnel(bool),
+    /// The AI gateway of this name. Read afresh when pushed, since no event
+    /// carries its key (042).
+    AiGateway(String),
+    AiGatewayDeleted(String),
 }
 
 /// Which repositories a push of the repositories covers.
@@ -159,6 +164,7 @@ enum Item<'a> {
     Models,
     Dashboard(&'a str),
     Tunnel,
+    AiGateway(&'a str),
 }
 
 impl Push {
@@ -169,6 +175,7 @@ impl Push {
                 | Self::WorkflowDeleted(_)
                 | Self::LearnedDeleted(_)
                 | Self::DashboardDeleted(_)
+                | Self::AiGatewayDeleted(_)
         )
     }
 
@@ -192,6 +199,7 @@ impl Push {
             Push::Dashboard(dashboard) => format!("dashboard {}", dashboard.name),
             Push::DashboardDeleted(name) => format!("dashboard {name}"),
             Push::Tunnel(_) => "tunnel switch".into(),
+            Push::AiGateway(name) | Push::AiGatewayDeleted(name) => format!("AI gateway {name}"),
         }
     }
 
@@ -215,6 +223,7 @@ impl Push {
             Push::Dashboard(dashboard) => Item::Dashboard(&dashboard.name),
             Push::DashboardDeleted(name) => Item::Dashboard(name),
             Push::Tunnel(_) => Item::Tunnel,
+            Push::AiGateway(name) | Push::AiGatewayDeleted(name) => Item::AiGateway(name),
         }
     }
 }
@@ -495,6 +504,8 @@ impl Pushes {
             DomainEvent::DashboardDeleted(dashboard) => {
                 Push::DashboardDeleted(dashboard.name.clone())
             }
+            DomainEvent::AiGatewayUpdated(gateway) => Push::AiGateway(gateway.name.clone()),
+            DomainEvent::AiGatewayDeleted(gateway) => Push::AiGatewayDeleted(gateway.name.clone()),
             DomainEvent::ForgeSettingsUpdated(tunnel) => Push::Tunnel(tunnel.enabled),
             _ => return,
         };
@@ -1058,6 +1069,11 @@ impl Pusher<'_> {
                 .await
                 .map_err(|error| format!("dashboard {name}: {error}")),
             Push::Tunnel(enabled) => self.tunnel(*enabled).await,
+            Push::AiGateway(name) => self.ai_gateway(name).await,
+            Push::AiGatewayDeleted(name) => self
+                .delete(&format!("/v1/ai-gateways/{}", path_segment(name)))
+                .await
+                .map_err(|error| format!("AI gateway {name}: {error}")),
         }
     }
 
@@ -1065,7 +1081,7 @@ impl Pusher<'_> {
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
     /// learned permissions. The settings follow in the order of spec 037,
-    /// rule 23: models, dashboards, tunnel, AI permissions, configuration.
+    /// rule 23: models, dashboards, tunnel, AI gateways, AI permissions, configuration.
     async fn everything(&mut self) -> Result<Vec<Push>, String> {
         if self.digest.mode != Mode::Absent
             && let Some(items) = self.drift_pushes().await?
@@ -1093,6 +1109,9 @@ impl Pusher<'_> {
         let tunnel = store.forge_settings().await.map_err(local)?.tunnel_enabled;
         self.last_tunnel = None;
         pushes.push(Push::Tunnel(tunnel));
+        for gateway in store.list_ai_gateways().await.map_err(local)? {
+            pushes.push(Push::AiGateway(gateway.name));
+        }
         let settings = store.ai_permission_settings().await.map_err(local)?;
         let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
             .map_err(|error| format!("reading the local AI flavour: {error}"))?;
@@ -1162,6 +1181,12 @@ impl Pusher<'_> {
                 match gone(store.get_dashboard(&name).await).map_err(read)? {
                     Some(row) => Push::Dashboard(dashboard_dto(row)),
                     None => Push::DashboardDeleted(name),
+                }
+            }
+            Push::AiGatewayDeleted(name) => {
+                match gone(store.get_ai_gateway(&name).await).map_err(read)? {
+                    Some(row) => Push::AiGateway(row.name),
+                    None => Push::AiGatewayDeleted(name),
                 }
             }
             Push::LearnedDeleted(old) => {
@@ -1341,6 +1366,14 @@ impl Pusher<'_> {
         if differs("tunnel", &digest::tunnel(tunnel)) {
             self.last_tunnel = None;
             pushes.push(Push::Tunnel(tunnel));
+        }
+        for gateway in store.list_ai_gateways().await.map_err(local)? {
+            if differs(
+                &format!("ai_gateway:{}", gateway.name),
+                &digest::ai_gateway(&gateway),
+            ) {
+                pushes.push(Push::AiGateway(gateway.name));
+            }
         }
         let settings = store.ai_permission_settings().await.map_err(local)?;
         let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
@@ -2123,6 +2156,37 @@ impl Pusher<'_> {
             .map_err(|error| format!("tunnel switch: {error}"))?;
         self.last_tunnel = Some(enabled);
         Ok(())
+    }
+
+    /// Write the gateway with its key over the host's, or add it there. A
+    /// gateway with no key sends an empty one, which clears the host's.
+    async fn ai_gateway(&self, name: &str) -> Result<(), String> {
+        let failed = |error: String| format!("AI gateway {name}: {error}");
+        let gateway = match self.inner.store.get_ai_gateway(name).await {
+            Ok(row) => row,
+            // Deleted since: its deletion event goes to the host.
+            Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(()),
+            Err(error) => return Err(failed(format!("reading the local store: {error}"))),
+        };
+        let request = UpdateAiGatewayRequest {
+            base_url: gateway.base_url,
+            api_key: Some(gateway.api_key.unwrap_or_default()),
+        };
+        match self
+            .client
+            .put_json::<AiGatewayDto, _>(
+                &format!("/v1/ai-gateways/{}", path_segment(name)),
+                &request,
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            // The route adds what is absent, so only its own absence is a 404.
+            Err(error) if not_found(&error) => Err(failed(
+                "the host has no AI gateways; update the host".into(),
+            )),
+            Err(error) => Err(failed(error.to_string())),
+        }
     }
 
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {
