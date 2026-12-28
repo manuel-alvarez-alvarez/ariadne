@@ -710,8 +710,13 @@ it leaves nothing to delete.
       offers it and runs in another mode. It sets it as rule 22 sets `plan`.
     - A planning orchestrator so goes back to `default` when `finalize_plan`
       succeeds.
-    - A refused or failed call does not stop the launch. A
-      `session.pin_fallback` event names it, as in rule 22.
+    - A `session.pin_fallback` event names a refused or failed call, as in
+      rule 22. In a repository whose permission mode is `auto`, the launch
+      goes on. In `ask`, `learn` and `ai`, the launch ends with a
+      `session.error` before its first prompt where the agent stays in
+      another mode, also where it does not offer `default`: it would approve
+      calls that the repository decides.
+      An agent that reports no mode is not stopped.
     - The retained launch records the choice as `default_mode`. A launch of
       an earlier release has none and gets no call, because a relay
       reconnect repeats the setup that the relay recorded.
@@ -813,7 +818,10 @@ it leaves nothing to delete.
   (`::claude_already_in_default_mode_gets_no_mode_change`). A planning
   orchestrator ends there
   (`::a_planning_claude_orchestrator_ends_in_default_mode`), and a refusal is
-  recorded (`::a_refused_default_mode_is_recorded_and_the_session_runs`). A
+  recorded (`::a_refused_default_mode_is_recorded_and_the_session_runs`).
+  Where the repository decides permissions, a Claude left in `auto` gets no
+  prompt
+  (`::claude_left_in_auto_gets_no_prompt_where_the_repository_decides`). A
   launch of an earlier release gets no call
   (`acp.rs::a_launch_retained_by_an_earlier_release_sets_no_default_mode`).
 - A planning orchestrator's `ExitPlanMode` is refused in every permission

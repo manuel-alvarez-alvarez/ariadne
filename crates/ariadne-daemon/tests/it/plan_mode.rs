@@ -445,8 +445,8 @@ async fn a_planning_claude_orchestrator_ends_in_default_mode() {
     .await;
 }
 
-/// A refused `default` does not stop the launch, and an event names the
-/// mode the session runs in instead.
+/// In a repository set to `auto`, a refused `default` does not stop the
+/// launch, and an event names the mode the session runs in instead.
 #[tokio::test]
 async fn a_refused_default_mode_is_recorded_and_the_session_runs() {
     let dir = tempfile::tempdir().unwrap();
@@ -467,6 +467,46 @@ async fn a_refused_default_mode_is_recorded_and_the_session_runs() {
     assert_eq!(fallback["option"], "mode");
     assert_eq!(fallback["asked"], "default");
     assert_eq!(fallback["running"], "auto");
+}
+
+/// Where the repository decides permissions, a Claude that stays in `auto`
+/// gets no prompt: the launch ends with an error. That holds where it refuses `default`
+/// and where it does not offer it.
+#[tokio::test]
+async fn claude_left_in_auto_gets_no_prompt_where_the_repository_decides() {
+    let mut refusing = claude_like();
+    refusing["reject_config_value"] = json!("default");
+    let without_default = script_with_options(vec![mode_option("auto", &["auto", "plan"])]);
+    for scripted in [refusing, without_default] {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::Learn,
+            PermissionMode::Ai,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (h, stub, cast) = claude(dir.path(), scripted.clone()).await;
+            h.set_permission_mode(&cast.repo, mode).await;
+
+            let session = h.start_agent(&cast.task, "develop").await;
+            eventually(TIMEOUT, "the launch to end", || async {
+                h.session_status(&session).await == SessionStatus::Exited
+            })
+            .await;
+
+            let error = events(&h, &session)
+                .await
+                .into_iter()
+                .find(|event| event.kind == "session.error")
+                .expect("the stopped launch says why")
+                .payload;
+            let message = error["error"]["data"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("`auto`") && message.contains(&format!("`{}`", mode.as_str())),
+                "{message}"
+            );
+            assert!(stub.calls_of("session/prompt").is_empty(), "{mode:?}");
+        }
+    }
 }
 
 /// The options claude-agent-acp offers on `ExitPlanMode`.

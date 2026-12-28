@@ -2451,6 +2451,7 @@ impl AcpRuntime {
                     rpc.effects = effects.clone();
                     rpc.reconnected = recovery.is_some();
                     rpc.default_mode = launch.default_mode;
+                    rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
                     rpc.seat_brief = seat_brief_in_turns(&launch.config.system_prompt);
@@ -3139,6 +3140,9 @@ struct Rpc {
     reconnected: bool,
     /// Whether this launch sets the session's mode to `default` (021 rule 25).
     default_mode: bool,
+    /// The repository's permission mode, which a launch that cannot be put in
+    /// `default` is checked against.
+    permission_mode: PermissionMode,
     /// The options of the last `session/set_config_option` answer that
     /// carried any: what the agent says it runs on now, whatever the
     /// daemon's own copy holds.
@@ -3173,6 +3177,7 @@ impl Rpc {
             after_cancel: false,
             reconnected: false,
             default_mode: false,
+            permission_mode: PermissionMode::Auto,
             answered_options: None,
         }
     }
@@ -4280,7 +4285,7 @@ async fn run_protocol(
         .await;
     }
     if rpc.default_mode {
-        options = enter_default_mode(rpc, &session_id, options, setup.modes.as_mut()).await;
+        options = enter_default_mode(rpc, &session_id, options, setup.modes.as_mut()).await?;
     }
     if config.plan_mode {
         options = enter_plan_mode(rpc, &session_id, options, setup.modes.as_ref()).await;
@@ -5014,22 +5019,55 @@ async fn set_offered_mode(
 ///
 /// It goes before the plan mode, which then goes back to `default` and not
 /// to the mode the agent started in.
+///
+/// Errs, and so ends the launch before its first prompt, where the agent
+/// stays in another mode and the repository's permission mode is not `auto`:
+/// the agent would approve calls that the repository wants decided here.
 async fn enter_default_mode(
     rpc: &mut Rpc,
     session_id: &str,
     options: Vec<v1::SessionConfigOption>,
     modes: Option<&mut v1::SessionModeState>,
-) -> Vec<v1::SessionConfigOption> {
-    let Some(offer) = mode_offer(&options, modes.as_deref(), session_id, DEFAULT_MODE)
-        .filter(|offer| offer.before.as_deref() != Some(DEFAULT_MODE))
+) -> Result<Vec<v1::SessionConfigOption>> {
+    let permission_mode = rpc.permission_mode;
+    let Some(running) =
+        current_mode(&options, modes.as_deref()).filter(|mode| mode != DEFAULT_MODE)
     else {
-        return options;
+        return Ok(options);
+    };
+    let refuse = || {
+        anyhow!(
+            "Claude stayed in its `{running}` mode, where it can approve tool calls itself, but the repository's permission mode is `{}`",
+            permission_mode.as_str()
+        )
+    };
+    let Some(offer) = mode_offer(&options, modes.as_deref(), session_id, DEFAULT_MODE) else {
+        return match permission_mode {
+            PermissionMode::Auto => Ok(options),
+            _ => Err(refuse()),
+        };
     };
     let (options, landed) = set_offered_mode(rpc, session_id, options, &offer, DEFAULT_MODE).await;
+    if !landed && permission_mode != PermissionMode::Auto {
+        return Err(refuse());
+    }
     if landed && let Some(modes) = modes {
         modes.current_mode_id = DEFAULT_MODE.to_string().into();
     }
-    options
+    Ok(options)
+}
+
+/// The mode the session runs in: the value of the configuration option of
+/// category `mode`, else the ACP session mode. None where the agent reports
+/// neither.
+fn current_mode(
+    options: &[v1::SessionConfigOption],
+    modes: Option<&v1::SessionModeState>,
+) -> Option<String> {
+    find_config_option(options, &["mode"], &[])
+        .and_then(current_value)
+        .map(str::to_string)
+        .or_else(|| modes.map(|modes| modes.current_mode_id.0.to_string()))
 }
 
 /// Set the session's `plan` mode, where the agent offers one, before the

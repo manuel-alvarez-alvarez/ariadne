@@ -35,7 +35,9 @@ Which repository applies:
 Claude has permission modes of its own, and in its `auto` mode it approves
 calls without asking. Ariadne starts every Claude session in Claude's `default`
 mode, so the repository's mode decides. A `defaultMode` in your Claude settings
-does not apply to Ariadne's sessions.
+does not apply to Ariadne's sessions. If Claude refuses that mode and the
+repository is set to `ask`, `learn` or `ai`, the session fails before Claude
+gets any work.
 
 The mode cannot be set per task or in `~/.ariadne/config.toml`. A
 `permission_mode` key left in `config.toml` stops the daemon from starting, so
