@@ -164,6 +164,15 @@ it("offers a retry when the explanation cannot be read", async () => {
   expect(within(pane).getByRole("button", { name: /Retry|Try again/ })).toBeTruthy()
 })
 
+it("shows no pane for a change with no explanation", async () => {
+  renderBrowser(worktree())
+
+  // The action shows once the `404` is read, so the pane had its answer too.
+  await explain()
+
+  expect(screen.queryByRole("region", { name: "Walkthrough" })).toBeNull()
+})
+
 it("lists each step with its title, its Markdown body and its anchors", async () => {
   renderBrowser(worktree({ explanation: explanation() }))
 

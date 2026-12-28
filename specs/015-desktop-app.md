@@ -3351,6 +3351,7 @@ content blocks that are not text.
   `::shows a skeleton in place of the action until the explanation is read`.
 - Rule 133, the read and the event:
   `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
+  `::shows no pane for a change with no explanation`,
   `ui/src/events/dispatch.test.ts::patches the explanation of a %s with no refetch`,
   `::reads again an explanation whose read is under way, which would undo the patch`.
 - Rule 133, the pane and its place:
