@@ -5,7 +5,6 @@ use crate::common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ariadne_daemon::acp_discovery::ManagerHomes;
 use ariadne_daemon::timeouts::Timeouts;
 
 use ariadne_store::AgentPin;
@@ -13,7 +12,7 @@ use ariadne_store::AgentPin;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use common::acp::{install_package, option, script, stub_acp_agent};
+use common::acp::{option, script, stub_acp_agent};
 use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post, post_json};
 
 fn home_with_agent(id: &str, bin: &str) -> std::path::PathBuf {
@@ -26,8 +25,7 @@ fn home_with_agent(id: &str, bin: &str) -> std::path::PathBuf {
     home
 }
 
-/// A home whose config registers no agent of its own: the registry is
-/// whatever the `PATH` holds.
+/// A home whose config registers no agent of its own.
 fn empty_home(dir: &std::path::Path) -> std::path::PathBuf {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -132,9 +130,15 @@ impl ariadne_daemon::acp_discovery::IndexFetch for IndexServer {
 
 fn downloaded_index() -> String {
     json!({"agents": [
-        {"id": "downloaded-agent", "distribution": {"npx": {"package": "downloaded-agent@1"}}}
+        {"id": "downloaded-agent", "version": "1.0.0",
+         "distribution": {"npx": {"package": "downloaded-agent@1.0.0"}}}
     ]})
     .to_string()
+}
+
+/// The ids and the status of the agents that a registry lists.
+fn listed(agents: &[ariadne_api::agents::AcpAgentDto]) -> Vec<&str> {
+    agents.iter().map(|agent| agent.id.as_str()).collect()
 }
 
 fn index_db(h: &Harness) -> sqlx::SqlitePool {
@@ -148,16 +152,15 @@ fn index_db(h: &Harness) -> sqlx::SqlitePool {
 }
 
 #[tokio::test]
-async fn refresh_downloads_the_configured_index_and_registers_its_installed_agent() {
+async fn refresh_downloads_the_configured_index_and_lists_its_agents() {
     let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
     let server = IndexServer::new(downloaded_index());
     let home = empty_home(dir.path());
     server.configure(&home);
     let h = harness()
         .home(home)
+        .acp_index(r#"{"agents":[]}"#)
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(agent.path_with(&["downloaded-agent"]))
         .discover_agents()
         .await;
     assert_eq!(server.requests(), 0, "startup must not download");
@@ -168,26 +171,19 @@ async fn refresh_downloads_the_configured_index_and_registers_its_installed_agen
     assert_eq!(server.requests(), 1);
     assert_eq!(agents.len(), 1, "{agents:#?}");
     assert_eq!(agents[0]["id"], "downloaded-agent");
-    assert_eq!(agents[0]["status"], "ready");
-    assert_eq!(agents[0]["command"], json!(["downloaded-agent"]));
-    assert_eq!(
-        h.launcher.registry.command_of("downloaded-agent"),
-        Some(vec!["downloaded-agent".into()])
-    );
+    assert_eq!(agents[0]["status"], "not_installed");
+    assert_eq!(h.launcher.registry.command_of("downloaded-agent"), None);
 }
 
 #[tokio::test]
 async fn a_newer_kept_index_survives_a_restart_without_a_download() {
     let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["downloaded-agent", "goose"]);
     let server = IndexServer::new(downloaded_index());
     let home = empty_home(dir.path());
     server.configure(&home);
     let h = harness()
         .home(home.clone())
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(path.clone())
         .await;
     let _: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
     // Open the database through a new store and construct a new registry.
@@ -195,27 +191,26 @@ async fn a_newer_kept_index_survives_a_restart_without_a_download() {
     let store = ariadne_store::Store::open(h.dir.path().join("test.db"))
         .await
         .unwrap();
-    let registry = ariadne_daemon::acp_discovery::AgentRegistry::new(&[], home, store, &path);
-    let agents = registry.discover().await;
-    assert_eq!(
-        agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-        ["downloaded-agent"]
+    let registry = ariadne_daemon::acp_discovery::AgentRegistry::new(
+        &[],
+        home,
+        store,
+        std::ffi::OsStr::new(""),
     );
+    let agents = registry.discover().await;
+    assert_eq!(listed(&agents), ["downloaded-agent"]);
     assert_eq!(server.requests(), 1, "the restart must not download");
 }
 
 #[tokio::test]
 async fn a_kept_index_no_newer_than_the_snapshot_does_not_replace_it() {
     let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["downloaded-agent", "goose"]);
     let server = IndexServer::new(downloaded_index());
     let home = empty_home(dir.path());
     server.configure(&home);
     let h = harness()
         .home(home.clone())
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(path.clone())
         .await;
     let _: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
     for date in ["2026-12-27T23:59:59Z", "2026-12-28T00:00:00Z"] {
@@ -227,14 +222,16 @@ async fn a_kept_index_no_newer_than_the_snapshot_does_not_replace_it() {
         let store = ariadne_store::Store::open(h.dir.path().join("test.db"))
             .await
             .unwrap();
-        let registry =
-            ariadne_daemon::acp_discovery::AgentRegistry::new(&[], home.clone(), store, &path);
-        let agents = registry.discover().await;
-        assert_eq!(
-            agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["goose"],
-            "{date}"
+        let registry = ariadne_daemon::acp_discovery::AgentRegistry::new(
+            &[],
+            home.clone(),
+            store,
+            std::ffi::OsStr::new(""),
         );
+        let agents = registry.discover().await;
+        let ids = listed(&agents);
+        assert!(ids.contains(&"goose"), "{date}");
+        assert!(!ids.contains(&"downloaded-agent"), "{date}");
     }
     assert_eq!(server.requests(), 1);
 }
@@ -242,15 +239,12 @@ async fn a_kept_index_no_newer_than_the_snapshot_does_not_replace_it() {
 #[tokio::test]
 async fn a_kept_index_fetched_without_https_provenance_is_not_trusted() {
     let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["downloaded-agent", "goose"]);
     let server = IndexServer::new(downloaded_index());
     let home = empty_home(dir.path());
     server.configure(&home);
     let h = harness()
         .home(home.clone())
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(path.clone())
         .await;
     let _: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
     // A daemon upgraded from a version with no https check may still hold a
@@ -264,11 +258,20 @@ async fn a_kept_index_fetched_without_https_provenance_is_not_trusted() {
     let store = ariadne_store::Store::open(h.dir.path().join("test.db"))
         .await
         .unwrap();
-    let registry = ariadne_daemon::acp_discovery::AgentRegistry::new(&[], home, store, &path);
+    let registry = ariadne_daemon::acp_discovery::AgentRegistry::new(
+        &[],
+        home,
+        store,
+        std::ffi::OsStr::new(""),
+    );
     let agents = registry.discover().await;
-    assert_eq!(
-        agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-        ["goose"],
+    let ids = listed(&agents);
+    assert!(
+        ids.contains(&"goose"),
+        "a kept index with no https provenance must not be trusted"
+    );
+    assert!(
+        !ids.contains(&"downloaded-agent"),
         "a kept index with no https provenance must not be trusted"
     );
     assert_eq!(server.requests(), 1, "the restart must not download");
@@ -279,24 +282,18 @@ async fn failed_index_refresh(status: StatusCode, document: &str) {
 
     let dir = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(dir.path(), script());
-    let index = json!({"agents": [
-        {"id": "downloaded-agent", "distribution": {"npx": {"package": "downloaded-agent@1"}}},
-        {"id": "added-agent", "distribution": {"npx": {"package": "added-agent@1"}}}
-    ]})
-    .to_string();
-    let server = IndexServer::new(index);
+    let server = IndexServer::new(downloaded_index());
     let home = empty_home(dir.path());
     server.configure(&home);
-    let path = agent.path_with(&["downloaded-agent"]);
     let h = harness()
         .home(home)
+        .acp_index(downloaded_index())
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(path)
+        .installed(&agent, &["downloaded-agent"])
         .await;
     let _: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
     let before = h.store.acp_registry_index().await.unwrap().unwrap();
     *server.response.lock().unwrap() = (status, document.into());
-    agent.path_with(&["added-agent"]);
     let mut setup = script();
     setup["config_options"] = json!([option("model-id", "model", "changed-model")]);
     stub_acp_agent(dir.path(), setup);
@@ -304,14 +301,8 @@ async fn failed_index_refresh(status: StatusCode, document: &str) {
         tracing_subscriber::registry().with(h.telemetry.log_layer()),
     );
     let agents: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
-    assert_eq!(
-        agents
-            .iter()
-            .map(|a| a["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["downloaded-agent", "added-agent"],
-        "refresh must rescan PATH"
-    );
+    assert_eq!(agents.len(), 1, "{agents:#?}");
+    assert_eq!(agents[0]["status"], "ready", "{agents:#?}");
     let models: Vec<Value> = h.get("/v1/models").await;
     assert!(
         models
@@ -334,12 +325,12 @@ async fn failed_index_refresh(status: StatusCode, document: &str) {
 }
 
 #[tokio::test]
-async fn a_failed_download_keeps_the_index_and_still_rescans_and_reprobes() {
+async fn a_failed_download_keeps_the_index_and_still_reprobes() {
     failed_index_refresh(StatusCode::SERVICE_UNAVAILABLE, "unavailable").await;
 }
 
 #[tokio::test]
-async fn a_refused_document_keeps_the_index_and_still_rescans_and_reprobes() {
+async fn a_refused_document_keeps_the_index_and_still_reprobes() {
     failed_index_refresh(StatusCode::OK, r#"{"agents":"invalid"}"#).await;
 }
 
@@ -380,8 +371,9 @@ async fn a_stalled_index_body_times_out_and_keeps_the_last_good_copy() {
     server.configure(&home);
     let h = harness()
         .home(home)
+        .acp_index(downloaded_index())
         .index_fetch(Arc::new(server.clone()))
-        .agents_on_path(agent.path_with(&["downloaded-agent"]))
+        .installed(&agent, &["downloaded-agent"])
         .timeouts(Timeouts {
             registry_download: RUNS_OUT,
             ..Timeouts::default()
@@ -404,30 +396,35 @@ async fn a_stalled_index_body_times_out_and_keeps_the_last_good_copy() {
     assert_eq!(h.store.acp_registry_index().await.unwrap().unwrap(), before);
 }
 
-/// The registry is the agents of the shipped index the daemon's `PATH`
-/// holds, and the configured agents after them. A `binary` entry is run by
-/// the command the index gives it — `goose` with `acp` behind it — and every
-/// entry says where it came from.
+/// The registry is the installed agents of the index, and the configured
+/// agents after them. An installed agent is run by the program of its record
+/// with the arguments of the index — `acp` for goose — and every entry says
+/// where it came from.
 #[tokio::test]
 async fn the_api_lists_an_installed_index_agent_and_one_user_agent() {
     let dir = tempfile::tempdir().unwrap();
     let mut setup = script();
     setup["capabilities"]["sessionCapabilities"]["list"] = json!({});
     let agent = stub_acp_agent(dir.path(), setup);
-    let path = agent.path_with(&["goose"]);
     let h = settled(
         harness()
             .home(home_with_agent("test-agent", &agent.bin))
-            .agents_on_path(path),
+            .installed(&agent, &["goose"]),
         "goose",
     )
     .await;
 
     let agents: Vec<Value> = h.get("/v1/acp-agents").await;
     let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["goose", "test-agent"], "{agents:#?}");
+    assert_eq!(ids[..2], ["goose", "test-agent"], "{agents:#?}");
     let goose = &agents[0];
-    assert_eq!(goose["command"], json!(["goose", "acp"]), "{goose}");
+    let version = goose["install"]["version"].as_str().unwrap();
+    let program = h.launcher.cfg.root.join("agents/goose").join(version);
+    assert_eq!(
+        goose["command"],
+        json!([program.join("agent"), "acp"]),
+        "{goose}"
+    );
     assert_eq!(goose["source"], "registry", "{goose}");
     assert_eq!(goose["status"], "ready", "{goose}");
     assert_eq!(
@@ -450,761 +447,13 @@ async fn the_api_lists_an_installed_index_agent_and_one_user_agent() {
     assert!(doc["components"]["schemas"]["AcpAgentDto"].is_object());
 }
 
-/// Ariadne installs nothing: an agent of the index that no name of it finds
-/// on the `PATH` is no agent of this daemon, and a `PATH` holding none of
-/// them leaves a daemon with only the agents its config names — here, none.
-#[tokio::test]
-async fn an_empty_path_registers_no_agent() {
-    let dir = tempfile::tempdir().unwrap();
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .discover_agents()
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert_eq!(agents, Vec::<Value>::new(), "{agents:#?}");
-    let models: Vec<Value> = h.get("/v1/models").await;
-    assert_eq!(models, Vec::<Value>::new(), "{models:#?}");
-}
-
-/// A relative `PATH` entry names a directory of whoever started the daemon,
-/// and an empty entry — the whole of an empty `PATH` — names that directory
-/// too. An agent is not taken from there, however plainly the name is there
-/// to be found: the probe runs in a directory of its own, and would look for
-/// that file somewhere else again.
-#[tokio::test]
-async fn a_relative_path_entry_registers_no_agent() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let installed = agent.path_with(&["goose"]);
-    let relative = from_this_directory(std::path::Path::new(&installed));
-    assert!(
-        ariadne_core::probe::is_executable(&std::path::Path::new(&relative).join("goose")),
-        "the relative entry names the stub: {relative:?}"
-    );
-
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(relative)
-        .discover_agents()
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert_eq!(agents, Vec::<Value>::new(), "{agents:#?}");
-}
-
-/// Only the entry is dropped, never the search: an agent named by a relative
-/// entry and by an absolute one behind it is taken from the absolute one, as
-/// a `PATH` search takes the first directory that holds what it looks for.
-#[tokio::test]
-async fn an_absolute_entry_behind_a_relative_one_is_still_searched() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let installed = agent.path_with(&["goose"]);
-    // The same `goose`, under a relative entry and an absolute one.
-    let relative = from_this_directory(std::path::Path::new(&installed));
-    let path = std::env::join_paths([relative, installed]).unwrap();
-    let h = settled(
-        harness().home(empty_home(dir.path())).agents_on_path(path),
-        "goose",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["goose"], "{agents:#?}");
-    assert_eq!(agents[0]["command"], json!(["goose", "acp"]));
-    assert_eq!(agents[0]["status"], "ready", "{:#?}", agents[0]);
-}
-
-/// `dir`, written from the directory this test runs in: the same directory,
-/// named relatively.
-fn from_this_directory(dir: &std::path::Path) -> std::ffi::OsString {
-    let here = std::env::current_dir().unwrap();
-    // One step up for every component below the root, then down again.
-    let mut path: std::path::PathBuf = here.components().skip(1).map(|_| "..").collect();
-    path.push(dir.strip_prefix("/").unwrap());
-    path.into_os_string()
-}
-
-/// An `npx` entry is installed under the name of its package as often as
-/// under its own id, so both are tried. `claude-acp` is the package
-/// `@agentclientprotocol/claude-agent-acp`, whose command is
-/// `claude-agent-acp`, and the agent takes the registry id all the same.
-/// The command found under that name is the package's own file, which is
-/// what makes it the agent's rather than another program's.
-#[tokio::test]
-async fn an_npx_agent_is_found_under_the_name_of_its_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path =
-        agent.path_with_packaged(&[("@agentclientprotocol/claude-agent-acp", "claude-agent-acp")]);
-    let h = settled(
-        harness().home(empty_home(dir.path())).agents_on_path(path),
-        "claude-acp",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["claude-acp"], "{agents:#?}");
-    assert_eq!(agents[0]["command"], json!(["claude-agent-acp"]));
-    assert_eq!(agents[0]["status"], "ready", "{:#?}", agents[0]);
-    assert_eq!(
-        h.launcher.registry.command_of("claude-acp"),
-        Some(vec!["claude-agent-acp".to_string()])
-    );
-}
-
-/// A home for a fake Volta install: `tools/user/bins/<bin_name>.json`,
-/// naming `package` the way Volta's own record of what it linked would.
-fn volta_home(dir: &std::path::Path, bin_name: &str, package: &str) -> std::path::PathBuf {
-    let home = dir.join("volta-home");
-    let bins = home.join("tools/user/bins");
-    std::fs::create_dir_all(&bins).unwrap();
-    std::fs::write(
-        bins.join(format!("{bin_name}.json")),
-        json!({"package": package}).to_string(),
-    )
-    .unwrap();
-    home
-}
-
-/// A fake asdf or mise install: `<data_dir>/installs/<plugin>/<version>/bin/<name>`,
-/// a symlink reaching `program` by way of `package`'s own directories — the
-/// file the real tool's shim never is, but the one the manager itself keeps.
-fn plugin_install(
-    data_dir: &std::path::Path,
-    plugin: &str,
-    version: &str,
-    name: &str,
-    package: &str,
-    program: &std::path::Path,
-) {
-    install_package(data_dir, package, name, program);
-    let deep = data_dir
-        .join("packages")
-        .join(package)
-        .join("bin")
-        .join(name);
-    let bin_dir = data_dir
-        .join("installs")
-        .join(plugin)
-        .join(version)
-        .join("bin");
-    std::fs::create_dir_all(&bin_dir).unwrap();
-    let link = bin_dir.join(name);
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(&deep, &link).unwrap();
-}
-
-/// Three fake manager homes, none of which exist unless a test fills one in:
-/// what a volta/asdf/mise check reads when the test is not about it.
-fn no_manager_homes(dir: &std::path::Path) -> ManagerHomes {
-    ManagerHomes {
-        volta: dir.join("no-volta-home"),
-        asdf: dir.join("no-asdf-home"),
-        mise: dir.join("no-mise-home"),
-    }
-}
-
-/// A Volta shim never reaches the package by its symlink chain — Volta
-/// links every tool under one shim binary and tells them apart by name
-/// alone — so only Volta's own record of what it linked proves it: its
-/// `tools/user/bins/claude-agent-acp.json` naming the registry's package.
-#[tokio::test]
-async fn a_volta_shim_naming_the_right_package_is_registered() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["claude-agent-acp"]);
-    let homes = ManagerHomes {
-        volta: volta_home(
-            dir.path(),
-            "claude-agent-acp",
-            "@agentclientprotocol/claude-agent-acp",
-        ),
-        ..no_manager_homes(dir.path())
-    };
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .manager_homes(homes),
-        "claude-acp",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["claude-acp"], "{agents:#?}");
-    assert_eq!(agents[0]["status"], "ready", "{:#?}", agents[0]);
-    assert_eq!(agents[0]["command"], json!(["claude-agent-acp"]));
-    assert_eq!(
-        h.launcher.registry.command_of("claude-acp"),
-        Some(vec!["claude-agent-acp".to_string()])
-    );
-}
-
-/// A Volta file naming some other package proves nothing of this one: the
-/// entry falls to the ACP probe like any other unproven name. First, with
-/// no `agentInfo.name` of its own, the probe proves nothing either, and the
-/// entry is dropped outright — which a Volta check that wrongly accepted
-/// the wrong package never would, since a proven entry only drops for a
-/// refused protocol. Only once the probe itself answers the real package is
-/// the same entry kept.
-#[tokio::test]
-async fn a_volta_shim_naming_a_different_package_goes_to_the_probe() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["claude-agent-acp"]);
-    let homes = ManagerHomes {
-        volta: volta_home(dir.path(), "claude-agent-acp", "@other-vendor/other-cli"),
-        ..no_manager_homes(dir.path())
-    };
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(path)
-        .manager_homes(homes)
-        .discover_agents()
-        .await;
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert!(
-        !agents.iter().any(|a| a["id"] == "claude-acp"),
-        "a Volta file for another package must not prove this one: {agents:#?}"
-    );
-
-    let mut matching = script();
-    matching["agent_info"] =
-        json!({"name": "@agentclientprotocol/claude-agent-acp", "version": "1.0"});
-    agent.reprogram(matching);
-    h.launcher.registry.refresh().await;
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let claude = agents
-        .iter()
-        .find(|a| a["id"] == "claude-acp")
-        .unwrap_or_else(|| panic!("the probe's own answer must register it: {agents:#?}"));
-    assert_eq!(claude["status"], "ready", "{claude}");
-}
-
-/// A pnpm global shim is a script, not a symlink, so the chain from it never
-/// reaches the package either: its own text names the package in a comment,
-/// the way a real shim's resolved path would, and that text is what proves
-/// it.
-#[tokio::test]
-async fn a_pnpm_shim_naming_the_right_package_is_registered() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_as_pnpm_shim("claude-agent-acp");
-    let h = settled(
-        harness().home(empty_home(dir.path())).agents_on_path(path),
-        "claude-acp",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["claude-acp"], "{agents:#?}");
-    assert_eq!(agents[0]["status"], "ready", "{:#?}", agents[0]);
-    assert_eq!(agents[0]["command"], json!(["claude-agent-acp"]));
-}
-
-/// A path is a whole component, not a substring: a shim naming
-/// `claude-agent-acp-legacy` — a package of its own that merely shares the
-/// real one's name as a prefix — must not prove the real package. With no
-/// `agentInfo.name` of its own, the entry is dropped outright; a substring
-/// check would have wrongly proven it and kept it listed instead.
-#[tokio::test]
-async fn a_pnpm_shim_naming_a_similarly_prefixed_package_does_not_pass_check_2() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_as_pnpm_shim_for_a_similarly_prefixed_package("claude-agent-acp");
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(path)
-        .discover_agents()
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert!(
-        !agents.iter().any(|a| a["id"] == "claude-acp"),
-        "a shim naming a similarly prefixed package must not prove the real one: {agents:#?}"
-    );
-}
-
-/// asdf and mise both shim by plugin and version rather than by symlink, so
-/// the chain from the shim on `PATH` never reaches the package either: only
-/// the install each manager keeps under its own data directory does, and
-/// that install is what the check reads.
-#[tokio::test]
-async fn an_asdf_shim_and_a_mise_shim_with_a_matching_install_are_registered() {
-    let dir = tempfile::tempdir().unwrap();
-    let index = json!({
-        "agents": [
-            {"id": "asdf-agent", "distribution": {"npx": {"package": "@vendor/asdf-cli@1.0.0"}}},
-            {"id": "mise-agent", "distribution": {"npx": {"package": "@vendor/mise-cli@1.0.0"}}}
-        ]
-    });
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["asdf-cli", "mise-cli"]);
-    let program = std::path::Path::new(&agent.bin);
-
-    let asdf_home = dir.path().join("asdf-home");
-    plugin_install(
-        &asdf_home,
-        "nodejs",
-        "20.1.0",
-        "asdf-cli",
-        "@vendor/asdf-cli",
-        program,
-    );
-    let mise_home = dir.path().join("mise-home");
-    plugin_install(
-        &mise_home,
-        "node",
-        "22.0.0",
-        "mise-cli",
-        "@vendor/mise-cli",
-        program,
-    );
-
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .acp_index(index.to_string())
-            .manager_homes(ManagerHomes {
-                asdf: asdf_home,
-                mise: mise_home,
-                ..no_manager_homes(dir.path())
-            }),
-        "asdf-agent",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let find = |id: &str| {
-        agents
-            .iter()
-            .find(|a| a["id"] == id)
-            .unwrap_or_else(|| panic!("no {id:?} in {agents:#?}"))
-    };
-    assert_eq!(find("asdf-agent")["status"], "ready", "{:#?}", agents);
-    assert_eq!(find("mise-agent")["status"], "ready", "{:#?}", agents);
-}
-
-/// Neither the symlink chain nor a manager's own file proves this shim, so
-/// discovery marks it unproven and lets the ACP probe decide — kept here
-/// because the probe's `agentInfo.name` answers exactly the registry
-/// package, unpinned.
-#[tokio::test]
-async fn an_unproven_shim_is_registered_when_the_probe_names_the_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut setup = script();
-    setup["agent_info"] =
-        json!({"name": "@agentclientprotocol/claude-agent-acp", "version": "1.0"});
-    let agent = stub_acp_agent(dir.path(), setup);
-    let path = agent.path_with(&["claude-agent-acp"]);
-    let h = settled(
-        harness().home(empty_home(dir.path())).agents_on_path(path),
-        "claude-acp",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["claude-acp"], "{agents:#?}");
-    assert_eq!(agents[0]["status"], "ready", "{:#?}", agents[0]);
-}
-
-/// An unproven entry's probe has to prove the identity itself, not merely
-/// negotiate the protocol: a wrong `agentInfo.name`, no `agentInfo` at all,
-/// or running out of time all drop the entry outright — unlike a proven
-/// entry, which a timeout leaves listed with what it measured.
-#[tokio::test]
-async fn an_unproven_shim_is_dropped_unless_the_probe_names_it_exactly() {
-    for agent_info in [
-        Some(json!({"name": "something-else", "version": "1.0"})),
-        None,
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut setup = script();
-        if let Some(info) = agent_info {
-            setup["agent_info"] = info;
-        }
-        let agent = stub_acp_agent(dir.path(), setup);
-        let path = agent.path_with(&["claude-agent-acp"]);
-        let h = harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .discover_agents()
-            .await;
-
-        let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-        assert!(
-            !agents.iter().any(|a| a["id"] == "claude-acp"),
-            "{agents:#?}"
-        );
-    }
-
-    // A timeout drops an unproven entry outright, the one way its probe
-    // differs from a proven entry's: that one stays listed with the little
-    // it showed before time ran out.
-    let dir = tempfile::tempdir().unwrap();
-    let mut setup = script();
-    setup["silent_methods"] = json!(["initialize"]);
-    let agent = stub_acp_agent(dir.path(), setup);
-    let path = agent.path_with(&["claude-agent-acp"]);
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(path)
-        .discover_agents()
-        .timeouts(Timeouts {
-            probe: RUNS_OUT,
-            ..Timeouts::default()
-        })
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert!(
-        !agents.iter().any(|a| a["id"] == "claude-acp"),
-        "{agents:#?}"
-    );
-}
-
-/// `code` is MiniMax Code's command, and also most editors': common enough
-/// that the daemon never starts a program of that name on the strength of a
-/// guess alone — it is dropped before the probe even gets to say no.
-#[tokio::test]
-async fn a_skip_listed_program_name_is_never_started() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["code"]);
-    let index = json!({
-        "agents": [
-            {"id": "minimax-code", "distribution": {"npx": {"package": "@minimax-ai/code@0.2.7"}}}
-        ]
-    });
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(path)
-        .acp_index(index.to_string())
-        .discover_agents()
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert!(
-        !agents.iter().any(|a| a["id"] == "minimax-code"),
-        "{agents:#?}"
-    );
-    assert_eq!(
-        agent.pid(),
-        None,
-        "a skip-listed program must never be started"
-    );
-}
-
-/// Claude's build and its npm package share the name `claude-agent-acp`, which
-/// needs proof. A program that fails it does not hide a `claude-acp` beside it:
-/// the registry id is tried first.
-#[tokio::test]
-async fn an_unproven_build_name_does_not_hide_the_registry_id() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(agent.path_with(&["claude-acp", "claude-agent-acp"]))
-        .discover_agents()
-        .await;
-    assert_eq!(
-        h.launcher.registry.command_of("claude-acp"),
-        Some(vec!["claude-acp".to_string()])
-    );
-}
-
-/// Kimi Code and Qwen Code install a command that is neither their registry id
-/// nor their package name. Such a command needs the same proof as a package
-/// name: an unrelated program called `kimi` is not the agent.
-#[tokio::test]
-async fn an_agent_is_found_under_the_command_its_package_installs() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with_packaged(&[
-        ("@moonshot-ai/kimi-code", "kimi"),
-        ("@qwen-code/qwen-code", "qwen"),
-    ]);
-    let h = settled(
-        harness().home(empty_home(dir.path())).agents_on_path(path),
-        "kimi-code",
-    )
-    .await;
-    assert_eq!(
-        h.launcher.registry.command_of("kimi-code"),
-        Some(vec!["kimi".to_string(), "acp".to_string()])
-    );
-    assert_eq!(
-        h.launcher.registry.command_of("qwen-code"),
-        Some(vec!["qwen".to_string(), "--acp".to_string()])
-    );
-
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(agent.path_with(&["kimi"]))
-        .discover_agents()
-        .await;
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    assert!(
-        !agents.iter().any(|a| a["id"] == "kimi-code"),
-        "{agents:#?}"
-    );
-}
-
-/// A package's name is nobody's in particular: `@minimax-ai/code` installs
-/// `code`, and so does an editor that speaks no ACP at all. A program found
-/// under a package's name is the agent only where the package put it there,
-/// and one that no package did is passed over — it is never started, and the
-/// entry it was found for is registered as nothing.
-#[tokio::test]
-async fn a_program_that_only_shares_a_package_name_is_not_the_agent() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    // `code` is this stub, and a working ACP agent: only where it comes from
-    // keeps it from answering for MiniMax Code.
-    agent.path_with(&["code"]);
-    let path = agent.path_with_packaged(&[("installed-agent", "installed-agent")]);
-    let index = json!({
-        "version": "1.0.0",
-        "agents": [
-            {
-                "id": "minimax-code",
-                "distribution": {"npx": {"package": "@minimax-ai/code@0.2.7", "args": ["acp"]}}
-            },
-            {
-                "id": "installed-agent",
-                "distribution": {"npx": {"package": "installed-agent@1.0.0"}}
-            }
-        ]
-    });
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .acp_index(index.to_string()),
-        "installed-agent",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["installed-agent"], "{agents:#?}");
-    assert_eq!(h.launcher.registry.command_of("minimax-code"), None);
-}
-
-/// Where the package did put it, the probe still has the last word: a
-/// program installed under the package's name that speaks no ACP is not the
-/// agent either, and the entry is registered as nothing rather than listed
-/// as an agent that is here and broken.
-#[tokio::test]
-async fn a_program_under_the_package_name_that_speaks_no_acp_is_registered_as_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with_packaged(&[("installed-agent", "installed-agent")]);
-    common::acp::install_package(
-        std::path::Path::new(&path),
-        "@vendor/quiet-cli",
-        "quiet-cli",
-        std::path::Path::new("/bin/echo"),
-    );
-    let index = json!({
-        "version": "1.0.0",
-        "agents": [
-            {
-                "id": "quiet",
-                "distribution": {"npx": {"package": "@vendor/quiet-cli@1.0.0", "args": ["acp"]}}
-            },
-            {
-                "id": "installed-agent",
-                "distribution": {"npx": {"package": "installed-agent@1.0.0"}}
-            }
-        ]
-    });
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .acp_index(index.to_string()),
-        "installed-agent",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["installed-agent"], "{agents:#?}");
-    assert_eq!(h.launcher.registry.command_of("quiet"), None);
-}
-
-/// Only an answer takes an agent off the registry. A probe that runs out of
-/// time showed nothing either way, and the agent — found under its package
-/// name like any npm-installed one — is listed with what it did show, so a
-/// loaded machine never loses the agent its goals are pinned to.
-#[tokio::test]
-async fn a_package_named_agent_whose_probe_times_out_is_still_registered() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut setup = script();
-    setup["silent_methods"] = json!(["initialize"]);
-    let agent = stub_acp_agent(dir.path(), setup);
-    let path = agent.path_with_packaged(&[("@vendor/mute-cli", "mute-cli")]);
-    let index = json!({
-        "version": "1.0.0",
-        "agents": [
-            {
-                "id": "mute",
-                "distribution": {"npx": {"package": "@vendor/mute-cli@1.0.0", "args": ["acp"]}}
-            }
-        ]
-    });
-    let h = harness()
-        .home(empty_home(dir.path()))
-        .agents_on_path(path)
-        .acp_index(index.to_string())
-        .discover_agents()
-        .timeouts(Timeouts {
-            probe: RUNS_OUT,
-            ..Timeouts::default()
-        })
-        .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["mute"], "{agents:#?}");
-    assert_eq!(agents[0]["status"], "rejected", "{:#?}", agents[0]);
-    assert_eq!(
-        agents[0]["rejection_reason"],
-        json!("discovery timed out"),
-        "{:#?}",
-        agents[0]
-    );
-    assert_eq!(
-        h.launcher.registry.command_of("mute"),
-        Some(vec!["mute-cli".to_string(), "acp".to_string()])
-    );
-}
-
-/// The index decides the command: a package entry is looked up under the
-/// entry id first and under the package name after it — without its
-/// `@scope/` and without the version it is pinned to — and the
-/// distribution's arguments follow whichever name answered.
-#[tokio::test]
-async fn the_index_maps_an_entry_to_the_first_name_the_path_holds() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    agent.path_with(&["under-its-id", "id-cli"]);
-    let path = agent.path_with_packaged(&[("packaged-cli", "packaged-cli")]);
-    let index = json!({
-        "version": "1.0.0",
-        "agents": [
-            {
-                "id": "packaged",
-                "distribution": {"uvx": {"package": "packaged-cli==0.1.44", "args": ["acp"]}}
-            },
-            {
-                "id": "under-its-id",
-                "distribution": {"npx": {"package": "@scope/id-cli@2.0.0", "args": ["--acp"]}}
-            },
-            {
-                "id": "absent",
-                "distribution": {"npx": {"package": "absent-cli@1.0.0", "args": ["--acp"]}}
-            }
-        ]
-    });
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .acp_index(index.to_string()),
-        "packaged",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["packaged", "under-its-id"], "{agents:#?}");
-    assert_eq!(agents[0]["command"], json!(["packaged-cli", "acp"]));
-    assert_eq!(agents[1]["command"], json!(["under-its-id", "--acp"]));
-}
-
-/// The id rule is the id's, not the config's: an index entry whose id could
-/// never be pinned — it carries the catalog delimiter, or it is empty — is
-/// refused where it stands, as a configured entry of that id is. It is
-/// listed with the reason, it is never started, and it resolves to nothing.
-#[tokio::test]
-async fn an_index_id_that_cannot_be_pinned_is_rejected() {
-    let dir = tempfile::tempdir().unwrap();
-    let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with_packaged(&[
-        ("odd-agent", "odd-agent"),
-        ("nameless-agent", "nameless-agent"),
-    ]);
-    let index = json!({
-        "version": "1.0.0",
-        "agents": [
-            {"id": "my:agent", "distribution": {"npx": {"package": "odd-agent@1.0.0"}}},
-            {"id": "", "distribution": {"npx": {"package": "nameless-agent@1.0.0"}}}
-        ]
-    });
-    let h = settled(
-        harness()
-            .home(empty_home(dir.path()))
-            .agents_on_path(path)
-            .acp_index(index.to_string()),
-        "my:agent",
-    )
-    .await;
-
-    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
-    let entry = |id: &str| {
-        agents
-            .iter()
-            .find(|a| a["id"] == id)
-            .unwrap_or_else(|| panic!("no {id:?} in {agents:#?}"))
-    };
-    let delimiter = entry("my:agent");
-    assert_eq!(delimiter["status"], "rejected", "{delimiter}");
-    assert!(
-        delimiter["rejection_reason"]
-            .as_str()
-            .unwrap()
-            .contains("contains `:`"),
-        "{delimiter}"
-    );
-    let nameless = entry("");
-    assert_eq!(nameless["status"], "rejected", "{nameless}");
-    assert!(
-        nameless["rejection_reason"]
-            .as_str()
-            .unwrap()
-            .contains("the id is empty"),
-        "{nameless}"
-    );
-
-    assert!(h.launcher.registry.command_of("my:agent").is_none());
-    assert!(h.launcher.registry.command_of("").is_none());
-    assert_eq!(
-        agent.methods(),
-        Vec::<String>::new(),
-        "a refused entry is never started"
-    );
-}
-
 /// A configured entry takes over the id it names: the agent of that id is
 /// the user's command, listed once and sourced from the config, and that is
 /// the command a launch of it runs.
 #[tokio::test]
-async fn a_configured_agent_replaces_the_discovered_agent_of_its_id() {
+async fn a_configured_agent_replaces_the_installed_agent_of_its_id() {
     let dir = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["goose"]);
     let home = std::path::Path::new(&agent.bin)
         .parent()
         .unwrap()
@@ -1218,11 +467,15 @@ async fn a_configured_agent_replaces_the_discovered_agent_of_its_id() {
         ),
     )
     .unwrap();
-    let h = settled(harness().home(home).agents_on_path(path), "goose").await;
+    let h = settled(harness().home(home).installed(&agent, &["goose"]), "goose").await;
 
     let agents: Vec<Value> = h.get("/v1/acp-agents").await;
     let ids: Vec<&str> = agents.iter().filter_map(|a| a["id"].as_str()).collect();
-    assert_eq!(ids, ["goose"], "{agents:#?}");
+    assert_eq!(
+        ids.iter().filter(|id| **id == "goose").count(),
+        1,
+        "{agents:#?}"
+    );
     assert_eq!(agents[0]["source"], "config", "{:#?}", agents[0]);
     assert_eq!(agents[0]["command"], json!([agent.bin, "--configured"]));
 
@@ -1942,13 +1195,12 @@ async fn a_registry_id_with_the_catalog_delimiter_is_rejected() {
 
 /// A configured `[[acp_agents]]` entry carries its own `icon` when set,
 /// falls back to the ACP registry index's `icon` when its id appears in the
-/// index (even if the index binary is not on `PATH`), and returns `null` for
+/// index (even where the agent is not installed), and returns `null` for
 /// a blank icon on an unlisted id.
 #[tokio::test]
 async fn a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon() {
     let dir = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(dir.path(), script());
-    let path = agent.path_with(&["goose"]);
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let agy_icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg";
@@ -1964,7 +1216,11 @@ async fn a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_ico
         ),
     )
     .unwrap();
-    let h = settled(harness().home(home).agents_on_path(path), "antigravity-acp").await;
+    let h = settled(
+        harness().home(home).installed(&agent, &["goose"]),
+        "antigravity-acp",
+    )
+    .await;
 
     let agents: Vec<Value> = h.get("/v1/acp-agents").await;
     let by_id = |id: &str| {

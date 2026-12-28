@@ -132,6 +132,18 @@ pub struct Timeouts {
     pub probe: Duration,
     /// How long a registry download may take, including its response body.
     pub registry_download: Duration,
+    /// How long the download of an agent archive may get no byte (043, rule
+    /// 13). A dead connection must not hold the operation.
+    pub agent_download_stall: Duration,
+    /// How long npm or uv may take to install the package of an agent (043,
+    /// rule 22).
+    pub agent_package_install: Duration,
+    /// How long the probe that ends an install or an upgrade may take (043,
+    /// rule 31). The first start of a program can unpack files.
+    pub agent_install_probe: Duration,
+    /// The shortest wait between two events for the bytes of one download
+    /// (043, rule 43).
+    pub agent_download_progress: Duration,
     /// How long one permission decision may take at the gateway model.
     pub ai_permissions_decision: Duration,
     /// How long an AI gateway may take to list its models (042).
@@ -226,6 +238,10 @@ impl Default for Timeouts {
             turn_end_grace: Duration::from_secs(30),
             probe: Duration::from_secs(5),
             registry_download: Duration::from_secs(30),
+            agent_download_stall: Duration::from_secs(30),
+            agent_package_install: Duration::from_secs(600),
+            agent_install_probe: Duration::from_secs(60),
+            agent_download_progress: Duration::from_secs(1),
             ai_permissions_decision: Duration::from_secs(5),
             ai_gateway_models: Duration::from_secs(3),
             failure_diagnosis_decision: Duration::from_secs(5),

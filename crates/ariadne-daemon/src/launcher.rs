@@ -289,7 +289,7 @@ impl Launcher {
     /// session id, and start the agent the session's pin names as the
     /// daemon's own child, driven over the protocol (`crate::acp`).
     ///
-    /// What runs is the registry command of the agent the pin's first
+    /// What runs is the installed or configured command of the agent the pin's first
     /// segment names, with the agent's configured flags behind it; a pin
     /// naming no registry agent fails the launch. A resume is gated on what
     /// discovery measured about that agent first.
@@ -350,16 +350,15 @@ impl Launcher {
         let repository_path = repository.path;
         self.acp.set_task_branch(&session.id, task_branch);
         let agent_id = agent_of(&session.model);
-        let command = self.registry.command_of(agent_id).with_context(|| {
-            format!(
-                "session {} is pinned to `{}`, and the ACP registry holds no agent `{agent_id}`",
-                session.id, session.model
-            )
-        })?;
+        let launched = self
+            .registry
+            .launch_program(agent_id, &session.id)
+            .await
+            .with_context(|| format!("session {} is pinned to `{}`", session.id, session.model))?;
         if plan.config.resume_session_id.is_some() {
             self.assert_acp_session_resumable(session, agent_id).await?;
         }
-        let mut command = command.into_iter();
+        let mut command = launched.command.into_iter();
         let program = command.next().context("the registry command is empty")?;
         let args = command.chain(plan.args).collect();
         self.store
@@ -372,7 +371,8 @@ impl Launcher {
                 program,
                 agent_id: agent_id.to_string(),
                 args,
-                env: plan.env,
+                // What Ariadne sets comes last, over the same name.
+                env: launched.env.into_iter().chain(plan.env).collect(),
                 cwd: plan.cwd,
                 config: plan.config,
                 repository_id,

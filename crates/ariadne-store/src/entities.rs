@@ -264,6 +264,35 @@ pub struct AcpRegistryIndex {
     pub fetched_at: String,
 }
 
+/// One registry agent that Ariadne installed (043).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct InstalledAgent {
+    /// The id of the agent in the ACP registry.
+    pub id: String,
+    pub version: String,
+    /// `binary`, `npx` or `uvx`.
+    pub kind: String,
+    /// The JSON of the index entry, with the distributions of all platforms.
+    pub entry: String,
+    /// The program path, relative to the version directory.
+    pub program: String,
+    /// JSON array of the arguments.
+    pub args: String,
+    /// JSON object of the environment.
+    pub env: String,
+    pub installed_at: String,
+}
+
+impl InstalledAgent {
+    pub fn args(&self) -> Vec<String> {
+        serde_json::from_str(&self.args).unwrap_or_default()
+    }
+
+    pub fn env(&self) -> std::collections::BTreeMap<String, String> {
+        serde_json::from_str(&self.env).unwrap_or_default()
+    }
+}
+
 /// The one forge settings row (027).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ForgeSettings {
@@ -569,6 +598,9 @@ pub struct AgentSession {
     /// a goal, a task or nothing at all. A pull request session has no goal,
     /// no task and no staffed agent.
     pub pull_request_id: Option<String>,
+    /// The version of the installed agent that this session's process runs
+    /// (043). None for a custom agent.
+    pub agent_version: Option<String>,
 }
 
 impl AgentSession {

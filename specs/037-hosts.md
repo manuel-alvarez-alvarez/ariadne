@@ -334,7 +334,8 @@ picker, the Hosts screen and one stream per host — is spec
     `PUT /v1/models/rank` and `PUT /v1/models/batch` store the id (the first
     two when a `ready` host's `GET /v1/models` lists it; the batch takes any
     valid id), and `PUT /v1/agents/{id}` stores the flags when the local
-    registry or a `ready` host's `GET /v1/acp-agents` lists the id. An id that
+    registry or a `ready` host's `GET /v1/acp-agents` lists the id with a
+    status other than `not_installed` (043, rule 44). An id that
     neither lists is still `404` (models) or `400` (agent). Each such write
     wakes the pusher of its item at once: the model push for the three model routes, the
     configuration push for the agent route.

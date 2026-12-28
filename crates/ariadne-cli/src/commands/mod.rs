@@ -74,8 +74,11 @@ pub(crate) async fn listing(
     use permissions::{LearnedPermissionsCommand, PermissionsCommand};
     Some(match command {
         Command::Agent {
-            command: agent::AgentCommand::Ls,
-        } => agent::ls(client).await,
+            command: agent::AgentCommand::Ls { available },
+        } => match available {
+            true => agent::available(client).await,
+            false => agent::ls(client).await,
+        },
         Command::AiGateway {
             command: ai_gateway::AiGatewayCommand::Ls,
         } => ai_gateway::ls(client).await,

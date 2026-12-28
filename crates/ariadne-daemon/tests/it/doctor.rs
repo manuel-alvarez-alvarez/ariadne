@@ -31,6 +31,7 @@ async fn every_registry_agent_is_reported_with_what_discovery_made_of_it() {
         report
             .acp_agents
             .iter()
+            .filter(|agent| agent.status != AcpAgentStatus::NotInstalled)
             .map(|agent| agent.id.as_str())
             .collect::<Vec<_>>(),
         [STUB]
@@ -39,6 +40,7 @@ async fn every_registry_agent_is_reported_with_what_discovery_made_of_it() {
         match agent.status {
             AcpAgentStatus::Ready => assert!(agent.rejection_reason.is_none(), "{agent:?}"),
             AcpAgentStatus::Rejected => assert!(agent.rejection_reason.is_some(), "{agent:?}"),
+            AcpAgentStatus::NotInstalled => assert!(agent.command.is_empty(), "{agent:?}"),
         }
     }
     let stub = report.acp_agents.iter().find(|a| a.id == STUB).unwrap();

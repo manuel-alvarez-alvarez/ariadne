@@ -666,6 +666,7 @@ async fn the_schema_names_agents_by_registry_id_alone() {
             "place",
             "display_launch_id",
             "display_state",
+            "agent_version",
         ]
     );
     let config: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
@@ -674,6 +675,79 @@ async fn the_schema_names_agents_by_registry_id_alone() {
         .await
         .unwrap();
     assert_eq!(config, ["agent_id", "extra_flags", "updated_at"]);
+}
+
+/// The record of an installed agent and the version of a session are what a
+/// daemon starts from after a restart (043).
+#[tokio::test]
+async fn agent_install_records_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let store = Store::open(&path).await.unwrap();
+    let record = |version: &str| InstalledAgent {
+        id: "goose".into(),
+        version: version.into(),
+        kind: "binary".into(),
+        entry: r#"{"id":"goose"}"#.into(),
+        program: "dist/goose".into(),
+        args: r#"["acp"]"#.into(),
+        env: r#"{"KEY":"value"}"#.into(),
+        installed_at: String::new(),
+    };
+    store.put_installed_agent(&record("1.0.0")).await.unwrap();
+    store.put_installed_agent(&record("2.0.0")).await.unwrap();
+    let other = InstalledAgent {
+        id: "amp".into(),
+        ..record("1.0.0")
+    };
+    store.put_installed_agent(&other).await.unwrap();
+    store
+        .put_acp_catalog("amp", &["amp".into()], "1.0.0", "{}")
+        .await
+        .unwrap();
+    let new_session = || NewSession {
+        goal_id: None,
+        task_id: None,
+        seat: None,
+        task_agent_id: None,
+        model: "goose:test-model".into(),
+        effort: None,
+        worktree_path: None,
+        pull_request_id: None,
+    };
+    let installed = store.create_session(new_session()).await.unwrap();
+    let custom = store.create_session(new_session()).await.unwrap();
+    for (id, version) in [
+        (&installed.id, Some("2.0.0")),
+        (&custom.id, Some("1.0.0")),
+        (&custom.id, None),
+    ] {
+        store.set_session_agent_version(id, version).await.unwrap();
+    }
+    store.close().await;
+
+    let store = Store::open(&path).await.unwrap();
+    let kept = store.installed_agents().await.unwrap();
+    assert_eq!(kept.len(), 2, "one record for each agent");
+    let goose = store.installed_agent("goose").await.unwrap().unwrap();
+    assert_eq!(goose.version, "2.0.0");
+    assert_eq!(goose.kind, "binary");
+    assert_eq!(goose.entry, r#"{"id":"goose"}"#);
+    assert_eq!(goose.program, "dist/goose");
+    assert_eq!(goose.args(), ["acp"]);
+    assert_eq!(goose.env()["KEY"], "value");
+    assert!(!goose.installed_at.is_empty());
+    let session = store.get_session(&installed.id).await.unwrap();
+    assert_eq!(session.agent_version.as_deref(), Some("2.0.0"));
+    let session = store.get_session(&custom.id).await.unwrap();
+    assert_eq!(session.agent_version, None, "a custom agent has no version");
+
+    // The catalog goes only where the caller says that it is the agent's.
+    store.delete_installed_agent("amp", false).await.unwrap();
+    assert_eq!(store.installed_agent("amp").await.unwrap(), None);
+    assert_eq!(store.list_acp_catalogs().await.unwrap().len(), 1);
+    store.delete_installed_agent("amp", true).await.unwrap();
+    assert!(store.list_acp_catalogs().await.unwrap().is_empty());
 }
 
 /// The pin every seeded agent runs on: a model is required everywhere, so the

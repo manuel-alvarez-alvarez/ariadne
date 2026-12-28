@@ -17,6 +17,7 @@ mod acp_runtime;
 mod acp_state;
 mod acp_terminal;
 mod adapters;
+mod agent_install;
 mod agents;
 mod ai_gateways;
 mod ai_permissions;
