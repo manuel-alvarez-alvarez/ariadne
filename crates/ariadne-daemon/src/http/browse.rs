@@ -73,8 +73,14 @@ async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
 }
 
 /// The change of a request: the head of its live reviewer or keeper
-/// worktree against the base its diff reads (029).
-async fn pull_subject(state: &AppState, headers: &HeaderMap, id: &str) -> ApiResult<Subject> {
+/// worktree against the base its diff reads (029). A read of one file needs
+/// no base, so it takes `with_base` false and never fetches the remote.
+async fn pull_subject(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+    with_base: bool,
+) -> ApiResult<Subject> {
     let row = state.store.get_pull_request(id).await?;
     let dir = read_worktree(state, headers, &row).await?;
     let head = state
@@ -83,8 +89,13 @@ async fn pull_subject(state: &AppState, headers: &HeaderMap, id: &str) -> ApiRes
         .checkout_head(&dir)
         .await
         .map_err(unresolved)?;
-    let pull = read_held(state, row).await?;
-    let base = change_base(state, &dir, &pull).await?;
+    let base = match with_base {
+        true => {
+            let pull = read_held(state, row).await?;
+            change_base(state, &dir, &pull).await?
+        }
+        false => String::new(),
+    };
     Ok(Subject { dir, base, head })
 }
 
@@ -272,7 +283,7 @@ pub(super) async fn pull_request_tree(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<WorktreeTreeDto>> {
-    let subject = pull_subject(&state, &headers, &id).await?;
+    let subject = pull_subject(&state, &headers, &id, true).await?;
     Ok(Json(subject.tree(&state).await?))
 }
 
@@ -286,6 +297,6 @@ pub(super) async fn pull_request_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<FileContentsDto>> {
-    let subject = pull_subject(&state, &headers, &id).await?;
+    let subject = pull_subject(&state, &headers, &id, false).await?;
     Ok(Json(subject.file(&state, query.path.as_deref()).await?))
 }
