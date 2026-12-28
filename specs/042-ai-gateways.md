@@ -57,7 +57,7 @@ pushes, which is spec 037's (rules 23 and 145).
 
 11. No answer and no event carries `api_key`. They carry `api_key_set`, which
     says whether the gateway has one. Where a gateway repeats the key in an
-    error, the message has `[key]` in its place.
+    error or in the `details` of a model, the answer has `[key]` in its place.
 12. An update with no `api_key` keeps the stored key. An empty `api_key`
     clears it.
 
@@ -66,9 +66,11 @@ pushes, which is spec 037's (rules 23 and 145).
 13. `GET /v1/ai-gateways/{name}/models` reads `<base_url>/models` from the
     gateway at each request. It sends `Authorization: Bearer <api_key>` where
     the gateway has a key, and no `Authorization` where it has none.
-14. The answer is `{items: [{id, model_type, decision}]}` in the order of the
-    gateway. `model_type` is the gateway's own value, or null. `decision` is
-    true only where `model_type` is `decision`.
+14. The answer is `{items: [{id, model_type, decision, details}]}` in the
+    order of the gateway. `model_type` is the gateway's own value, or null.
+    `decision` is true only where `model_type` is `decision`. `details` is an
+    object with every other field the gateway gives the model, unchanged but
+    for the key.
 15. A gateway that does not answer, refuses, or answers no model list is a
     `502` with the code `ai_gateway_unreachable`. The message has the reason:
     the gateway's own words where it answered, up to 500 characters. A
@@ -104,6 +106,16 @@ pushes, which is spec 037's (rules 23 and 145).
     name. It writes nothing when nothing changes. It always sends `base_url`,
     which the `PUT` requires, and sends `api_key` only for a new key or `""`
     to clear it.
+25. The models of a gateway are a table: the ID, the type or the decision
+    mark, the context window and the owner. The context window is the first of
+    `max_model_len`, `context_length`, `context_window` and
+    `max_context_length` that is a positive number. The owner is `owned_by`.
+    What the gateway does not give is `—`.
+26. A model opens in a side panel from any cell of its row, and from the
+    keyboard at its ID. The panel shows the ID, the gateway, the type, whether
+    it is a decision model, the context window, the owner and `created`. Every
+    other field follows under the gateway's own name, with a list or an object
+    as JSON. Escape closes the panel and gives the focus back to the model.
 
 ## Acceptance criteria
 
@@ -116,8 +128,9 @@ pushes, which is spec 037's (rules 23 and 145).
   `::openapi_carries_the_routes_the_dtos_and_the_events`
   and `commands/events.rs::an_ai_gateway_frame_names_the_gateway`.
 - Rules 11 and 12:
-  `ai_gateways.rs::an_update_keeps_or_clears_the_key_and_no_answer_carries_it`
-  and `::a_gateway_error_never_repeats_the_key`.
+  `ai_gateways.rs::an_update_keeps_or_clears_the_key_and_no_answer_carries_it`,
+  `::a_gateway_error_never_repeats_the_key`
+  and `::model_details_never_repeat_the_key`.
 - Rules 13 and 14:
   `ai_gateways.rs::models_marks_the_decision_models_and_sends_the_key`.
 - Rule 15: `ai_gateways.rs::a_refusal_is_a_502_with_the_gateways_own_words`
@@ -158,6 +171,10 @@ pushes, which is spec 037's (rules 23 and 145).
   `writes nothing when an edit changes nothing`,
   `clears the key with api_key ""`
   and `offers no Clear key for a gateway with no key`.
+- Rule 25, in the same file: `marks the decision models of a gateway`.
+- Rule 26, in the same file:
+  `shows the details of a model in a side panel`
+  and `opens the panel from any cell of a model, and marks what the gateway does not say`.
 
 ## Sources
 

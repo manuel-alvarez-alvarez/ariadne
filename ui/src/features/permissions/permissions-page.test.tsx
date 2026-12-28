@@ -43,6 +43,7 @@ function lists(...models: { id: string; decision: boolean }[]) {
         id,
         decision,
         model_type: decision ? "decision" : "llm",
+        details: {},
       })),
     })
 }
