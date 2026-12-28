@@ -111,6 +111,7 @@ export const paths = {
   sessions: () => "/sessions",
   agents: () => "/agents",
   hosts: () => "/hosts",
+  aiGateways: () => "/ai-gateways",
   permissions: () => "/permissions",
   repositories: () => "/repositories",
   dashboards: () => "/dashboards",

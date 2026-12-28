@@ -23,6 +23,7 @@ import { createHashRouter, Navigate, type RouteObject, useParams } from "react-r
 
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { AgentsPage } from "@/features/agents/agents-page"
+import { AiGatewaysPage } from "@/features/ai-gateways/ai-gateways-page"
 import { ForgeIndex, ForgePage } from "@/features/forge/forge-page"
 import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { HostsPage } from "@/features/hosts/hosts-page"
@@ -72,6 +73,7 @@ const routes: RouteObject[] = [
   { path: "skills", element: <SkillsPage />, handle: { title: "Skills" } },
   { path: "workflows", element: <WorkflowsPage />, handle: { title: "Workflows" } },
   { path: "agents", element: <AgentsPage />, handle: { title: "Agents" } },
+  { path: "ai-gateways", element: <AiGatewaysPage />, handle: { title: "AI Gateways" } },
   // The models were folded into the agents screen; the address outlives it.
   { path: "models", element: <Navigate to={paths.agents()} replace /> },
   { path: "hosts", element: <HostsPage />, handle: { title: "Hosts" } },
