@@ -196,6 +196,24 @@ fn tar(items: &[Item]) -> Vec<u8> {
     tar.into_inner().unwrap()
 }
 
+/// A sparse item with the path of the tree itself, which is skipped. Its hole
+/// has 2^60 bytes, and the archive stores none of them.
+fn hole() -> Vec<u8> {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::GNUSparse);
+    header.set_path("./").unwrap();
+    header.set_size(0);
+    header.set_mode(0o644);
+    let gnu = header.as_gnu_mut().unwrap();
+    gnu.sparse[0].set_offset(1 << 60);
+    gnu.sparse[0].set_length(0);
+    gnu.set_real_size(1 << 60);
+    header.set_cksum();
+    let mut tar = tar::Builder::new(Vec::new());
+    tar.append(&header, &[][..]).unwrap();
+    tar.into_inner().unwrap()
+}
+
 fn gz(bytes: &[u8]) -> Vec<u8> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(bytes).unwrap();
@@ -688,6 +706,7 @@ async fn an_archive_over_a_size_limit_fails() {
             gz(&other(tar::EntryType::XGlobalHeader, &zeros)),
         ),
         ("skipped", gz(&other(tar::EntryType::Fifo, &zeros))),
+        ("hole", gz(&hole())),
         ("links", gz(&tar(&links))),
         ("directory", zip(&many)),
     ];

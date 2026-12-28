@@ -126,7 +126,8 @@ Out:
 17. The extracted files have a limit of 2 GiB in total. The cause is `archive
     is too large`. Reason: a small archive can expand without limit. The
     limit also applies to a tar archive once it is decompressed, with its
-    headers and its skipped items. Three things have a limit of 16 MiB each,
+    headers and its skipped items. The hole of a sparse item counts in full.
+    Three things have a limit of 16 MiB each,
     with the same cause: the headers and names of one tar item, the directory
     of a zip archive, and the paths of all links. Reason: Ariadne holds them in
     memory.

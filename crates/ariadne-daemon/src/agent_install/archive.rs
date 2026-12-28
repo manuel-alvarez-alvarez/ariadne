@@ -208,7 +208,7 @@ struct Tree<'a> {
     /// Each link of the archive and its target, by its path in the tree. It
     /// is made only when every file is out.
     links: BTreeMap<PathBuf, PathBuf>,
-    /// The bytes that the files may still take.
+    /// The bytes that the files and the skipped items may still take.
     left: u64,
     /// The bytes that the kept links may still take in memory.
     links_left: u64,
@@ -228,7 +228,7 @@ impl Tree<'_> {
             self.tar_item(&mut entry)?;
             // What is left of an item, such as the body of a skipped one, is
             // no metadata of the next.
-            io::copy(&mut entry, &mut io::sink()).map_err(|error| meter.failure(error))?;
+            self.copy(&mut entry, &mut io::sink())?;
         }
         Ok(())
     }
@@ -318,6 +318,15 @@ impl Tree<'_> {
         self.parent(&to)?;
         remove_file(&to)?;
         let mut file = File::create_new(&to)?;
+        self.copy(reader, &mut file)?;
+        // No bit beyond the permissions: an archive makes no setuid program.
+        fs::set_permissions(&to, Permissions::from_mode((mode & 0o777) | 0o600))?;
+        Ok(())
+    }
+
+    /// Copy the data of one item, kept or skipped. The bytes are counted here
+    /// too, because the reader makes the holes of a sparse item itself.
+    fn copy(&mut self, reader: &mut dyn Read, to: &mut dyn io::Write) -> Result<(), Failure> {
         let mut buffer = vec![0; 64 * 1024];
         loop {
             if self.meter.stop.is_cancelled() {
@@ -327,14 +336,11 @@ impl Tree<'_> {
                 .read(&mut buffer)
                 .map_err(|error| self.meter.failure(error))?;
             if read == 0 {
-                break;
+                return Ok(());
             }
             self.left = self.left.checked_sub(read as u64).ok_or_else(too_large)?;
-            io::Write::write_all(&mut file, &buffer[..read])?;
+            to.write_all(&buffer[..read])?;
         }
-        // No bit beyond the permissions: an archive makes no setuid program.
-        fs::set_permissions(&to, Permissions::from_mode((mode & 0o777) | 0o600))?;
-        Ok(())
     }
 
     fn keep_link(&mut self, path: PathBuf, target: PathBuf) -> Result<(), Failure> {
