@@ -2992,3 +2992,100 @@ async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it()
         "an older commit cannot restore a clean result"
     );
 }
+
+/// A session that has ended keeps its worktree on disk, and the reads
+/// refuse it: only a live reviewer or keeper worktree is read.
+#[tokio::test]
+async fn an_ended_session_with_its_worktree_left_is_not_read() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    h.store
+        .set_session_status(&session.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(Path::new(session.worktree_path.as_deref().unwrap()).is_dir());
+
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        let uri = format!("/v1/pull-requests/{id}/{rest}");
+        h.error(get(&uri), StatusCode::CONFLICT).await;
+        h.error(get_as(&uri, &session.id), StatusCode::CONFLICT)
+            .await;
+    }
+}
+
+/// The agent of the task that opened a request keeps it with no request of
+/// its own (030): its worktree is the one read, with no session.
+#[tokio::test]
+async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let record = h.store.get_repository(&repo).await.unwrap();
+    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let task = h
+        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .await;
+    let (pull, _) = h
+        .store
+        .upsert_pull_request(ariadne_store::NewPullRequest {
+            repository_id: repo.clone(),
+            number: 2,
+            url: "https://github.com/acme/widgets/pull/2".into(),
+            role: "author".into(),
+            origin_task_id: Some(task.id.clone()),
+        })
+        .await
+        .unwrap();
+    crate::common::forge::seed_review_evidence(
+        &h,
+        &pull,
+        crate::common::forge::ReviewEvidence {
+            checks: "success",
+            review_decision: "approved",
+            mergeable: "clean",
+            head_sha: &second,
+            details_head_sha: None,
+            evidence_ok: true,
+            comments: Vec::new(),
+        },
+    );
+    let worktree = h.at("task-worktree");
+    sh(
+        &path,
+        &format!("git worktree add -q --detach {} fix", worktree.display()),
+    );
+    h.store
+        .create_session(ariadne_store::NewSession {
+            goal_id: Some(goal.id.clone()),
+            task_id: Some(task.id.clone()),
+            seat: Some(ariadne_core::Seat::Agent),
+            task_agent_id: None,
+            model: PIN.into(),
+            effort: None,
+            worktree_path: Some(worktree.display().to_string()),
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+
+    let tree: Value = h.get(&format!("/v1/pull-requests/{}/tree", pull.id)).await;
+    assert_eq!(tree["head_sha"], second);
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{}/files?path=b.txt", pull.id))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    let (status, body) = h
+        .send(get(&format!("/v1/pull-requests/{}/diff", pull.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+}

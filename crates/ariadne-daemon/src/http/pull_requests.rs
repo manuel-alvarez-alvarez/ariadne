@@ -1023,9 +1023,18 @@ pub(super) async fn read_worktree(
     row: &PullRequestRow,
 ) -> ApiResult<std::path::PathBuf> {
     refuse_other_sessions(state, headers, row).await?;
+    let live_worktree = |session: &AgentSession| {
+        session
+            .status()
+            .is_live()
+            .then(|| session_worktree(session))
+            .flatten()
+    };
     let own = match call_ctx(&state.store, headers).await?.session {
-        Some(session) => Some(session),
+        Some(session) => live_worktree(&session),
         None => {
+            // The reviewer or keeper session of the request, and the agent of
+            // the task that opened it, which keeps it with no request of its own (030).
             let mut sessions = state
                 .store
                 .list_sessions(SessionFilter {
@@ -1034,12 +1043,25 @@ pub(super) async fn read_worktree(
                     ..Default::default()
                 })
                 .await?;
-            sessions.retain(|session| session_worktree(session).is_some());
+            if row.role == "author"
+                && let Some(task_id) = row.origin_task_id.clone()
+            {
+                sessions.extend(
+                    state
+                        .store
+                        .list_sessions(SessionFilter {
+                            task_id: Some(task_id),
+                            live_only: true,
+                            ..Default::default()
+                        })
+                        .await?,
+                );
+            }
             sessions.sort_by_key(|session| session.seat() != Some(ariadne_core::Seat::Reviewer));
-            sessions.into_iter().next()
+            sessions.iter().find_map(live_worktree)
         }
     };
-    own.as_ref().and_then(session_worktree).ok_or_else(|| {
+    own.ok_or_else(|| {
         ApiError::conflict(format!(
             "pull request {} has no live reviewer or keeper worktree to read",
             row.id
