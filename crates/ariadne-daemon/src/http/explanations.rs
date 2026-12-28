@@ -198,7 +198,9 @@ pub(super) async fn pinned_diff(
     change.diff(state, query).await.map(Some)
 }
 
-async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+/// Refuse the start of an explanation to every session. A task on another host
+/// is checked on its source, since the worker sees no caller (044).
+pub(super) async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     match call_ctx(&state.store, headers).await?.session {
         Some(_) => Err(ApiError::forbidden("only the user starts an explanation")),
         None => Ok(()),

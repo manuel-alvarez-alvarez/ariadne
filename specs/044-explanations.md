@@ -6,6 +6,7 @@ areas: [api, store, daemon, mcp, prompts, core]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/explanations.rs
+  - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-store/tests/explanation_migration.rs
   - crates/ariadne-store/src/defaults.rs
@@ -38,6 +39,7 @@ comments, which an explanation never writes.
 2. One explanation runs for a subject at a time. A second start answers `409`.
    A start after the end of the first makes a new explanation and keeps the old one.
 3. Only the user starts an explanation. A call from a session answers `403`.
+   For a task on another host, the source refuses the session before it sends the call.
 4. The explainer of a task runs in the task's worktree.
    The explainer of a request runs in the request's `pr-<id>` worktree (029).
    Where that one is absent, it runs in the worktree of the task that opened the request.
@@ -111,6 +113,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rules 1, 2, 20 and 21: `a_start_answers_running_with_its_session_and_a_second_one_is_refused`.
   Rule 2, in the store: `crates/ariadne-store/tests/store.rs::one_explanation_runs_for_a_subject_and_ends_once`.
 - Rule 3: `only_the_user_starts_an_explanation`.
+  Rule 3, a task on another host:
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::only_the_user_starts_an_explanation_of_a_far_task`.
 - Rules 4, 8 and 10, a task: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`.
   Rules 4, 5 and 10, a request under review: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
   Rules 4 and 5, a request of a task: `a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_task`.
