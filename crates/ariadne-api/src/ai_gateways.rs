@@ -1,4 +1,6 @@
 //! AI gateway DTOs (042).
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -45,6 +47,10 @@ pub struct AiGatewayModelDto {
     pub model_type: Option<String>,
     /// Whether `model_type` is `decision`.
     pub decision: bool,
+    /// Every other field the gateway gives the model, as it gives it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub details: BTreeMap<String, serde_json::Value>,
 }
 
 /// Body of `GET /v1/ai-gateways/{name}/models`.

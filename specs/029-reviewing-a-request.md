@@ -271,6 +271,21 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     to either diff; a large diff is read as its stat and then file by file.
     Omitting both leaves the full unified diff. A `path` that is blank,
     absolute or has a `..` part answers 400.
+12a. `GET /v1/pull-requests/{id}/tree` answers `WorktreeTreeDto` and
+    `GET /v1/pull-requests/{id}/files?path=` answers `FileContentsDto`, with
+    the limits of the task reads (012). Both read the head of the worktree
+    of the request's live reviewer session, else its live keeper: a keeper
+    session of the request, or the current agent of the task that opened it
+    (030). A session that has ended is not read, though its worktree is left.
+    There is no copy of the task's reads: `head_sha` is that head, and the base is the
+    one rule 12 picks. The file read needs no base: it reads no forge and
+    fetches no remote. A request with no such worktree answers 409 with
+    `no live reviewer or keeper worktree to read`, on these routes and on the
+    diff:
+    `pull_request_reviews.rs::the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree`,
+    `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_not_read`,
+    `pull_request_reviews.rs::the_reads_of_a_task_kept_request_use_its_current_agents_worktree`,
+    `pull_request_reviews.rs::a_file_read_needs_no_base_and_no_forge`.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
     `comments` of `path`, `line`, `title`, `body` and `priority` (`P0`, `P1`
     or `P2`). One call is one round of the review. `comments` are the
@@ -355,8 +370,11 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     - Proof code still goes under `/tmp` for the reviewer's own run.
 15a. Ariadne gives no forge approval of its own for a request. The user gives approval.
     No tool approves or merges.
-16. Diffs and reviews are accepted from the request's own session
-    alone. Another session, or a call with no session, gets 403.
+16. The reads of rules 12 and 12a are open to a call with no session, as the
+    user's. Another request's session gets 403. Reviews, replies,
+    resolves and escalates are accepted from the request's own session
+    alone. Another session, or a call with no session, gets 403:
+    `pull_request_reviews.rs::the_diff_reads_the_worktree_against_its_base_and_since_narrows_it`.
 16a. `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` resolves
     the thread of that comment on the forge, and fetches the repository
     again, which reads it back resolved. Only the
