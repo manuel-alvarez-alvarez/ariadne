@@ -552,7 +552,12 @@ it("browses the change of a request a session works on, one file at a time", asy
   expect(asked(stub, "diff")).toEqual(["src/a.ts"])
   fireEvent.click(screen.getByRole("button", { name: "All files" }))
   fireEvent.click(await screen.findByRole("button", { name: "b.ts" }))
-  expect(await screen.findByText(/export const b = 2/)).toBeTruthy()
+  // The highlighter splits the text into runs once its grammar has loaded: read the block whole.
+  await waitFor(() =>
+    expect(document.querySelector("[data-code-block]")?.textContent).toContain(
+      "export const b = 2",
+    ),
+  )
   expect(asked(stub, "files")).toEqual(["src/b.ts"])
 })
 

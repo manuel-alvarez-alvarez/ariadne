@@ -210,7 +210,10 @@ it("opens an unchanged file's contents, highlighted by its extension", async () 
   fireEvent.click(screen.getByRole("button", { name: "All files" }))
   fireEvent.click(await screen.findByRole("button", { name: "main.rs" }))
 
-  expect(await screen.findByText("fn main() {}", { exact: false })).toBeTruthy()
+  // The highlighter splits the text into runs once its grammar has loaded: read the block whole.
+  await waitFor(() =>
+    expect(document.querySelector("[data-code-block]")?.textContent).toContain("fn main() {}"),
+  )
   expect(document.querySelector("[data-code-language]")?.textContent).toBe("Rust")
   expect(asked(stub, "files")).toEqual(["src/main.rs"])
 })
@@ -316,7 +319,9 @@ it("opens an unchanged file at a line range, on the whole tree, and scrolls it i
   const scrolled = stubScroll()
   renderBrowser(worktree(), { open: { path: "README.md", start: 2, end: 3 } })
 
-  await screen.findByText("line two")
+  await waitFor(() =>
+    expect(document.querySelector('[data-line="2"]')?.textContent?.trim()).toBe("line two"),
+  )
   await waitFor(() => expect(scrolled).toHaveBeenCalled())
   expect(scrolled.mock.contexts.at(-1)).toBe(document.querySelector('[data-line="2"]'))
   const marked = [...document.querySelectorAll("[data-marked]")].map((line) =>

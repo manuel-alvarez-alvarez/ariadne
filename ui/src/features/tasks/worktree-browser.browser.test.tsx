@@ -62,7 +62,10 @@ afterEach(cleanup)
 it("brings the opened line range into view in the box that scrolls", async () => {
   mount({ path: "src/big.ts", start: 200, end: 202 })
 
-  const line = await screen.findByText("const line200 = 200", { exact: false })
+  await expect
+    .poll(() => document.querySelector('[data-line="200"]')?.textContent)
+    .toContain("const line200 = 200")
+  const line = document.querySelector('[data-line="200"]') as HTMLElement
   const box = screen.getByTestId("box")
   await expect
     .poll(() => {
