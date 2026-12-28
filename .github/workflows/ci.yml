@@ -24,6 +24,9 @@ jobs:
   fmt:
     name: Rustfmt
     runs-on: ubuntu-latest
+    # About twice the baseline of 20 seconds.
+    # Ten more minutes cover a slow checkout or toolchain download.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
 
@@ -45,7 +48,8 @@ jobs:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # About twice the baseline: ubuntu took 6m47s, macOS 14m38s.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 14 }}
+    # Ten more minutes cover a slow checkout, apt or npm download.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || 24 }}
     env:
       CARGO_INCREMENTAL: '0'
       RUSTC_WRAPPER: sccache
@@ -195,7 +199,8 @@ jobs:
     name: UI
     runs-on: ubuntu-latest
     # About twice the baseline of 2.5 minutes.
-    timeout-minutes: 6
+    # Ten more minutes cover a slow checkout, apt or npm download.
+    timeout-minutes: 16
     defaults:
       run:
         working-directory: ui
@@ -247,7 +252,8 @@ jobs:
     runs-on: ubuntu-latest
     # Runs beside `ui` so Playwright install and browser tests stay off the
     # unit-test critical path. About twice the baseline of 2 minutes.
-    timeout-minutes: 6
+    # Ten more minutes cover a slow checkout, apt or npm download.
+    timeout-minutes: 16
     defaults:
       run:
         working-directory: ui
@@ -303,7 +309,8 @@ jobs:
     name: Dashboard
     runs-on: ubuntu-latest
     # About twice the baseline of 37 seconds.
-    timeout-minutes: 2
+    # Ten more minutes cover a slow checkout, apt or npm download.
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: ui/dashboard
@@ -346,7 +353,8 @@ jobs:
     name: Tauri shell (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # About twice the baseline of under 2 minutes.
-    timeout-minutes: 4
+    # Ten more minutes cover a slow checkout, apt or npm download.
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
