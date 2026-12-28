@@ -110,6 +110,10 @@ version, running `npx playwright install-deps` on a cache hit.
   a tag by hand. See [`RELEASING.md`](RELEASING.md) for what one bump touches.
 - Do not change a workflow file as a side effect of a task that is not about
   CI or releasing.
+- Set each `ci.yml` job's `timeout-minutes` to about twice its baseline plus
+  ten minutes. A checkout, apt or npm download can stall for minutes on a
+  hosted runner. GitHub reports a job that runs out of time as cancelled, not
+  failed, and the error is only in the job annotation.
 
 ## Pinned tool versions
 
