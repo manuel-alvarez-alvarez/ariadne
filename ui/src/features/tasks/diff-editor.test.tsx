@@ -101,3 +101,14 @@ it("marks a context line by its number on the old side, and the nearest line for
     [...deleted.container.querySelectorAll(".cm-focusLine")].map((l) => l.textContent),
   ).toEqual(["more"])
 })
+
+it("lets the editor measure its text in a frame, which jsdom has no text rectangles for", async () => {
+  render(
+    <DiffEditor file={fileOf(DIFF)} wrap={false} focus={{ side: "new", start: 11, end: 11 }} />,
+  )
+
+  // The editor measures in the next animation frame; a second one is after it.
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+  await frame()
+  await frame()
+})
