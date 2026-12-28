@@ -32,6 +32,11 @@ Which repository applies:
 - Every column's agent on a task uses the task's repository.
 - A goal's orchestrator uses the goal's first repository.
 
+Claude has permission modes of its own, and in its `auto` mode it approves
+calls without asking. Ariadne starts every Claude session in Claude's `default`
+mode, so the repository's mode decides. A `defaultMode` in your Claude settings
+does not apply to Ariadne's sessions.
+
 The mode cannot be set per task or in `~/.ariadne/config.toml`. A
 `permission_mode` key left in `config.toml` stops the daemon from starting, so
 remove it.

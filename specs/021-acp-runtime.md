@@ -701,6 +701,21 @@ it leaves nothing to delete.
       replaced changes nothing.
     - An update from a subagent (rule 15) never changes the display state.
       A child's `mode_update` is stored with its `subagent` field.
+25. A session of `claude-acp` runs in its agent's `default` mode, whatever
+    mode the user's Claude settings name. In `auto`, where Claude's agent
+    starts without such a setting, it approves calls itself, and the
+    repository's permission mode (rule 9) never sees them.
+    - After the pins of rule 3 and before the plan mode of rule 22, the
+      runtime sets `default` on a spawn and on a resume, where the agent
+      offers it and runs in another mode. It sets it as rule 22 sets `plan`.
+    - A planning orchestrator so goes back to `default` when `finalize_plan`
+      succeeds.
+    - A refused or failed call does not stop the launch. A
+      `session.pin_fallback` event names it, as in rule 22.
+    - The retained launch records the choice as `default_mode`. A launch of
+      an earlier release has none and gets no call, because a relay
+      reconnect repeats the setup that the relay recorded.
+    - No other agent gets this call.
 
 ## Acceptance criteria
 
@@ -790,6 +805,17 @@ it leaves nothing to delete.
   (`::a_session_that_was_already_planning_goes_back_to_default`), and where
   its mode was unknown
   (`acp.rs::an_unknown_mode_before_plan_mode_ends_in_default`).
+- Claude is put in `default` on a launch and a resume
+  (`plan_mode.rs::claude_is_put_in_default_mode_on_a_launch_and_a_resume`),
+  through an ACP session mode where it has no mode option
+  (`::claude_with_session_modes_is_put_in_default_mode`), and gets no call
+  where it runs in it already
+  (`::claude_already_in_default_mode_gets_no_mode_change`). A planning
+  orchestrator ends there
+  (`::a_planning_claude_orchestrator_ends_in_default_mode`), and a refusal is
+  recorded (`::a_refused_default_mode_is_recorded_and_the_session_runs`). A
+  launch of an earlier release gets no call
+  (`acp.rs::a_launch_retained_by_an_earlier_release_sets_no_default_mode`).
 - A planning orchestrator's `ExitPlanMode` is refused in every permission
   mode (`plan_mode.rs::a_planning_orchestrator_is_refused_exit_plan_mode_in_every_permission_mode`),
   and is answered by the permission mode out of planning
