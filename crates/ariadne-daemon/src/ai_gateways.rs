@@ -1,5 +1,6 @@
 //! The daemon's calls to the user's OpenAI-compatible AI gateways (042).
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ariadne_api::ai_gateways::AiGatewayModelDto;
@@ -26,6 +27,8 @@ struct Entry {
     id: String,
     #[serde(default)]
     model_type: Option<String>,
+    #[serde(flatten)]
+    details: BTreeMap<String, Value>,
 }
 
 /// The `Authorization` value of a request to `gateway`, or `None` for a
@@ -79,6 +82,11 @@ async fn read_models(gateway: &StoredAiGateway) -> Result<Vec<AiGatewayModelDto>
             decision: entry.model_type.as_deref() == Some(DECISION),
             id: entry.id,
             model_type: entry.model_type,
+            details: entry
+                .details
+                .into_iter()
+                .map(|(field, value)| (redact(gateway, field), redact_value(gateway, value)))
+                .collect(),
         })
         .collect())
 }
@@ -112,6 +120,22 @@ fn redact(gateway: &StoredAiGateway, text: String) -> String {
     let quoted = Value::from(key).to_string();
     text.replace(&quoted[1..quoted.len() - 1], "[key]")
         .replace(key, "[key]")
+}
+
+/// `value` with the gateway's key replaced in each text and field name.
+fn redact_value(gateway: &StoredAiGateway, value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact(gateway, text)),
+        Value::Array(items) => items
+            .into_iter()
+            .map(|item| redact_value(gateway, item))
+            .collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(field, value)| (redact(gateway, field), redact_value(gateway, value)))
+            .collect(),
+        other => other,
+    }
 }
 
 /// What a refusal says: the message of an OpenAI error body, else its text.

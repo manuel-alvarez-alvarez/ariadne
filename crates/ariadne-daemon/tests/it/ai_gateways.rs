@@ -275,15 +275,48 @@ async fn models_marks_the_decision_models_and_sends_the_key() {
     assert_eq!(
         models,
         json!({"items": [
-            {"id": "d3-ultra-27B-MLX-8bit", "model_type": "decision", "decision": true},
-            {"id": "chat", "model_type": "llm", "decision": false},
-            {"id": "plain", "model_type": null, "decision": false},
+            {"id": "d3-ultra-27B-MLX-8bit", "model_type": "decision", "decision": true,
+             "details": {"object": "model", "owned_by": "omlx", "max_model_len": 262144}},
+            {"id": "chat", "model_type": "llm", "decision": false,
+             "details": {"object": "model"}},
+            {"id": "plain", "model_type": null, "decision": false,
+             "details": {"object": "model"}},
         ]})
     );
     let _: Value = h.get("/v1/ai-gateways/open/models").await;
     assert_eq!(
         *gateway.keys.lock().unwrap(),
         [Some("Bearer s3cret".to_owned()), None]
+    );
+}
+
+#[tokio::test]
+async fn model_details_never_repeat_the_key() {
+    let key = "s3cret";
+    let gateway = Gateway::start(Answer::Json(
+        StatusCode::OK,
+        json!({"data": [{
+            "id": "chat",
+            "note": format!("key {key}"),
+            "links": [{"url": format!("http://a/?key={key}"), key: 1}],
+            "size": 7,
+        }]}),
+    ))
+    .await;
+    let h = harness().await;
+    add(
+        &h,
+        json!({"name": "gw", "base_url": gateway.base_url, "api_key": key}),
+    )
+    .await;
+    let models: Value = h.get("/v1/ai-gateways/gw/models").await;
+    assert_eq!(
+        models["items"][0]["details"],
+        json!({
+            "note": "key [key]",
+            "links": [{"url": "http://a/?key=[key]", "[key]": 1}],
+            "size": 7,
+        })
     );
 }
 

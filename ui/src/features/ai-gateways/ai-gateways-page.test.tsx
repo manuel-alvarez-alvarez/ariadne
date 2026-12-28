@@ -6,7 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
-import type { AiGatewayDto } from "@/api"
+import type { AiGatewayDto, AiGatewayModelDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
@@ -320,37 +320,128 @@ it("shows the error of a failed removal in a toast", async () => {
   expect(await screen.findByText("Could not remove office")).toBeTruthy()
 })
 
+const MODELS: AiGatewayModelDto[] = [
+  {
+    id: "d3-ultra",
+    model_type: "decision",
+    decision: true,
+    details: {
+      object: "model",
+      owned_by: "omlx",
+      created: 1_767_225_600,
+      max_model_len: 262_144,
+      loaded: false,
+      pricing: { prompt: "0.1" },
+    },
+  },
+  { id: "qwen", model_type: "llm", decision: false, details: { context_length: 8_192 } },
+  { id: "plain", model_type: null, decision: false, details: {} },
+]
+
+/** Opens the models of omlx, and answers their table. */
+async function openModels(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Models of omlx" }))
+  return await screen.findByRole("table", { name: "Models of omlx" })
+}
+
 it("marks the decision models of a gateway", async () => {
   const user = userEvent.setup({ delay: null })
-  const seen = stubDaemon([OMLX], () =>
-    jsonResponse({
-      items: [
-        { id: "d3-ultra", model_type: "decision", decision: true },
-        { id: "qwen", model_type: "llm", decision: false },
-        { id: "plain", model_type: null, decision: false },
-      ],
-    }),
-  )
+  const seen = stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
   mount()
-  const show = await screen.findByRole("button", { name: "Models of omlx" })
+  await screen.findByRole("button", { name: "Models of omlx" })
   expect(seen.map((one) => one.path)).toEqual(["/v1/ai-gateways"])
 
-  await user.click(show)
+  const table = await openModels(user)
 
-  const panel = await screen.findByRole("list", { name: "Models of omlx" })
-  expect(
-    within(panel)
-      .getAllByRole("listitem")
-      .map((item) => [...item.children].map((part) => part.textContent)),
-  ).toEqual([
-    ["d3-ultra", "decision", "decision"],
-    ["qwen", "llm"],
-    ["plain", "—"],
+  const [head, ...body] = within(table).getAllByRole("row")
+  expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual([
+    "Model",
+    "Type",
+    "Context",
+    "Owner",
+  ])
+  expect(body.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+    ["d3-ultra", "decision", "262k", "omlx"],
+    ["qwen", "llm", "8.2k", "—"],
+    ["plain", "—", "—", "—"],
+  ])
+  expect(body.map((row) => row.querySelector('[data-slot="badge"]')?.textContent ?? null)).toEqual([
+    "decision",
+    null,
+    null,
   ])
   expect(seen.map((one) => one.path)).toContain("/v1/ai-gateways/omlx/models")
 
-  await user.click(show)
-  expect(screen.queryByRole("list", { name: "Models of omlx" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Models of omlx" }))
+  expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
+})
+
+/** Each label of the open panel with its value. */
+function facts(panel: HTMLElement): Record<string, string | null> {
+  return Object.fromEntries(
+    [...panel.querySelectorAll("dt")].map((label) => [
+      label.textContent,
+      label.nextElementSibling?.textContent ?? null,
+    ]),
+  )
+}
+
+it("shows the details of a model in a side panel", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
+  mount()
+  const table = await openModels(user)
+
+  const opener = within(table).getByRole("button", { name: "d3-ultra" })
+  opener.focus()
+  await user.keyboard("{Enter}")
+
+  const panel = await screen.findByRole("dialog", { name: "d3-ultra" })
+  const shown = facts(panel)
+  expect(shown).toMatchObject({
+    "Model ID": "d3-ultra",
+    Gateway: "omlx",
+    Type: "decision",
+    "Decision model": "Yes",
+    "Context window": "262,144 tokens",
+    Owner: "omlx",
+    object: "model",
+    loaded: "false",
+  })
+  expect(panel.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00.000Z")
+  expect(JSON.parse(shown.pricing ?? "")).toEqual({ prompt: "0.1" })
+  // A field with a fact of its own is not listed again under its raw name.
+  expect(Object.keys(shown)).not.toContain("max_model_len")
+
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(opener))
+})
+
+it("opens the panel from any cell of a model, and marks what the gateway does not say", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
+  mount()
+  const table = await openModels(user)
+
+  const opener = within(table).getByRole("button", { name: "plain" })
+  const row = opener.closest("tr") as HTMLElement
+  await user.click(row.lastElementChild as HTMLElement)
+
+  const panel = await screen.findByRole("dialog", { name: "plain" })
+  expect(facts(panel)).toEqual({
+    "Model ID": "plain",
+    Gateway: "omlx",
+    Type: "—",
+    "Decision model": "No",
+    "Context window": "—",
+    Owner: "—",
+    Created: "—",
+  })
+
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(opener))
 })
 
 it("says why a gateway does not answer", async () => {
@@ -364,5 +455,5 @@ it("says why a gateway does not answer", async () => {
 
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toBe("AI gateway omlx: connection refused")
-  expect(screen.queryByRole("list", { name: "Models of omlx" })).toBeNull()
+  expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
 })
