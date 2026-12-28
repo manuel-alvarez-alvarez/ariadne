@@ -46,7 +46,7 @@ pub(super) async fn call_ctx(store: &Store, headers: &HeaderMap) -> ApiResult<Ca
         // through the request routes; on a task it has the authority of an
         // agent that works none, which is what every task route then
         // refuses.
-        Some(Seat::Agent | Seat::Reviewer | Seat::Keeper) => Actor::Agent,
+        Some(Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer) => Actor::Agent,
     };
     Ok(CallCtx {
         actor,
@@ -55,9 +55,10 @@ pub(super) async fn call_ctx(store: &Store, headers: &HeaderMap) -> ApiResult<Ca
 }
 
 /// Ensure an agent session is scoped to the given task (users pass freely).
+/// An explainer reads its task and acts on none (044).
 pub(super) fn ensure_task_scope(ctx: &CallCtx, task_id: &str) -> ApiResult<()> {
     if let Some(session) = &ctx.session
-        && session.task_id.as_deref() != Some(task_id)
+        && (session.task_id.as_deref() != Some(task_id) || session.seat() == Some(Seat::Explainer))
         && session.seat() != Some(Seat::Orchestrator)
     {
         return Err(ApiError::forbidden(format!(

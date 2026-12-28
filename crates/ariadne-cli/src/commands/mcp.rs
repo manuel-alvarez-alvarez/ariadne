@@ -31,6 +31,9 @@ pub(crate) enum McpSeat {
     /// `ARIADNE_PULL_REQUEST_ID` set and seat `keeper`, which keeps a
     /// request of the user's own asked for by hand. It sits on no task.
     PullRequestKeeper,
+    /// The explainer of one change (044): a session with
+    /// `ARIADNE_EXPLANATION_ID` set, of a task or of a pull request.
+    Explainer,
 }
 
 impl McpSeat {
@@ -40,6 +43,7 @@ impl McpSeat {
             McpSeat::Agent => "agent",
             McpSeat::PullRequestReviewer => "pull request reviewer",
             McpSeat::PullRequestKeeper => "pull request keeper",
+            McpSeat::Explainer => "explainer",
         }
     }
 
@@ -108,6 +112,9 @@ impl McpSeat {
                 "reply_comment",
                 "escalate_comment",
             ],
+            // It reads one change and submits once: nothing it is listed
+            // moves a task or answers on a request (044).
+            McpSeat::Explainer => &["get_diff", "submit_explanation"],
         }
     }
 }
@@ -123,6 +130,8 @@ pub(crate) struct AriadneMcp {
     /// The request a review session reviews. A column's agent finds the
     /// request its task opened through the daemon instead (005).
     pull_request_id: Option<String>,
+    /// The explanation an explainer session submits.
+    explanation_id: Option<String>,
     /// The id of the request this task opened, kept after the first lookup
     /// that finds it. A lookup that finds none keeps nothing. The server
     /// keeps the id only: every read of the request stays live (013).
@@ -160,6 +169,7 @@ impl AriadneMcp {
             goal_id,
             task_id: std::env::var("ARIADNE_TASK_ID").ok(),
             pull_request_id,
+            explanation_id: std::env::var("ARIADNE_EXPLANATION_ID").ok(),
             found_pull_request_id: Default::default(),
             skill_index: std::env::var("ARIADNE_SKILL_INDEX").ok(),
             skill_supplements: std::env::var("ARIADNE_SKILL_SUPPLEMENTS").ok(),
@@ -239,6 +249,14 @@ impl AriadneMcp {
         self.client.get_json(path).await.map_err(to_mcp_err)
     }
 
+    async fn put<B: serde::Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<serde_json::Value, McpError> {
+        self.client.put_json(path, body).await.map_err(to_mcp_err)
+    }
+
     async fn post<B: serde::Serialize>(
         &self,
         path: &str,
@@ -300,6 +318,9 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
 /// turn text. The rule names no Ariadne tool: Ariadne shows the question the
 /// seat asked, and the seat's own playbook says how it reaches another agent.
 ///
+/// The explainer asks nothing: nobody waits in its console, and a turn that
+/// ends on a question ends its explanation (044).
+///
 /// Only the opening differs by seat: whether the seat asks at all, asks
 /// only where its work cannot go on, or asks every question with the tool.
 /// The closing is one tail, written once, so a rewording reaches every seat
@@ -315,6 +336,7 @@ fn ask_rule(seat: &McpSeat) -> String {
         McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "Ask the user only where the request cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text, then end the turn."
         }
+        McpSeat::Explainer => return "Ask the user nothing.".to_string(),
     };
     format!("{opening} {ASK_RULE_TAIL}")
 }
@@ -325,7 +347,7 @@ const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label wit
 
 /// How a seat that may keep or review a pull or merge request learns of its
 /// news: never by checking itself (026, 030). The orchestrator works no
-/// request, so it gets no line.
+/// request, and an explainer gets no news of one, so neither gets a line.
 ///
 /// This used to be the `pr-babysit` skill's own rule, repeated nowhere else
 /// it held: a review session needs it too, and a skill only a workflow
@@ -338,7 +360,7 @@ const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label wit
 /// it has.
 fn request_news_rule(seat: &McpSeat) -> &'static str {
     match seat {
-        McpSeat::Orchestrator => "",
+        McpSeat::Orchestrator | McpSeat::Explainer => "",
         McpSeat::Agent | McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "\n\nWhere you keep or review a pull or merge request, Ariadne wakes the session with its news. Do not wait on a timer or check it on your own."
         }
@@ -347,13 +369,15 @@ fn request_news_rule(seat: &McpSeat) -> &'static str {
 
 /// The seat a session's environment names: `ARIADNE_SEAT`, read as a seat
 /// of a pull request where `ARIADNE_PULL_REQUEST_ID` is set. A `reviewer`
-/// and a `keeper` exist only beside a request: no task has either.
+/// and a `keeper` exist only beside a request: no task has either. An
+/// `explainer` reads a task or a request (044).
 fn mcp_seat(seat: &str, pull_request: bool) -> Result<McpSeat> {
     Ok(match (seat, pull_request) {
         ("reviewer", true) => McpSeat::PullRequestReviewer,
         ("keeper", true) => McpSeat::PullRequestKeeper,
         ("orchestrator", false) => McpSeat::Orchestrator,
         ("agent", false) => McpSeat::Agent,
+        ("explainer", _) => McpSeat::Explainer,
         (other, _) => anyhow::bail!("unknown ARIADNE_SEAT for this session: {other:?}"),
     })
 }
@@ -424,7 +448,7 @@ Write no trailer anywhere: no `Co-Authored-By`, no "Generated with", no tool nam
 /// the ties in their own seat texts.
 fn request_words_rule(seat: &McpSeat) -> String {
     let end = match seat {
-        McpSeat::Orchestrator | McpSeat::Agent => return String::new(),
+        McpSeat::Orchestrator | McpSeat::Agent | McpSeat::Explainer => return String::new(),
         McpSeat::PullRequestReviewer => "submit the round with `submit_review`",
         McpSeat::PullRequestKeeper => "write the result in your turn text",
     };
@@ -433,10 +457,11 @@ fn request_words_rule(seat: &McpSeat) -> String {
     )
 }
 
-/// How a check runs. The orchestrator runs none, so its seat has no block.
+/// How a check runs. The orchestrator and the explainer run none, so
+/// neither seat has the block.
 fn check_rule(seat: &McpSeat) -> &'static str {
     match seat {
-        McpSeat::Orchestrator => "",
+        McpSeat::Orchestrator | McpSeat::Explainer => "",
         McpSeat::Agent | McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "Run every check this way:
 - Run it in the foreground, with a timeout up to ten minutes.
@@ -463,6 +488,7 @@ fn seat_text(seat: &McpSeat) -> &'static str {
         McpSeat::Agent => default_system_prompt(ariadne_core::Seat::Agent),
         McpSeat::PullRequestReviewer => pull_request_system_prompt(),
         McpSeat::PullRequestKeeper => pull_request_keeper_system_prompt(),
+        McpSeat::Explainer => default_system_prompt(ariadne_core::Seat::Explainer),
     }
 }
 
@@ -554,11 +580,12 @@ pub(crate) async fn serve() -> Result<()> {
 pub(crate) mod tests {
     use super::*;
 
-    const SEATS: [McpSeat; 4] = [
+    const SEATS: [McpSeat; 5] = [
         McpSeat::Orchestrator,
         McpSeat::Agent,
         McpSeat::PullRequestReviewer,
         McpSeat::PullRequestKeeper,
+        McpSeat::Explainer,
     ];
 
     /// What the launcher's skill index opens with.
@@ -572,6 +599,8 @@ pub(crate) mod tests {
             McpSeat::Agent => "coding",
             McpSeat::PullRequestReviewer => "pr-reviewer",
             McpSeat::PullRequestKeeper => "pr-babysit",
+            // It loads none: the index of a test session stands in for one.
+            McpSeat::Explainer => "coding",
         }
     }
 
@@ -583,6 +612,7 @@ pub(crate) mod tests {
         let skill_index = format!("{SKILL_INDEX_HEADER}\n- {}: Do the work.", skill_of(&seat));
         AriadneMcp {
             client: std::sync::Arc::new(client),
+            explanation_id: (seat == McpSeat::Explainer).then(|| "01EXPLANATION".into()),
             seat,
             session_id: "01SESSION".into(),
             goal_id: (!pull_request).then(|| "01GOAL".into()),
@@ -601,12 +631,7 @@ pub(crate) mod tests {
     /// list once, so the hint would stay after `finalize_plan`.
     #[test]
     fn no_tool_is_listed_read_only() {
-        for seat in [
-            McpSeat::Orchestrator,
-            McpSeat::Agent,
-            McpSeat::PullRequestReviewer,
-            McpSeat::PullRequestKeeper,
-        ] {
+        for seat in SEATS {
             let mcp = server_at(seat, Client::resolve(Some("http://127.0.0.1:1"), None));
             for tool in mcp.listed_tools() {
                 let hint = tool.annotations.as_ref().and_then(|a| a.read_only_hint);
@@ -688,11 +713,12 @@ pub(crate) mod tests {
                     "escalate_comment",
                 ][..],
             ),
+            (McpSeat::Explainer, &["get_diff", "submit_explanation"][..]),
         ] {
             assert_eq!(seat.tools(), tools, "the tools of the {seat:?}");
         }
 
-        /// Every tool the three seats are allowed between them, in one list,
+        /// Every tool the five seats are allowed between them, in one list,
         /// so a tool added or dropped is a line of this file.
         const EVERY_TOOL: &[&str] = &[
             "cancel_task",
@@ -718,6 +744,7 @@ pub(crate) mod tests {
             "reply_comment",
             "resolve_thread",
             "retry_task",
+            "submit_explanation",
             "submit_review",
             "switch_session",
             "update_task",
@@ -893,7 +920,28 @@ pub(crate) mod tests {
         assert!(!instructions.contains("01PR"), "{instructions}");
     }
 
-    /// The tools of the four seats together, deduplicated and sorted.
+    /// An explainer (044) is one seat whether it reads a task or a request,
+    /// and its instructions name no check, no request and no question.
+    #[test]
+    fn the_explainer_seat_reads_a_task_or_a_request_and_is_told_to_ask_nothing() {
+        for pull_request in [false, true] {
+            assert_eq!(
+                mcp_seat("explainer", pull_request).unwrap(),
+                McpSeat::Explainer
+            );
+        }
+        let mcp = server_at(
+            McpSeat::Explainer,
+            Client::resolve(Some("http://127.0.0.1:1"), None),
+        );
+        let instructions = mcp.get_info().instructions.expect("instructions");
+        assert!(instructions.contains("Ask the user nothing."));
+        for gone in ["question tool", "Run every check", "wakes the session"] {
+            assert!(!instructions.contains(gone), "{gone}: {instructions}");
+        }
+    }
+
+    /// The tools of the five seats together, deduplicated and sorted.
     fn distinct_tools() -> Vec<&'static str> {
         let mut tools: Vec<&str> = SEATS
             .iter()
@@ -985,7 +1033,7 @@ pub(crate) mod tests {
             assert!(!instructions.contains("01TASK"), "{seat:?}: {instructions}");
             assert_eq!(
                 instructions.contains("Run every check this way:"),
-                seat != McpSeat::Orchestrator,
+                !matches!(seat, McpSeat::Orchestrator | McpSeat::Explainer),
                 "{seat:?}: {instructions}"
             );
         }
@@ -1059,7 +1107,8 @@ pub(crate) mod tests {
         assert!(!instructions.contains("end the turn"), "{instructions}");
         assert!(!instructions.contains("End the turn"), "{instructions}");
 
-        for seat in SEATS {
+        // The explainer is told to ask nothing, in a test of its own.
+        for seat in SEATS.into_iter().filter(|s| *s != McpSeat::Explainer) {
             let mcp = server_at(
                 seat.clone(),
                 Client::resolve(Some("http://127.0.0.1:1"), None),
@@ -1247,6 +1296,7 @@ pub(crate) mod tests {
             McpSeat::Agent => ariadne_core::Seat::Agent,
             McpSeat::PullRequestReviewer => ariadne_core::Seat::Reviewer,
             McpSeat::PullRequestKeeper => ariadne_core::Seat::Keeper,
+            McpSeat::Explainer => ariadne_core::Seat::Explainer,
         }
     }
 
@@ -1257,7 +1307,7 @@ pub(crate) mod tests {
         use ariadne_store::defaults::{ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL};
         match seat {
             McpSeat::Orchestrator => Some(ORCHESTRATION_SKILL),
-            McpSeat::Agent => None,
+            McpSeat::Agent | McpSeat::Explainer => None,
             McpSeat::PullRequestReviewer => Some(PR_REVIEWER_SKILL),
             McpSeat::PullRequestKeeper => Some(PR_BABYSIT_SKILL),
         }
@@ -1275,7 +1325,7 @@ pub(crate) mod tests {
             .map(|skill| skill.name)
             .filter(|name| SkillSeat::of(name) == SkillSeat::Task);
         match seat {
-            McpSeat::Orchestrator => fixed_skill(seat).into_iter().collect(),
+            McpSeat::Orchestrator | McpSeat::Explainer => fixed_skill(seat).into_iter().collect(),
             McpSeat::Agent => tasks.collect(),
             // The keeper's fixed skill is `pr-babysit`, a task skill too; a
             // review session refuses it, so neither lists it twice.
@@ -1617,6 +1667,10 @@ pub(crate) mod tests {
                 McpSeat::PullRequestKeeper,
                 pull_request_keeper_system_prompt(),
             ),
+            (
+                McpSeat::Explainer,
+                default_system_prompt(ariadne_core::Seat::Explainer),
+            ),
         ] {
             let mcp = server_at(
                 seat.clone(),
@@ -1677,9 +1731,9 @@ pub(crate) mod tests {
     fn each_shared_rule_is_written_in_its_owner_alone() {
         use ariadne_store::defaults::{
             BUILTIN_SKILLS, default_prompt_text, default_system_prompt, exhausted_switch_notice,
-            pull_request_briefing_prompt, pull_request_keeper_briefing_prompt,
-            pull_request_keeper_system_prompt, pull_request_news_prompt,
-            pull_request_system_prompt,
+            explainer_briefing_prompt, pull_request_briefing_prompt,
+            pull_request_keeper_briefing_prompt, pull_request_keeper_system_prompt,
+            pull_request_news_prompt, pull_request_system_prompt,
         };
         let mut texts: Vec<(String, String)> = Vec::new();
         for seat in SEATS {
@@ -1710,6 +1764,7 @@ pub(crate) mod tests {
                 pull_request_keeper_briefing_prompt(),
             ),
             ("switch notice", exhausted_switch_notice()),
+            ("explainer briefing", explainer_briefing_prompt()),
         ] {
             texts.push((name.into(), text.into()));
         }
@@ -1722,11 +1777,12 @@ pub(crate) mod tests {
                 tool.description.as_deref().unwrap_or_default().into(),
             ));
         }
-        const EVERY_SEATS_RULES: [&str; 4] = [
+        const EVERY_SEATS_RULES: [&str; 5] = [
             "orchestrator session rules",
             "agent session rules",
             "pull request reviewer session rules",
             "pull request keeper session rules",
+            "explainer session rules",
         ];
         for (rule, markers, owners) in [
             (

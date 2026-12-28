@@ -1,11 +1,12 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-12-04
+updated: 2026-12-28
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
+  - crates/ariadne-daemon/tests/it/explanations.rs
   - crates/ariadne-daemon/tests/it/kept_requests.rs
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/attention.rs
@@ -277,6 +278,8 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     of the request's live reviewer session, else its live keeper: a keeper
     session of the request, or the current agent of the task that opened it
     (030). A session that has ended is not read, though its worktree is left.
+    A live explainer (044) lends no worktree to these reads:
+    `explanations.rs::an_explainer_lends_no_worktree_to_the_reads_of_its_request`.
     There is no copy of the task's reads: `head_sha` is that head, and the base is the
     one rule 12 picks. The file read needs no base: it reads no forge and
     fetches no remote. A request with no such worktree answers 409 with

@@ -13,6 +13,7 @@ fn ctx_with_flags(run_dir: PathBuf, extra_flags: Vec<String>) -> SpawnCtx {
         goal_id: Some("01goalxxxxxxxxxxxxxxxxxxxx".into()),
         task_id: Some("01taskxxxxxxxxxxxxxxxxxxxx".into()),
         pull_request_id: None,
+        explanation_id: None,
         seat: Seat::Agent,
         run_dir,
         cwd: PathBuf::from("/tmp/worktree"),

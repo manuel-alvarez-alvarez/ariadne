@@ -791,13 +791,11 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 - `task attach --step` resolves the named column's session whether or not it
   is the task's current one; without it, attach, logs and the revive pick
   the current column's session with the sessions of two columns live and
-  the left column listed first; `--seat` parses `orchestrator`, `agent` and
-  `reviewer`, while the core seat test also lists `keeper`; no CLI parser test
-  covers `keeper` yet
+  the left column listed first; `--seat` parses every seat word
   (`commands/attach.rs::resolve_step_finds_the_named_columns_session`,
   `::resolve_live_and_revive_pick_the_current_columns_session`,
   `cli/tests.rs::a_filter_takes_only_the_values_the_daemon_knows`,
-  `ariadne-core/src/lib.rs::the_seats_are_the_orchestrator_the_agent_the_pull_request_reviewer_and_the_keeper`).
+  `ariadne-core/src/lib.rs::the_seats_are_the_orchestrator_the_agent_the_reviewer_the_keeper_and_the_explainer`).
 - `--watch` is advertised on exactly `task ls`, `goal ls`, `session ls` and
   `attention`, and nowhere else
   (`cli/tests.rs::the_watch_flag_is_advertised_exactly_where_it_is_honored`,

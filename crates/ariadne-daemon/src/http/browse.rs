@@ -12,10 +12,12 @@ use ariadne_api::browse::{
     DiffQuery, FileContentsDto, FileQuery, TreeEntryChange, TreeEntryDto, TreeEntryKind,
     WorktreeTreeDto,
 };
+use ariadne_store::ExplanationSubject;
 
 use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
+use super::explanations::pinned_diff;
 use super::pull_requests::{change_base, diff_path, read_held, read_worktree};
 use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
@@ -26,18 +28,18 @@ const SNIFFED: u64 = 8000;
 
 /// A change to read: the commit `head`, against `base`, in the repository at
 /// `dir`.
-struct Subject {
-    dir: PathBuf,
+pub(super) struct Subject {
+    pub(super) dir: PathBuf,
     /// A ref or a commit, or [`EMPTY_TREE`] where nothing came before.
-    base: String,
+    pub(super) base: String,
     /// A full commit sha.
-    head: String,
+    pub(super) head: String,
 }
 
 /// The change of a task: its branch against [`task_base`], or, once it is
 /// merged, its merge commit against that commit's first parent — after the
 /// merge the branch is contained in the base, and it can be gone.
-async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
+pub(super) async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
     let task = state.store.get_task(id).await?;
     let repo = state.store.get_repository(&task.repo_id).await?;
     let dir = PathBuf::from(&repo.path);
@@ -101,7 +103,7 @@ async fn pull_subject(
 
 impl Subject {
     /// `git diff base...head`, narrowed by `query`.
-    async fn diff(&self, state: &AppState, query: &DiffQuery) -> ApiResult<String> {
+    pub(super) async fn diff(&self, state: &AppState, query: &DiffQuery) -> ApiResult<String> {
         let path = task_path(query.path.as_deref())?;
         let view = DiffView {
             stat: query.stat.unwrap_or(false),
@@ -238,14 +240,20 @@ fn kind(mode: &str) -> TreeEntryKind {
 
 /// Diff of the task branch against its base (`git diff base...branch`), or,
 /// once the task is merged, the diff its merge commit brought into the base.
+/// The task's explainer reads the change as its explanation started on it.
 #[utoipa::path(get, path = "/v1/tasks/{id}/diff", tag = "tasks",
     params(("id" = String, Path, description = "task id"), DiffQuery),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 404), (status = 409)))]
+    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
 pub(super) async fn diff(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<DiffQuery>,
+    headers: HeaderMap,
 ) -> ApiResult<String> {
+    let subject = ExplanationSubject::Task(id.clone());
+    if let Some(diff) = pinned_diff(&state, &headers, &subject, &query).await? {
+        return Ok(diff);
+    }
     task_subject(&state, &id).await?.diff(&state, &query).await
 }
 

@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -15,6 +15,7 @@ tests:
   - crates/ariadne-daemon/tests/it/acp_terminal.rs
   - crates/ariadne-daemon/tests/it/resume.rs
   - crates/ariadne-daemon/tests/it/switch.rs
+  - crates/ariadne-daemon/tests/it/explanations.rs
   - crates/ariadne-cli/src/commands/transcript.rs
   - crates/ariadne-console/src/trajectory/print.rs
   - crates/ariadne-console/src/app/tests.rs
@@ -581,6 +582,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::a_dropped_space_waits_for_the_cut_of_a_long_next_word`,
     `::every_control_string_goes_to_its_terminator`,
     `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
+69. An `explainer` session belongs to one explanation of a task or a pull request (044). It runs once.
+    A resume and a model switch of it are refused.
 
 ## Acceptance criteria
 
@@ -683,6 +686,8 @@ Number selection and question navigation use
     `ariadne-console::app::tests::an_unread_old_run_keeps_a_late_tool_by_its_place`
     also proves that a new tool enters the newest run.
     Existing run tests prove compatibility with hosts that omit `place`.
+
+55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 

@@ -874,6 +874,55 @@
         }
       }
     },
+    "/v1/explanations/{id}": {
+      "put": {
+        "tags": [
+          "explanations"
+        ],
+        "summary": "Submit the walkthrough, once, from the explanation's own session. The\nsession ends after the turn.",
+        "operationId": "submit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "explanation id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "no step, or anchors off the change, each one named"
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the explanation does not run"
+          }
+        }
+      }
+    },
     "/v1/fleet": {
       "get": {
         "tags": [
@@ -3962,7 +4011,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "The change under review, read in the reviewer session's worktree (029):\n`git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is\ngiven. The base is the remote's copy of the base branch where the\ncheckout holds one, else the local branch.",
+        "summary": "The change under review, read in the reviewer session's worktree (029):\n`git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is\ngiven. The base is the remote's copy of the base branch where the\ncheckout holds one, else the local branch. The request's explainer reads\nthe whole change as its explanation started on it (044).",
         "operationId": "diff",
         "parameters": [
           {
@@ -4024,6 +4073,75 @@
           "403": {},
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/pull-requests/{id}/explanation": {
+      "get": {
+        "tags": [
+          "explanations"
+        ],
+        "summary": "The newest explanation of the request's change.",
+        "operationId": "of_pull_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "pull request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/v1/pull-requests/{id}/explanations": {
+      "post": {
+        "tags": [
+          "explanations"
+        ],
+        "summary": "Start an explanation of the request's change: a fresh explainer session\nin the worktree of its live reviewer, or of the task that opened it.",
+        "operationId": "start_of_pull_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "pull request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "one runs already, or there is no worktree or model"
+          },
+          "502": {}
         }
       }
     },
@@ -6248,7 +6366,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.",
+        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.\nThe task's explainer reads the change as its explanation started on it.",
         "operationId": "diff",
         "parameters": [
           {
@@ -6296,8 +6414,77 @@
             }
           },
           "400": {},
+          "403": {},
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/explanation": {
+      "get": {
+        "tags": [
+          "explanations"
+        ],
+        "summary": "The newest explanation of the task's change.",
+        "operationId": "of_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/explanations": {
+      "post": {
+        "tags": [
+          "explanations"
+        ],
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, on the pin of the task's first column.",
+        "operationId": "start_of_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "one runs already, or there is no change, worktree or model"
+          }
         }
       }
     },
@@ -7450,6 +7637,46 @@
             "description": "Why the model cannot answer; null unless `state` is `unavailable`."
           }
         }
+      },
+      "AnchorDto": {
+        "type": "object",
+        "description": "The lines of one changed file that a step is about.",
+        "required": [
+          "path",
+          "start_line",
+          "end_line",
+          "side"
+        ],
+        "properties": {
+          "end_line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The last line, never before the first.",
+            "minimum": 1
+          },
+          "path": {
+            "type": "string",
+            "description": "The file, from the root of the repository. It is a file of the change."
+          },
+          "side": {
+            "$ref": "#/components/schemas/AnchorSide"
+          },
+          "start_line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The first line, from 1.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnchorSide": {
+        "type": "string",
+        "description": "The side of the change an anchor's lines are on.",
+        "enum": [
+          "old",
+          "new"
+        ]
       },
       "AnswerQuestionRequest": {
         "type": "object",
@@ -9694,6 +9921,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "An explanation of a change started or ended (044).",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ExplanationDto",
+                "description": "An explanation of a change started or ended (044)."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "explanation_updated"
+                ]
+              }
+            }
           }
         ],
         "description": "One domain event. Serialized as `{\"event\": \"<kind>\", \"data\": <payload>}`;\non the SSE wire the kind becomes the `event:` field and the payload alone\nthe `data:` field."
@@ -9818,6 +10065,109 @@
         "enum": [
           "asc",
           "desc"
+        ]
+      },
+      "ExplanationDto": {
+        "type": "object",
+        "description": "One explanation of a change.",
+        "required": [
+          "id",
+          "subject_kind",
+          "subject_id",
+          "head_sha",
+          "session_id",
+          "status",
+          "steps",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "head_sha": {
+            "type": "string",
+            "description": "The head of the change at the start, which `new` lines are lines of."
+          },
+          "id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The explainer session."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExplanationStatus"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExplanationStepDto"
+            },
+            "description": "The steps in reading order; empty until the status is `done`."
+          },
+          "subject_id": {
+            "type": "string",
+            "description": "The task or the pull request it explains."
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/ExplanationSubjectKind"
+          }
+        }
+      },
+      "ExplanationStatus": {
+        "type": "string",
+        "description": "Where an explanation stands.",
+        "enum": [
+          "running",
+          "done",
+          "failed"
+        ]
+      },
+      "ExplanationStepDto": {
+        "type": "object",
+        "description": "One step of a walkthrough.",
+        "required": [
+          "title",
+          "body",
+          "anchors"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnchorDto"
+            },
+            "description": "The lines the step is about, or none for a step about the whole."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExplanationSubjectKind": {
+        "type": "string",
+        "description": "What an explanation is of.",
+        "enum": [
+          "task",
+          "pull_request"
         ]
       },
       "FailRemoteDependencyRequest": {
@@ -13466,12 +13816,13 @@
       },
       "Seat": {
         "type": "string",
-        "description": "Where an agent sits: the orchestrator of a goal, the agent of one workflow\ncolumn of a task, or the reviewer of a pull request (029).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
+        "description": "Where an agent sits: the orchestrator of a goal, the agent of one workflow\ncolumn of a task, the reviewer or keeper of a pull request (029, 032), or\nthe explainer of a change (044).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
         "enum": [
           "orchestrator",
           "agent",
           "reviewer",
-          "keeper"
+          "keeper",
+          "explainer"
         ]
       },
       "SessionDto": {
@@ -14743,6 +15094,23 @@
             "type": "string"
           }
         }
+      },
+      "SubmitExplanationRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/explanations/{id}`.",
+        "required": [
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExplanationStepDto"
+            },
+            "description": "The steps of the walkthrough, in reading order."
+          }
+        },
+        "additionalProperties": false
       },
       "SubmitReviewRequest": {
         "type": "object",
@@ -17231,6 +17599,10 @@
     {
       "name": "tasks",
       "description": "Tasks, transitions, and what their agents say"
+    },
+    {
+      "name": "explanations",
+      "description": "Guided walkthroughs of a change, each written by a fresh explainer session"
     },
     {
       "name": "sessions",

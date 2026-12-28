@@ -13,8 +13,8 @@ use anyhow::{Context, Result, anyhow};
 use ariadne_core::models::agent_of;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
-    AgentPin, AgentSession, NewAgentEvent, NewSession, PrOperationOwner, PullRequest, Repository,
-    SessionFilter, Store, Task, TaskAgent, TaskFilter,
+    AgentPin, AgentSession, Explanation, NewAgentEvent, NewExplanation, NewSession,
+    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, Task, TaskAgent, TaskFilter,
 };
 
 use crate::acp::{AcpLaunch, AcpRuntime};
@@ -132,9 +132,13 @@ impl Launcher {
     /// launch the way any task agent's skill does. A review session is
     /// staffed by the daemon, so its skill is named in code too (029). A
     /// column's agent loads what it was staffed with, its column's skills
-    /// where it was staffed with none.
+    /// where it was staffed with none. An explainer loads none (044): its
+    /// work is its briefing's to say.
     async fn skills_of(&self, session: &AgentSession) -> Result<Vec<ariadne_store::Skill>> {
         let seat = session.seat().context("a staffed session needs a seat")?;
+        if seat == Seat::Explainer {
+            return Ok(Vec::new());
+        }
         if let Some(pull_request_id) = &session.pull_request_id {
             // A review or a keeper staffed as an operation's agent loads
             // what that agent was staffed with: its column's skills and the
@@ -156,10 +160,12 @@ impl Launcher {
                     .get_skill(ariadne_store::defaults::ORCHESTRATION_SKILL)
                     .await?,
             ],
-            Seat::Agent | Seat::Reviewer | Seat::Keeper => match &session.task_agent_id {
-                Some(id) => self.store.agent_skills(id).await?,
-                None => Vec::new(),
-            },
+            Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer => {
+                match &session.task_agent_id {
+                    Some(id) => self.store.agent_skills(id).await?,
+                    None => Vec::new(),
+                }
+            }
         })
     }
 
@@ -239,6 +245,14 @@ impl Launcher {
             }
             _ => false,
         };
+        let explanation_id = match seat {
+            Seat::Explainer => self
+                .store
+                .explanation_of_session(&session.id)
+                .await?
+                .map(|explanation| explanation.id),
+            _ => None,
+        };
         // The pin is `<agent>:<model>`; the agent is told only its own half.
         let model = session
             .model
@@ -253,6 +267,7 @@ impl Launcher {
             goal_id: session.goal_id.clone(),
             task_id: session.task_id.clone(),
             pull_request_id: session.pull_request_id.clone(),
+            explanation_id,
             seat,
             run_dir,
             cwd,
@@ -951,6 +966,10 @@ impl Launcher {
             self.cfg.portable.allows_session(&previous),
             "worker maintenance blocks new work"
         );
+        anyhow::ensure!(
+            previous.seat() != Some(Seat::Explainer),
+            "an explainer session runs once: start a new explanation"
+        );
         let internal = previous
             .internal_session_id
             .as_deref()
@@ -1039,6 +1058,10 @@ impl Launcher {
             self.cfg.portable.allows_session(&old),
             "worker maintenance blocks new work"
         );
+        anyhow::ensure!(
+            old.seat() != Some(Seat::Explainer),
+            "an explainer session keeps its model: start a new explanation"
+        );
         if old.goal_id.is_some()
             && self.store.session_goal(&old).await?.status() == GoalStatus::Cancelled
         {
@@ -1116,7 +1139,7 @@ impl Launcher {
             Some(Seat::Orchestrator) => self.orchestrator_switch(&old).await?,
             Some(_) if old.pull_request_id.is_some() => self.pull_request_switch(&old).await?,
             Some(Seat::Agent) => self.agent_switch(&old).await?,
-            Some(Seat::Reviewer | Seat::Keeper) => {
+            Some(Seat::Reviewer | Seat::Keeper | Seat::Explainer) => {
                 anyhow::bail!("a review or keeper session works for a request")
             }
         };
@@ -1338,24 +1361,24 @@ impl Launcher {
 
     /// Kill a session once its running turn stops, or once
     /// [`crate::timeouts::Timeouts::turn_end_grace`] runs out, whichever
-    /// comes first. The step call that ended the task is a tool call of
+    /// comes first. The call that ended the session's work is a tool call of
     /// that turn, and its result reaches the agent before the kill does. A
     /// session with no running turn is killed at once.
     ///
-    /// Answers whether the kill still waits. Once the agent process is
-    /// reaped, the scheduler is woken for the task, so its cleanup can go
-    /// on: a worktree removed while the agent still runs is one it may
-    /// still write to.
-    async fn kill_session_after_turn(&self, session_id: &str, task_id: &str) -> Result<bool> {
+    /// The kill still waits when this returns. Once the agent process is
+    /// reaped, the scheduler is woken for `task_id`, where there is one, so
+    /// its cleanup can go on: a worktree removed while the agent still runs
+    /// is one it may still write to.
+    pub(crate) async fn kill_session_after_turn(&self, session_id: &str, task_id: Option<&str>) {
         if !self.acp.hold_kill(session_id) {
-            return Ok(true);
+            return;
         }
         let turn_end = self.acp.turn_end(session_id).await;
         if turn_end.is_some() {
-            tracing::info!(task = %task_id, session = %session_id, "cleanup: the agent's turn ends before its kill");
+            tracing::info!(task = task_id, session = %session_id, "the agent's turn ends before its kill");
         }
         let (store, acp) = (self.store.clone(), self.acp.clone());
-        let (session_id, task_id) = (session_id.to_string(), task_id.to_string());
+        let (session_id, task_id) = (session_id.to_string(), task_id.map(str::to_string));
         tokio::spawn(async move {
             if let Some(turn_end) = turn_end {
                 turn_end.await;
@@ -1363,13 +1386,14 @@ impl Launcher {
             match kill_gated_session(&store, &acp, &session_id).await {
                 Ok(reaped) => reaped.await,
                 Err(e) => {
-                    tracing::warn!(session = %session_id, error = %e, "cleanup: killing the agent session failed");
+                    tracing::warn!(session = %session_id, error = %e, "killing the agent session failed");
                 }
             }
             acp.release_kill(&session_id);
-            acp.wake_task(&task_id);
+            if let Some(task_id) = task_id {
+                acp.wake_task(&task_id);
+            }
         });
-        Ok(true)
     }
 
     /// Follow the branch of every task that already has a worktree.
@@ -1435,17 +1459,15 @@ impl Launcher {
             })
             .await?
         {
-            if self.acp.is_user_resumed(&session.id) {
+            // An explainer reads the change of a task that is over as well
+            // as of one under way: only its worktree going ends it (044).
+            if self.acp.is_user_resumed(&session.id) || session.seat() == Some(Seat::Explainer) {
                 continue;
             }
             if let_turn_end {
-                if self
-                    .kill_session_after_turn(&session.id, &task.id)
-                    .await
-                    .unwrap_or(false)
-                {
-                    kill_waits = true;
-                }
+                self.kill_session_after_turn(&session.id, Some(&task.id))
+                    .await;
+                kill_waits = true;
                 continue;
             }
             if self.acp.is_running(&session.id) {
@@ -1495,6 +1517,7 @@ impl Launcher {
                 let wt = PathBuf::from(wt);
                 if wt.exists() {
                     tracing::info!(task = %task.id, worktree = %wt.display(), "cleanup: removing worktree");
+                    self.end_explainers_in(&wt).await?;
                     self.git.remove_worktree(&repo_path, &wt).await.ok();
                     removed_a_worktree = true;
                 }
@@ -1504,6 +1527,7 @@ impl Launcher {
             let wt = PathBuf::from(wt);
             if wt.exists() {
                 tracing::info!(task = %task.id, worktree = %wt.display(), "cleanup: removing worktree");
+                self.end_explainers_in(&wt).await?;
                 self.git.remove_worktree(&repo_path, &wt).await.ok();
                 if wt.exists() {
                     tracing::warn!(task = %task.id, worktree = %wt.display(), "cleanup: worktree removal failed, will retry");
@@ -1575,6 +1599,11 @@ impl Launcher {
     /// Where a request's worktree is cut: one per request, named by its id.
     fn pull_request_worktree_path(&self, pull_request_id: &str) -> PathBuf {
         self.cfg.worktree_root.join(format!("pr-{pull_request_id}"))
+    }
+
+    /// A request's worktree, where it is still on disk.
+    pub(crate) fn pull_request_worktree(&self, pull_request_id: &str) -> Option<PathBuf> {
+        Some(self.pull_request_worktree_path(pull_request_id)).filter(|path| path.is_dir())
     }
 
     /// Whether a request's worktree is still on disk.
@@ -2249,6 +2278,7 @@ impl Launcher {
                 }
             }
             tracing::info!(pull_request = %pull_request_id, worktree = %worktree.display(), "removing the request's worktree");
+            self.end_explainers_in(worktree).await?;
             self.git.remove_worktree(&repo_path, worktree).await?;
         }
         self.git.prune_worktrees(&repo_path).await.ok();
@@ -2290,6 +2320,57 @@ impl Launcher {
             briefing: Some(briefing),
             resume: None,
         })
+    }
+}
+
+/// The explainer of a change (044): one session per explanation, with no
+/// conversation before it and none after it.
+impl Launcher {
+    /// Start an explanation: its row, its session and an agent on the
+    /// session, briefed with `briefing` in the worktree `new` names. A start
+    /// that got no agent up leaves the explanation `failed`.
+    pub(crate) async fn spawn_explainer(
+        &self,
+        new: NewExplanation,
+        briefing: String,
+    ) -> Result<Explanation> {
+        let worktree = PathBuf::from(&new.worktree_path);
+        let (explanation, session) = self.store.start_explanation(new).await?;
+        if let Err(e) = self.spawn(&session, worktree, briefing).await {
+            let why = format!("the explainer did not start: {e:#}");
+            self.store.fail_explanation(&explanation.id, &why).await?;
+            self.store
+                .set_session_status(&session.id, SessionStatus::Failed)
+                .await?;
+            return Err(e);
+        }
+        self.store
+            .get_explanation(&explanation.id)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// End every explainer that reads in `worktree`, which is about to go.
+    async fn end_explainers_in(&self, worktree: &Path) -> Result<()> {
+        for session in self.store.unsettled_explainers().await? {
+            if session.worktree_path.as_deref().map(Path::new) == Some(worktree) {
+                self.end_explainer(&session, "the worktree of the change was removed")
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// End an explainer now: its explanation fails for `reason` where it
+    /// still runs, and its agent is reaped before this returns.
+    pub(crate) async fn end_explainer(&self, session: &AgentSession, reason: &str) -> Result<()> {
+        if let Some(explanation) = self.store.explanation_of_session(&session.id).await? {
+            self.store.fail_explanation(&explanation.id, reason).await?;
+        }
+        kill_gated_session(&self.store, &self.acp, &session.id)
+            .await?
+            .await;
+        Ok(())
     }
 }
 

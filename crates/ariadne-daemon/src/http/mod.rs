@@ -16,6 +16,7 @@ mod dashboards;
 mod doctor;
 mod error;
 pub(crate) mod events;
+mod explanations;
 mod fleet;
 mod forge;
 mod goals;
@@ -202,6 +203,8 @@ impl AppState {
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
+        explanations::start_of_task, explanations::of_task, explanations::start_of_pull_request,
+        explanations::of_pull_request, explanations::submit,
         browse::pull_request_tree, browse::pull_request_file,
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
@@ -270,6 +273,7 @@ impl AppState {
         (name = "pull-requests", description = "The tracked pull request ledger"),
         (name = "issues", description = "Open issues read from enabled forges"),
         (name = "tasks", description = "Tasks, transitions, and what their agents say"),
+        (name = "explanations", description = "Guided walkthroughs of a change, each written by a fresh explainer session"),
         (name = "sessions", description = "Agent sessions, and the console each one is driven through"),
         (name = "events", description = "Agent events the ACP runtime reports, and the live domain-event stream"),
         (name = "models", description = "The model catalog discovery found each registry agent offering"),
@@ -328,6 +332,14 @@ pub fn router(state: AppState) -> Router {
             post(pull_requests::escalate),
         )
         .route("/v1/pull-requests/{id}/diff", get(pull_requests::diff))
+        .route(
+            "/v1/pull-requests/{id}/explanations",
+            post(explanations::start_of_pull_request),
+        )
+        .route(
+            "/v1/pull-requests/{id}/explanation",
+            get(explanations::of_pull_request),
+        )
         .route(
             "/v1/pull-requests/{id}/tree",
             get(browse::pull_request_tree),
@@ -517,6 +529,12 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks/{id}/diff", get(browse::diff))
         .route("/v1/tasks/{id}/tree", get(browse::tree))
         .route("/v1/tasks/{id}/files", get(browse::file))
+        .route(
+            "/v1/tasks/{id}/explanations",
+            post(explanations::start_of_task),
+        )
+        .route("/v1/tasks/{id}/explanation", get(explanations::of_task))
+        .route("/v1/explanations/{id}", put(explanations::submit))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))
         .route(

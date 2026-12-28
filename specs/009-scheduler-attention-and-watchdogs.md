@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -22,6 +22,7 @@ tests:
   - crates/ariadne-daemon/src/timeouts.rs
   - crates/ariadne-daemon/src/scheduler/auto_retry.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
+  - crates/ariadne-daemon/tests/it/explanations.rs
 ---
 
 # Scheduler, attention and watchdogs
@@ -334,9 +335,18 @@ the ACP runtime that takes a prompt (021).
     this host go, and the branch starts at the forge's copy of it where the
     branch was pushed, else at the base branch. A later start or retry keeps
     the rules above.
+52. No watchdog acts on an `explainer` session (044): no relaunch, no
+    automatic switch and no quiet clock. The scheduler acts on its end alone.
+    A turn or a process that ends with no submission fails its explanation.
+    A stop of the daemon is healed by the next full pass. Its attention lasts
+    while its explanation runs, and a pass over its task does not clear it.
 
 ## Acceptance criteria
 
+- Rule 52: `explanations::a_turn_that_ends_with_no_submission_fails_the_explanation_and_starts_nothing`,
+  `explanations::a_session_that_dies_fails_the_explanation_and_is_not_resumed`,
+  `explanations::an_explainer_whose_process_is_gone_fails_at_the_next_pass`,
+  `explanations::a_pass_over_the_task_leaves_what_the_explainer_raised`.
 - Rule 50, a quiet agent: `scheduler_attention::a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff`.
   Rule 50, an exhausted session: `auto_switch::an_exhausted_task_with_no_switch_left_fails_and_is_retried_later`.
   Rule 39, disabled switching: `auto_switch::disabled_auto_switch_stays_exhausted`.
@@ -582,5 +592,5 @@ the ACP runtime that takes a prompt (021).
 ## Sources
 
 `crates/ariadne-daemon/src/scheduler/` (`mod`, `goals`, `tasks`, `sweeps`,
-`quiet`, `pull_requests`), `crates/ariadne-daemon/src/attention.rs`,
+`quiet`, `pull_requests`, `explanations`), `crates/ariadne-daemon/src/attention.rs`,
 `crates/ariadne-daemon/src/http/events.rs`.
