@@ -41,6 +41,20 @@ ariadne ai-gateway rm office
 
 `edit` changes only what you name.
 
+## In the desktop app
+
+Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
+`set` or `—` for the key of each gateway.
+
+- **Add gateway** asks for a name, a base URL and an optional API key.
+- The pencil edits a gateway. The name stays. Leave **API key** empty to keep
+  the stored key, or select **Clear key** to remove it.
+- The bin removes a gateway, after you confirm.
+- The arrow shows the models of a gateway, with a **decision** badge on each
+  decision model. When the gateway does not answer, it shows the reason.
+
+The screen reads and writes `local`, whichever host the picker selects.
+
 ## The key
 
 The daemon keeps the key in its database and sends it to the gateway as a

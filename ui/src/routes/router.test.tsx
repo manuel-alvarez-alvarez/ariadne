@@ -32,6 +32,11 @@ it("mounts the permissions screen at #/permissions", async () => {
   expect(await screen.findByRole("heading", { name: "Permissions", level: 1 })).toBeDefined()
 })
 
+it("mounts the AI gateways screen at #/ai-gateways", async () => {
+  await open("/ai-gateways")
+  expect(await screen.findByRole("heading", { name: "AI Gateways", level: 1 })).toBeDefined()
+})
+
 it("mounts the workflows screen at #/workflows", async () => {
   await open("/workflows")
   expect(await screen.findByRole("heading", { name: "Workflows", level: 1 })).toBeDefined()

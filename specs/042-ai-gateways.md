@@ -1,6 +1,6 @@
 ---
 id: 042
-status: draft
+status: current
 updated: 2026-12-28
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
@@ -13,7 +13,7 @@ tests:
   - crates/ariadne-cli/src/commands/events.rs
   - ui/src/events/dispatch.test.ts
   - ui/src/features/ai-gateways/queries.test.tsx
-  - ui/scripts/check-unused.test.mjs
+  - ui/src/features/ai-gateways/ai-gateways-page.test.tsx
 ---
 
 # AI gateways
@@ -100,10 +100,10 @@ pushes, which is spec 037's (rules 23 and 145).
 23. The AI Gateways page lists the gateways, adds, edits and removes them, and
     shows the models of each one with the decision models marked. It never
     shows a key. It says why a gateway does not answer.
-    Until the page exists, `AWAITED` in `ui/scripts/check-unused.mjs` names
-    `src/features/ai-gateways/queries.ts`. The change that adds the page
-    removes that entry and its test: the check fails while an awaited file has
-    a production import.
+24. An add or an edit shows a refusal at the field it names. An edit keeps the
+    name. It writes nothing when nothing changes. It always sends `base_url`,
+    which the `PUT` requires, and sends `api_key` only for a new key or `""`
+    to clear it.
 
 ## Acceptance criteria
 
@@ -141,16 +141,23 @@ pushes, which is spec 037's (rules 23 and 145).
   `caches a created gateway and rereads the list`,
   `replaces a gateway with no key in the body, and rereads its models`
   and `drops a deleted gateway and its models`.
-- Rule 23, the awaited file: `ui/scripts/check-unused.test.mjs::allows an awaited module until the app imports it`.
 - Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
-  `lists each gateway and whether it has a key` (unbuilt),
-  `adds, edits and removes a gateway` (unbuilt),
-  `marks the decision models of a gateway` (unbuilt)
-  and `says why a gateway does not answer` (unbuilt).
-
-## Known gap
-
-The page of rule 23 is not built. Its data layer is.
+  `shows a skeleton while the gateways load`,
+  `lists each gateway and whether it has a key`,
+  `follows ai_gateway_updated and ai_gateway_deleted`,
+  `adds a gateway with its name, base URL and key`,
+  `edits a gateway and sends only the changed fields`,
+  `removes a gateway after a confirmation`,
+  `marks the decision models of a gateway`
+  and `says why a gateway does not answer`.
+- Rule 24, in the same file:
+  `sends no api_key for a new gateway with an empty one`,
+  `shows a 400 that names %s under that field`,
+  `shows a taken name under the name field`,
+  `shows the 400 of the refused name %s under the name field`,
+  `writes nothing when an edit changes nothing`,
+  `clears the key with api_key ""`
+  and `offers no Clear key for a gateway with no key`.
 
 ## Sources
 
@@ -159,6 +166,6 @@ The page of rule 23 is not built. Its data layer is.
 `crates/ariadne-daemon/src/http/ai_gateways.rs`,
 `crates/ariadne-daemon/src/hosts/sync.rs`, `crates/ariadne-daemon/src/sync_digest.rs`,
 `crates/ariadne-cli/src/commands/ai_gateway.rs`,
-`ui/src/features/ai-gateways/queries.ts`.
+`ui/src/features/ai-gateways/`.
 External: the OpenAI API reference, `GET /v1/models`. The `model_type` field is
 an extension of the gateway, for example oMLX.

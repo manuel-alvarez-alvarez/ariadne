@@ -25,10 +25,7 @@ const ENTRYPOINTS = new Set(["src/main.tsx"])
  * Modules that landed before the screen that imports them. Remove an entry
  * with the change that imports the file: the check fails on one that is left.
  */
-const AWAITED = new Set([
-  // The page task imports it next (specs/042-ai-gateways.md, rule 23).
-  "src/features/ai-gateways/queries.ts",
-])
+const AWAITED = new Set([])
 /** Generated; not ours to prune. */
 const GENERATED = new Set(["src/api/schema.d.ts"])
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".css"]

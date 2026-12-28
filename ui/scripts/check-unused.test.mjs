@@ -53,23 +53,6 @@ describe("check:unused", () => {
     expect(result.stdout).toContain("unused dependencies (1):\n  unused-package")
   })
 
-  // Delete this test with the last entry of `AWAITED`.
-  it("allows an awaited module until the app imports it", () => {
-    const awaited = "src/features/ai-gateways/queries.ts"
-    const files = { [awaited]: "export const awaitedExport = true\n" }
-    expect(check(fixture(files)).status).toBe(0)
-
-    const result = check(
-      fixture({
-        ...files,
-        "src/main.tsx":
-          'import "used-package"\nimport { awaitedExport } from "@/features/ai-gateways/queries"\n',
-      }),
-    )
-    expect(result.status).not.toBe(0)
-    expect(result.stdout).toContain(`${awaited}: remove it from AWAITED`)
-  })
-
   it("rejects an unused export", () => {
     const result = check(fixture({ "src/unused-export.ts": "export const unusedExport = true\n" }))
 
