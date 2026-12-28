@@ -19,6 +19,8 @@ pub struct WorktreeTreeDto {
 /// One file of a [`WorktreeTreeDto`].
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TreeEntryDto {
+    /// A path that is not UTF-8, or starts with `"`, is quoted as Git quotes
+    /// it: `"caf\351"`. Pass it back as it is.
     pub path: String,
     pub kind: TreeEntryKind,
     /// Null for a file the change leaves as it was.

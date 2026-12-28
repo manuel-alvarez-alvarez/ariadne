@@ -303,6 +303,58 @@ async fn a_task_on_an_unborn_base_reads_its_whole_branch_as_added() {
     );
 }
 
+/// Names that are not UTF-8, or that start with a quote, are quoted as Git
+/// quotes them: two that differ stay two, and each reads back by that name.
+/// The files go into the index directly, as not every filesystem holds them.
+#[tokio::test]
+async fn a_name_that_is_not_utf8_is_listed_quoted_and_reads_back() {
+    let t = Browsed::started().await;
+    sh(
+        &t.repo,
+        &format!(
+            "git checkout -q {branch} && \
+             one=$(echo one | git hash-object -w --stdin) && \
+             two=$(echo two | git hash-object -w --stdin) && \
+             {{ printf '100644 %s\tcaf\\351\\0' $one; printf '100644 %s\tcaf\\350\\0' $two; \
+                printf '100644 %s\t\"q\"\\0' $one; }} | git update-index -z --index-info && \
+             {COMMIT} odd && git checkout -qf main",
+            branch = t.task.branch
+        ),
+    );
+    let tree = t.read("tree").await;
+    let odd = [r#""\"q\"""#, r#""caf\350""#, r#""caf\351""#];
+    for name in odd {
+        assert!(
+            tree["entries"]
+                .as_array()
+                .unwrap()
+                .contains(&entry(name, "file", Some("added"), None)),
+            "{name} in {tree}"
+        );
+    }
+    for (name, text) in odd.into_iter().zip(["one\n", "two\n", "one\n"]) {
+        let query = percent(name);
+        let file = t.read(&format!("files?path={query}")).await;
+        assert_eq!(file["path"], name);
+        assert_eq!(file["text"], text);
+        let diff = t.text(&format!("diff?path={query}")).await;
+        assert_eq!(diff.matches("diff --git").count(), 1, "{name}: {diff}");
+        assert!(diff.contains(format!("+{text}").trim_end()), "{diff}");
+    }
+    // A quoted name is checked as the path it stands for.
+    for bad in [r#""../x""#, r#""/etc/passwd""#, r#""""#] {
+        for read in ["files", "diff"] {
+            let uri = t.uri(&format!("{read}?path={}", percent(bad)));
+            t.h.error(get(&uri), StatusCode::BAD_REQUEST).await;
+        }
+    }
+}
+
+/// `text` as the value of a query parameter.
+fn percent(text: &str) -> String {
+    text.bytes().map(|byte| format!("%{byte:02X}")).collect()
+}
+
 #[tokio::test]
 async fn the_openapi_document_names_the_task_reads() {
     let h = harness().await;

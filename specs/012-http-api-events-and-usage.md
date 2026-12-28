@@ -504,6 +504,9 @@ Each route reads a head commit against a base.
    A path that names no file at the head answers 404. A directory and a submodule are no file.
 5. A `path` that is blank, absolute or holds a `..` part answers 400. A files read with no `path` answers 400.
 6. The tree and file routes run Git plumbing on commits. They read no working file.
+7. A path is served as it is. A path that is not UTF-8, or starts with `"`, is quoted as Git quotes it.
+   The quoted form is between `"` marks. It escapes `"`, `\` and each byte outside printable ASCII.
+   `path` and `from_path` use this form. A `path` query takes it, and rule 5 checks the unquoted path.
 
 ## Acceptance criteria
 
@@ -517,6 +520,8 @@ Each route reads a head commit against a base.
 - A file read answers the committed contents, and no text for a large or binary file
   (`task_browse.rs::a_file_is_read_at_the_head_and_never_from_the_working_tree`,
   `::a_large_or_binary_file_answers_no_text`).
+- A name that is not UTF-8 is listed quoted and reads back
+  (`task_browse.rs::a_name_that_is_not_utf8_is_listed_quoted_and_reads_back`).
 - The diff takes `stat` and `path` (`task_browse.rs::the_task_diff_takes_a_stat_and_a_path`).
   A bad path and an absent file are refused (`::a_path_that_is_no_file_at_the_head_is_refused`).
   A task with no branch answers 409 (`::a_task_with_no_branch_answers_a_conflict`).

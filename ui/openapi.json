@@ -16351,7 +16351,8 @@
             "$ref": "#/components/schemas/TreeEntryKind"
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "A path that is not UTF-8, or starts with `\"`, is quoted as Git quotes\nit: `\"caf\\351\"`. Pass it back as it is."
           }
         }
       },

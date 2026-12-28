@@ -10,7 +10,7 @@ use super::{
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
-use crate::gitwt::DiffView;
+use crate::gitwt::{DiffView, path_bytes};
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
     PullRequestCommentDto, PullRequestCommentQuery, PullRequestDiffQuery, PullRequestDto,
@@ -1018,10 +1018,13 @@ pub(super) async fn diff(
 /// not blank, not absolute, and with no `..` part.
 pub(super) fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
     let Some(path) = path else { return Ok(None) };
-    let bad = path.trim().is_empty()
-        || std::path::Path::new(path).is_absolute()
-        || path.starts_with(['/', '\\'])
-        || path.split(['/', '\\']).any(|part| part == "..");
+    // A quoted name is checked as the path it stands for.
+    let bytes = path_bytes(path);
+    let named = String::from_utf8_lossy(&bytes);
+    let bad = named.trim().is_empty()
+        || std::path::Path::new(named.as_ref()).is_absolute()
+        || named.starts_with(['/', '\\'])
+        || named.split(['/', '\\']).any(|part| part == "..");
     if bad {
         return Err(ApiError::bad_request(format!(
             "{path:?} is not a path inside the repository"

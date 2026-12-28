@@ -7089,6 +7089,10 @@ export interface components {
             /** @description The path a renamed file had at the base, else null. */
             from_path?: string | null;
             kind: components["schemas"]["TreeEntryKind"];
+            /**
+             * @description A path that is not UTF-8, or starts with `"`, is quoted as Git quotes
+             *     it: `"caf\351"`. Pass it back as it is.
+             */
             path: string;
         };
         /** @enum {string} */
