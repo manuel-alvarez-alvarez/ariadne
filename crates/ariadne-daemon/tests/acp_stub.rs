@@ -585,6 +585,11 @@ impl StubState {
             }
             "session/new" => {
                 self.claim_writer(&sid, false)?;
+                if let Some(held) = self.script.get("new_wait_for").and_then(Value::as_str) {
+                    while !Path::new(held).exists() {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
                 let mut opened = Map::new();
                 opened.insert("sessionId".into(), json!(sid));
                 opened.insert("configOptions".into(), Value::Array(self.options.clone()));

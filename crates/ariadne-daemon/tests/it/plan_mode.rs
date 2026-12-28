@@ -472,6 +472,9 @@ async fn a_refused_default_mode_is_recorded_and_the_session_runs() {
 /// Where the repository decides permissions, a Claude that stays in `auto`
 /// gets no prompt: the launch ends with an error. That holds where it refuses `default`
 /// and where it does not offer it.
+///
+/// The stub holds `session/new` until the briefing is handed over: the launch
+/// ends on its own, and an ended launch takes no prompt.
 #[tokio::test]
 async fn claude_left_in_auto_gets_no_prompt_where_the_repository_decides() {
     let mut refusing = claude_like();
@@ -486,8 +489,14 @@ async fn claude_left_in_auto_gets_no_prompt_where_the_repository_decides() {
             let dir = tempfile::tempdir().unwrap();
             let (h, stub, cast) = claude(dir.path(), scripted.clone()).await;
             h.set_permission_mode(&cast.repo, mode).await;
+            // Held after discovery, which opens a session of its own.
+            let release = dir.path().join("open-the-session");
+            let mut held = scripted.clone();
+            held["new_wait_for"] = json!(release);
+            stub.reprogram(held);
 
             let session = h.start_agent(&cast.task, "develop").await;
+            std::fs::write(&release, "").unwrap();
             eventually(TIMEOUT, "the launch to end", || async {
                 h.session_status(&session).await == SessionStatus::Exited
             })
