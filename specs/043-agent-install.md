@@ -33,7 +33,8 @@ Out:
 - The order and the retry of the other host pushes: 037 and 041.
 - A consent file, a quarantine list, a setting for the order of the kinds,
   and Windows. Ariadne has none of them.
-- The cancel of an operation, and the choice of a version by the user.
+- The cancel of an operation by the user, and the choice of a version by the
+  user.
 
 ## Terms
 
@@ -102,6 +103,9 @@ Out:
 11. Ariadne downloads the `archive` of the target over HTTPS only, and checks
     each redirect in the same way. Reason: 37 of the 150 targets of the
     shipped index have no checksum, so the transport is their only protection.
+    A redirect to another scheme fails with the cause `download needs HTTPS`.
+    Ariadne follows 10 redirects at most. One more fails with the cause `too
+    many redirects`. Reason: 10 is the common limit of HTTP clients.
 12. An archive has a limit of 500 MiB. The cause is `archive is larger than
     500 MiB`. Reason: registry archives have tens of megabytes, and a much
     larger body is a fault.
@@ -319,10 +323,16 @@ Out:
     version, entry}]}`. The set has each installed agent of the source that no
     custom entry of the source replaces. `entry` is the JSON of the record.
     Reason: the index of the host can have another version.
-54. The host refuses a set with an invalid or repeated id or version with
-    `400`, and changes nothing. Else it saves the set (rule 28), answers `202`
-    with `AgentSetStatusDto`, and works in the background. Reason: a long
-    download must not hold the later pushes.
+54. The host checks the whole set before it saves anything. It answers `400`,
+    names the agent and changes nothing in each of these cases:
+    - An `id` or a `version` does not match rule 3.
+    - Two agents have the same `id`. Two agents can have the same `version`.
+    - `entry.id` is not `id`, or `entry.version` is not `version`.
+    - Rule 4 refuses the entry.
+
+    Else it saves the set (rule 28), answers `202` with `AgentSetStatusDto`,
+    and works in the background. Reason: a long download must not hold the
+    later pushes.
 55. The host makes its registry agents equal to the set:
     - It installs a missing agent, with the kind for its own platform.
     - It moves an agent at another version to the version of the set, by
@@ -348,6 +358,23 @@ Out:
     `host_check`, and installs the agent when the runner is there. The same
     set in a new `PUT` tries each `failed` agent again. A host start continues
     the work of its saved set.
+57a. The set that the host saved last is the only one that counts. The host
+    saves the sets one at a time, in the order in which it takes the requests.
+    When it saves a set that differs from the one before it:
+    - A running operation continues where the new set has the same id and
+      version. Else the host stops it, as a failed install or upgrade (rules 9
+      and 32), but with no `error`. The host then starts the work of the new
+      set for that agent.
+    - The write of a record checks the saved set under the lock of the save. A
+      result for a version that the set does not have writes no record, and
+      its version directory goes.
+    - A removal that waits ends where the new set has the agent. Rule 55 then
+      compares the versions. An agent that the new set does not have gets a
+      removal, or no row where it has no record.
+
+    From the `202` on, each answer of rule 56 is about the new set. An agent
+    whose version is not yet installed is `pending` at the new version, also
+    while the host stops the old operation.
 58. The source pushes the set after the AI gateways and before the AI
     permission settings (037 rule 23), and after each change of its records.
     The digest item `acp_agents` (041 rule 33) covers the ids and versions of
@@ -370,6 +397,15 @@ Out:
     with a saved set is managed for its first 5 minutes. A managed host
     refuses rules 34 to 36, and the message says to use the source. A host
     that lost its source accepts them.
+60a. A host that is not managed owns its agents. When it starts an operation
+    or an uninstall of rules 34 to 36, it first deletes its saved set, and
+    stops the work of that set as rule 57a states. A refused request, and an
+    install that does nothing, keep the set. Without a saved set, the host
+    does no work of a set, also after a restart, so nothing undoes the command
+    of the user. The digest then has no item `acp_agents`. When the source
+    connects again, its first digest read finds no item, and the source pushes
+    its set, also where the set did not change. The versions of the source
+    then win.
 
 ### Host setup and host update
 
@@ -450,7 +486,8 @@ In `crates/ariadne-daemon/tests/it/agent_install.rs`:
 - Rule 9: `a_failed_install_leaves_no_directory` (unbuilt) and
   `a_uvx_agent_starts_after_the_rename_of_its_directory` (unbuilt).
 - Rule 10: `a_start_removes_temporary_and_unrecorded_directories` (unbuilt).
-- Rule 11: `an_archive_or_a_redirect_over_plain_http_is_refused` (unbuilt).
+- Rule 11: `an_archive_or_a_redirect_over_plain_http_is_refused` (unbuilt) and
+  `ten_redirects_install_and_the_eleventh_fails` (unbuilt).
 - Rules 12 and 17: `an_archive_over_a_size_limit_fails` (unbuilt).
 - Rule 13: `a_download_with_no_byte_for_the_limit_stops` (unbuilt).
 - Rule 14: `a_checksum_is_compared_without_case_and_a_wrong_one_fails` (unbuilt)
@@ -512,23 +549,45 @@ In `ui/src/features/agents/agent-install.test.tsx`:
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
 - Rule 53: `the_source_sends_its_set_without_replaced_agents` (unbuilt).
-- Rule 54: `a_bad_set_changes_nothing_and_a_good_one_answers_at_once` (unbuilt).
+- Rule 54: `a_bad_set_changes_nothing_and_a_good_one_answers_at_once` (unbuilt),
+  `two_agents_of_a_set_can_share_a_version` (unbuilt) and
+  `a_set_whose_entry_names_another_id_or_version_is_refused` (unbuilt).
 - Rule 55: `a_host_installs_the_versions_of_the_set_for_its_platform` (unbuilt),
   `a_host_removes_an_agent_outside_the_set_after_its_session` (unbuilt) and
   `a_custom_entry_of_the_host_stays` (unbuilt).
 - Rules 56 and 57: `the_status_names_each_state` (unbuilt),
   `a_blocked_agent_installs_when_its_runner_appears` (unbuilt) and
   `a_restarted_host_continues_its_set` (unbuilt).
+- Rule 57a: `a_new_set_replaces_an_install_that_runs` (unbuilt),
+  `a_late_result_of_an_old_set_writes_no_record` (unbuilt) and
+  `a_new_set_ends_a_removal_that_waits` (unbuilt).
 - Rule 58: `each_change_and_a_drifted_digest_push_the_set` (unbuilt).
 - Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host` (unbuilt) and
   `an_older_host_is_told_to_update_and_takes_its_other_settings` (unbuilt).
 - Rule 60: `a_managed_host_refuses_and_a_host_without_a_source_accepts` (unbuilt).
+- Rule 60a: `a_local_change_survives_a_restart_until_the_source_connects` (unbuilt) and
+  `an_unchanged_source_restores_its_set_after_a_local_change` (unbuilt).
 
 In `crates/ariadne-daemon/tests/it/hosts.rs`:
 
 - Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package` (unbuilt).
 - Rule 63: `inspection_lists_the_installed_agents_of_the_source` (unbuilt).
 - Rule 64: `an_update_leaves_the_agent_packages_of_an_earlier_setup` (unbuilt).
+
+## Known gap
+
+No rule of this spec is built, and no test that it cites exists. Three tasks
+remain:
+
+- Install, upgrade and remove agents in the daemon and the CLI: rules 1 to 49,
+  without the refusal `agent_managed` and the table `synced_agent_set`.
+- Replicate the installed agents to each host: rules 53 to 64, that refusal
+  and that table.
+- Install, upgrade and remove agents on the Desktop Agents page: rules 50 to
+  52.
+
+Each task removes the mark of the tests that it writes. The last one to land
+sets `status: current` and removes this account.
 
 ## Sources
 
