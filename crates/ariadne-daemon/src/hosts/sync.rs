@@ -91,7 +91,7 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
         false,
     );
     let mut pushes = Pushes::default();
-    for push in pusher.everything().await? {
+    for push in pusher.everything(false).await? {
         pusher.push(&push, &mut pushes).await?;
     }
     Ok(())
@@ -719,7 +719,11 @@ impl Pushes {
         }
         if let Push::All = push {
             self.after_drift = false;
-            match pusher.everything().await {
+            // The host has the set of an agent that it failed to install, so
+            // the digest alone asks for no new try.
+            let failed = |problem: &Problem| matches!(problem.push, Push::Agent(_));
+            let agents_again = self.problems.iter().any(failed);
+            match pusher.everything(agents_again).await {
                 Ok(items) => {
                     self.repair(&push);
                     for item in items.into_iter().rev() {
@@ -1281,9 +1285,9 @@ impl Pusher<'_> {
     /// learned permissions. The settings follow in the order of spec 037,
     /// rule 23: models, dashboards, tunnel, AI gateways, agents, AI permissions,
     /// configuration.
-    async fn everything(&mut self) -> Result<Vec<Push>, String> {
+    async fn everything(&mut self, agents_again: bool) -> Result<Vec<Push>, String> {
         if self.digest.mode != Mode::Absent
-            && let Some(items) = self.drift_pushes().await?
+            && let Some(items) = self.drift_pushes(agents_again).await?
         {
             return Ok(items);
         }
@@ -1413,12 +1417,12 @@ impl Pusher<'_> {
     /// digest differs from the host's (041 rules 34 and 35). Nothing is
     /// pushed for a key that only the host has.
     async fn drift(&mut self) -> Result<Vec<Push>, String> {
-        Ok(self.drift_pushes().await?.unwrap_or_default())
+        Ok(self.drift_pushes(false).await?.unwrap_or_default())
     }
 
     /// [`Pusher::drift`], or `None` for a host that has no digest, or one of
     /// a format this daemon does not know (041 rules 23 and 40).
-    async fn drift_pushes(&mut self) -> Result<Option<Vec<Push>>, String> {
+    async fn drift_pushes(&mut self, agents_again: bool) -> Result<Option<Vec<Push>>, String> {
         use crate::sync_digest as digest;
         self.next_digest = Some(Instant::now() + self.inner.timeouts.sync_digest_interval);
         let held = self.digest.last.as_ref().and_then(|(tag, _)| tag.clone());
@@ -1559,9 +1563,10 @@ impl Pusher<'_> {
         // A set that cannot be read is pushed, so its failure shows.
         let agents = self.agent_set().await.ok();
         let agents = agents.as_ref().map(agent_set_digest);
-        self.agents_taken = agents
-            .as_ref()
-            .is_some_and(|mine| !differs("acp_agents", mine));
+        self.agents_taken = !agents_again
+            && agents
+                .as_ref()
+                .is_some_and(|mine| !differs("acp_agents", mine));
         self.last_agents = agents.filter(|_| self.agents_taken);
         if !self.agents_taken {
             pushes.push(Push::Agents);

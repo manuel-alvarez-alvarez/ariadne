@@ -923,6 +923,41 @@ async fn an_agent_that_fails_after_another_one_is_a_problem_at_once() {
     local.state.hosts.shutdown().await;
 }
 
+/// The host has the set already, so its digest alone asks for no push.
+#[tokio::test]
+async fn a_sync_request_tries_a_failed_agent_again_at_once() {
+    let (_dir, stub) = stub(script());
+    let archives = Archives::of(ONE, Answer::bytes(b"no archive".to_vec()));
+    let far = host(&archives).await;
+    let make = harness()
+        .acp_index(index(&[binary("goose", "1.0.0", ONE)]))
+        .installed(&stub, &["goose"]);
+    // Only the request can try it again.
+    let timeouts = Timeouts {
+        host_sync_retry: 10 * TIMEOUT,
+        ..quick()
+    };
+    let local = source_with(&far, &Front::default(), make, "", timeouts).await;
+    until_sync(&local, SyncState::Failed).await;
+
+    let gate = Arc::new(Semaphore::new(0));
+    archives.put(ONE, archive(&stub).gated(&gate));
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    eventually(TIMEOUT, "the install to be tried again", || async {
+        archives.asked().len() == 2
+    })
+    .await;
+    let problems = sync_of(&local).await.problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].attempts, 1, "the new try has not failed");
+    gate.add_permits(1);
+    until_sync(&local, SyncState::InSync).await;
+    assert_eq!(version(&far, "goose").await.as_deref(), Some("1.0.0"));
+    local.state.hosts.shutdown().await;
+}
+
 #[tokio::test]
 async fn an_older_host_is_told_to_update_and_takes_its_other_settings() {
     let far = host(&Arc::default()).await;

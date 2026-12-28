@@ -395,6 +395,9 @@ Out:
     - `pending` keeps the host `pending`.
     - `failed` makes the host `failed`, with a problem of kind `failure` and
       the item `agent <id>`. The set is pushed again as 037 rule 25 states.
+      Each push of 037 rule 23 sends the set again while an agent is failed,
+      also where the digest does not differ. So a sync request (037 rule 144)
+      tries the agent again at once.
       `HostSyncDto.error` names each failed agent. An agent that fails while
       the set waits for that push is in both at the next read.
     - `blocked` is a problem of kind `warning` with the item `agent <id>` and
@@ -548,6 +551,7 @@ In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
   `a_new_set_ends_a_removal_that_waits`.
 - Rule 58: `each_change_and_a_drifted_digest_push_the_set`.
 - Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host`,
+  `a_sync_request_tries_a_failed_agent_again_at_once`,
   `an_agent_that_fails_after_another_one_is_a_problem_at_once` and
   `an_older_host_is_told_to_update_and_takes_its_other_settings`.
 - Rule 60: `a_managed_host_refuses_and_a_host_without_a_source_accepts`.
