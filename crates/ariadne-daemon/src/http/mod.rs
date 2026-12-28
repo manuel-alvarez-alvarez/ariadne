@@ -205,6 +205,7 @@ impl AppState {
         posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
         explanations::start_of_task, explanations::of_task, explanations::start_of_pull_request,
         explanations::of_pull_request, explanations::submit,
+        browse::pull_request_tree, browse::pull_request_file,
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
@@ -338,6 +339,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/pull-requests/{id}/explanation",
             get(explanations::of_pull_request),
+        )
+        .route(
+            "/v1/pull-requests/{id}/tree",
+            get(browse::pull_request_tree),
+        )
+        .route(
+            "/v1/pull-requests/{id}/files",
+            get(browse::pull_request_file),
         )
         .route(
             "/v1/pull-requests/{id}/reviews",

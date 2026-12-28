@@ -4145,6 +4145,53 @@
         }
       }
     },
+    "/v1/pull-requests/{id}/files": {
+      "get": {
+        "tags": [
+          "pull-requests"
+        ],
+        "summary": "One file at the head of a request's change.",
+        "operationId": "pull_request_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "pull request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "The file, relative to the repository root. Required.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContentsDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/pull-requests/{id}/reviews": {
       "post": {
         "tags": [
@@ -4190,6 +4237,40 @@
           "404": {},
           "409": {},
           "502": {}
+        }
+      }
+    },
+    "/v1/pull-requests/{id}/tree": {
+      "get": {
+        "tags": [
+          "pull-requests"
+        ],
+        "summary": "The files at the head of a request's change, and the ones it deleted.",
+        "operationId": "pull_request_tree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "pull request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeTreeDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
         }
       }
     },

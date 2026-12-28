@@ -686,6 +686,30 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
     assert_eq!(h.get::<Value>(&newest).await["status"], "done");
 }
 
+/// The session-less reads of a request take its reviewer's or keeper's
+/// worktree (029). An explainer that outlives its reviewer lends none.
+#[tokio::test]
+async fn an_explainer_lends_no_worktree_to_the_reads_of_its_request() {
+    let (h, _stub, _, repo, id) = a_request().await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let reviewer = idle_session(&h, &id).await;
+    h.agent.reprogram(held(&h));
+    let (_, session) = started(&h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    h.store
+        .set_session_status(&reviewer.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(h.session_status(&session).await.is_live());
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        h.error(
+            get(&format!("/v1/pull-requests/{id}/{rest}")),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    release(&h);
+}
+
 /// The row goes with its explanation, and the explainer goes with both.
 #[tokio::test]
 async fn removing_the_request_row_removes_its_explanations_and_ends_the_explainer() {

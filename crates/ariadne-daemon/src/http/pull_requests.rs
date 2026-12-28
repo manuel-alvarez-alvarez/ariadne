@@ -24,7 +24,7 @@ use ariadne_core::models::ModelRank;
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
     AgentSession, ExplanationSubject, ForgeIntegration, PrOperationEnd, PullRequest,
-    PullRequestComment, PullRequestFilter, PullRequestRow, StartPrOperation,
+    PullRequestComment, PullRequestFilter, PullRequestRow, SessionFilter, StartPrOperation,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -726,7 +726,7 @@ pub(super) async fn reply(
     // session alone keeps its wider reach, under its own name (029).
     if !from_review && comment.kind != "review_comment" {
         let keeping_agent = session.seat() == Some(ariadne_core::Seat::Keeper)
-            || (pull.origin_task_id.is_some() && session.seat() == Some(ariadne_core::Seat::Agent));
+            || (pull.origin_task_id.is_some() && session.seat() == Some(Seat::Agent));
         let unanswered_other_side = !comment.author_login.eq_ignore_ascii_case(&login)
             && !comment.from_review
             && !comment.answered;
@@ -1005,9 +1005,7 @@ pub(super) async fn diff(
     if let Some(diff) = pinned_diff(&state, &headers, &subject, &explained).await? {
         return Ok(diff);
     }
-    let session = own_session(&state, &headers, &row).await?;
-    let worktree = session_worktree(&session)
-        .ok_or_else(|| ApiError::conflict("the session has no worktree"))?;
+    let worktree = read_worktree(&state, &headers, &row).await?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
@@ -1034,6 +1032,72 @@ pub(super) async fn diff(
     }
     let pull = read_held(&state, row).await?;
     change_diff(&state, &worktree, &pull, view).await
+}
+
+/// The worktree a read of the request's change takes. A session that names
+/// the request reads its own worktree, and a call with no session reads the
+/// worktree of the request's live reviewer, else its keeper. A session of
+/// another request is refused. With no such worktree the read answers 409.
+pub(super) async fn read_worktree(
+    state: &AppState,
+    headers: &HeaderMap,
+    row: &PullRequestRow,
+) -> ApiResult<std::path::PathBuf> {
+    refuse_other_sessions(state, headers, row).await?;
+    let live_worktree = |session: &AgentSession| {
+        session
+            .status()
+            .is_live()
+            .then(|| session_worktree(session))
+            .flatten()
+    };
+    let own = match call_ctx(&state.store, headers).await?.session {
+        Some(session) => live_worktree(&session),
+        None => {
+            // The reviewer or keeper session of the request, and the agent of
+            // the task that opened it, which keeps it with no request of its own (030).
+            let mut sessions = state
+                .store
+                .list_sessions(SessionFilter {
+                    pull_request_id: Some(row.id.clone()),
+                    live_only: true,
+                    ..Default::default()
+                })
+                .await?;
+            if row.role == "author"
+                && let Some(task_id) = row.origin_task_id.clone()
+            {
+                let task = state.store.get_task(&task_id).await?;
+                let current = state.store.current_column_agent(&task).await?;
+                let task_sessions = state
+                    .store
+                    .list_sessions(SessionFilter {
+                        task_id: Some(task_id),
+                        live_only: true,
+                        ..Default::default()
+                    })
+                    .await?;
+                // Only the agent of the current column keeps it (030), not a
+                // live session of an earlier column.
+                sessions.extend(task_sessions.into_iter().filter(|session| {
+                    session.seat() == Some(Seat::Agent)
+                        && session.task_agent_id.is_some()
+                        && session.task_agent_id.as_deref()
+                            == current.as_ref().map(|a| a.id.as_str())
+                }));
+            }
+            // An explainer reads the change and keeps nothing (044).
+            sessions.retain(|session| session.seat() != Some(Seat::Explainer));
+            sessions.sort_by_key(|session| session.seat() != Some(Seat::Reviewer));
+            sessions.iter().find_map(live_worktree)
+        }
+    };
+    own.ok_or_else(|| {
+        ApiError::conflict(format!(
+            "pull request {} has no live reviewer or keeper worktree to read",
+            row.id
+        ))
+    })
 }
 
 /// The `path` of a diff query, where it is a path inside the repository:
@@ -1069,16 +1133,18 @@ async fn change_diff(
     view: DiffView<'_>,
 ) -> ApiResult<String> {
     let base = change_base(state, worktree, pull).await?;
+    let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     state
         .launcher
         .git
         .diff_view(worktree, &base, "HEAD", view)
         .await
-        .map_err(|e| ApiError::conflict(format!("{e:#}")))
+        .map_err(failed)
 }
 
-/// The base `pull` is read against in `worktree`: the remote's copy of the
-/// base branch where the checkout holds one, else the local branch.
+/// The ref the change of `pull` is read against in `worktree`: the remote's
+/// copy of the base branch where the checkout holds one, else the local
+/// branch.
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
