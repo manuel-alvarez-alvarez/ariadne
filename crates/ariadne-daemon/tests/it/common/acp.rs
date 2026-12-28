@@ -23,6 +23,8 @@
 //! session id, a subagent's, `updates_first` goes out before the turn's
 //! permission request, and `permission_session` names the session that asks — and the stored sessions a load or resume finds, which
 //! the script names, a file a load or resume waits on (`load_wait_for`),
+//! a Unix socket of the test's that a `session/new` connects to and waits
+//! on until the test closes the connection (`new_wait_for`),
 //! and how long the agent
 //! takes to come up at all (`start_delay`, in seconds). With `writer_child`
 //! it is codex-acp's shape: the conversation is written by a child process

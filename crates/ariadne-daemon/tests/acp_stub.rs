@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::Duration;
@@ -585,6 +586,12 @@ impl StubState {
             }
             "session/new" => {
                 self.claim_writer(&sid, false)?;
+                if let Some(held) = self.script.get("new_wait_for").and_then(Value::as_str) {
+                    // Blocks until the test closes its end.
+                    UnixStream::connect(held)
+                        .and_then(|mut gate| gate.read_to_end(&mut Vec::new()))
+                        .expect("wait on new_wait_for");
+                }
                 let mut opened = Map::new();
                 opened.insert("sessionId".into(), json!(sid));
                 opened.insert("configOptions".into(), Value::Array(self.options.clone()));
