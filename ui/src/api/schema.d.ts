@@ -362,6 +362,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/explanations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Submit the walkthrough, once, from the explanation's own session. The
+         *     session ends after the turn.
+         */
+        put: operations["explanations_submit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fleet": {
         parameters: {
             query?: never;
@@ -2282,11 +2302,49 @@ export interface paths {
          * The change under review, read in the reviewer session's worktree (029):
          *     `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
          *     given. The base is the remote's copy of the base branch where the
-         *     checkout holds one, else the local branch.
+         *     checkout holds one, else the local branch. The request's explainer reads
+         *     the whole change as its explanation started on it (044).
          */
         get: operations["pull-requests_diff"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pull-requests/{id}/explanation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest explanation of the request's change. */
+        get: operations["explanations_of_pull_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pull-requests/{id}/explanations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an explanation of the request's change: a fresh explainer session
+         *     in the worktree of its live reviewer, or of the task that opened it.
+         */
+        post: operations["explanations_start_of_pull_request"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3174,10 +3232,48 @@ export interface paths {
         /**
          * Diff of the task branch against its base (`git diff base...branch`), or,
          *     once the task is merged, the diff its merge commit brought into the base.
+         *     The task's explainer reads the change as its explanation started on it.
          */
         get: operations["tasks_diff"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/explanation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest explanation of the task's change. */
+        get: operations["explanations_of_task"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/explanations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an explanation of the task's change: a fresh explainer session in
+         *     the task's worktree, on the pin of the task's first column.
+         */
+        post: operations["explanations_start_of_task"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3692,6 +3788,27 @@ export interface components {
             /** @description Why the model cannot answer; null unless `state` is `unavailable`. */
             unavailable_reason: string | null;
         };
+        /** @description The lines of one changed file that a step is about. */
+        AnchorDto: {
+            /**
+             * Format: int32
+             * @description The last line, never before the first.
+             */
+            end_line: number;
+            /** @description The file, from the root of the repository. It is a file of the change. */
+            path: string;
+            side: components["schemas"]["AnchorSide"];
+            /**
+             * Format: int32
+             * @description The first line, from 1.
+             */
+            start_line: number;
+        };
+        /**
+         * @description The side of the change an anchor's lines are on.
+         * @enum {string}
+         */
+        AnchorSide: "old" | "new";
         /**
          * @description Body of `POST /v1/sessions/{id}/questions/{question_id}/answer`.
          *     `content` is present with `accept` only.
@@ -4494,6 +4611,11 @@ export interface components {
             data: components["schemas"]["FleetStateDto"];
             /** @enum {string} */
             event: "fleet_updated";
+        } | {
+            /** @description An explanation of a change started or ended (044). */
+            data: components["schemas"]["ExplanationDto"];
+            /** @enum {string} */
+            event: "explanation_updated";
         };
         /**
          * @description One reasoning effort an entry can be run at: the name it is passed by, and
@@ -4560,6 +4682,42 @@ export interface components {
          * @enum {string}
          */
         EventOrder: "asc" | "desc";
+        /** @description One explanation of a change. */
+        ExplanationDto: {
+            created_at: string;
+            ended_at?: string | null;
+            /** @description Why it failed. */
+            error?: string | null;
+            /** @description The head of the change at the start, which `new` lines are lines of. */
+            head_sha: string;
+            id: string;
+            /** @description The explainer session. */
+            session_id: string;
+            status: components["schemas"]["ExplanationStatus"];
+            /** @description The steps in reading order; empty until the status is `done`. */
+            steps: components["schemas"]["ExplanationStepDto"][];
+            /** @description The task or the pull request it explains. */
+            subject_id: string;
+            subject_kind: components["schemas"]["ExplanationSubjectKind"];
+        };
+        /**
+         * @description Where an explanation stands.
+         * @enum {string}
+         */
+        ExplanationStatus: "running" | "done" | "failed";
+        /** @description One step of a walkthrough. */
+        ExplanationStepDto: {
+            /** @description The lines the step is about, or none for a step about the whole. */
+            anchors: components["schemas"]["AnchorDto"][];
+            /** @description Markdown. */
+            body: string;
+            title: string;
+        };
+        /**
+         * @description What an explanation is of.
+         * @enum {string}
+         */
+        ExplanationSubjectKind: "task" | "pull_request";
         /** @description Fail one unauthorized draft revision after a source dependency failure. */
         FailRemoteDependencyRequest: {
             operation_id: string;
@@ -6057,14 +6215,15 @@ export interface components {
         };
         /**
          * @description Where an agent sits: the orchestrator of a goal, the agent of one workflow
-         *     column of a task, or the reviewer of a pull request (029).
+         *     column of a task, the reviewer or keeper of a pull request (029, 032), or
+         *     the explainer of a change (044).
          *
          *     A seat is a position, not an identity. Every agent below the orchestrator
          *     is generic, and what it can do comes from the skills it loads; the seat is
          *     only what the state machine and the launcher need to know about it.
          * @enum {string}
          */
-        Seat: "orchestrator" | "agent" | "reviewer" | "keeper";
+        Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6471,6 +6630,11 @@ export interface components {
             task?: string | null;
             title: string;
             turn_id: string;
+        };
+        /** @description Body of `PUT /v1/explanations/{id}`. */
+        SubmitExplanationRequest: {
+            /** @description The steps of the walkthrough, in reading order. */
+            steps: components["schemas"]["ExplanationStepDto"][];
         };
         /**
          * @description Body of `POST /v1/pull-requests/{id}/reviews` (029): one review, posted
@@ -8055,6 +8219,58 @@ export interface operations {
                 content: {
                     "text/event-stream": components["schemas"]["DomainEvent"];
                 };
+            };
+        };
+    };
+    explanations_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description explanation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitExplanationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            /** @description no step, or anchors off the change, each one named */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the explanation does not run */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -9957,6 +10173,81 @@ export interface operations {
             };
         };
     };
+    explanations_of_pull_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description pull request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    explanations_start_of_pull_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description pull request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description one runs already, or there is no worktree or model */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     "pull-requests_submit_review": {
         parameters: {
             query?: never;
@@ -11737,12 +12028,87 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    explanations_of_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    explanations_start_of_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description one runs already, or there is no change, worktree or model */
             409: {
                 headers: {
                     [name: string]: unknown;

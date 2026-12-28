@@ -1,0 +1,371 @@
+//! Explanations of a change (044): the start of one, the read of the
+//! newest, and the submission that ends it.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+
+use ariadne_api::browse::DiffQuery;
+use ariadne_api::explanations::{AnchorDto, ExplanationDto, StepDto, SubmitExplanationRequest};
+use ariadne_core::Seat;
+use ariadne_store::{
+    AgentPin, Explanation, ExplanationSubject, NewExplanation, PullRequest, StoreError, Task,
+};
+
+use super::AppState;
+use super::browse::{Subject, task_subject};
+use super::caller::call_ctx;
+use super::channel::unresolved;
+use super::convert::explanation_dto;
+use super::error::{ApiError, ApiResult, Json};
+use super::pull_requests::{change_base, read_held};
+use crate::agents::prompts;
+use crate::gitwt::{EMPTY_TREE, path_bytes};
+
+/// Start an explanation of the task's change: a fresh explainer session in
+/// the task's worktree, on the pin of the task's first column.
+#[utoipa::path(post, path = "/v1/tasks/{id}/explanations", tag = "explanations",
+    params(("id" = String, Path, description = "task id")),
+    responses((status = 202, body = ExplanationDto), (status = 403), (status = 404),
+        (status = 409, description = "one runs already, or there is no change, worktree or model")))]
+pub(super) async fn start_of_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
+    only_the_user(&state, &headers).await?;
+    let task = state.store.get_task(&id).await?;
+    let worktree = task_worktree(&task)
+        .ok_or_else(|| ApiError::conflict("the task has no worktree to read the change in"))?;
+    let change = task_subject(&state, &id).await?;
+    let pin = first_column_pin(&state, &task)
+        .await?
+        .ok_or_else(|| no_model("the task has no agent on its first column"))?;
+    start(
+        &state,
+        ExplanationSubject::Task(task.id),
+        change,
+        worktree,
+        pin,
+        &task.title,
+        &task.description,
+    )
+    .await
+}
+
+/// Start an explanation of the request's change: a fresh explainer session
+/// in the worktree of its live reviewer, or of the task that opened it.
+#[utoipa::path(post, path = "/v1/pull-requests/{id}/explanations", tag = "explanations",
+    params(("id" = String, Path, description = "pull request id")),
+    responses((status = 202, body = ExplanationDto), (status = 403), (status = 404),
+        (status = 409, description = "one runs already, or there is no worktree or model"), (status = 502)))]
+pub(super) async fn start_of_pull_request(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
+    only_the_user(&state, &headers).await?;
+    let row = state.store.get_pull_request(&id).await?;
+    let pull = read_held(&state, row).await?;
+    let origin = match &pull.origin_task_id {
+        Some(task_id) => match state.store.get_task(task_id).await {
+            Ok(task) => Some(task),
+            Err(StoreError::NotFound { .. }) => None,
+            Err(e) => return Err(e.into()),
+        },
+        None => None,
+    };
+    let worktree = state
+        .launcher
+        .pull_request_worktree(&pull.id)
+        .or_else(|| origin.as_ref().and_then(task_worktree))
+        .ok_or_else(|| ApiError::conflict("no worktree holds the change of the request"))?;
+    let pin = pull_request_pin(&state, &pull, origin.as_ref()).await?;
+    let git = &state.launcher.git;
+    let change = Subject {
+        base: change_base(&state, &worktree, &pull).await?,
+        head: git.commit_id(&worktree, "HEAD").await.map_err(unresolved)?,
+        dir: worktree.clone(),
+    };
+    let about = [prompts::fence(&pull.url), prompts::fence(&pull.body)]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    start(
+        &state,
+        ExplanationSubject::PullRequest(pull.id),
+        change,
+        worktree,
+        pin,
+        &prompts::fence(&pull.title),
+        &about,
+    )
+    .await
+}
+
+/// The newest explanation of the task's change.
+#[utoipa::path(get, path = "/v1/tasks/{id}/explanation", tag = "explanations",
+    params(("id" = String, Path, description = "task id")),
+    responses((status = 200, body = ExplanationDto), (status = 404)))]
+pub(super) async fn of_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ExplanationDto>> {
+    state.store.get_task(&id).await?;
+    newest(&state, ExplanationSubject::Task(id)).await
+}
+
+/// The newest explanation of the request's change.
+#[utoipa::path(get, path = "/v1/pull-requests/{id}/explanation", tag = "explanations",
+    params(("id" = String, Path, description = "pull request id")),
+    responses((status = 200, body = ExplanationDto), (status = 404)))]
+pub(super) async fn of_pull_request(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ExplanationDto>> {
+    state.store.get_pull_request(&id).await?;
+    newest(&state, ExplanationSubject::PullRequest(id)).await
+}
+
+/// Submit the walkthrough, once, from the explanation's own session. The
+/// session ends after the turn.
+#[utoipa::path(put, path = "/v1/explanations/{id}", tag = "explanations",
+    params(("id" = String, Path, description = "explanation id")),
+    request_body = SubmitExplanationRequest,
+    responses((status = 200, body = ExplanationDto),
+        (status = 400, description = "no step, or anchors off the change, each one named"),
+        (status = 403), (status = 404), (status = 409, description = "the explanation does not run")))]
+pub(super) async fn submit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SubmitExplanationRequest>,
+) -> ApiResult<Json<ExplanationDto>> {
+    let explanation = state.store.get_explanation(&id).await?;
+    let caller = call_ctx(&state.store, &headers).await?.session;
+    if caller.is_none_or(|session| session.id != explanation.session_id) {
+        return Err(ApiError::forbidden(format!(
+            "only session {} submits explanation {id}",
+            explanation.session_id
+        )));
+    }
+    if !explanation.is_running() {
+        return Err(ApiError::conflict(format!(
+            "the explanation is {}, and takes no steps",
+            explanation.status
+        )));
+    }
+    check_steps(&state, &explanation, &req.steps).await?;
+    let steps = serde_json::to_value(&req.steps).map_err(unresolved)?;
+    let done = state.store.finish_explanation(&id, &steps).await?;
+    state
+        .launcher
+        .kill_session_after_turn(&done.session_id, None)
+        .await;
+    Ok(Json(explanation_dto(done)))
+}
+
+/// The diff an explainer reads: of the two commits its explanation started
+/// on, whatever was committed since. `None` for every other caller.
+pub(super) async fn pinned_diff(
+    state: &AppState,
+    headers: &HeaderMap,
+    subject: &ExplanationSubject,
+    query: &DiffQuery,
+) -> ApiResult<Option<String>> {
+    let Some(session) = call_ctx(&state.store, headers).await?.session else {
+        return Ok(None);
+    };
+    if session.seat() != Some(Seat::Explainer) {
+        return Ok(None);
+    }
+    let explanation = state
+        .store
+        .explanation_of_session(&session.id)
+        .await?
+        .filter(|explanation| explanation.subject() == *subject)
+        .ok_or_else(|| {
+            ApiError::forbidden(format!("session {} explains another change", session.id))
+        })?;
+    let change = Subject {
+        dir: checkout_of(state, &explanation).await?,
+        base: explanation.base_sha,
+        head: explanation.head_sha,
+    };
+    change.diff(state, query).await.map(Some)
+}
+
+async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+    match call_ctx(&state.store, headers).await?.session {
+        Some(_) => Err(ApiError::forbidden("only the user starts an explanation")),
+        None => Ok(()),
+    }
+}
+
+async fn start(
+    state: &AppState,
+    subject: ExplanationSubject,
+    change: Subject,
+    worktree: PathBuf,
+    pin: AgentPin,
+    title: &str,
+    about: &str,
+) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
+    let base_sha = state
+        .launcher
+        .git
+        .merge_base(&change.dir, &change.base, &change.head)
+        .await
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
+    let worktree = worktree.display().to_string();
+    let briefing = prompts::explainer_briefing(title, about, &worktree, &base_sha, &change.head);
+    let explanation = state
+        .launcher
+        .spawn_explainer(
+            NewExplanation {
+                subject,
+                base_sha,
+                head_sha: change.head,
+                pin,
+                worktree_path: worktree,
+            },
+            briefing,
+        )
+        .await
+        .map_err(|e| match e.downcast::<StoreError>() {
+            Ok(store) => store.into(),
+            Err(other) => ApiError::conflict(format!("{other:#}")),
+        })?;
+    Ok((StatusCode::ACCEPTED, Json(explanation_dto(explanation))))
+}
+
+async fn newest(state: &AppState, subject: ExplanationSubject) -> ApiResult<Json<ExplanationDto>> {
+    match state.store.latest_explanation(&subject).await? {
+        Some(explanation) => Ok(Json(explanation_dto(explanation))),
+        None => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the change has no explanation",
+        )),
+    }
+}
+
+/// The task's worktree, where it is still on disk.
+fn task_worktree(task: &Task) -> Option<PathBuf> {
+    task.worktree_path
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+}
+
+fn no_model(why: &str) -> ApiError {
+    ApiError::conflict(format!("{why}, so there is no model to explain with"))
+}
+
+/// The pin of the agent on the task's first column. The agents are listed
+/// as they were staffed, so the column is read off the workflow.
+async fn first_column_pin(state: &AppState, task: &Task) -> ApiResult<Option<AgentPin>> {
+    let steps = state.store.task_steps(task).await?;
+    let agents = state.store.list_task_agents(&task.id).await?;
+    let first = match steps.first() {
+        Some(step) => agents.into_iter().find(|agent| agent.step == step.id),
+        None => agents.into_iter().next(),
+    };
+    Ok(first.map(|agent| AgentPin {
+        model: agent.model,
+        effort: agent.effort,
+    }))
+}
+
+/// The pin of the task that opened the request, or, with none, the pin of
+/// the request's review.
+async fn pull_request_pin(
+    state: &AppState,
+    pull: &PullRequest,
+    origin: Option<&Task>,
+) -> ApiResult<AgentPin> {
+    if let Some(task) = origin {
+        return first_column_pin(state, task)
+            .await?
+            .ok_or_else(|| no_model("the task of the request has no agent on its first column"));
+    }
+    match pull.review_model.as_deref().filter(|m| !m.is_empty()) {
+        Some(model) => Ok(AgentPin {
+            model: model.to_string(),
+            effort: pull.review_effort.clone(),
+        }),
+        None => Err(no_model("the request has no task and no review")),
+    }
+}
+
+/// The checkout that holds both commits of the explanation: the
+/// repository's own, which outlives every worktree cut from it.
+async fn checkout_of(state: &AppState, explanation: &Explanation) -> ApiResult<PathBuf> {
+    let repo_id = match explanation.subject() {
+        ExplanationSubject::Task(id) => state.store.get_task(&id).await?.repo_id,
+        ExplanationSubject::PullRequest(id) => {
+            state.store.get_pull_request(&id).await?.repository_id
+        }
+    };
+    Ok(PathBuf::from(
+        state.store.get_repository(&repo_id).await?.path,
+    ))
+}
+
+/// Refuse a walkthrough with no step, and one with anchors off the change,
+/// each named with what is wrong with it.
+async fn check_steps(
+    state: &AppState,
+    explanation: &Explanation,
+    steps: &[StepDto],
+) -> ApiResult<()> {
+    if steps.is_empty() {
+        return Err(ApiError::bad_request("a walkthrough has at least one step"));
+    }
+    let checkout = checkout_of(state, explanation).await?;
+    let changed: HashSet<Vec<u8>> = state
+        .launcher
+        .git
+        .changed_paths(&checkout, &explanation.base_sha, &explanation.head_sha)
+        .await
+        .map_err(unresolved)?
+        .into_iter()
+        .flat_map(|change| [Some(change.path), change.from_path])
+        .flatten()
+        .map(|path| path_bytes(&path))
+        .collect();
+    let mut wrong = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        for anchor in &step.anchors {
+            // A quoted name is read both ways: as git quotes it, and as it is.
+            let known = changed.contains(&path_bytes(&anchor.path))
+                || changed.contains(anchor.path.as_bytes());
+            let why = match anchor {
+                _ if !known => "the path is not in the change",
+                AnchorDto {
+                    start_line,
+                    end_line,
+                    ..
+                } if *start_line == 0 || end_line < start_line => "the lines are no range from 1",
+                _ => continue,
+            };
+            wrong.push(format!(
+                "step {}, {}:{}-{}: {why}",
+                index + 1,
+                anchor.path,
+                anchor.start_line,
+                anchor.end_line
+            ));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(format!(
+        "correct these anchors, then submit again:\n{}",
+        wrong.join("\n")
+    )))
+}

@@ -95,10 +95,11 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
 }
 
 /// The seat whose text a session beside a request runs under (029, 032): a
-/// keeper's is the keeper's, and every other one is the reviewer's.
+/// keeper's is the keeper's, an explainer's is its own (044), and every
+/// other one is the reviewer's.
 pub(crate) fn pull_request_seat(seat: Seat) -> Seat {
     match seat {
-        Seat::Keeper => Seat::Keeper,
+        Seat::Keeper | Seat::Explainer => seat,
         _ => Seat::Reviewer,
     }
 }
@@ -115,6 +116,7 @@ pub(crate) fn pull_request_system_prompt(
     let seat = pull_request_seat(seat);
     let text = match seat {
         Seat::Keeper => ariadne_store::defaults::pull_request_keeper_system_prompt(),
+        Seat::Explainer => default_system_prompt(seat),
         _ => ariadne_store::defaults::pull_request_system_prompt(),
     };
     with_skills(seat, text, skills, skills_dir)
@@ -394,6 +396,31 @@ pub(crate) fn pull_request_keeper_briefing(
             ("base_branch", &fence(&pull.base_branch)),
             ("login", login),
             ("push_command", push_command),
+        ],
+    )
+}
+
+/// Initial prompt for an explainer session (044): the title of the change,
+/// what its task or its request says it is for, the worktree it is read in
+/// and its two commits.
+///
+/// `title` and `about` are rendered as they are: the caller fences the
+/// forge's text ([`fence`]).
+pub(crate) fn explainer_briefing(
+    title: &str,
+    about: &str,
+    worktree: &str,
+    base_sha: &str,
+    head_sha: &str,
+) -> String {
+    render(
+        ariadne_store::defaults::explainer_briefing_prompt(),
+        &[
+            ("title", title),
+            ("about", about),
+            ("worktree_path", worktree),
+            ("base_sha", base_sha),
+            ("head_sha", head_sha),
         ],
     )
 }
@@ -821,6 +848,24 @@ mod tests {
         for text in [review, news] {
             assert!(!text.contains('{'), "{text}");
         }
+    }
+
+    /// The explainer briefing names only the placeholders its builder fills
+    /// in, and the builder fills every one of them (044).
+    #[test]
+    fn the_explainer_briefing_fills_every_placeholder_it_names() {
+        use ariadne_store::defaults::{EXPLAINER_PLACEHOLDERS, explainer_briefing_prompt};
+        for name in EXPLAINER_PLACEHOLDERS {
+            assert!(
+                explainer_briefing_prompt().contains(&format!("{{{name}}}")),
+                "{name}"
+            );
+        }
+        let briefing = explainer_briefing("Add widgets", "Why it is", "/wt", "b1", "h1");
+        for value in ["Add widgets", "Why it is", "/wt", "Base: b1", "Head: h1"] {
+            assert!(briefing.contains(value), "{value}: {briefing}");
+        }
+        assert!(!briefing.contains('{'), "{briefing}");
     }
 
     /// The keeper briefing names only the placeholders its builder fills

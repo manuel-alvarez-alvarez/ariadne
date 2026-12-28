@@ -210,6 +210,7 @@ export const SEAT_LABELS: Record<Seat, string> = {
   orchestrator: "Orchestrator",
   reviewer: "Reviewer",
   keeper: "Keeper",
+  explainer: "Explainer",
 }
 
 // ── Failures ──────────────────────────────────────────────────────────────

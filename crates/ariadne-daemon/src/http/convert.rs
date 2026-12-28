@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use ariadne_api::dashboards::DashboardDto;
 use ariadne_api::events::AgentEventDto;
+use ariadne_api::explanations::{ExplanationDto, ExplanationStatus, ExplanationSubjectKind};
 use ariadne_api::goals::{GoalDto, GoalUsageDto, LinkedGoalDto};
 use ariadne_api::permissions::{
     LearnedPermissionDto, LearnedPermissionLevel, LearnedPermissionScope, LearnedPermissionTarget,
@@ -49,6 +50,22 @@ macro_rules! dto {
 }
 
 dto! {
+    pub(crate) fn explanation_dto(e: store::Explanation) -> ExplanationDto {
+        subject_kind: match e.subject() {
+            store::ExplanationSubject::Task(_) => ExplanationSubjectKind::Task,
+            store::ExplanationSubject::PullRequest(_) => ExplanationSubjectKind::PullRequest,
+        },
+        subject_id: match e.subject() {
+            store::ExplanationSubject::Task(id) | store::ExplanationSubject::PullRequest(id) => id,
+        },
+        status: match e.status.as_str() {
+            "running" => ExplanationStatus::Running,
+            "done" => ExplanationStatus::Done,
+            _ => ExplanationStatus::Failed,
+        },
+        steps: serde_json::from_str(&e.steps).unwrap_or_default(),
+        .. id, head_sha, session_id, error, created_at, ended_at
+    }
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {
         builtin: d.is_builtin(),
         document_is_default: d.document_is_default(),
@@ -607,8 +624,9 @@ pub(crate) async fn pull_request_dto_of(
                     && session.task_agent_id.as_deref() == current_agent.as_deref()
             }
             // No task: the filter above already scoped the list to this
-            // row's own sessions alone, review's or keeper's.
-            _ => true,
+            // row's own sessions alone, review's or keeper's. An explainer
+            // works on no request (044).
+            _ => session.seat() != Some(Seat::Explainer),
         })
         .map(|session| session.id);
     let mut operations = Vec::new();

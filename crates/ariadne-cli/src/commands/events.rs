@@ -19,6 +19,7 @@ use std::collections::HashMap;
 
 use ariadne_api::Page;
 use ariadne_api::events::{AgentEventDto, AgentEventSummaryDto, EventListQuery, EventOrder};
+use ariadne_api::explanations::{ExplanationStatus, ExplanationSubjectKind};
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::{
     DeletedDto, DomainEvent, EventStreamQuery, TaskBranchDto, TaskUpdatedDto,
@@ -551,6 +552,24 @@ fn domain_line(event: &DomainEvent) -> Line {
             detail: l.unavailable_reason.clone().unwrap_or_default(),
             session: None,
             status: Some(l.state.as_str().to_string()),
+        },
+        DomainEvent::ExplanationUpdated(e) => Line {
+            at: e.ended_at.clone().unwrap_or_else(|| e.created_at.clone()),
+            kind,
+            subject: e.id.clone(),
+            detail: e.error.clone().unwrap_or_else(|| match e.subject_kind {
+                ExplanationSubjectKind::Task => format!("task {}", e.subject_id),
+                ExplanationSubjectKind::PullRequest => format!("pull request {}", e.subject_id),
+            }),
+            session: Some(e.session_id.clone()),
+            status: Some(
+                match e.status {
+                    ExplanationStatus::Running => "running",
+                    ExplanationStatus::Done => "done",
+                    ExplanationStatus::Failed => "failed",
+                }
+                .to_string(),
+            ),
         },
         DomainEvent::ForgeSettingsUpdated(t) => Line {
             at: t.since.clone(),

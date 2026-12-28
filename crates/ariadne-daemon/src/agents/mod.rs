@@ -35,6 +35,9 @@ pub struct SpawnCtx {
     /// The pull request a pull request session watches (becomes
     /// ARIADNE_PULL_REQUEST_ID, 026).
     pub pull_request_id: Option<String>,
+    /// The explanation an explainer session writes (env
+    /// ARIADNE_EXPLANATION_ID, 044).
+    pub explanation_id: Option<String>,
     pub seat: Seat,
     /// Per-session directory for generated files (`~/.ariadne/run/<id>/`).
     pub run_dir: PathBuf,
@@ -747,6 +750,9 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
     }
     if let Some(pull_request) = &ctx.pull_request_id {
         env.push(("ARIADNE_PULL_REQUEST_ID".into(), pull_request.clone()));
+    }
+    if let Some(explanation) = &ctx.explanation_id {
+        env.push(("ARIADNE_EXPLANATION_ID".into(), explanation.clone()));
     }
     env
 }

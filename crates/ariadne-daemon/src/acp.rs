@@ -6120,6 +6120,7 @@ mod tests {
                 goal_id: Some("01goalxxxxxxxxxxxxxxxxxxxx".into()),
                 task_id: Some("01taskxxxxxxxxxxxxxxxxxxxx".into()),
                 pull_request_id: None,
+                explanation_id: None,
                 seat: Seat::Agent,
                 run_dir: dir.path().into(),
                 cwd: std::path::PathBuf::from("/tmp/worktree"),

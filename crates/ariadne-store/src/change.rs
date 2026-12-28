@@ -6,8 +6,8 @@
 //! change can reach the database unannounced.
 
 use crate::{
-    AgentEvent, AgentSession, Dashboard, Goal, LearnedPermission, Repository, Skill, Task,
-    TaskTransition, Workflow,
+    AgentEvent, AgentSession, Dashboard, Explanation, Goal, LearnedPermission, Repository, Skill,
+    Task, TaskTransition, Workflow,
 };
 
 /// A committed write, carrying the row as it now stands.
@@ -30,6 +30,8 @@ pub enum Change {
     SessionCreated(AgentSession),
     SessionUpdated(AgentSession),
     AgentEventCreated(AgentEvent),
+    /// An explanation started or ended (044).
+    ExplanationUpdated(Explanation),
     SkillCreated(Skill),
     SkillUpdated(Skill),
     SkillDeleted(String),

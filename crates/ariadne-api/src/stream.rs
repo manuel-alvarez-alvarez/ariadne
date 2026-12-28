@@ -154,6 +154,8 @@ pub enum DomainEvent {
     AiGatewayDeleted(AiGatewayDto),
     /// A source daemon pushed a new fleet state to this host (041).
     FleetUpdated(crate::fleet::FleetStateDto),
+    /// An explanation of a change started or ended (044).
+    ExplanationUpdated(crate::explanations::ExplanationDto),
 }
 
 /// Payload of `issues_changed`: the repository whose open issues moved.
@@ -206,6 +208,7 @@ impl DomainEvent {
             Self::AiGatewayUpdated(_) => "ai_gateway_updated",
             Self::AiGatewayDeleted(_) => "ai_gateway_deleted",
             Self::FleetUpdated(_) => "fleet_updated",
+            Self::ExplanationUpdated(_) => "explanation_updated",
         }
     }
 
@@ -217,6 +220,7 @@ impl DomainEvent {
         }
         match self {
             Self::PullRequestsChanged(p) => json(p),
+            Self::ExplanationUpdated(e) => json(e),
             Self::AttentionChanged(p) => p.clone(),
             Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),
             Self::GoalDeleted(d) => json(d),

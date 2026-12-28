@@ -367,13 +367,15 @@ pub fn skill_text(document: &str) -> String {
 /// agent can do comes from the skills it loads, so this text is Ariadne's own
 /// and no row overrides it. A pull request reviewer (029) has a seat text of
 /// its own, [`pull_request_system_prompt`], and so does a request's keeper
-/// (032), [`pull_request_keeper_system_prompt`].
+/// (032), [`pull_request_keeper_system_prompt`]. An explainer (044) has its
+/// own, and loads no skill.
 pub fn default_system_prompt(seat: Seat) -> &'static str {
     match seat {
         Seat::Orchestrator => ORCHESTRATOR_SYSTEM_PROMPT,
         Seat::Agent => AGENT_SYSTEM_PROMPT,
         Seat::Reviewer => PULL_REQUEST_REVIEW_SYSTEM_PROMPT,
         Seat::Keeper => PULL_REQUEST_KEEPER_SYSTEM_PROMPT,
+        Seat::Explainer => EXPLAINER_SYSTEM_PROMPT,
     }
 }
 
@@ -454,6 +456,17 @@ pub const PULL_REQUEST_KEEPER_PLACEHOLDERS: [&str; 7] = [
     "login",
     "push_command",
 ];
+
+/// The briefing an explainer session starts on (044): the change it
+/// explains, and the four things it does.
+pub fn explainer_briefing_prompt() -> &'static str {
+    EXPLAINER_BRIEFING
+}
+
+/// The placeholders [`explainer_briefing_prompt`] is rendered with, by the
+/// daemon's `prompts` builder.
+pub const EXPLAINER_PLACEHOLDERS: [&str; 5] =
+    ["title", "about", "worktree_path", "base_sha", "head_sha"];
 
 /// Orchestrator seat text: what the seat owes, and no step of the playbook.
 ///
@@ -562,6 +575,21 @@ const PULL_REQUEST_KEEPER_BRIEFING: &str = r#"# Keep pull request: {title}
 - Push with: {push_command}
 
 Keep this request. End your turn."#;
+
+/// Seat text of the session that explains one change (044).
+const EXPLAINER_SYSTEM_PROMPT: &str = r#"You explain one change to a reader who did not write it. Read only. Change no file, no commit and no branch. Say what the change does and why. Put the steps in the order that is easiest to follow. Anchor each step to the lines it explains. Ariadne ends this session after you submit."#;
+
+/// Initial briefing of an explainer session (044).
+const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
+
+{about}
+
+## Context
+- Worktree (your cwd): {worktree_path}
+- Base: {base_sha}
+- Head: {head_sha}
+
+Read the diff with `get_diff`. Read the files in the worktree. Submit the walkthrough once with `submit_explanation`. Then stop."#;
 
 /// Initial briefing of an orchestrator session: the goal, its workflow with
 /// every column, and the repositories it works in.
@@ -807,6 +835,10 @@ pub(crate) mod tests {
                     exhausted_switch_notice(),
                 ),
                 ("cancelled turn note".to_string(), cancelled_turn_note()),
+                (
+                    "explainer briefing".to_string(),
+                    explainer_briefing_prompt(),
+                ),
             ])
             .collect()
     }
@@ -894,7 +926,8 @@ pub(crate) mod tests {
         // rose from 3400 to 3600 with the agent seat text, for the line that
         // binds the plain words of a shipped skill (006 rule 21), and to 3800 with
         // the turn-end rule and the field names of the step calls (006 rule 3).
-        const GRAND_TOTAL: usize = 3800;
+        // It rose to 4450 with the two texts of the explainer (044).
+        const GRAND_TOTAL: usize = 4450;
 
         // A cap per seat. The orchestrator's carried its playbook up to
         // 1750; the playbook is the `orchestration` skill now, and 200 holds
@@ -912,6 +945,7 @@ pub(crate) mod tests {
             Seat::Orchestrator => 200,
             Seat::Reviewer => 400,
             Seat::Keeper => 400,
+            Seat::Explainer => 400,
         };
         let cap = |kind: PromptKind| match kind {
             PromptKind::OrchestratorResume | PromptKind::AgentResume => 200,
@@ -949,6 +983,8 @@ pub(crate) mod tests {
             kinds <= KIND_TOTAL,
             "the briefing templates total {kinds} characters, over {KIND_TOTAL}"
         );
+
+        assert!(explainer_briefing_prompt().len() <= 400);
 
         let mut pull_request = 0;
         for (name, text) in pull_request_texts() {
@@ -1288,7 +1324,7 @@ pub(crate) mod tests {
     }
 
     /// Every text this ticket gave word for word is the text that ships: the
-    /// four seat texts, the end of the keeper briefing, the last line of a step briefing, an incoming message,
+    /// five seat texts, the end of the keeper briefing, the explainer briefing, the last line of a step briefing, an incoming message,
     /// the end of a goal attention and the switch notice (006).
     #[test]
     fn the_agreed_texts_ship_word_for_word() {
@@ -1319,6 +1355,14 @@ pub(crate) mod tests {
         );
         assert!(
             pull_request_keeper_briefing_prompt().ends_with("Keep this request. End your turn.")
+        );
+        assert_eq!(
+            default_system_prompt(Seat::Explainer),
+            "You explain one change to a reader who did not write it. Read only. Change no file, no commit and no branch. Say what the change does and why. Put the steps in the order that is easiest to follow. Anchor each step to the lines it explains. Ariadne ends this session after you submit."
+        );
+        assert_eq!(
+            explainer_briefing_prompt(),
+            "# Explain this change: {title}\n\n{about}\n\n## Context\n- Worktree (your cwd): {worktree_path}\n- Base: {base_sha}\n- Head: {head_sha}\n\nRead the diff with `get_diff`. Read the files in the worktree. Submit the walkthrough once with `submit_explanation`. Then stop."
         );
         assert!(
             default_prompt_text(PromptKind::StepBriefing)

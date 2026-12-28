@@ -6,22 +6,25 @@ use super::{
     caller::call_ctx,
     convert::{forge_pull_dto, pull_request_comment_dto, pull_request_dto_of},
     error::{ApiError, ApiResult, Json},
+    explanations::pinned_diff,
 };
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
 use crate::gitwt::DiffView;
+use ariadne_api::browse::DiffQuery;
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
     PullRequestCommentDto, PullRequestCommentQuery, PullRequestDiffQuery, PullRequestDto,
     PullRequestListQuery, PullRequestMatchDto, PullRequestPageDto, ReplyCommentRequest,
     SubmitReviewRequest,
 };
+use ariadne_core::Seat;
 use ariadne_core::models::ModelRank;
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
-    AgentSession, ForgeIntegration, PrOperationEnd, PullRequest, PullRequestComment,
-    PullRequestFilter, PullRequestRow, StartPrOperation,
+    AgentSession, ExplanationSubject, ForgeIntegration, PrOperationEnd, PullRequest,
+    PullRequestComment, PullRequestFilter, PullRequestRow, StartPrOperation,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -560,6 +563,15 @@ async fn own_session(
     row: &PullRequestRow,
 ) -> ApiResult<AgentSession> {
     let ctx = call_ctx(&state.store, headers).await?;
+    // An explainer reads the change and answers for nothing (044).
+    if let Some(session) = &ctx.session
+        && session.seat() == Some(Seat::Explainer)
+    {
+        return Err(ApiError::forbidden(format!(
+            "session {} explains a change and does not watch pull request {}",
+            session.id, row.id
+        )));
+    }
     if row.role == "author"
         && let Some(task_id) = row.origin_task_id.as_deref()
         && let Some(session) = ctx.session.as_ref()
@@ -973,7 +985,8 @@ fn is_sha(text: &str) -> bool {
 /// The change under review, read in the reviewer session's worktree (029):
 /// `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
 /// given. The base is the remote's copy of the base branch where the
-/// checkout holds one, else the local branch.
+/// checkout holds one, else the local branch. The request's explainer reads
+/// the whole change as its explanation started on it (044).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/diff", tag = "pull-requests",
     params(("id" = String, Path), PullRequestDiffQuery),
     responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
@@ -984,6 +997,14 @@ pub(super) async fn diff(
     headers: HeaderMap,
 ) -> ApiResult<String> {
     let row = state.store.get_pull_request(&id).await?;
+    let explained = DiffQuery {
+        stat: q.stat,
+        path: q.path.clone(),
+    };
+    let subject = ExplanationSubject::PullRequest(row.id.clone());
+    if let Some(diff) = pinned_diff(&state, &headers, &subject, &explained).await? {
+        return Ok(diff);
+    }
     let session = own_session(&state, &headers, &row).await?;
     let worktree = session_worktree(&session)
         .ok_or_else(|| ApiError::conflict("the session has no worktree"))?;
@@ -1040,14 +1061,28 @@ fn session_worktree(session: &AgentSession) -> Option<std::path::PathBuf> {
         .filter(|path| path.is_dir())
 }
 
-/// The whole change of `pull`, `git diff <base>...HEAD` in `worktree`: the
-/// base is the remote's copy of the base branch where the checkout holds
-/// one, else the local branch.
+/// The whole change of `pull`, `git diff <base>...HEAD` in `worktree`.
 async fn change_diff(
     state: &AppState,
     worktree: &std::path::Path,
     pull: &PullRequest,
     view: DiffView<'_>,
+) -> ApiResult<String> {
+    let base = change_base(state, worktree, pull).await?;
+    state
+        .launcher
+        .git
+        .diff_view(worktree, &base, "HEAD", view)
+        .await
+        .map_err(|e| ApiError::conflict(format!("{e:#}")))
+}
+
+/// The base `pull` is read against in `worktree`: the remote's copy of the
+/// base branch where the checkout holds one, else the local branch.
+pub(super) async fn change_base(
+    state: &AppState,
+    worktree: &std::path::Path,
+    pull: &PullRequest,
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
@@ -1058,23 +1093,22 @@ async fn change_diff(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    let base = match git
-        .fetch_remote_base(worktree, &remote, &pull.base_branch)
-        .await
-    {
-        Ok(Some(_)) => tracking,
-        Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-            true => tracking,
-            false => pull.base_branch.clone(),
+    Ok(
+        match git
+            .fetch_remote_base(worktree, &remote, &pull.base_branch)
+            .await
+        {
+            Ok(Some(_)) => tracking,
+            Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+                true => tracking,
+                false => pull.base_branch.clone(),
+            },
+            Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+                true => tracking,
+                false => return Err(failed(e)),
+            },
         },
-        Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-            true => tracking,
-            false => return Err(failed(e)),
-        },
-    };
-    git.diff_view(worktree, &base, "HEAD", view)
-        .await
-        .map_err(failed)
+    )
 }
 
 /// Post one round of a review of a request, in the user's name (029): only
