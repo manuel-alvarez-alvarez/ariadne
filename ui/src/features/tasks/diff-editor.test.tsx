@@ -74,3 +74,30 @@ new file mode 100644
   expect(column(container, "old")).toEqual(["", ""])
   expect(column(container, "new")).toEqual(["1", "2"])
 })
+
+it("marks the lines of the new side a focus names", () => {
+  const { container } = render(
+    <DiffEditor file={fileOf(DIFF)} wrap={false} focus={{ side: "new", start: 11, end: 12 }} />,
+  )
+
+  const marked = [...container.querySelectorAll(".cm-focusLine")].map((line) => line.textContent)
+  expect(marked).toEqual(["added", "more"])
+})
+
+it("marks a context line by its number on the old side, and the nearest line for a deleted one", () => {
+  const context = render(
+    <DiffEditor file={fileOf(DIFF)} wrap={false} focus={{ side: "old", start: 10, end: 10 }} />,
+  )
+  expect(
+    [...context.container.querySelectorAll(".cm-focusLine")].map((l) => l.textContent),
+  ).toEqual(["keep"])
+  context.unmount()
+
+  // Old lines 11 and 12 were deleted, so no line of the document has them: the last line stands in.
+  const deleted = render(
+    <DiffEditor file={fileOf(DIFF)} wrap={false} focus={{ side: "old", start: 11, end: 12 }} />,
+  )
+  expect(
+    [...deleted.container.querySelectorAll(".cm-focusLine")].map((l) => l.textContent),
+  ).toEqual(["more"])
+})

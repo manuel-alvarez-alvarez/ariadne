@@ -1,0 +1,77 @@
+/**
+ * The worktree browser in real layout, in Chromium and WebKit: what jsdom
+ * cannot lay out. A request to open a file at a line range brings that range
+ * into view inside the pane that scrolls, and the tree stands beside the file
+ * in the expanded view.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen } from "@testing-library/react"
+import type { ComponentProps } from "react"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, expect, it } from "vitest"
+
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { daemonFetch } from "@/test/browser-setup"
+import { WorktreeBrowser } from "./worktree-browser"
+
+type WorktreeOpen = NonNullable<ComponentProps<typeof WorktreeBrowser>["open"]>
+
+const LINES = Array.from({ length: 300 }, (_, index) => `const line${index + 1} = ${index + 1}`)
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
+}
+
+function mount(open: WorktreeOpen) {
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL((input as Request).url)
+    if (url.pathname.endsWith("/tree")) {
+      return json({
+        base_sha: "b".repeat(40),
+        head_sha: "a".repeat(40),
+        entries: [{ path: "src/big.ts", kind: "file" }],
+      })
+    }
+    return json({
+      binary: false,
+      head_sha: "a".repeat(40),
+      path: "src/big.ts",
+      size: 9000,
+      text: LINES.join("\n"),
+      truncated: false,
+    })
+  })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <TooltipProvider delay={0}>
+          <div data-testid="box" style={{ height: 240, overflowY: "auto" }}>
+            <WorktreeBrowser subject={{ kind: "task", id: "task-1", host: "local" }} open={open} />
+          </div>
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+afterEach(cleanup)
+
+it("brings the opened line range into view in the box that scrolls", async () => {
+  mount({ path: "src/big.ts", start: 200, end: 202 })
+
+  const line = await screen.findByText("const line200 = 200", { exact: false })
+  const box = screen.getByTestId("box")
+  await expect
+    .poll(() => {
+      const at = line.closest("[data-line]")?.getBoundingClientRect()
+      const frame = box.getBoundingClientRect()
+      return at ? at.top >= frame.top && at.bottom <= frame.bottom : false
+    })
+    .toBe(true)
+  // The box moved: the file is 300 lines and only 240 pixels of it show.
+  expect(box.scrollTop).toBeGreaterThan(1000)
+  expect(line.closest("[data-line]")?.hasAttribute("data-marked")).toBe(true)
+})

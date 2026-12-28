@@ -149,6 +149,9 @@ describe("task events", () => {
     queryClient.setQueryData(qk.tasks.list("local"), [TASK])
     queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
     queryClient.setQueryData(qk.tasks.diff("local", TASK.id), "diff --git a/one b/one\n")
+    queryClient.setQueryData(qk.tasks.diff("local", TASK.id, "one"), "diff --git a/one b/one\n")
+    queryClient.setQueryData(qk.tasks.tree("local", TASK.id), { entries: [] })
+    queryClient.setQueryData(qk.tasks.file("local", TASK.id, "one"), { text: "one" })
     queryClient.setQueryData(qk.sessions.list("local"), [])
     return queryClient
   }
@@ -167,6 +170,24 @@ describe("task events", () => {
     })
 
     expect(stale(queryClient, qk.tasks.diff("local", TASK.id))).toBe(true)
+  })
+
+  it("refetches the diff of one file, the tree and each file read when the head moves", () => {
+    const queryClient = withDiff()
+
+    dispatch(queryClient, {
+      event: "task_branch_updated",
+      data: {
+        task_id: TASK.id,
+        goal_id: TASK.goal_id,
+        branch: TASK.branch,
+        head: "1ea7fca11ab1e0000000000000000000000000de",
+      },
+    })
+
+    expect(stale(queryClient, qk.tasks.diff("local", TASK.id, "one"))).toBe(true)
+    expect(stale(queryClient, qk.tasks.tree("local", TASK.id))).toBe(true)
+    expect(stale(queryClient, qk.tasks.file("local", TASK.id, "one"))).toBe(true)
   })
 
   it("leaves every row alone: a commit changes the diff and nothing else", () => {
@@ -212,6 +233,8 @@ describe("task events", () => {
     })
 
     expect(stale(queryClient, qk.tasks.diff("local", TASK.id))).toBe(true)
+    expect(stale(queryClient, qk.tasks.tree("local", TASK.id))).toBe(true)
+    expect(stale(queryClient, qk.tasks.file("local", TASK.id, "one"))).toBe(true)
   })
 
   it("holds on to the diff for an update that is not a transition", () => {
@@ -223,6 +246,7 @@ describe("task events", () => {
     })
 
     expect(stale(queryClient, qk.tasks.diff("local", TASK.id))).toBe(false)
+    expect(stale(queryClient, qk.tasks.tree("local", TASK.id))).toBe(false)
   })
 })
 
@@ -283,6 +307,9 @@ describe("pull request session events", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(qk.pullRequests.list("local"), [])
     queryClient.setQueryData(qk.pullRequests.detail("local", "pull-42"), {})
+    queryClient.setQueryData(qk.pullRequests.tree("local", "pull-42"), { entries: [] })
+    queryClient.setQueryData(qk.pullRequests.file("local", "pull-42", "a.ts"), { text: "a" })
+    queryClient.setQueryData(qk.pullRequests.diff("local", "pull-42", "a.ts"), "")
     return queryClient
   }
 
@@ -294,6 +321,10 @@ describe("pull request session events", () => {
 
       expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
       expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
+      // The change it browses is read again: a session that starts is what ends its 409.
+      expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
+      expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
+      expect(stale(queryClient, qk.pullRequests.diff("local", "pull-42", "a.ts"))).toBe(true)
     }
   })
 
@@ -306,6 +337,8 @@ describe("pull request session events", () => {
     expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "repo:42"))).toBe(true)
+    expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
+    expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
   })
 
   it("leaves the pull requests alone for a session that watches none", () => {

@@ -141,6 +141,44 @@ function addedLineDecorations(docs: DiffDocuments): DecorationSet {
   return builder.finish()
 }
 
+/** A range of lines of a file, on the old or the new side of its diff. */
+export interface DiffFocus {
+  side: "old" | "new"
+  start: number
+  end: number
+}
+
+/**
+ * The lines of the document a focus names: the new side's own, or the old
+ * side's context lines. A range of deleted lines is not in the document, so it
+ * falls to the first line at or after it, else the last.
+ */
+function focusLines(docs: DiffDocuments, focus: DiffFocus): number[] {
+  const numbers = focus.side === "new" ? docs.lineNumbers : docs.oldLineNumbers
+  const inside = numbers.flatMap((number, index) =>
+    number !== null && number >= focus.start && number <= focus.end ? [index] : [],
+  )
+  if (inside.length > 0) return inside
+  const after = numbers.findIndex((number) => number !== null && number >= focus.start)
+  const last = numbers.length - 1
+  return last < 0 ? [] : [after >= 0 ? after : last]
+}
+
+function focusDecorations(docs: DiffDocuments, lines: number[]): DecorationSet {
+  const offsets: number[] = []
+  let offset = 0
+  for (const line of docs.doc.split("\n")) {
+    offsets.push(offset)
+    offset += line.length + 1
+  }
+  const builder = new RangeSetBuilder<Decoration>()
+  for (const line of lines) {
+    const at = offsets[line]
+    if (at !== undefined) builder.add(at, at, Decoration.line({ class: "cm-focusLine" }))
+  }
+  return builder.finish()
+}
+
 /** One number in a line-number column; empty where the line has none. */
 class NumberMarker extends GutterMarker {
   readonly text: string
@@ -319,9 +357,22 @@ const diffTheme = EditorView.theme({
   ".cm-deletedChunk .cm-deletedLine": { padding: "0 0.75rem" },
   ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-remove-strong)" },
   ".cm-changeGutter": { display: "none" },
+  ".cm-focusLine": {
+    boxShadow: "inset 3px 0 0 var(--ring)",
+    backgroundColor: "color-mix(in oklab, var(--ring) 18%, transparent)",
+  },
 })
 
-export function DiffEditor({ file, wrap }: { file: DiffFile; wrap: boolean }) {
+export function DiffEditor({
+  file,
+  wrap,
+  focus,
+}: {
+  file: DiffFile
+  wrap: boolean
+  /** A range to mark and scroll into view once the file is drawn. */
+  focus?: DiffFocus
+}) {
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme === "dark"
   const host = useRef<HTMLDivElement | null>(null)
@@ -330,10 +381,18 @@ export function DiffEditor({ file, wrap }: { file: DiffFile; wrap: boolean }) {
   // Nothing to compare against: the file is new (or its whole content is one
   // added hunk), so there is no old side for the merge view to diff.
   const allAdded = docs.original.length === 0 && docs.doc.length > 0
+  const focusSide = focus?.side
+  const focusStart = focus?.start
+  const focusEnd = focus?.end
 
   useEffect(() => {
     const parent = host.current
     if (!parent) return
+
+    const focused =
+      focusSide && focusStart !== undefined && focusEnd !== undefined
+        ? focusLines(docs, { side: focusSide, start: focusStart, end: focusEnd })
+        : []
 
     const view = new EditorView({
       parent,
@@ -347,6 +406,7 @@ export function DiffEditor({ file, wrap }: { file: DiffFile; wrap: boolean }) {
           ...(wrap ? [EditorView.lineWrapping] : []),
           numberGutters(docs),
           EditorView.decorations.of(hunkHeaderDecorations(docs)),
+          EditorView.decorations.of(focusDecorations(docs, focused)),
           diffTheme,
           EditorView.darkTheme.of(dark),
           ...HIGHLIGHT_STYLES[dark ? "dark" : "light"].map((style) => syntaxHighlighting(style)),
@@ -361,10 +421,19 @@ export function DiffEditor({ file, wrap }: { file: DiffFile; wrap: boolean }) {
         ],
       }),
     })
+    const first = focused[0]
+    if (first !== undefined) {
+      view.dispatch({
+        effects: EditorView.scrollIntoView(view.state.doc.line(first + 1).from, {
+          y: "start",
+          yMargin: 48,
+        }),
+      })
+    }
     return () => {
       view.destroy()
     }
-  }, [docs, dark, path, allAdded, wrap])
+  }, [docs, dark, path, allAdded, wrap, focusSide, focusStart, focusEnd])
 
   return <div ref={host} />
 }

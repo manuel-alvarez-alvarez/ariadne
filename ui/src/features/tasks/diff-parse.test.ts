@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildDiffDocuments, type DiffFile, type ParsedDiff, parseUnifiedDiff } from "./diff-parse"
+import { buildDiffDocuments, type DiffFile, parseUnifiedDiff } from "./diff-parse"
 
 const MULTI_FILE = `diff --git a/src/lib.rs b/src/lib.rs
 index 83db48f..bf269f4 100644
@@ -35,7 +35,7 @@ index 1234567..0000000
 `
 
 /** Index into a parse result, failing loudly rather than with `undefined`. */
-function fileAt(parsed: ParsedDiff, index: number): DiffFile {
+function fileAt(parsed: ReturnType<typeof parseUnifiedDiff>, index: number): DiffFile {
   const file = parsed.files[index]
   if (!file) throw new Error(`the diff has no file at index ${index}`)
   return file
