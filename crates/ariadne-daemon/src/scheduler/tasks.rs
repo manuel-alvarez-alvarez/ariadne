@@ -278,8 +278,10 @@ impl super::Scheduler {
             .await?;
         // Only the current column's agent is owed anything: a flag another
         // column's agent still carries says nothing anybody has to act on.
+        // An explainer reads beside the columns, and owns its flag (044).
         for session in &sessions {
             if session.task_agent_id.as_ref() != Some(&agent.id)
+                && session.seat() != Some(Seat::Explainer)
                 && session.attention_reason().is_some()
             {
                 self.store.clear_session_attention(&session.id).await?;

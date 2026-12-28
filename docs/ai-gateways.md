@@ -50,8 +50,11 @@ Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
 - The pencil edits a gateway. The name stays. Leave **API key** empty to keep
   the stored key, or select **Clear key** to remove it.
 - The bin removes a gateway, after you confirm.
-- The arrow shows the models of a gateway, with a **decision** badge on each
-  decision model. When the gateway does not answer, it shows the reason.
+- The arrow shows the models of a gateway in a table: the ID, the type, the
+  context window and the owner. Each decision model has a **decision** badge.
+  When the gateway does not answer, it shows the reason.
+- Select a model to open its details in a side panel. The panel shows every
+  field that the gateway gives for the model.
 
 The screen reads and writes `local`, whichever host the picker selects.
 

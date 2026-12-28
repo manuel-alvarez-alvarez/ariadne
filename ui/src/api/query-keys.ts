@@ -81,6 +81,21 @@ export const qk = {
     detail: (host: Host, id: string) => [host, "pull-requests", "detail", id] as const,
     search: (host: Host, repo: string, q: string) =>
       [host, "pull-requests", "search", { repo, q }] as const,
+    /** The change under review: the diff whole, or narrowed to one `path`. */
+    diff: (host: Host, id: string, path?: string) =>
+      path === undefined
+        ? ([host, "pull-requests", "detail", id, "diff"] as const)
+        : ([host, "pull-requests", "detail", id, "diff", { path }] as const),
+    /** The line counts of each changed file (`GET /v1/pull-requests/{id}/diff?stat=true`). */
+    stat: (host: Host, id: string) =>
+      [host, "pull-requests", "detail", id, "diff", "stat"] as const,
+    /** The files of the change (`GET /v1/pull-requests/{id}/tree`). */
+    tree: (host: Host, id: string) => [host, "pull-requests", "detail", id, "tree"] as const,
+    /** Every file read, or one at `path` (`GET /v1/pull-requests/{id}/files?path=`). */
+    file: (host: Host, id: string, path?: string) =>
+      path === undefined
+        ? ([host, "pull-requests", "detail", id, "file"] as const)
+        : ([host, "pull-requests", "detail", id, "file", { path }] as const),
   },
   issues: {
     list: (host: Host, repository: string, assigned: "me" | "all") =>
@@ -102,7 +117,20 @@ export const qk = {
     details: (host: Host) => [host, "tasks", "detail"] as const,
     detail: (host: Host, id: string) => [host, "tasks", "detail", id] as const,
     transitions: (host: Host, id: string) => [host, "tasks", "detail", id, "transitions"] as const,
-    diff: (host: Host, id: string) => [host, "tasks", "detail", id, "diff"] as const,
+    /** The branch diff: whole, or narrowed to one `path` (`?path=`). */
+    diff: (host: Host, id: string, path?: string) =>
+      path === undefined
+        ? ([host, "tasks", "detail", id, "diff"] as const)
+        : ([host, "tasks", "detail", id, "diff", { path }] as const),
+    /** The line counts of each changed file (`GET /v1/tasks/{id}/diff?stat=true`). */
+    stat: (host: Host, id: string) => [host, "tasks", "detail", id, "diff", "stat"] as const,
+    /** The files of the task's change (`GET /v1/tasks/{id}/tree`). */
+    tree: (host: Host, id: string) => [host, "tasks", "detail", id, "tree"] as const,
+    /** Every file read, or one at `path` (`GET /v1/tasks/{id}/files?path=`). */
+    file: (host: Host, id: string, path?: string) =>
+      path === undefined
+        ? ([host, "tasks", "detail", id, "file"] as const)
+        : ([host, "tasks", "detail", id, "file", { path }] as const),
   },
   sessions: {
     all: (host: Host) => [host, "sessions"] as const,

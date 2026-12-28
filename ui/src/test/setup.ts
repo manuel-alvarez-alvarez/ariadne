@@ -60,6 +60,12 @@ if (typeof window !== "undefined") {
     disconnect() {}
   }
   Element.prototype.scrollIntoView = vi.fn()
+  // A text range has no rectangles in jsdom, and CodeMirror measures its text
+  // in an animation frame: a view that is still mounted when the frame runs
+  // throws there, after the test that mounted it. Laid out nowhere, a range
+  // holds no rectangle.
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
   // Nor a media-query engine, which anything that adapts to a preference asks
   // for on mount — sonner reads `prefers-reduced-motion` as it renders. It
   // answers "no" to everything and never changes its mind, which is the

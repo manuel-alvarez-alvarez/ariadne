@@ -45,8 +45,13 @@ function mount(route: string, status = task.status) {
         client.setQueryData(qk.tasks.list("local", {}), [task])
         client.setQueryData(qk.tasks.list("local", { goal: goal.id }), [task])
         client.setQueryData(qk.sessions.detail("local", session.id), session)
+        client.setQueryData(qk.tasks.tree("local", task.id), {
+          base_sha: "b".repeat(40),
+          head_sha: "a".repeat(40),
+          entries: [{ path: "a.txt", kind: "file", change: "modified" }],
+        })
         client.setQueryData(
-          qk.tasks.diff("local", task.id),
+          qk.tasks.diff("local", task.id, "a.txt"),
           "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n",
         )
       },

@@ -429,6 +429,8 @@ impl super::Scheduler {
                 Err(e) => return Err(e.into()),
             }
         }
+        // Its explanations went with the row; their agents go now (044).
+        self.settle_explainers().await;
         self.launcher.live.remove(id);
         self.pull_request_cleanup_retry.remove(id);
         self.pull_request_read_retry.remove(id);

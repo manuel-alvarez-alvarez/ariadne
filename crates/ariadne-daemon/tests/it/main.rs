@@ -29,6 +29,7 @@ mod dashboards;
 mod docs;
 mod doctor;
 mod events;
+mod explanations;
 mod failure_diagnosis;
 mod far_tasks;
 mod fleet_state;

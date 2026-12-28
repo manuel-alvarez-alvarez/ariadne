@@ -341,6 +341,9 @@ async fn route(
             "only the source orchestrator or user may control remote tasks",
         ));
     }
+    if suffix == "explanations" && request.method() == axum::http::Method::POST {
+        super::explanations::only_the_user(state, request.headers()).await?;
+    }
     if suffix == "cancel" && request.method() == axum::http::Method::POST {
         let task = state.store.request_source_cancel(id).await?;
         state.notify_scheduler(id);

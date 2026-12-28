@@ -206,6 +206,19 @@ pub(super) async fn delete(
             .await
             .map_err(|e| ApiError::conflict(e.to_string()))?;
     }
+    // An explainer names its task and no goal (044).
+    for session in state.store.unsettled_explainers().await? {
+        let Some(task_id) = &session.task_id else {
+            continue;
+        };
+        if state.store.get_task(task_id).await?.goal_id.as_ref() == Some(&goal.id) {
+            state
+                .launcher
+                .end_explainer(&session, "the goal of the task was deleted")
+                .await
+                .map_err(|e| ApiError::conflict(e.to_string()))?;
+        }
+    }
     state.store.delete_goal(&id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

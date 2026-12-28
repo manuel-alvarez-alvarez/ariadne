@@ -186,6 +186,19 @@ impl Store {
         new: NewSession,
         switched_from: Option<&str>,
     ) -> Result<AgentSession> {
+        let mut tx = self.w().begin().await?;
+        let session = Self::insert_session_in_tx(&mut tx, new, switched_from).await?;
+        tx.commit().await?;
+        self.publish(Change::SessionCreated(session.clone()));
+        Ok(session)
+    }
+
+    /// Insert a session row. The caller announces it once it is committed.
+    pub(crate) async fn insert_session_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        new: NewSession,
+        switched_from: Option<&str>,
+    ) -> Result<AgentSession> {
         let id = new_id();
         sqlx::query(
             "INSERT INTO agent_sessions (id, goal_id, task_id, seat, task_agent_id, model,
@@ -204,11 +217,9 @@ impl Store {
         .bind(now())
         .bind(switched_from)
         .bind(&new.pull_request_id)
-        .execute(self.w())
+        .execute(&mut **tx)
         .await?;
-        let session = self.get_session(&id).await?;
-        self.publish(Change::SessionCreated(session.clone()));
-        Ok(session)
+        Self::fetch_by_in_tx(tx, "session", "agent_sessions", &id).await
     }
 
     pub async fn get_session(&self, id: &str) -> Result<AgentSession> {

@@ -68,6 +68,7 @@ import { sessionQueryOptions, sessionsQueryOptions } from "@/features/sessions/q
 import { SessionDetailView, SessionPanelHeader } from "@/features/sessions/session-detail-view"
 import { isLiveStatus } from "@/features/sessions/session-display"
 import { HostSessionsList } from "@/features/sessions/sessions-list"
+import { WorktreeBrowser } from "@/features/tasks/worktree-browser"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { shortId, shortSha } from "@/lib/format"
@@ -88,7 +89,7 @@ import { StartBabysitDialog } from "./start-babysit-dialog"
 import { StartReviewDialog } from "./start-review-dialog"
 import { ARIADNE_BABYSITTING, ARIADNE_RESULT, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
 
-const TABS = ["description", "sessions"] as const
+const TABS = ["description", "changes", "sessions"] as const
 type Tab = (typeof TABS)[number]
 
 export function PullRequestPanel({ id, onClose }: { id: string; onClose: () => void }) {
@@ -223,6 +224,7 @@ function PullRequestBody({
         <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)}>
           <TabsList>
             <TabsTrigger value="description" icon={<TAB_ICONS.description />} label="Description" />
+            <TabsTrigger value="changes" icon={<TAB_ICONS.diff />} label="Changes" />
             <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions" />
           </TabsList>
           <TabsContent value="description" className="pt-3">
@@ -231,6 +233,14 @@ function PullRequestBody({
             ) : (
               <EmptyState emphasis="quiet" title="No description" />
             )}
+          </TabsContent>
+          <TabsContent value="changes" className="pt-3">
+            <PullRequestChanges
+              pull={pull}
+              host={host}
+              canStart={settled && !copies.some((copy) => copy.review_asked)}
+              onSessionStarted={onSessionStarted}
+            />
           </TabsContent>
           <TabsContent value="sessions" className="flex flex-col gap-4 pt-3">
             {waiting ? (
@@ -243,6 +253,57 @@ function PullRequestBody({
         </Tabs>
       </PaneBody>
     </>
+  )
+}
+
+/**
+ * The change of the request, one file at a time. The daemon reads it in the
+ * worktree of a review or a babysit session, so it has nothing to show until
+ * one runs, and the empty state offers Start review beside that sentence.
+ */
+function PullRequestChanges({
+  pull,
+  host,
+  canStart,
+  onSessionStarted,
+}: {
+  pull: PullRequestDto
+  host: Host
+  canStart: boolean
+  onSessionStarted: (seat: Seat, startedOn: Host, started: PullRequestDto) => void
+}) {
+  const [starting, setStarting] = useState(false)
+  const unavailable = (
+    <>
+      <EmptyState
+        emphasis="quiet"
+        title="The change shows while a review or babysit session runs"
+        action={
+          pull.state === "open" && canStart ? (
+            <Button size="sm" onClick={() => setStarting(true)}>
+              <BotIcon />
+              Start review
+            </Button>
+          ) : undefined
+        }
+      />
+      <StartReviewDialog
+        pull={pull}
+        host={host}
+        open={starting && canStart}
+        canStart={canStart}
+        onOpenChange={setStarting}
+        onStarted={(startedOn, started) => onSessionStarted("reviewer", startedOn, started)}
+      />
+    </>
+  )
+  // A request Ariadne does not work on has no row to read a worktree for.
+  if (!pull.id) return unavailable
+  return (
+    <WorktreeBrowser
+      subject={{ kind: "pull_request", id: pull.id, host }}
+      unavailable={unavailable}
+    />
   )
 }
 

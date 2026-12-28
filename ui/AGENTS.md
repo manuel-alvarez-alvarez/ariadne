@@ -240,7 +240,11 @@ src/
     command-palette/ ⌘K: search over every entity, plus the actions
     goals/         the goals board (task rows, attention strip), the goal panel,
                    and the attention count the shell shows everywhere else
-    tasks/         the task panel: facts, steps, diff, sessions, history
+    tasks/         the task panel: facts, steps, diff, sessions, history. Its
+                   Diff tab and the pull request panel's Changes tab are one
+                   worktree browser (`worktree-browser.tsx`, its reads in
+                   `worktree-queries.ts`): a tree of the change's files and one
+                   file's diff or contents beside it
     dashboard/     the Dashboards screen's data layer: the dashboard picker's list,
                    and the reset mutation — the iframe itself is `ui/dashboard/`
                    (see "The dashboard package")
@@ -277,7 +281,8 @@ src/
                    or `ai` repository has kept, and one added by hand) and AI
                    (the model's settings behind the `ai` permission mode)
     ai-gateways/   the AI Gateways screen: the gateways of `local`, their add,
-                   edit and remove dialogs, and the models of one gateway
+                   edit and remove dialogs, the models table of one gateway,
+                   and the side panel of one model
     system/        the daemon-logs drawer and the log stream behind it
   test/            setup, fresh modules per file, render harness, DTO fixtures
                    and the browser stand-ins the suite shares
@@ -366,7 +371,9 @@ the host first; below, the host is left out of each key for brevity:
 ```
 ["goals",        "list", filters]   ["goals",    "detail", id]
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
-["tasks",        "detail", id, "transitions" | "diff"]
+["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file"]
+["tasks",        "detail", id, "diff" | "file", { path }]
+["tasks",        "detail", id, "diff", "stat"]  (the counts of each changed file)
 ["sessions",     "list", filters]   ["sessions", "detail", id]
 ["sessions",     "detail", id, "questions"]
 ["sessions",     "detail", id, "questions", { stamp }]
@@ -387,6 +394,7 @@ the host first; below, the host is left out of each key for brevity:
 ["issues",       "list", repository, { assigned }]
 ["pull-requests", "list", filters]  ["pull-requests", "detail", id | "repository:number"]
 ["pull-requests", "search", { repo, q }]
+["pull-requests", "detail", id, "diff" | "tree" | "file"]  ["pull-requests", "detail", id, "diff" | "file", { path }]
 ["learned-permissions", "list", filters] ["learned-permissions", "detail", id]
 ["dashboards",   "list", {}]       ["dashboards", "detail", name]
 ["ai-gateways",  "list", {}]       ["ai-gateways", "detail", name]
@@ -420,7 +428,8 @@ The pull-requests list is a key the daemon pages: the cursor stays out of the
 key, because the pages of one filter are the pages of one infinite query.
 
 Sub-resources hang off their detail key: `["tasks", "detail", id, "transitions"]`,
-`… "diff"`. Two consequences the event dispatcher
+`… "diff"`, `… "tree"`, `… "file"`; a read narrowed to one `path` adds `{ path }`
+after its sub-resource, so the whole read's key reaches each one. Two consequences the event dispatcher
 depends on: invalidating `qk.tasks.lists()` refetches every task list without
 disturbing an open detail view, and invalidating a detail key also invalidates
 that entity's sub-resources.
@@ -509,8 +518,8 @@ event's row into each cached list it belongs in, newest activity first.
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions` and `tasks.diff` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
-| `task_branch_updated` | invalidate `tasks.diff` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
+| `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `message_sent` | nothing: no view reads a message |
 | `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in (refetch one whose read is under way); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
 | `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
@@ -846,7 +855,7 @@ back that reopens the goal in its place, and session drill-downs replace the
 panel outright, header and tabs included. Escape within the pane closes it
 outright — never back to a goal a task replaced — and does nothing on the
 board; modal portals own their own Escape. Keep `ui/sheet.tsx` for modal
-drawers and the learned-permission detail.
+drawers, the learned-permission detail and the AI gateway model detail.
 
 **The sessions screen is the one exception**, and the only place a param means
 two things: there `?goal=` and `?task=` are what the *list* is narrowed to — the

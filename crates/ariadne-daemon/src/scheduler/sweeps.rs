@@ -7,7 +7,7 @@
 
 use tracing::{info, warn};
 
-use ariadne_core::{AttentionReason, SessionStatus};
+use ariadne_core::{AttentionReason, Seat, SessionStatus};
 use ariadne_store::{AgentSession, SessionFilter};
 
 use crate::attention;
@@ -78,6 +78,14 @@ impl super::Scheduler {
             .store
             .set_session_status(&session.id, SessionStatus::Exited)
             .await;
+        // Nothing takes up a dead explainer's work: its explanation fails,
+        // and says so itself (044).
+        if session.seat() == Some(Seat::Explainer) {
+            if let Ok(session) = self.store.get_session(&session.id).await {
+                self.settle_explainer(&session).await;
+            }
+            return;
+        }
         if attention::work_is_active(&self.store, session).await {
             warn!(session = %session.id, seat = ?session.seat, "agent disconnected with work still active");
             let _ = self

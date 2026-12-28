@@ -36,6 +36,7 @@ tests:
   - crates/ariadne-daemon/tests/it/transcript_usage.rs
   - crates/ariadne-daemon/src/transcript.rs
   - crates/ariadne-daemon/tests/it/trajectory.rs
+  - crates/ariadne-daemon/tests/it/explanations.rs
 ---
 
 # HTTP API, event stream and usage
@@ -432,6 +433,15 @@ The daemon publishes it when a host's `status`, `endpoint` or `error` changes. I
 
 They have no goal or task routing scope. See [042](042-ai-gateways.md) for the routes and the tests.
 
+## Explanation events (044)
+
+| Event | Payload |
+| --- | --- |
+| `explanation_updated` | The complete `ExplanationDto`, with its `steps` once it is `done`. |
+
+The daemon publishes it on the start and on the end of an explanation. An event of a task has the scope of the task and its goal.
+An event of a pull request has no such scope. See [044](044-explanations.md) for the routes, the shapes and the tests.
+
 ## Issue events (028)
 
 | Event | Payload |
@@ -493,6 +503,7 @@ Each route reads a head commit against a base.
    A task with no branch and no merge commit answers 409.
 2. `GET /v1/tasks/{id}/diff` answers the unified diff as plain text.
    It takes `stat` and `path`, as `GET /v1/pull-requests/{id}/diff` does (029).
+   An `explainer` session gets the diff of the two commits its explanation started on (044 rule 12).
 3. `GET /v1/tasks/{id}/tree` answers `WorktreeTreeDto`: `head_sha`, `base_sha` and `entries`.
    `base_sha` is the merge base of the base and the head.
    `entries` holds one `TreeEntryDto` for each file at the head.
@@ -530,6 +541,10 @@ Each route reads a head commit against a base.
 - The diff takes `stat` and `path` (`task_browse.rs::the_task_diff_takes_a_stat_and_a_path`).
   A bad path and an absent file are refused (`::a_path_that_is_no_file_at_the_head_is_refused`).
   A task with no branch answers 409 (`::a_task_with_no_branch_answers_a_conflict`).
+- An explainer reads the change its explanation started on
+  (`explanations.rs::a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`).
+- The start of an explanation emits `explanation_updated` with the DTO
+  (`explanations.rs::a_start_answers_running_with_its_session_and_a_second_one_is_refused`).
 - The OpenAPI document names the routes and their types
   (`task_browse.rs::the_openapi_document_names_the_task_reads`).
 

@@ -633,6 +633,43 @@ impl AgentSession {
     }
 }
 
+/// One explanation of a change (044): of a task's where `task_id` is set,
+/// else of a pull request's.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Explanation {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub pull_request_id: Option<String>,
+    pub session_id: String,
+    /// The two commits of the change at the start.
+    pub base_sha: String,
+    pub head_sha: String,
+    /// `running`, `done` or `failed`.
+    pub status: String,
+    /// The submitted steps, a JSON array; empty until it is `done`.
+    pub steps: String,
+    /// Why it failed.
+    pub error: Option<String>,
+    pub created_at: String,
+    pub ended_at: Option<String>,
+}
+
+impl Explanation {
+    pub fn is_running(&self) -> bool {
+        self.status == "running"
+    }
+
+    /// What it is of. The schema holds exactly one of the two ids.
+    pub fn subject(&self) -> crate::ExplanationSubject {
+        match &self.task_id {
+            Some(id) => crate::ExplanationSubject::Task(id.clone()),
+            None => crate::ExplanationSubject::PullRequest(
+                self.pull_request_id.clone().unwrap_or_default(),
+            ),
+        }
+    }
+}
+
 /// One reported event. `payload` is the JSON it carries, as it was reported:
 /// the row it is read from holds that text packed, and `store::events` is the
 /// one place that packs and unpacks it.
