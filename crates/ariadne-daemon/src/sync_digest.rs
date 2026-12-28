@@ -209,6 +209,10 @@ pub(crate) fn tunnel(enabled: bool) -> String {
     of(&json!({"enabled": enabled}))
 }
 
+pub(crate) fn ai_gateway(gateway: &ariadne_store::StoredAiGateway) -> String {
+    of(&json!({"base_url": gateway.base_url, "api_key": gateway.api_key}))
+}
+
 /// What a worker keeps of the last accepted `PUT /v1/config/sync`: the ids
 /// of its agents and of its flag entries. The digest of `config` covers
 /// those and no worker-only entry (041 rule 33).
@@ -285,6 +289,9 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
     }
     let tunnel_enabled = store.forge_settings().await.map_err(local)?.tunnel_enabled;
     items.insert("tunnel".into(), tunnel(tunnel_enabled));
+    for row in store.list_ai_gateways().await.map_err(local)? {
+        items.insert(format!("ai_gateway:{}", row.name), ai_gateway(&row));
+    }
     let settings = store.ai_permission_settings().await.map_err(local)?;
     items.insert(
         "ai".into(),

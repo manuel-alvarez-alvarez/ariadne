@@ -18,6 +18,7 @@ mod acp_state;
 mod acp_terminal;
 mod adapters;
 mod agents;
+mod ai_gateways;
 mod ai_permissions;
 mod ai_permissions_decisions;
 mod ai_permissions_flavours;

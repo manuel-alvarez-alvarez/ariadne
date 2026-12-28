@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -234,7 +234,7 @@ picker, the Hosts screen and one stream per host — is spec
     (the same with the workflow routes), the repositories (rule 26), every
     learned permission (rule 27), the model ranks and disabled models
     (rule 120), every dashboard (rule 121), the tunnel switch (rule 123),
-    the AI permission settings (rule 28) and the portable configuration
+    every AI gateway (rule 145), the AI permission settings (rule 28) and the portable configuration
     (rule 64).
     Each item is a push of its own (rule 25). A host item with the same name
     or key is overwritten. An item that only the host has stays as it is.
@@ -243,7 +243,8 @@ picker, the Hosts screen and one stream per host — is spec
     happens: a created or updated skill or workflow as in rule 23, a deleted
     one with `DELETE` (a 404 counts as done), and any repository event
     with rule 26. A dashboard event is pushed as rule 121 states, and a
-    `forge_settings_updated` event as rule 123. Each host check reads the
+    `forge_settings_updated` event as rule 123, and an AI gateway event as
+    rule 145. Each host check reads the
     model ranks and disabled models again, and pushes them where they moved
     (rule 120). The host is `pending` while a push runs. A bus that lags
     is answered with the whole push of rule 23 again.
@@ -316,16 +317,17 @@ picker, the Hosts screen and one stream per host — is spec
     on the full push and on each change of the switch. A `forge_settings_updated`
     that changes no switch pushes nothing. The host then opens or closes its
     own tunnel (spec 027, rule 18).
-124. A push of rules 120 to 123 that the host refuses is a failed push with its
-    reason in `error`, and rule 25 retries it. The reasons start with
-    `model settings`, `dashboard NAME` and `tunnel switch`.
+124. A push of rules 120 to 123 and 145 that the host refuses is a failed push
+    with its reason in `error`, and rule 25 retries it. The reasons start with
+    `model settings`, `dashboard NAME`, `tunnel switch` and `AI gateway NAME`.
 125. No smee channel name and no hook secret leaves the local daemon. A host
     whose switch is on uses its own channel (`tunnel_channel` of its own
     `forge_settings`) and registers its own hook for each enabled repository.
     `webhook_public_url`, `webhook_listen`, `tunnel_host` and `tunnel_channel`
     stay the settings of the host.
 126. The CLI refuses `models rank`, `models enable`, `models disable`,
-    `dashboard set`, `dashboard rm`, `dashboard reset` and
+    `dashboard set`, `dashboard rm`, `dashboard reset`,
+    `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm` and
     `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
     them and syncs them (spec 014, rule 45).
 127. `local` writes the model settings and the agent flags of a model or an
@@ -337,6 +339,13 @@ picker, the Hosts screen and one stream per host — is spec
     neither lists is still `404` (models) or `400` (agent). Each such write
     wakes the pusher of its item at once: the model push for the three model routes, the
     configuration push for the agent route.
+145. Each AI gateway (spec 042) is pushed with `PUT /v1/ai-gateways/{name}`,
+    with its `base_url` and its `api_key`. A gateway with no key sends an empty
+    one, which clears the host's. A deleted gateway is `DELETE` (a 404 counts
+    as done), and stays pending across recovery as rule 25 states. A gateway
+    that only the host has stays. The gateways go after the tunnel switch and
+    before the AI permission settings. A host with no gateway route is a failed
+    push whose reason says to update the host.
 
 43. Skill pushes include the registered document and a complete supporting-file snapshot.
     Paths stay within the destination skill directory. Nested paths and executable bits survive transfer.
@@ -1601,6 +1610,8 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::a_repository_takes_the_webhook_switch_and_the_poll_interval`).
 - Rule 123
   (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
+- Rule 145: `host_sync.rs::ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones`
+  and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
 - Rule 125: the host opens its own channel and registers its own hook and secret,
   and the payload holds the switch alone
   (`tunnel.rs::a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook`).

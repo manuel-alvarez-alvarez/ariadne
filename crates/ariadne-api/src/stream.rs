@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::ai_gateways::AiGatewayDto;
 use crate::dashboards::DashboardDto;
 use crate::events::AgentEventSummaryDto;
 use crate::goals::GoalDto;
@@ -147,6 +148,10 @@ pub enum DomainEvent {
     HostUpdated(HostDto),
     /// A host was removed from the settings database (037).
     HostDeleted(HostDto),
+    /// An AI gateway was added or changed (042).
+    AiGatewayUpdated(AiGatewayDto),
+    /// An AI gateway was removed (042): the row that is gone.
+    AiGatewayDeleted(AiGatewayDto),
     /// A source daemon pushed a new fleet state to this host (041).
     FleetUpdated(crate::fleet::FleetStateDto),
 }
@@ -198,6 +203,8 @@ impl DomainEvent {
             Self::AttentionChanged(_) => "attention_changed",
             Self::HostUpdated(_) => "host_updated",
             Self::HostDeleted(_) => "host_deleted",
+            Self::AiGatewayUpdated(_) => "ai_gateway_updated",
+            Self::AiGatewayDeleted(_) => "ai_gateway_deleted",
             Self::FleetUpdated(_) => "fleet_updated",
         }
     }
@@ -234,6 +241,7 @@ impl DomainEvent {
             Self::IssuesChanged(i) => json(i),
             Self::HostUpdated(h) => json(h),
             Self::HostDeleted(h) => json(h),
+            Self::AiGatewayUpdated(g) | Self::AiGatewayDeleted(g) => json(g),
             Self::FleetUpdated(f) => json(f),
         }
     }

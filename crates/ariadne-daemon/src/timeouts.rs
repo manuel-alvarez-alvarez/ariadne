@@ -138,6 +138,8 @@ pub struct Timeouts {
     pub ai_permissions_serve_restart: Duration,
     /// How long one permission decision may take at the model's local HTTP seam.
     pub ai_permissions_decision: Duration,
+    /// How long an AI gateway may take to list its models (042).
+    pub ai_gateway_models: Duration,
     /// How long one advisory failure-diagnosis request may take at the AI
     /// permission model's local HTTP seam (024). The request is bounded by
     /// this alone: nothing an ACP driver or the scheduler waits for ever
@@ -231,6 +233,7 @@ impl Default for Timeouts {
             ai_permissions_serve_start: Duration::from_secs(120),
             ai_permissions_serve_restart: Duration::from_secs(1),
             ai_permissions_decision: Duration::from_secs(5),
+            ai_gateway_models: Duration::from_secs(3),
             failure_diagnosis_decision: Duration::from_secs(5),
             transcript_poll: Duration::from_secs(15),
             tool_progress: Duration::from_secs(5),

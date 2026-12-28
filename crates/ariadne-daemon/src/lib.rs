@@ -11,6 +11,7 @@ pub mod acp_sessions;
 pub(crate) mod acp_subagents;
 mod acp_transport;
 pub mod agents;
+mod ai_gateways;
 pub mod ai_permissions;
 pub mod attention;
 pub mod branch;

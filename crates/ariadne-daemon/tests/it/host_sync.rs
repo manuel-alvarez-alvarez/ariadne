@@ -2025,6 +2025,89 @@ async fn dashboards_follow_local_and_leave_host_only_ones() {
     local.state.hosts.shutdown().await;
 }
 
+/// The address and the key of gateway `name` on `h`, or `None` without it.
+async fn gateway_on(h: &Harness, name: &str) -> Option<(String, Option<String>)> {
+    let row = h.store.get_ai_gateway(name).await.ok()?;
+    Some((row.base_url, row.api_key))
+}
+
+/// A gateway goes with its key on the full push and on each change, a cleared
+/// key is cleared on the host, a local delete removes the host's, and a
+/// gateway only the host has stays (042).
+#[tokio::test]
+async fn ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones() {
+    let (far, local, _dir) = far_and_local().await;
+    let base = "http://127.0.0.1:8000/v1";
+    far.store
+        .create_ai_gateway("far-only", base, None)
+        .await
+        .unwrap();
+    local
+        .store
+        .create_ai_gateway("omlx", base, Some("s3cret"))
+        .await
+        .unwrap();
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(
+        gateway_on(&far, "omlx").await,
+        Some((base.into(), Some("s3cret".into())))
+    );
+    let _: serde_json::Value = local
+        .json(
+            put_json(
+                "/v1/ai-gateways/omlx",
+                json!({"base_url": "http://box/v1", "api_key": ""}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the changed gateway on the host", || async {
+        gateway_on(&far, "omlx").await == Some(("http://box/v1".into(), None))
+    })
+    .await;
+    let (status, _) = local.send(delete("/v1/ai-gateways/omlx")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually(TIMEOUT, "the gateway gone from the host", || async {
+        gateway_on(&far, "omlx").await.is_none()
+    })
+    .await;
+    assert_eq!(
+        gateway_on(&far, "far-only").await,
+        Some((base.into(), None))
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// The digest finds a key that was changed by hand on the host, and the
+/// source writes only that gateway again.
+#[tokio::test]
+async fn a_gateway_key_changed_on_the_host_is_repaired_from_the_digest() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let base = "http://127.0.0.1:8000/v1";
+    for name in ["omlx", "same"] {
+        local
+            .store
+            .create_ai_gateway(name, base, Some("s3cret"))
+            .await
+            .unwrap();
+    }
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    far.store
+        .update_ai_gateway("omlx", base, Some("by-hand"))
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the key repaired", || async {
+        gateway_on(&far, "omlx").await == Some((base.into(), Some("s3cret".into())))
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(spy.writes(), ["PUT /v1/ai-gateways/omlx"]);
+    local.state.hosts.shutdown().await;
+}
+
 /// `ai_failure_diagnosis` is portable, and the host applies it live.
 #[tokio::test]
 async fn ai_failure_diagnosis_reaches_the_host_and_applies_there() {
@@ -2219,7 +2302,8 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
 }
 
 /// The full push sends the settings in the order of rule 23: models,
-/// dashboards, the tunnel switch, the AI permissions, then the configuration.
+/// dashboards, the tunnel switch, the AI gateways, the AI permissions, then
+/// the configuration.
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
     use ariadne_core::models::ModelRank;
@@ -2254,6 +2338,11 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         .set_model_rank(MODEL, Some(ModelRank::Fast))
         .await
         .unwrap();
+    local
+        .store
+        .create_ai_gateway("omlx", "http://127.0.0.1:8000/v1", None)
+        .await
+        .unwrap();
     local.state.hosts.start();
     until_in_sync(&local).await;
     let seen = seen.lock().unwrap().clone();
@@ -2266,6 +2355,7 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         at("PUT /v1/models/sync"),
         at("POST /v1/dashboards/"),
         at("PUT /v1/forge/tunnel"),
+        at("PUT /v1/ai-gateways/omlx"),
         at("PUT /v1/permissions/ai"),
         at("PUT /v1/config/sync"),
     ];
@@ -3714,6 +3804,10 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
         .set_model_enabled("other-model", false)
         .await
         .unwrap();
+    far.store
+        .create_ai_gateway("omlx", "http://127.0.0.1:8000/v1", None)
+        .await
+        .unwrap();
     create_workflow(&far, "shared-flow", "mine").await;
     let current: serde_json::Value = far.get("/v1/config/sync").await;
     let _: serde_json::Value = far
@@ -3745,6 +3839,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
         &format!("model_rank:{MODEL}"),
         "model_disabled:other-model",
         "dashboard:",
+        "ai_gateway:omlx",
         "tunnel",
         "ai",
         "config",

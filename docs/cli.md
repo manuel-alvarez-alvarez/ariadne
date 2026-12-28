@@ -873,6 +873,19 @@ ariadne dashboard reset default
 ariadne dashboard rm mine
 ```
 
+## AI gateways
+
+`ariadne ai-gateway` manages the OpenAI-compatible APIs that the daemon knows. Use `ls`, `add`, `edit`, `rm`, and `models`.
+
+```sh
+ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1
+ariadne ai-gateway models omlx
+ariadne ai-gateway edit omlx --api-key "$KEY"
+ariadne ai-gateway rm omlx
+```
+
+See [AI gateways](ai-gateways.md) for the key, the decision models, and other hosts.
+
 ## Custom workflows
 
 A workflow is a linear kanban of columns a goal's tasks step through, one
@@ -1305,7 +1318,7 @@ When the ID or its prefix matches on two hosts, the command is refused, and the 
 `no host has that ID` prints only when each ready host answered not found. A host that fails prints its own error as a warning.
 `attach`, `goal attach` and `task attach` find the host in the same way.
 A read that every host answers prints one block for each host, headed by the host name.
-These reads are `version`, `daemon status`, `doctor`, `models show`, `skill get`, `skill inspect`, `workflow show`, `permissions ai show`, `permissions ai test`, `forge tunnel`, `workflow check` and `completions`.
+These reads are `version`, `daemon status`, `doctor`, `models show`, `ai-gateway models`, `skill get`, `skill inspect`, `workflow show`, `permissions ai show`, `permissions ai test`, `forge tunnel`, `workflow check` and `completions`.
 With `--format json`, such a read prints an array, and each item has a `host` field.
 `daemon logs --host all` prints the recent lines of each host, each led by the host name.
 A host that is down or fails prints one warning on stderr, and the other hosts still print.
@@ -1321,7 +1334,7 @@ On a named host, these commands write the host's own settings:
 
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
-- `models rank`, `models enable`, `models disable`, `dashboard set`, `dashboard rm`, `dashboard reset` and `forge tunnel on|off`. `local` writes these settings and syncs them to every host.
+- `models rank`, `models enable`, `models disable`, `dashboard set`, `dashboard rm`, `dashboard reset`, `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm` and `forge tunnel on|off`. `local` writes these settings and syncs them to every host.
 - `host ls`, `host setup`, `host setup-status`, `host setups`, `host discard`, `host update`, and `host update-status`, which use the local daemon.
 - `daemon start`, `daemon stop` and `daemon restart`. `daemon status` and `daemon logs` accept a host name.
 - `completions install`, which writes the shell configuration of this machine.
@@ -1353,6 +1366,7 @@ the built-in help screen.
 | `daemon` | `start`, `stop [--timeout SECONDS]`, `restart [--timeout SECONDS]`, `status`, and `logs [-f]`; each accepts `--home PATH`. |
 | `agent` | `ls`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
 | `models` | `ls`, `show MODEL`, `enable MODEL`, `disable MODEL`, `rank MODEL RANK\|--clear`. |
+| `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`. |
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |

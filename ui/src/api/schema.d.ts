@@ -108,6 +108,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ai-gateways": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ai-gateways_list"];
+        put?: never;
+        post: operations["ai-gateways_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai-gateways/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ai-gateways_get"];
+        /**
+         * Write the whole gateway, and add it where no gateway has the name. An
+         *     absent `api_key` keeps the stored key, and an empty one clears it.
+         */
+        put: operations["ai-gateways_update"];
+        post?: never;
+        delete: operations["ai-gateways_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai-gateways/{name}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The models the gateway lists now, read from the gateway itself. */
+        get: operations["ai-gateways_models"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/attention": {
         parameters: {
             query?: never;
@@ -3577,6 +3630,28 @@ export interface components {
             step?: string | null;
             usage: components["schemas"]["TokenUsageDto"];
         };
+        /** @description One OpenAI-compatible AI gateway. The key itself never leaves the daemon. */
+        AiGatewayDto: {
+            /** @description Whether the gateway has a key. */
+            api_key_set: boolean;
+            /** @description The address the API paths are added to, with no trailing slash. */
+            base_url: string;
+            created_at: string;
+            name: string;
+            updated_at: string;
+        };
+        /** @description One model a gateway lists. */
+        AiGatewayModelDto: {
+            /** @description Whether `model_type` is `decision`. */
+            decision: boolean;
+            id: string;
+            /** @description The gateway's own `model_type`; null where it gives none. */
+            model_type: string | null;
+        };
+        /** @description Body of `GET /v1/ai-gateways/{name}/models`. */
+        AiGatewayModelsResponse: {
+            items: components["schemas"]["AiGatewayModelDto"][];
+        };
         /**
          * @description Where the install has got to.
          * @enum {string}
@@ -4043,6 +4118,14 @@ export interface components {
             amount: number;
             currency: string;
         };
+        /** @description Body of `POST /v1/ai-gateways`. */
+        CreateAiGatewayRequest: {
+            api_key?: string | null;
+            /** @description An `http` or `https` URL, for example `http://127.0.0.1:8000/v1`. */
+            base_url: string;
+            /** @description Letters, digits, `-` and `_`. */
+            name: string;
+        };
         CreateDashboardRequest: {
             document: unknown;
             name: string;
@@ -4431,6 +4514,16 @@ export interface components {
             data: components["schemas"]["HostDto"];
             /** @enum {string} */
             event: "host_deleted";
+        } | {
+            /** @description An AI gateway was added or changed (042). */
+            data: components["schemas"]["AiGatewayDto"];
+            /** @enum {string} */
+            event: "ai_gateway_updated";
+        } | {
+            /** @description An AI gateway was removed (042): the row that is gone. */
+            data: components["schemas"]["AiGatewayDto"];
+            /** @enum {string} */
+            event: "ai_gateway_deleted";
         } | {
             /** @description A source daemon pushed a new fleet state to this host (041). */
             data: components["schemas"]["FleetStateDto"];
@@ -7140,6 +7233,12 @@ export interface components {
         UpdateAgentConfigRequest: {
             extra_flags: string[];
         };
+        /** @description Body of `PUT /v1/ai-gateways/{name}`: the whole row. */
+        UpdateAiGatewayRequest: {
+            /** @description Absent keeps the stored key. An empty string clears it. */
+            api_key?: string | null;
+            base_url: string;
+        };
         /** @description Partial update of the AI permission settings; an absent field stays unchanged. */
         UpdateAiPermissionsRequest: {
             /**
@@ -7435,6 +7534,197 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    "ai-gateways_list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"][];
+                };
+            };
+        };
+    };
+    "ai-gateways_create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAiGatewayRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description a bad field; the message names it */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the name exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description no gateway has the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAiGatewayRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description a bad field; the message names it */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no gateway has the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayModelsResponse"];
+                };
+            };
+            /** @description no gateway has the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the gateway did not answer or refused; the message says why */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

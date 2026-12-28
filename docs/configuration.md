@@ -291,6 +291,9 @@ The push also carries these settings of `local`, with no restart of the host:
   and the hook secrets never leave `local`. `webhook_public_url`,
   `webhook_listen`, `tunnel_host` and `tunnel_channel` stay the settings of
   each host.
+- Each AI gateway, with its address and its key. A gateway that you remove on
+  `local` is removed on the host. A gateway that only the host has stays. See
+  [AI gateways](ai-gateways.md).
 - `ai_failure_diagnosis`, as part of the portable configuration below.
 
 A host that refuses one of these pushes is `failed`, with the reason in

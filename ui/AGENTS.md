@@ -276,6 +276,9 @@ src/
     permissions/   the Permissions screen: Learned (every approval a `learn`
                    or `ai` repository has kept, and one added by hand) and AI
                    (the model's settings behind the `ai` permission mode)
+    ai-gateways/   the AI gateways' data layer: the lists, the models of one
+                   gateway and the writes. No page reads it yet, so
+                   `scripts/check-unused.mjs` names it in `AWAITED`
     system/        the daemon-logs drawer and the log stream behind it
   test/            setup, fresh modules per file, render harness, DTO fixtures
                    and the browser stand-ins the suite shares
@@ -387,6 +390,8 @@ the host first; below, the host is left out of each key for brevity:
 ["pull-requests", "search", { repo, q }]
 ["learned-permissions", "list", filters] ["learned-permissions", "detail", id]
 ["dashboards",   "list", {}]       ["dashboards", "detail", name]
+["ai-gateways",  "list", {}]       ["ai-gateways", "detail", name]
+["ai-gateways",  "detail", name, "models"]
 ["remote-task-protocol", endpoint]  (the daemon identity behind a connection)
 ```
 
@@ -526,13 +531,15 @@ event's row into each cached list it belongs in, newest activity first.
 | `learned_permission_deleted` | remove `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
 | `dashboard_created`, `dashboard_updated` | patch `dashboards.detail`, invalidate `dashboards.lists` |
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
+| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists` and `aiGateways.models` |
+| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` |
 | `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
 | `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
-`dashboard_deleted` is the one `*_deleted` event that is fat like its own
-`*_created`/`*_updated`, carrying the whole `DashboardDto` rather than the
-generic `DeletedDto` every other one does — a dashboard has no id of its own
-for `DeletedDto.id` to carry, only `name`, which the whole DTO already has.
+`dashboard_deleted` and `ai_gateway_deleted` are fat, like their own
+`*_updated`: each carries the whole DTO rather than the generic `DeletedDto`.
+A dashboard and a gateway have no id for `DeletedDto.id` to carry, only
+`name`, which the whole DTO already has.
 
 The daemon has **no replay**: anything that happened while the stream was down
 is gone. So a reconnect — any open that follows a gap, a first connection that

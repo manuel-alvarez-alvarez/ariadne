@@ -1,6 +1,7 @@
 //! CLI command implementations.
 
 pub(crate) mod agent;
+pub(crate) mod ai_gateway;
 pub(crate) mod attach;
 pub(crate) mod attention;
 pub(crate) mod completions;
@@ -75,6 +76,9 @@ pub(crate) async fn listing(
         Command::Agent {
             command: agent::AgentCommand::Ls,
         } => agent::ls(client).await,
+        Command::AiGateway {
+            command: ai_gateway::AiGatewayCommand::Ls,
+        } => ai_gateway::ls(client).await,
         Command::Attention {
             command: None,
             watch: _,

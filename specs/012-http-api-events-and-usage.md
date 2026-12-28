@@ -1,7 +1,7 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-12-06
+updated: 2026-12-28
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
@@ -418,6 +418,15 @@ See [027](027-webhooks-and-tunnel.md) for the tunnel rules and the event test.
 
 The daemon publishes it when a host's `status`, `endpoint` or `error` changes. It has no goal or task routing scope.
 `GET /v1/hosts` lists the hosts. See [037](037-hosts.md) for the route, the DTO and the event test.
+
+## AI gateway events (042)
+
+| Event | Payload |
+| --- | --- |
+| `ai_gateway_updated` | The complete `AiGatewayDto` of a created or changed gateway, with `api_key_set` and never the key. |
+| `ai_gateway_deleted` | The `AiGatewayDto` of the removed gateway. |
+
+They have no goal or task routing scope. See [042](042-ai-gateways.md) for the routes and the tests.
 
 ## Issue events (028)
 

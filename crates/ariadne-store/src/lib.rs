@@ -8,6 +8,7 @@
 mod acp_catalogs;
 mod acp_registry;
 mod agents;
+mod ai_gateways;
 mod ai_permissions;
 mod attention;
 mod auto_retries;
@@ -42,6 +43,7 @@ mod usage;
 mod webhooks;
 mod workflows;
 
+pub use ai_gateways::StoredAiGateway;
 pub use ai_permissions::AiPermissionSettingsUpdate;
 pub use auto_retries::{RetryNotice, ScheduledRetry};
 pub use change::Change;

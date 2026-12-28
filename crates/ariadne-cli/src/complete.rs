@@ -443,6 +443,14 @@ pub(crate) fn workflow_names() -> Vec<CompletionCandidate> {
         .collect()
 }
 
+/// AI gateway names, with the base URL as help.
+pub(crate) fn ai_gateway_names() -> Vec<CompletionCandidate> {
+    fetch("/v1/ai-gateways")
+        .iter()
+        .map(|gateway| candidate(s(gateway, "name"), s(gateway, "base_url").to_string()))
+        .collect()
+}
+
 /// Dashboard names, with the built-in state as help.
 pub(crate) fn dashboard_names() -> Vec<CompletionCandidate> {
     fetch("/v1/dashboards")

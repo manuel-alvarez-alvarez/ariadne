@@ -295,6 +295,15 @@ fn validate_telemetry_retention_days(config: &endpoint::FileConfig) -> Result<()
     Ok(())
 }
 
+/// Whether `name` follows the host name rule (037, rule 3).
+pub(crate) fn is_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "local" | "all")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Host address validation (037): each refusal names the host and field.
 pub(crate) fn validate_hosts(config: &endpoint::FileConfig) -> Result<()> {
     for (name, host) in &config.hosts.0 {
@@ -306,11 +315,7 @@ pub(crate) fn validate_hosts(config: &endpoint::FileConfig) -> Result<()> {
         if name == "all" {
             anyhow::bail!("hosts.all: the name all selects every host and cannot be configured");
         }
-        if name.is_empty()
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
+        if !is_host_name(name) {
             anyhow::bail!("hosts.{name}: a host name has only letters, digits, - and _");
         }
         validate_host_endpoint(name, &host.endpoint)?;
