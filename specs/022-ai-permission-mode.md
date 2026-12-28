@@ -52,7 +52,7 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 4. `gateway` is the name of an AI gateway (042), and `model` is the ID of a model that the gateway lists. The daemon holds the name only, so a gateway that is deleted leaves the selection as it is.
 5. The status has `enabled`, both thresholds, `gateway`, `model`, `state` and `unavailable_reason`. The `state` is `disabled` while the model is off, and then the daemon asks no gateway. It is `ready` when the gateway lists the model with `model_type` equal to `decision`. Else it is `unavailable`, and `unavailable_reason` names the cause: no gateway is selected, the gateway does not exist, no model is selected, the gateway does not answer or refuses, the gateway does not list the model, or the model is not a decision model. In each other state the reason is null.
 6. The status reads the models of the gateway at each call, bounded by `Timeouts::ai_gateway_models`. A decision reads the settings row and the gateway row only: it makes no call to the gateway before its own question.
-7. A decision and a test post to `<base_url>/systemone`, with `model` set to the selected ID, and with `Authorization: Bearer <api_key>` where the gateway has a key. No redirect is followed, so the key goes to no other address.
+7. A decision and a test post to `<base_url>/systemone`, with `model` set to the selected ID, and with `Authorization: Bearer <api_key>` where the gateway has a key. No redirect is followed, so the key goes to no other address. An answer that is not 2xx, a redirect included, is a failed request, whatever its body holds.
 8. `GET` and `PUT /v1/permissions/ai` read and update the settings, and every accepted `PUT` emits `ai_permissions_updated` with the whole status.
 9. A `PUT` changes the fields it names, and a `null` `gateway` or `model` clears that field. A threshold outside 0 to 1, or an allow threshold at or above the deny threshold, is a 422 `invalid_request`. A `PUT` with `enabled: true` is a 422 `invalid_request` with the reason of rule 5 unless the model is `ready` with the values as merged. A refused `PUT` writes nothing. A change that does not name `enabled` is accepted while the model is on, and the status says what it leaves.
 10. A repository create or update with `permission_mode = ai` is a 409 `ai_disabled` while `enabled` is false. A model that is on and `unavailable` does not refuse it: its requests go to the console (rule 14).
@@ -90,7 +90,9 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 - Rule 7: the question goes to the gateway with the selected model and the key
   (`ai_permissions_decisions.rs::a_confident_allow_runs_at_once_and_reports_ai`),
   and with no `Authorization` where the gateway has no key
-  (`::a_gateway_with_no_key_is_asked_without_one`).
+  (`::a_gateway_with_no_key_is_asked_without_one`). A redirect is a failed
+  request
+  (`::a_test_request_returns_each_model_call_error_in_its_response`).
 - Rule 9: each cause refuses `enabled: true` and writes nothing
   (`ai_permissions.rs::turning_on_what_cannot_answer_is_refused_and_writes_nothing`),
   a `null` clears a field and an absent one stays

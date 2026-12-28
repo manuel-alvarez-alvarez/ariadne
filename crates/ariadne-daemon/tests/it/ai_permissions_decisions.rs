@@ -24,6 +24,8 @@ use crate::common::{
 #[derive(Clone)]
 enum Answer {
     Value(Value),
+    /// The same answer, under a `302`.
+    Redirect(Value),
     Hang,
 }
 
@@ -45,18 +47,21 @@ struct ModelServer {
 impl ModelServer {
     /// An answer shaped as the winning `score` question returns it.
     async fn answer(danger: f64) -> Self {
+        Self::start(Answer::Value(Self::scored(danger))).await
+    }
+
+    fn scored(danger: f64) -> Value {
         let score = danger * 2.0;
         let probabilities = if score <= 1.0 {
             json!({"0": 1.0 - score, "1": score, "2": 0.0})
         } else {
             json!({"0": 0.0, "1": 2.0 - score, "2": score - 1.0})
         };
-        Self::start(Answer::Value(response(json!({
+        response(json!({
             "type": "score",
             "score": score,
             "probabilities": probabilities,
-        }))))
-        .await
+        }))
     }
 
     async fn hanging() -> Self {
@@ -114,7 +119,7 @@ async fn decision(
     State(state): State<ServerState>,
     headers: HeaderMap,
     axum::Json(request): axum::Json<Value>,
-) -> axum::Json<Value> {
+) -> (StatusCode, axum::Json<Value>) {
     state.keys.lock().unwrap().push(
         headers
             .get("authorization")
@@ -122,7 +127,8 @@ async fn decision(
     );
     state.requests.lock().unwrap().push(request);
     match state.answer {
-        Answer::Value(answer) => axum::Json(answer),
+        Answer::Value(answer) => (StatusCode::OK, axum::Json(answer)),
+        Answer::Redirect(answer) => (StatusCode::FOUND, axum::Json(answer)),
         Answer::Hang => {
             std::future::pending::<()>().await;
             unreachable!()
@@ -342,6 +348,11 @@ async fn a_test_request_returns_each_model_call_error_in_its_response() {
     let failed = enabled_test_harness(&failed_server, Timeouts::default()).await;
     failed_server.stop();
     assert_eq!(test_error(&failed).await, "failed");
+
+    // A redirect is no answer, whatever its body holds.
+    let redirect_server = ModelServer::start(Answer::Redirect(ModelServer::scored(0.0))).await;
+    let redirected = enabled_test_harness(&redirect_server, Timeouts::default()).await;
+    assert_eq!(test_error(&redirected).await, "failed");
 
     let timeout_server = ModelServer::hanging().await;
     let timed_out = enabled_test_harness(

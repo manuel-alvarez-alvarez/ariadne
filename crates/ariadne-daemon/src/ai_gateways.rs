@@ -86,7 +86,8 @@ async fn read_models(gateway: &StoredAiGateway) -> Result<Vec<AiGatewayModelDto>
 /// Ask a decision model of `gateway`: `POST <base_url>/systemone` with
 /// `body`, which names the model. The caller bounds the time it takes.
 pub(crate) async fn systemone(gateway: &StoredAiGateway, body: &Value) -> anyhow::Result<Value> {
-    // A redirect is not followed: it would send the request elsewhere.
+    // A redirect is not followed: it would send the request elsewhere. It is
+    // an answer that is not 2xx, so it is a refusal too.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -97,7 +98,9 @@ pub(crate) async fn systemone(gateway: &StoredAiGateway, body: &Value) -> anyhow
     if let Some(value) = bearer(gateway) {
         request = request.header(AUTHORIZATION, value);
     }
-    let response = request.send().await?.error_for_status()?;
+    let response = request.send().await?;
+    let status = response.status();
+    anyhow::ensure!(status.is_success(), "the gateway answered {status}");
     Ok(serde_json::from_slice(&response.bytes().await?)?)
 }
 
