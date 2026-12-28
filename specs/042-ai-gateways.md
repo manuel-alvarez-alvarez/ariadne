@@ -154,6 +154,7 @@ pushes, which is spec 037's (rules 23 and 145).
   `sends no api_key for a new gateway with an empty one`,
   `shows a 400 that names %s under that field`,
   `shows a taken name under the name field`,
+  `shows the 400 of a name with a dot under the name field`,
   `writes nothing when an edit changes nothing`,
   `clears the key with api_key ""`
   and `offers no Clear key for a gateway with no key`.
