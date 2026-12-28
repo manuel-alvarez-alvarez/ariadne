@@ -751,3 +751,50 @@ it("refreshes the source goal usage when a remote task changes", () => {
   dispatch(client, { event: "task_updated", data: { task, transition: null } })
   expect(stale(client, qk.goals.detail("local", GOAL.id))).toBe(true)
 })
+
+describe("explanation_updated", () => {
+  const explanation = (subject_kind: "task" | "pull_request", subject_id: string) => ({
+    id: "explanation-1",
+    subject_kind,
+    subject_id,
+    head_sha: "a".repeat(40),
+    session_id: "session-explainer",
+    status: "done" as const,
+    steps: [],
+    created_at: "2026-12-28T10:00:00Z",
+  })
+
+  it.each([
+    ["task", qk.tasks.explanation("local", "subject-1")],
+    ["pull_request", qk.pullRequests.explanation("local", "subject-1")],
+  ] as const)("patches the explanation of a %s with no refetch", (kind, key) => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(key, null)
+    const data = explanation(kind, "subject-1")
+
+    dispatch(queryClient, { event: "explanation_updated", data })
+
+    expect(queryClient.getQueryData(key)).toEqual(data)
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false)
+  })
+
+  it("reads again an explanation whose read is under way, which would undo the patch", async () => {
+    const queryClient = new QueryClient()
+    const key = qk.tasks.explanation("local", "subject-1")
+    const data = explanation("task", "subject-1")
+    const reads: ((value: unknown) => void)[] = []
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: () => new Promise((resolve) => reads.push(resolve)),
+    })
+    const unsubscribe = observer.subscribe(() => {})
+
+    dispatch(queryClient, { event: "explanation_updated", data })
+    await vi.waitFor(() => expect(reads).toHaveLength(2))
+    reads[0]?.(null)
+    reads[1]?.(data)
+
+    await vi.waitFor(() => expect(queryClient.getQueryData(key)).toEqual(data))
+    unsubscribe()
+  })
+})

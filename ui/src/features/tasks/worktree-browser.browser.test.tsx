@@ -1,8 +1,8 @@
 /**
  * The worktree browser in real layout, in Chromium and WebKit: what jsdom
  * cannot lay out. A request to open a file at a line range brings that range
- * into view inside the pane that scrolls, and the tree stands beside the file
- * in the expanded view.
+ * into view inside the pane that scrolls, and the walkthrough stands beside the
+ * browser where there is room for both.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -23,7 +23,15 @@ function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
 }
 
-function mount(open: WorktreeOpen) {
+function mount({
+  open,
+  width = 560,
+  explained = false,
+}: {
+  open?: WorktreeOpen
+  width?: number
+  explained?: boolean
+}) {
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL((input as Request).url)
     if (url.pathname.endsWith("/tree")) {
@@ -31,6 +39,19 @@ function mount(open: WorktreeOpen) {
         base_sha: "b".repeat(40),
         head_sha: "a".repeat(40),
         entries: [{ path: "src/big.ts", kind: "file" }],
+      })
+    }
+    if (url.pathname.endsWith("/explanation")) {
+      if (!explained) return new Response("{}", { status: 404 })
+      return json({
+        id: "explanation-1",
+        subject_kind: "task",
+        subject_id: "task-1",
+        head_sha: "a".repeat(40),
+        session_id: "session-1",
+        status: "done",
+        steps: [{ title: "One step", body: "What it does.", anchors: [] }],
+        created_at: "2026-12-28T10:00:00Z",
       })
     }
     return json({
@@ -48,7 +69,7 @@ function mount(open: WorktreeOpen) {
     >
       <MemoryRouter>
         <TooltipProvider delay={0}>
-          <div data-testid="box" style={{ height: 240, overflowY: "auto" }}>
+          <div data-testid="box" style={{ width, height: 240, overflowY: "auto" }}>
             <WorktreeBrowser subject={{ kind: "task", id: "task-1", host: "local" }} open={open} />
           </div>
         </TooltipProvider>
@@ -60,7 +81,7 @@ function mount(open: WorktreeOpen) {
 afterEach(cleanup)
 
 it("brings the opened line range into view in the box that scrolls", async () => {
-  mount({ path: "src/big.ts", start: 200, end: 202 })
+  mount({ open: { path: "src/big.ts", start: 200, end: 202 } })
 
   await expect
     .poll(() => document.querySelector('[data-line="200"]')?.textContent)
@@ -77,4 +98,21 @@ it("brings the opened line range into view in the box that scrolls", async () =>
   // The box moved: the file is 300 lines and only 240 pixels of it show.
   expect(box.scrollTop).toBeGreaterThan(1000)
   expect(line.closest("[data-line]")?.hasAttribute("data-marked")).toBe(true)
+})
+
+it.each([
+  { width: 1000, place: "beside" },
+  { width: 560, place: "above" },
+])("stands the walkthrough $place the browser at $width px", async ({ width, place }) => {
+  mount({ width, explained: true, open: { path: "src/big.ts" } })
+
+  const pane = await screen.findByRole("region", { name: "Walkthrough" })
+  const tree = await screen.findByRole("navigation", { name: "Files of the change" })
+  const walk = pane.getBoundingClientRect()
+  const files = tree.getBoundingClientRect()
+  if (place === "beside") {
+    expect(walk.left).toBeGreaterThanOrEqual(files.right)
+  } else {
+    expect(walk.bottom).toBeLessThanOrEqual(files.top)
+  }
 })

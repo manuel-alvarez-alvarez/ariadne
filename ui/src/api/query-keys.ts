@@ -91,6 +91,9 @@ export const qk = {
       [host, "pull-requests", "detail", id, "diff", "stat"] as const,
     /** The files of the change (`GET /v1/pull-requests/{id}/tree`). */
     tree: (host: Host, id: string) => [host, "pull-requests", "detail", id, "tree"] as const,
+    /** The newest explanation of the change (`GET /v1/pull-requests/{id}/explanation`). */
+    explanation: (host: Host, id: string) =>
+      [host, "pull-requests", "detail", id, "explanation"] as const,
     /** Every file read, or one at `path` (`GET /v1/pull-requests/{id}/files?path=`). */
     file: (host: Host, id: string, path?: string) =>
       path === undefined
@@ -126,6 +129,8 @@ export const qk = {
     stat: (host: Host, id: string) => [host, "tasks", "detail", id, "diff", "stat"] as const,
     /** The files of the task's change (`GET /v1/tasks/{id}/tree`). */
     tree: (host: Host, id: string) => [host, "tasks", "detail", id, "tree"] as const,
+    /** The newest explanation of the task's change (`GET /v1/tasks/{id}/explanation`). */
+    explanation: (host: Host, id: string) => [host, "tasks", "detail", id, "explanation"] as const,
     /** Every file read, or one at `path` (`GET /v1/tasks/{id}/files?path=`). */
     file: (host: Host, id: string, path?: string) =>
       path === undefined

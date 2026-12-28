@@ -3296,8 +3296,8 @@ content blocks that are not text.
      - The browser opens a path at a line range on a side when a caller asks,
        marks the range and scrolls it into view: the diff editor marks the
        lines of the new or the old side, and a file's contents tint the
-       lines. A new ask opens the file again, the same range of it included. This is the hook the explain
-       task uses.
+       lines. A new ask opens the file again, the same range of it included.
+       The walkthrough of rule 133 uses this hook.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
        that the change shows while a review or babysit session runs, with the
@@ -3309,8 +3309,58 @@ content blocks that are not text.
        ends the `409`. The keys are `tasks.tree`, `tasks.file`,
        `tasks.diff`, and the same under `pullRequests`, each under the
        detail key.
+133. Explanations (044). The worktree browser of rule 132 explains its change.
+     - The toolbar has an Explain action on both subjects. It posts to
+       `POST /v1/tasks/{id}/explanations` or
+       `POST /v1/pull-requests/{id}/explanations` on the panel's host. A
+       Skeleton stands in for it until the explanation is read. A refused start
+       shows the daemon's sentence.
+     - While an explanation runs, the action is disabled. The walkthrough pane
+       says that the change is being explained, and links the panel of the
+       explainer's session.
+     - The browser reads `GET …/explanation` under `tasks.explanation` or
+       `pullRequests.explanation`, under the subject's detail key. A `404`
+       means no explanation, and no pane shows. `explanation_updated` writes
+       the event's explanation into that key with no refetch. A read under way
+       is started again instead. A failed read shows its error with a retry.
+     - The pane stands beside the browser where the panel is at least 48rem
+       wide, and in the expanded view. It stands above the browser otherwise.
+     - For a `done` explanation, the pane lists its steps in order: the title,
+       the body through `Markdown`, and the anchors. A step opens the file of
+       its first anchor at its lines, on its side, through the open-at-range
+       hook of rule 132. An anchor opens its own file and lines. Previous and
+       Next move from step to step, and stop at each end.
+     - An anchor or a reference that names the old path of a renamed file opens
+       the renamed file.
+     - An inline `path:line` or `path:first-last` in a body opens that file at
+       those lines, where the path is in the tree. Other text stays text.
+     - A `failed` explanation shows its reason and offers Explain again.
+     - Where `head_sha` is not the head that the tree answers, the pane says
+       that the change moved, and offers Explain again. A running explanation
+       offers no second start.
 
 ## Acceptance criteria
+
+- Rule 133, the action and the running state:
+  `ui/src/features/tasks/walkthrough.test.tsx::starts an explanation of a task, then holds the action and links the explainer`,
+  `::starts an explanation of a pull request under its own route`,
+  `::shows the daemon's sentence when a start answers 409`,
+  `::shows a skeleton in place of the action until the explanation is read`.
+- Rule 133, the read and the event:
+  `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
+  `ui/src/events/dispatch.test.ts::patches the explanation of a %s with no refetch`,
+  `::reads again an explanation whose read is under way, which would undo the patch`.
+- Rule 133, the pane and its place:
+  `ui/src/features/tasks/walkthrough.test.tsx::lists each step with its title, its Markdown body and its anchors`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::stands the walkthrough $place the browser at $width px`.
+- Rule 133, the navigation:
+  `ui/src/features/tasks/walkthrough.test.tsx::opens the first anchor of a step at its lines, and a renamed file by its old path`,
+  `::moves from step to step with Previous and Next, stopping at each end`,
+  `::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
+- Rule 133, the failed and the stale states:
+  `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and explains again`,
+  `::says the change moved where the head is not the one explained, and explains again`,
+  `::shows neither a notice nor a pane it has no reason for`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,

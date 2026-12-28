@@ -1,7 +1,8 @@
 /**
- * The reads of the worktree browser: the files of a change, one file's diff
- * or contents, and the whole diff. A task and a pull request answer the same
- * three routes under their own prefix, so one subject names which.
+ * The calls of the worktree browser: the files of a change, one file's diff
+ * or contents, the whole diff, and the change's explanation. A task and a pull
+ * request answer the same routes under their own prefix, so one subject names
+ * which.
  *
  * Every key hangs off the subject's detail key (`qk.tasks.detail`,
  * `qk.pullRequests.detail`), so an invalidation of the detail reaches them.
@@ -9,9 +10,9 @@
  * branch does not exist, a request with no review or babysit session.
  */
 
-import { queryOptions } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
 
-import { api, type Host, qk, unwrap } from "@/api"
+import { ApiError, api, cacheExplanation, type ExplanationDto, type Host, qk, unwrap } from "@/api"
 
 /** What the browser reads: a task's change or a pull request's, on one host. */
 export interface WorktreeSubject {
@@ -95,5 +96,52 @@ export function worktreeDiffQueryOptions({ kind, id, host }: WorktreeSubject, pa
               parseAs: "text",
             }),
           ))) ?? "",
+  })
+}
+
+function explanationKey({ kind, id, host }: WorktreeSubject) {
+  return kind === "task" ? qk.tasks.explanation(host, id) : qk.pullRequests.explanation(host, id)
+}
+
+/**
+ * The newest explanation of the change, or `null` where it has none yet, which
+ * the daemon answers with a `404`. `explanation_updated` writes it from then on.
+ */
+export function worktreeExplanationQueryOptions(subject: WorktreeSubject) {
+  const { kind, id, host } = subject
+  return queryOptions({
+    queryKey: explanationKey(subject),
+    queryFn: async (): Promise<ExplanationDto | null> => {
+      try {
+        return await (kind === "task"
+          ? unwrap(api(host).GET("/v1/tasks/{id}/explanation", { params: { path: { id } } }))
+          : unwrap(
+              api(host).GET("/v1/pull-requests/{id}/explanation", { params: { path: { id } } }),
+            ))
+      } catch (error) {
+        if (ApiError.is(error) && error.status === 404) return null
+        throw error
+      }
+    },
+  })
+}
+
+/** Start an explanation of the change: a fresh explainer session on it. */
+export function useExplain(subject: WorktreeSubject) {
+  const queryClient = useQueryClient()
+  const { kind, id, host } = subject
+  return useMutation({
+    mutationFn: () =>
+      kind === "task"
+        ? unwrap(api(host).POST("/v1/tasks/{id}/explanations", { params: { path: { id } } }))
+        : unwrap(
+            api(host).POST("/v1/pull-requests/{id}/explanations", { params: { path: { id } } }),
+          ),
+    onSuccess: (started) => {
+      // Its own end may have arrived on the stream first: the start does not undo it.
+      const held = queryClient.getQueryData<ExplanationDto | null>(explanationKey(subject))
+      if (held?.id === started.id && held.status !== "running") return
+      cacheExplanation(queryClient, host, started)
+    },
   })
 }

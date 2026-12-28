@@ -113,6 +113,10 @@ export type PullRequestDto = components["schemas"]["PullRequestDto"]
 /** One file of a task's or a request's change (the worktree browser). */
 export type TreeEntryDto = Schemas["TreeEntryDto"]
 
+/** The walkthrough of a change an explainer session submits (044). */
+export type ExplanationDto = Schemas["ExplanationDto"]
+export type AnchorDto = Schemas["AnchorDto"]
+
 export type QuestionDto = Schemas["QuestionDto"]
 
 /** A session folded into turns by the daemon (040): the snapshot, its updates and their parts. */
