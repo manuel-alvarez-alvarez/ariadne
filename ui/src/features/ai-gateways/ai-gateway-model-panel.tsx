@@ -4,6 +4,8 @@
  * the gateway gives, under the gateway's own name.
  */
 
+import { useEffect } from "react"
+
 import type { AiGatewayModelDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
@@ -21,6 +23,20 @@ export function AiGatewayModelPanel({
   onClose: () => void
 }) {
   const { context, owner, created, others } = readModelDetails(model)
+
+  // The panel opens on its copy button, which shows its tooltip on focus, and
+  // an open tooltip takes the first Escape for itself. The tooltip is a hint,
+  // not an answer, so the panel hears Escape first and closes.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return
+      event.stopPropagation()
+      onClose()
+    }
+    document.addEventListener("keydown", onKeyDown, true)
+    return () => document.removeEventListener("keydown", onKeyDown, true)
+  }, [onClose])
+
   return (
     <Sheet
       open

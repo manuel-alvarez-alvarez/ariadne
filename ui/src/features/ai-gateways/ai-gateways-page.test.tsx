@@ -413,6 +413,12 @@ it("shows the details of a model in a side panel", async () => {
   // A field with a fact of its own is not listed again under its raw name.
   expect(Object.keys(shown)).not.toContain("max_model_len")
 
+  // The panel opens on its copy button, whose tooltip must not take the Escape.
+  await waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe(
+      "Copy model id",
+    ),
+  )
   await user.keyboard("{Escape}")
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(opener))
