@@ -57,14 +57,19 @@ skill says (017).
    distribution gives one name: the basename of the `cmd` of this platform's
    build (`darwin-aarch64`, `darwin-x86_64`, `linux-aarch64` or
    `linux-x86_64`), with its arguments behind it — `./goose` with `["acp"]`
-   is `goose acp`. An `npx` or `uvx` distribution gives two, tried in order:
+   is `goose acp`. An `npx` or `uvx` distribution gives up to three, tried in order:
    the entry id, then the package without its `@scope/` and without its
    version — `@google/gemini-cli` is `gemini` first and `gemini-cli` after
-   it. The first name the `PATH` holds as an executable is the agent's
+   it — then the command that setup knows the package installs (037, rule
+   47), where it is neither: `@moonshot-ai/kimi-code` installs `kimi`. The
+   first name the `PATH` holds as an executable is the agent's
    command, and an entry that no name of it finds is registered as nothing at
    all.
 
-   A name only the package gives has to be the package's file as well, and
+   A name only the package gives, or the command its package installs, has to
+   be the package's file as well. So does the command of a build that carries
+   the package's name and not the registry id, as `claude-agent-acp` does for
+   `claude-acp`: another program can carry it as easily. For all of these,
    three checks prove it, in order, the first to prove it stopping the rest.
    First, the symlink chain: the program found under the name, or a link on
    the way to it, stands under the directories the package is unpacked into
@@ -88,7 +93,7 @@ skill says (017).
    A program of another origin than the package carries none of this, and
    one on the skip list is passed over without being started at all, either
    way the next name is tried. A name the agent itself is known by — its
-   registry id, or the command of its own build — stands for the agent
+   registry id, or any other command of its own build — stands for the agent
    wherever it was installed from, and is taken as it is found. Only the
    absolute entries of the `PATH` are searched, in their own order: an empty
    entry — and an empty `PATH` is one — or a relative one names the
@@ -229,6 +234,9 @@ skill says (017).
 
 ## Acceptance criteria
 
+- An agent whose package installs a command of another name is found under
+  that command, and an unrelated program of that name is not the agent
+  (`acp_discovery.rs::an_agent_is_found_under_the_command_its_package_installs`).
 - OpenCode gets one process MCP entry equal to the ACP server on spawn and
   resume, and other agents get no such setting
   (`acp.rs::opencode_config_content_matches_the_acp_mcp_entry`, which covers

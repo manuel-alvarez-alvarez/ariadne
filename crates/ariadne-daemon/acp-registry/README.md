@@ -1,7 +1,7 @@
 # The vendored ACP registry index
 
 `registry.json` is a snapshot of the index the Agent Client Protocol
-publishes, taken verbatim on **2026-09-23** from
+publishes, taken verbatim on **2026-12-28** from
 
     https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json
 

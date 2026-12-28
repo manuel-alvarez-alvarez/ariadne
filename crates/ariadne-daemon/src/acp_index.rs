@@ -445,6 +445,46 @@ fn under(path: &Path, package: &[String]) -> bool {
         .any(|window| window.iter().zip(package).all(|(held, want)| held == want))
 }
 
+/// The executable that each npm or uv registry agent installs on the PATH, from the
+/// `bin` of its npm package or the console script of its Python package. The
+/// registry names none, and it is not the package name: `@google/gemini-cli`
+/// installs `gemini`. A test checks that every such agent has one here.
+pub(crate) const REGISTRY_COMMANDS: &[(&str, &str)] = &[
+    ("auggie", "auggie"),
+    ("bob", "bob"),
+    ("claude-acp", "claude-agent-acp"),
+    ("cline", "cline"),
+    ("codebuddy-code", "codebuddy"),
+    ("codex-acp", "codex-acp"),
+    ("deepagents", "deepagents-acp"),
+    ("dimcode", "dimcode"),
+    ("dirac", "dirac"),
+    ("factory-droid", "droid"),
+    ("fast-agent", "fast-agent-acp"),
+    ("gemini", "gemini"),
+    ("github-copilot-cli", "copilot"),
+    ("glm-acp-agent", "glm-acp-agent"),
+    ("grok-build", "grok"),
+    ("kilo", "kilo"),
+    ("kimi-code", "kimi"),
+    ("minimax-code", "code-acp"),
+    ("minion-code", "minion-code"),
+    ("nova", "nova"),
+    ("pi-acp", "pi-acp"),
+    ("qoder", "qodercli"),
+    ("qwen-code", "qwen"),
+    ("sigit", "sigit"),
+];
+
+/// The command that a registry agent installs on the PATH, or none for an agent
+/// that the table does not list.
+pub(crate) fn registry_command(id: &str) -> &'static str {
+    REGISTRY_COMMANDS
+        .iter()
+        .find(|(agent, _)| *agent == id)
+        .map_or("", |(_, command)| command)
+}
+
 /// What one entry could be installed as here, in the order the names are
 /// tried.
 ///
@@ -452,22 +492,31 @@ fn under(path: &Path, package: &[String]) -> bool {
 /// this platform's build. An `npx` or `uvx` entry is a package, and the
 /// command it installs is named either after the registry entry or after the
 /// package, so both are tried — the entry id first, since that is the name
-/// the agent is known by. The distribution's arguments follow whichever name
+/// the agent is known by — and then the command of [`REGISTRY_COMMANDS`],
+/// where it is neither. The distribution's arguments follow whichever name
 /// answers.
 ///
 /// A name of the package's own carries that package, since a name only the
-/// package gives says nothing about which program answers to it here.
+/// package gives says nothing about which program answers to it here. So does
+/// a build named after the agent's package rather than its id: Claude's build
+/// is `claude-agent-acp`, as its npm package is.
 fn candidates(agent: &IndexAgent) -> Vec<Candidate> {
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let packaged = [&agent.distribution.npx, &agent.distribution.uvx];
     let binary = platform_key().and_then(|key| agent.distribution.binary.get(&key));
     if let Some(target) = binary {
+        let name = basename(&target.cmd);
+        let package = packaged
+            .into_iter()
+            .flatten()
+            .find(|package| name != agent.id && name == command_name(&package.package))
+            .map(|package| package_dirs(&package.package));
         candidates.push(Candidate {
-            name: basename(&target.cmd).to_string(),
+            name: name.to_string(),
             args: target.args.clone(),
-            package: None,
+            package,
         });
     }
-    let packaged = [&agent.distribution.npx, &agent.distribution.uvx];
     for package in packaged.into_iter().flatten() {
         candidates.push(Candidate {
             name: agent.id.clone(),
@@ -479,6 +528,14 @@ fn candidates(agent: &IndexAgent) -> Vec<Candidate> {
             args: package.args.clone(),
             package: Some(package_dirs(&package.package)),
         });
+        let command = registry_command(&agent.id);
+        if !command.is_empty() && candidates.iter().all(|known| known.name != command) {
+            candidates.push(Candidate {
+                name: command.to_string(),
+                args: package.args.clone(),
+                package: Some(package_dirs(&package.package)),
+            });
+        }
     }
     candidates
 }
@@ -488,8 +545,9 @@ struct Candidate {
     args: Vec<String>,
     /// The package this name comes from, as the directories it is unpacked
     /// into, or `None` for a name the agent itself is known by — its
-    /// registry id, or the command of its own build — which stands for the
-    /// agent wherever it is installed from.
+    /// registry id, or the command of its own build where that is not the
+    /// package's name — which stands for the agent wherever it is installed
+    /// from.
     package: Option<Vec<String>>,
 }
 

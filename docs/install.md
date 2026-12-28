@@ -32,7 +32,7 @@ the one you want to use, and it is there at the daemon's next start.
 | `codex-acp` | `codex-acp` | `npm install -g @agentclientprotocol/codex-acp` |
 | `opencode` | `opencode acp` | [OpenCode](https://opencode.ai) itself |
 
-The registry names 41 agents, and those three are only the ones this page
+The registry names 46 agents, and those three are only the ones this page
 walks through. An agent takes the id the registry gives it, which is the half
 of a `<agent-id>:<model-id>` pin before the `:`.
 
