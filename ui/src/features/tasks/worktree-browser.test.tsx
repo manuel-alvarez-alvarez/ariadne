@@ -154,6 +154,20 @@ it("says a binary file is binary in the tree, and counts a renamed file under it
   expect(within(nav).getByText("−1")).toBeTruthy()
 })
 
+it("counts a file whose name git quotes in its stat, such as a UTF-8 name", async () => {
+  renderBrowser(
+    worktree({
+      entries: [{ path: "café.txt", kind: "file", change: "modified" }],
+      diffs: { "café.txt": "" },
+      stat: ' "caf\\303\\251.txt" | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)\n',
+    }),
+  )
+  const nav = await screen.findByRole("navigation", { name: "Files of the change" })
+
+  expect(await within(nav).findByText("+2")).toBeTruthy()
+  expect(within(nav).getByText("−1")).toBeTruthy()
+})
+
 it("marks a renamed file with the path it had", async () => {
   renderBrowser(
     worktree({

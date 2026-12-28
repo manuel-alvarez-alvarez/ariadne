@@ -3274,7 +3274,8 @@ content blocks that are not text.
        change mark, added, modified, deleted or renamed, and a renamed one
        names the path it had. It also carries its own counts of added and
        removed lines, or says it is binary, read once for the whole change
-       from `GET …/diff?stat=true`; a Skeleton stands in for them until they
+       from `GET …/diff?stat=true`, whose quoted names are read back to the tree's
+       names; a Skeleton stands in for them until they
        arrive. The toolbar counts the changed files. A filter
        narrows the tree by name, and Previous and Next step through the files
        in the order the tree draws them, wrapping at each end.
@@ -4296,12 +4297,17 @@ content blocks that are not text.
   `ui/src/features/tasks/task-diff.test.tsx::keeps room on the right of the expanded diff for a Linux scrollbar`).
 - The tree shows each changed file's added and removed lines, read once from
   `--stat` of the whole change, says a binary file is binary, and keys a
-  renamed file by its new path
+  renamed file by its new path, and a file whose name git quotes, as it does
+  for a UTF-8 name, by the name the tree gives it
   (`ui/src/features/tasks/worktree-browser.test.tsx::shows each changed file's added and removed lines, read once for the whole change`,
   `::says a binary file is binary in the tree, and counts a renamed file under its new path`,
   `ui/src/features/tasks/worktree-tree.test.ts::reads the counts of each file, one line to each + and -`,
   `::keys a renamed file by its new path, in both forms git prints`,
-  `::marks a binary file`).
+  `::marks a binary file`,
+  `::names a file git quotes for its UTF-8 characters by the text the tree gives it`,
+  `::names a file that is not UTF-8 or starts with a quote as the tree quotes it`,
+  `::names a renamed file with a quoted label by its new path`,
+  `ui/src/features/tasks/worktree-browser.test.tsx::counts a file whose name git quotes in its stat, such as a UTF-8 name`).
 - The worktree browser folds the tree by directory, marks each change, counts
   the changed files, filters by name and steps through the files, wrapping
   (`ui/src/features/tasks/worktree-browser.test.tsx::folds the entries by directory, marks each changed file and counts them`,

@@ -30,3 +30,27 @@ it("keys a renamed file by its new path, in both forms git prints", () => {
 it("marks a binary file", () => {
   expect(parseStat(" img.png | Bin 0 -> 12 bytes\n").get("img.png")?.binary).toBe(true)
 })
+
+it("names a file git quotes for its UTF-8 characters by the text the tree gives it", () => {
+  const stats = parseStat(
+    ' "caf\\303\\251.txt" | 2 +-\n "dir/\\346\\227\\245\\346\\234\\254.md" | 1 +\n',
+  )
+
+  expect(stats.get("café.txt")).toEqual({ additions: 1, deletions: 1, binary: false })
+  expect(stats.get("dir/日本.md")).toEqual({ additions: 1, deletions: 0, binary: false })
+})
+
+it("names a file that is not UTF-8 or starts with a quote as the tree quotes it", () => {
+  const stats = parseStat(' "caf\\351.txt" | 1 +\n "\\"quoted.txt" | 2 ++\n "tab\\there" | 1 -\n')
+
+  expect(stats.get('"caf\\351.txt"')).toEqual({ additions: 1, deletions: 0, binary: false })
+  expect(stats.get('"\\"quoted.txt"')).toEqual({ additions: 2, deletions: 0, binary: false })
+  expect(stats.get('"tab\\011here"')).toBeUndefined()
+  expect(stats.get("tab\there")).toEqual({ additions: 0, deletions: 1, binary: false })
+})
+
+it("names a renamed file with a quoted label by its new path", () => {
+  const stats = parseStat(' "caf\\303\\251/{a => b}.txt" | 1 +\n')
+
+  expect([...stats.keys()]).toEqual(["café/b.txt"])
+})

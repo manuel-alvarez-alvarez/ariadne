@@ -66,19 +66,21 @@ export interface FileStat {
 }
 
 /**
- * The counts of `git diff --stat`, by the path each file has at the head. The
+ * The counts of `git diff --stat`, by the name the tree gives each file. The
  * daemon asks git for a graph as wide as the counts, so each `+` and `-` is
- * one line. A renamed file's line names both paths, as `old => new` or
- * `dir/{old => new}/file`, and is keyed by the new one.
+ * one line. Git quotes a name with a byte outside ASCII, as `"caf\303\251"`,
+ * and the tree names a path by its UTF-8 text, quoted only where it is not
+ * UTF-8 or starts with `"`, so each label is read back to its bytes and named
+ * as the tree does. A renamed file's label names both paths, as `old => new`
+ * or `dir/{old => new}/file`, and is keyed by the new one.
  */
 export function parseStat(text: string): Map<string, FileStat> {
   const stats = new Map<string, FileStat>()
   for (const line of text.split("\n")) {
     const found = /^\s*(.+)\s\|\s+(?:(\d+)\s*([+-]*)|Bin\b.*)$/.exec(line)
     if (!found?.[1]) continue
-    const path = headPath(found[1].trim())
     const graph = found[3] ?? ""
-    stats.set(path, {
+    stats.set(treeName(headPath(labelBytes(found[1].trim()))), {
       additions: graph.replaceAll("-", "").length,
       deletions: graph.replaceAll("+", "").length,
       binary: found[2] === undefined,
@@ -87,9 +89,57 @@ export function parseStat(text: string): Map<string, FileStat> {
   return stats
 }
 
-function headPath(name: string): string {
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 }
+
+/** The bytes of a label as git prints it: C-quoted between `"`, else its own text. */
+function labelBytes(label: string): number[] {
+  if (!(label.length >= 2 && label.startsWith('"') && label.endsWith('"'))) {
+    return [...new TextEncoder().encode(label)]
+  }
+  const body = new TextEncoder().encode(label.slice(1, -1))
+  const bytes: number[] = []
+  for (let at = 0; at < body.length; at++) {
+    const byte = body[at] as number
+    if (byte !== 0x5c) {
+      bytes.push(byte)
+      continue
+    }
+    const next = String.fromCharCode(body[++at] ?? 0)
+    if (next >= "0" && next <= "3") {
+      const octal = String.fromCharCode(...body.slice(at, at + 3))
+      bytes.push(Number.parseInt(octal, 8))
+      at += 2
+    } else {
+      bytes.push(ESCAPES[next] ?? next.charCodeAt(0))
+    }
+  }
+  return bytes
+}
+
+/** The new path of a label that names a rename, else the label, as bytes. */
+function headPath(bytes: number[]): number[] {
+  const name = String.fromCharCode(...bytes)
   const braced = /^(.*)\{.* => (.*)\}(.*)$/.exec(name)
-  if (braced) return `${braced[1]}${braced[2]}${braced[3]}`.replace("//", "/")
+  const joined = braced ? `${braced[1]}${braced[2]}${braced[3]}`.replace("//", "/") : undefined
   const at = name.indexOf(" => ")
-  return at < 0 ? name : name.slice(at + 4)
+  const head = joined ?? (at < 0 ? name : name.slice(at + 4))
+  return [...head].map((char) => char.charCodeAt(0))
+}
+
+/** The name the tree serves a path by: its UTF-8 text, or git's quoting of it where that is not safe. */
+function treeName(bytes: number[]): string {
+  if (bytes[0] !== 0x22) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes))
+    } catch {
+      // Not UTF-8: quoted below.
+    }
+  }
+  let name = '"'
+  for (const byte of bytes) {
+    if (byte === 0x22 || byte === 0x5c) name += `\\${String.fromCharCode(byte)}`
+    else if (byte >= 0x20 && byte <= 0x7e) name += String.fromCharCode(byte)
+    else name += `\\${byte.toString(8).padStart(3, "0")}`
+  }
+  return `${name}"`
 }
