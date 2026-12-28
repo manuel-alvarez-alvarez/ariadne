@@ -330,6 +330,9 @@ export function dispatchDomainEvent(
  * progress sends one event each second, so the list is not read again. A list
  * that is still being read is, as `patchSessionLists` says why.
  *
+ * An agent that is not installed and has no version of the index left it, so
+ * the daemon lists it no more, and it goes from the list.
+ *
  * With no operation, the change is over: an install, an upgrade or an
  * uninstall can move the agent's flags and models, so both are read again.
  */
@@ -340,6 +343,9 @@ function patchAcpAgent(queryClient: QueryClient, host: Host, agent: AcpAgentDto)
   } else {
     queryClient.setQueryData<AcpAgentDto[]>(queryKey, (rows) => {
       if (!rows) return rows
+      if (agent.status === "not_installed" && agent.index_version == null) {
+        return rows.filter((row) => row.id !== agent.id)
+      }
       return rows.some((row) => row.id === agent.id)
         ? rows.map((row) => (row.id === agent.id ? agent : row))
         : [...rows, agent]

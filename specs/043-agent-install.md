@@ -535,13 +535,16 @@ In `ui/src/features/agents/agent-install.test.tsx`:
 - Rule 51: `installs from the add agent dialog on local`,
   `upgrades to the version of the index`,
   `shows no upgrade where the index has no newer version`,
-  `asks before an uninstall` and
+  `asks before an uninstall`,
+  `keeps the add agent dialog open when the first agent appears` and
   `gives a custom agent no install, upgrade or uninstall control`.
 - Rules 42 and 51: `shows the newer version of an agent after a refresh` and
   `refreshes local too where only a named host is selected`.
 - Rule 52: `shows the progress and the error of an operation`,
-  `shows the version on each host` and
-  `patches the agent of the host from the event`.
+  `shows the version on each host`,
+  `names both hosts where local's operation joins a selected host`,
+  `patches the agent of the host from the event` and
+  `drops an uninstalled agent that left the index`.
 
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 

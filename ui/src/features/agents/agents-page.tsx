@@ -63,7 +63,7 @@ import { describeError, plural } from "@/lib/format"
 import { AgentFlagsDialog } from "./agent-flags-dialog"
 import { sameFlags } from "./agent-flags-values"
 import { AgentIcon } from "./agent-icon"
-import { AddAgent, InstallControls, MissingAgents, OperationNote } from "./agent-install"
+import { AddAgentDialog, InstallControls, MissingAgents, OperationNote } from "./agent-install"
 import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } from "./queries"
 
 /**
@@ -82,6 +82,7 @@ export function AgentsPage() {
   // The dialog keeps its subject after closing so the exit animation still has
   // something to render; only `open` flips on close.
   const [editOpen, setEditOpen] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<AgentConfigDto | null>(null)
   // Undefined until the reader picks one: the first agent is the tab until
   // then, and that is not known before the list arrives.
@@ -178,7 +179,7 @@ export function AgentsPage() {
         hosts={hosts}
         readHosts={readHosts}
         localAcp={localAcp}
-        localAcpPending={localAcpPending}
+        onAdd={() => setAdding(true)}
         configs={configs}
         acp={acp}
         icons={icons}
@@ -189,6 +190,13 @@ export function AgentsPage() {
       />
 
       <LocalNote />
+
+      <AddAgentDialog
+        open={adding}
+        onOpenChange={setAdding}
+        agents={localAcp}
+        pending={localAcpPending}
+      />
 
       {editing ? (
         <AgentFlagsDialog
@@ -233,7 +241,7 @@ function AgentTabs({
   hosts,
   readHosts,
   localAcp,
-  localAcpPending,
+  onAdd,
   configs,
   acp,
   icons,
@@ -246,7 +254,7 @@ function AgentTabs({
   /** The selected hosts, and `local`. */
   readHosts: Host[]
   localAcp: HostRow<AcpAgentDto>[]
-  localAcpPending: boolean
+  onAdd: () => void
   configs: ConfigsQuery
   acp: HostRow<AcpAgentDto>[]
   icons: Map<string, { icon: string | null | undefined; host: Host }>
@@ -275,7 +283,9 @@ function AgentTabs({
 
   const actions = (
     <div className="flex gap-2">
-      <AddAgent agents={localAcp} pending={localAcpPending} />
+      <Button variant="outline" onClick={onAdd}>
+        Add agent
+      </Button>
       <RefreshAgents refresh={refresh} hosts={readHosts} off={off} />
     </div>
   )
@@ -524,7 +534,12 @@ function AgentPanel({
       {statuses.length > 0 ? (
         <ul aria-label="ACP status" className="flex flex-col gap-1">
           {statuses.map((one) => (
-            <AcpStatus key={one.host} agent={one} showHost={showHosts} />
+            <AcpStatus
+              key={one.host}
+              agent={one}
+              // `local`'s line beside a selected host's: each says whose it is.
+              showHost={showHosts || statuses.length > acp.length}
+            />
           ))}
         </ul>
       ) : null}

@@ -109,9 +109,36 @@ export function MissingAgents({ agents }: { agents: AcpAgentDto[] }) {
   )
 }
 
-/** The "Add agent" button, and its dialog of the agents that are not installed. */
-export function AddAgent({ agents, pending }: { agents: AcpAgentDto[]; pending: boolean }) {
-  const [open, setOpen] = useState(false)
+/**
+ * The dialog of the agents that are not installed. The page mounts it outside
+ * its tabs: an install gives the page its first tab, and the dialog stays.
+ */
+export function AddAgentDialog({
+  open,
+  onOpenChange,
+  agents,
+  pending,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  agents: AcpAgentDto[]
+  pending: boolean
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[80vh]">
+        <DialogHeader>
+          <DialogTitle>Add agent</DialogTitle>
+          <DialogDescription>Ariadne installs the agent on local.</DialogDescription>
+        </DialogHeader>
+        <AvailableAgents agents={agents} pending={pending} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The search and its rows. The dialog unmounts them, so each open starts empty. */
+function AvailableAgents({ agents, pending }: { agents: AcpAgentDto[]; pending: boolean }) {
   const [search, setSearch] = useState("")
   const query = search.trim().toLowerCase()
   const shown = agents.filter(
@@ -121,41 +148,24 @@ export function AddAgent({ agents, pending }: { agents: AcpAgentDto[]; pending: 
   )
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={() => {
-          setSearch("")
-          setOpen(true)
-        }}
-      >
-        Add agent
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[80vh]">
-          <DialogHeader>
-            <DialogTitle>Add agent</DialogTitle>
-            <DialogDescription>Ariadne installs the agent on local.</DialogDescription>
-          </DialogHeader>
-          <Input
-            type="search"
-            aria-label="Search agents"
-            placeholder="Search agents"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {pending ? (
-            <Skeleton aria-label="Loading agents to add" className="h-24" />
-          ) : shown.length > 0 ? (
-            <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto">
-              {shown.map((agent) => (
-                <AvailableAgent key={agent.id} agent={agent} />
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground text-sm">No agent to add.</p>
-          )}
-        </DialogContent>
-      </Dialog>
+      <Input
+        type="search"
+        aria-label="Search agents"
+        placeholder="Search agents"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
+      {pending ? (
+        <Skeleton aria-label="Loading agents to add" className="h-24" />
+      ) : shown.length > 0 ? (
+        <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+          {shown.map((agent) => (
+            <AvailableAgent key={agent.id} agent={agent} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground text-sm">No agent to add.</p>
+      )}
     </>
   )
 }

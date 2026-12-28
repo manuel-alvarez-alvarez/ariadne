@@ -357,3 +357,54 @@ it("patches the agent of the host from the event", async () => {
   })
   expect(reads("/v1/acp-agents")).toBe(1)
 })
+
+it("keeps the add agent dialog open when the first agent appears", async () => {
+  stubHosts({ local: answers([available("codex-acp"), available("gemini")]) }, [LOCAL])
+  const { queryClient } = renderScreen(<AgentsPage />)
+  await screen.findByText("No agents")
+
+  await user().click(screen.getByRole("button", { name: "Add agent" }))
+  const search = await screen.findByRole("searchbox", { name: "Search agents" })
+  await user().type(search, "gem")
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "acp_agent_updated",
+      data: installed({ id: "codex-acp", operation: running({ phase: "probing" }) }),
+    }),
+  )
+
+  expect(await screen.findByRole("tab", { name: "codex-acp", hidden: true })).toBeDefined()
+  const dialog = screen.getByRole("dialog")
+  expect(
+    (within(dialog).getByRole("searchbox", { name: "Search agents" }) as HTMLInputElement).value,
+  ).toBe("gem")
+})
+
+it("names both hosts where local's operation joins a selected host", async () => {
+  useSettingsStore.setState({ hostFilter: "box" })
+  stubHosts({
+    local: answers([installed({ operation: running({ action: "upgrade" }) })]),
+    box: answers([installed({ install: install("0.9.0") })]),
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await within(await screen.findByTestId("acp-local")).findByText("local")).toBeDefined()
+  expect(within(screen.getByTestId("acp-box")).getByText("box")).toBeDefined()
+})
+
+it("drops an uninstalled agent that left the index", async () => {
+  stubHosts({ local: answers([installed({ index_version: null })]) }, [LOCAL])
+  const { queryClient } = renderScreen(<AgentsPage />)
+  await screen.findByRole("button", { name: "Uninstall" })
+
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "acp_agent_updated",
+      data: available("claude-acp", { index_version: null }),
+    }),
+  )
+  await user().click(screen.getByRole("button", { name: "Add agent" }))
+
+  const dialog = await screen.findByRole("dialog")
+  expect(await within(dialog).findByText("No agent to add.")).toBeDefined()
+})
