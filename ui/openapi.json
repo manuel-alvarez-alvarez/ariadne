@@ -6289,7 +6289,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base —\nafter the merge the branch is contained in the base, so the three-dot diff\nwould be forever empty.",
+        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.",
         "operationId": "diff",
         "parameters": [
           {
@@ -6299,6 +6299,30 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "stat",
+            "in": "query",
+            "description": "Give `git diff --stat`, the changed files and their line counts,\nnot the unified diff.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Narrow the diff to this path, relative to the repository root.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -6312,6 +6336,53 @@
               }
             }
           },
+          "400": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/files": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "One file at the head of the task's change.",
+        "operationId": "file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "The file, relative to the repository root. Required.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContentsDto"
+                }
+              }
+            }
+          },
+          "400": {},
           "404": {},
           "409": {}
         }
@@ -6646,6 +6717,39 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/tree": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "The files at the head of the task's change, and the ones it deleted.",
+        "operationId": "tree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeTreeDto"
                 }
               }
             }
@@ -10014,6 +10118,46 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "FileContentsDto": {
+        "type": "object",
+        "description": "One file at the head of a change. A symlink's text is its target.",
+        "required": [
+          "path",
+          "head_sha",
+          "size",
+          "binary",
+          "truncated"
+        ],
+        "properties": {
+          "binary": {
+            "type": "boolean",
+            "description": "A NUL byte stands in the first 8000 bytes."
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In bytes.",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null where the file is binary or truncated. Bytes that are not UTF-8\nare replaced."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The file is larger than 1 MiB."
           }
         }
       },
@@ -16484,6 +16628,58 @@
         },
         "additionalProperties": false
       },
+      "TreeEntryChange": {
+        "type": "string",
+        "enum": [
+          "added",
+          "modified",
+          "deleted",
+          "renamed"
+        ]
+      },
+      "TreeEntryDto": {
+        "type": "object",
+        "description": "One file of a [`WorktreeTreeDto`].",
+        "required": [
+          "path",
+          "kind"
+        ],
+        "properties": {
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TreeEntryChange",
+                "description": "Null for a file the change leaves as it was."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "from_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The path a renamed file had at the base, else null."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TreeEntryKind"
+          },
+          "path": {
+            "type": "string",
+            "description": "A path that is not UTF-8, or starts with `\"`, is quoted as Git quotes\nit: `\"caf\\351\"`. Pass it back as it is."
+          }
+        }
+      },
+      "TreeEntryKind": {
+        "type": "string",
+        "enum": [
+          "file",
+          "symlink",
+          "submodule"
+        ]
+      },
       "TunnelState": {
         "type": "string",
         "description": "Where the webhook tunnel stands (027).",
@@ -17174,6 +17370,32 @@
             "type": "string",
             "description": "The display title.",
             "example": "Develop"
+          }
+        }
+      },
+      "WorktreeTreeDto": {
+        "type": "object",
+        "description": "The files of a change: each one at the head, and each one deleted since\nthe base.",
+        "required": [
+          "head_sha",
+          "base_sha",
+          "entries"
+        ],
+        "properties": {
+          "base_sha": {
+            "type": "string",
+            "description": "The merge base the changes are relative to. Git's empty tree where the\nhead shares no commit with its base."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreeEntryDto"
+            },
+            "description": "Sorted by path."
+          },
+          "head_sha": {
+            "type": "string",
+            "description": "The commit the files are read at."
           }
         }
       }

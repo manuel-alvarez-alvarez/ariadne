@@ -4,6 +4,7 @@ pub use events::{ingest_event, ingest_relay_event};
 
 mod ai_gateways;
 mod attention;
+mod browse;
 mod caller;
 mod catalog;
 mod channel;
@@ -201,7 +202,7 @@ impl AppState {
         tasks::create, tasks::create_standalone, tasks::list, tasks::get, tasks::update,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
-        posts::post_to_session, posts::post_from_source, channel::diff,
+        posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
@@ -510,7 +511,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks/{id}/move", post(moves::move_task))
         .route("/v1/tasks/{id}/posts", post(posts::post_to_session))
         .route("/v1/remote-tasks/{id}/posts", post(posts::post_from_source))
-        .route("/v1/tasks/{id}/diff", get(channel::diff))
+        .route("/v1/tasks/{id}/diff", get(browse::diff))
+        .route("/v1/tasks/{id}/tree", get(browse::tree))
+        .route("/v1/tasks/{id}/files", get(browse::file))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))
         .route(

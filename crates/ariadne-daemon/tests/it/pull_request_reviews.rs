@@ -932,6 +932,37 @@ async fn the_diff_takes_a_stat_and_a_path() {
     }
 }
 
+/// A `path` of the request's diff is the file name as it is: one that holds
+/// quote marks names that file, not the one between them.
+#[tokio::test]
+async fn the_diff_path_takes_quote_marks_as_part_of_the_name() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let head = sh(
+        &path,
+        "git worktree add -q ../push fix && cd ../push && echo quoted > '\"abc\"' && \
+         echo plain > abc && git add . && git -c user.email=t@t -c user.name=t commit -qm q && \
+         git rev-parse HEAD && cd - >/dev/null && git worktree remove ../push",
+    );
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+
+    let (status, body) = h
+        .send(get_as(
+            &format!("/v1/pull-requests/{id}/diff?path=%22abc%22"),
+            &session.id,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let diff = String::from_utf8(body).unwrap();
+    assert!(diff.contains("+quoted"), "{diff}");
+    assert!(!diff.contains("+plain"), "{diff}");
+}
+
 /// The diff is read against the forge's current base, fetched from the
 /// remote, not against a local base branch that has fallen behind it: the
 /// remote's `main` has taken the request's commit, so nothing is left to show.

@@ -6,6 +6,7 @@
 pub mod agents;
 pub mod ai_gateways;
 pub mod attention;
+pub mod browse;
 pub mod dashboards;
 pub mod doctor;
 pub mod error;
