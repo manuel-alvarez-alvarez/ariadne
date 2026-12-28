@@ -95,7 +95,8 @@ impl super::Scheduler {
     }
 
     pub(super) async fn auto_switch_exhausted(&mut self, session: &AgentSession) {
-        if session.status() != SessionStatus::Exited {
+        // An explainer never moves to another model: it fails (044).
+        if session.status() != SessionStatus::Exited || session.seat() == Some(Seat::Explainer) {
             return;
         }
         if session.attention_reason() != Some(AttentionReason::Exhausted)

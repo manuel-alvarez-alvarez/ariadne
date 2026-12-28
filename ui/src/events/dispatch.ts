@@ -311,6 +311,9 @@ export function dispatchDomainEvent(
     case "acp_agent_updated":
       // No screen shows an install yet (043, rule 52 is not built).
       break
+    case "explanation_updated":
+      // No screen reads an explanation yet.
+      break
     default: {
       // A kind the generated types do not know about: the daemon is newer than
       // these types. Regenerate with `npm run gen:api`.

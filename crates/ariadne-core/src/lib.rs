@@ -64,7 +64,8 @@ macro_rules! wire_enum {
 pub(crate) use wire_enum;
 
 /// Where an agent sits: the orchestrator of a goal, the agent of one workflow
-/// column of a task, or the reviewer of a pull request (029).
+/// column of a task, the reviewer or keeper of a pull request (029, 032), or
+/// the explainer of a change (044).
 ///
 /// A seat is a position, not an identity. Every agent below the orchestrator
 /// is generic, and what it can do comes from the skills it loads; the seat is
@@ -88,6 +89,9 @@ pub enum Seat {
     /// The session that keeps a request of the user's own asked for by hand
     /// (032). It sits on no goal and no task.
     Keeper,
+    /// The session that explains one change, of a task or of a pull request
+    /// (044). It reads, submits one walkthrough and ends.
+    Explainer,
 }
 
 wire_enum! { Seat, "seat", [
@@ -95,6 +99,7 @@ wire_enum! { Seat, "seat", [
     Agent = "agent",
     Reviewer = "reviewer",
     Keeper = "keeper",
+    Explainer = "explainer",
 ]}
 
 /// How the ACP runtime answers a tool permission request.
@@ -198,8 +203,9 @@ impl PromptKind {
     }
 
     /// The prompts a session of `seat` is briefed with, in briefing order.
-    /// A pull request reviewer (029) and a request's keeper (032) are
-    /// briefed with texts of their own, which are no lifecycle kind.
+    /// A pull request reviewer (029), a request's keeper (032) and an
+    /// explainer (044) are briefed with texts of their own, which are no
+    /// lifecycle kind.
     pub fn for_seat(seat: Seat) -> &'static [PromptKind] {
         match seat {
             Seat::Agent => &[
@@ -214,7 +220,7 @@ impl PromptKind {
                 PromptKind::GoalAttention,
                 PromptKind::IncomingMessage,
             ],
-            Seat::Reviewer | Seat::Keeper => &[],
+            Seat::Reviewer | Seat::Keeper | Seat::Explainer => &[],
         }
     }
 
@@ -654,12 +660,12 @@ mod tests {
         );
     }
 
-    /// The four seats are the orchestrator of a goal, the agent of a
-    /// column, the reviewer of a pull request and the keeper of one asked
-    /// for by hand, in that order, and each one answers to the word the
-    /// wire spells it with.
+    /// The five seats are the orchestrator of a goal, the agent of a
+    /// column, the reviewer of a pull request, the keeper of one asked for
+    /// by hand and the explainer of a change, in that order, and each one
+    /// answers to the word the wire spells it with.
     #[test]
-    fn the_seats_are_the_orchestrator_the_agent_the_pull_request_reviewer_and_the_keeper() {
+    fn the_seats_are_the_orchestrator_the_agent_the_reviewer_the_keeper_and_the_explainer() {
         use std::str::FromStr;
 
         assert_eq!(
@@ -668,7 +674,8 @@ mod tests {
                 Seat::Orchestrator,
                 Seat::Agent,
                 Seat::Reviewer,
-                Seat::Keeper
+                Seat::Keeper,
+                Seat::Explainer
             ]
         );
         for (word, seat) in [
@@ -676,6 +683,7 @@ mod tests {
             ("agent", Seat::Agent),
             ("reviewer", Seat::Reviewer),
             ("keeper", Seat::Keeper),
+            ("explainer", Seat::Explainer),
         ] {
             assert_eq!(Seat::from_str(word), Ok(seat));
             assert_eq!(seat.as_str(), word);

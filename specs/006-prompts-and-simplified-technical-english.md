@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-05
+updated: 2026-12-28
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -114,7 +114,9 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    of its turn, which its briefing and the news prompt each end on. The
    `keeper` seat text is the session's that keeps a request of the user's
    own asked for by hand (032). Neither text ties a plain word: one block
-   of their session rules does (rule 21).
+   of their session rules does (rule 21). The `explainer` seat text is the
+   session's that explains one change (044). It loads no skill, so it has no
+   index and no ties. Its briefing alone says to read, submit once and stop.
 4. The skill index is one line per skill — its name, the summary its
    frontmatter states, and the path of its document in the run directory — and
    the instruction to read a document before doing the work it covers. That
@@ -349,6 +351,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
     short — a URL, a sha, an id or a state word is still the forge's own
     text, and a briefing never trusts its shape over its source. Fenced:
     an issue's title, body and URL (as the goal's), a request's title,
+    body (in the explainer briefing, 044),
     URL, head and base branch names, head sha and reviewed sha, a
     comment's id, author, path and first line, a failed check's name,
     conclusion and URL, the rolled-up checks, the review decision and the
@@ -494,9 +497,9 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   told only to end its turn. The reviewer
   and keeper seats read one block of ties, and no other seat reads it
   (`mcp.rs::the_request_seats_share_one_block_of_ties`).
-  The four seat texts and the end of the keeper briefing ship word for
+  The five seat texts, the explainer briefing and the end of the keeper briefing ship word for
   word (`defaults.rs::the_agreed_texts_ship_word_for_word`). Every size
-  cap keeps its value (`defaults.rs::size_caps_hold`,
+  cap holds (`defaults.rs::size_caps_hold`,
   `defaults.rs::supplement_size_caps_hold`,
   `mcp.rs::the_shared_rules_stay_small`). The agent seat's
   `pr-babysit` supplement names only placeholders the agent reads a
@@ -598,7 +601,8 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   (`prompts.rs::the_orchestrator_sees_repository_ids_only_when_there_are_several`).
   The two request briefings have no `Repo:` line
   (`prompts.rs::the_pull_request_texts_fill_every_placeholder_they_name`,
-  `::the_keeper_briefing_fills_every_placeholder_it_names`).
+  `::the_keeper_briefing_fills_every_placeholder_it_names`,
+  `::the_explainer_briefing_fills_every_placeholder_it_names`).
 - Every default text is within its cap and the totals
   (`defaults.rs::size_caps_hold`).
 - The seat texts and the briefings the agreed text gives ship word for word

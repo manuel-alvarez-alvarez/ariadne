@@ -391,7 +391,7 @@ fn manifest_dir() -> std::path::PathBuf {
 /// The word list (006 rule 21): each Ariadne word, and the plain word a
 /// shipped skill says in its place. `None` is a word no skill uses at all.
 /// The agent seat text binds each plain word back to its Ariadne word.
-pub(super) const WORD_LIST: [(&str, Option<&str>); 9] = [
+pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
     ("orchestrator", Some("the requester")),
     ("column", Some("stage")),
     ("column report", Some("the report")),
@@ -401,10 +401,11 @@ pub(super) const WORD_LIST: [(&str, Option<&str>); 9] = [
     ("`Repo:`", Some("the primary checkout of the repository")),
     ("seat", None),
     ("keeper", None),
+    ("explainer", None),
 ];
 
 /// Every tool the Ariadne MCP server lists, for any seat (013).
-const MCP_TOOLS: [&str; 26] = [
+const MCP_TOOLS: [&str; 27] = [
     "get_task",
     "complete_step",
     "fail_step",
@@ -423,6 +424,7 @@ const MCP_TOOLS: [&str; 26] = [
     "fail_task",
     "open_pull_request",
     "get_diff",
+    "submit_explanation",
     "get_pull_request",
     "list_comments",
     "get_comment",

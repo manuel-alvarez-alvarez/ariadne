@@ -308,8 +308,8 @@ reads behind them ([026](026-pull-requests.md)).
   `::a_keeper_recovers_once_its_head_branch_turns_valid_again`,
   `::a_keeper_that_reports_after_giving_up_clears_its_recovery`,
   `::a_keeper_recovery_keeps_a_reviewers_give_up_mark`.
-- The four seats answer to the word the wire spells each with:
-  `lib.rs::tests::the_seats_are_the_orchestrator_the_agent_the_pull_request_reviewer_and_the_keeper`.
+- The five seats answer to the word the wire spells each with:
+  `lib.rs::tests::the_seats_are_the_orchestrator_the_agent_the_reviewer_the_keeper_and_the_explainer`.
 - The panel starts a keeper session on the model and skills picked, opens
   its console, stops it, and offers the buttons on any open request that
   no task keeps:

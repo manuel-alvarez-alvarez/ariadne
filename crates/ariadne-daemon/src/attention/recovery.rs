@@ -46,7 +46,7 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
 /// the one piece of failure evidence a launch that could not be started
 /// is likely to have left behind. `None` where it reported nothing at
 /// all, which a launch that never got as far as the agent is free to do.
-async fn last_session_error(store: &Store, session_id: &str) -> Result<Option<String>> {
+pub(crate) async fn last_session_error(store: &Store, session_id: &str) -> Result<Option<String>> {
     let events = store
         .list_events(ariadne_store::EventFilter {
             session_id: Some(session_id.to_string()),

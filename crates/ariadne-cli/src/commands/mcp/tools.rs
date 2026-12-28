@@ -13,6 +13,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
 
+use ariadne_api::explanations::{AnchorDto, AnchorSide, StepDto, SubmitExplanationRequest};
 use ariadne_api::goals::{CompleteGoalRequest, FinalizePlanRequest};
 use ariadne_api::pull_requests::{
     EscalateCommentRequest, ReplyCommentRequest, ReviewCommentRequest, SubmitReviewRequest,
@@ -179,11 +180,10 @@ pub(super) struct GetDiffReq {
     /// On a pull request, the sha to read the diff from. Omit it for the
     /// whole change.
     pub since: Option<String>,
-    /// On a pull request, give the changed files and their line counts
-    /// (`git diff --stat`), not the diff.
+    /// Give the changed files and their line counts (`git diff --stat`), not
+    /// the diff.
     pub stat: Option<bool>,
-    /// On a pull request, read the diff of this one path, relative to the
-    /// repository root.
+    /// Read the diff of this one path, relative to the repository root.
     pub path: Option<String>,
 }
 
@@ -304,6 +304,64 @@ pub(super) struct SubmitReviewReq {
     /// One inline comment per new finding, on the line of the defect.
     #[serde(default)]
     pub comments: Vec<ReviewFinding>,
+}
+
+/// The side of the change that the lines of an anchor are on.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) enum SideReq {
+    /// The file before the change.
+    Old,
+    /// The file after the change.
+    New,
+}
+
+/// The lines of one changed file that a step is about.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct AnchorReq {
+    /// A file of the change, as `get_diff` names it, from the repository root.
+    pub path: String,
+    /// The first line, from 1.
+    pub start_line: u32,
+    /// The last line. It is the first line again for one line.
+    pub end_line: u32,
+    pub side: SideReq,
+}
+
+impl AnchorReq {
+    fn into_dto(self) -> AnchorDto {
+        AnchorDto {
+            path: self.path,
+            start_line: self.start_line,
+            end_line: self.end_line,
+            side: match self.side {
+                SideReq::Old => AnchorSide::Old,
+                SideReq::New => AnchorSide::New,
+            },
+        }
+    }
+}
+
+/// One step of the walkthrough.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct ExplanationStepReq {
+    /// What the step is about, in a few words.
+    pub title: String,
+    /// What this part of the change does, and why. Write it in Markdown.
+    pub body: String,
+    /// The lines the step explains. Leave it empty for a step on the whole change.
+    #[serde(default)]
+    pub anchors: Vec<AnchorReq>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct SubmitExplanationReq {
+    /// The steps, in reading order. Give one step or more.
+    pub steps: Vec<ExplanationStepReq>,
 }
 
 // ---------- helpers ----------
@@ -750,28 +808,26 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<GetDiffReq>,
     ) -> Result<CallToolResult, McpError> {
-        let path = match self.pull_request_id {
-            Some(_) => {
-                let mut path = self.pull_request_path("/diff").await?;
-                let query = serde_urlencoded::to_string(
-                    [
-                        ("since", req.since),
-                        ("stat", req.stat.filter(|stat| *stat).map(|s| s.to_string())),
-                        ("path", req.path),
-                    ]
-                    .into_iter()
-                    .filter_map(|(key, value)| value.map(|value| (key, value)))
-                    .collect::<Vec<_>>(),
-                )
-                .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
-                if !query.is_empty() {
-                    path.push('?');
-                    path.push_str(&query);
-                }
-                path
-            }
-            None => self.task_path(None, "/diff")?,
+        // A task's diff is always the whole change.
+        let (mut path, since) = match self.pull_request_id {
+            Some(_) => (self.pull_request_path("/diff").await?, req.since),
+            None => (self.task_path(None, "/diff")?, None),
         };
+        let query = serde_urlencoded::to_string(
+            [
+                ("since", since),
+                ("stat", req.stat.filter(|stat| *stat).map(|s| s.to_string())),
+                ("path", req.path),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect::<Vec<_>>(),
+        )
+        .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query);
+        }
         // Plain-text endpoint: no JSON decoding.
         let diff = self.client.get_text(&path).await.map_err(to_mcp_err)?;
         Ok(CallToolResult::success(vec![ContentBlock::text(diff)]))
@@ -928,6 +984,38 @@ impl AriadneMcp {
         json_result(answer)
     }
 
+    // ---- explainer ----
+
+    #[tool(
+        description = "Submit the walkthrough of the change, once. Give the steps in reading order. After a refusal, correct what it names and call again. Then stop: Ariadne ends the session after this turn."
+    )]
+    async fn submit_explanation(
+        &self,
+        Parameters(req): Parameters<SubmitExplanationReq>,
+    ) -> Result<CallToolResult, McpError> {
+        let id = self
+            .explanation_id
+            .as_deref()
+            .ok_or_else(|| McpError::invalid_params("this session explains no change", None))?;
+        let steps = req
+            .steps
+            .into_iter()
+            .map(|step| StepDto {
+                title: step.title,
+                body: step.body,
+                anchors: step.anchors.into_iter().map(AnchorReq::into_dto).collect(),
+            })
+            .collect();
+        let answer = self
+            .put(
+                &format!("/v1/explanations/{id}"),
+                &SubmitExplanationRequest { steps },
+            )
+            .await?;
+        // The steps are the caller's own words: only where it stands is news.
+        json_result(serde_json::json!({ "status": answer["status"] }))
+    }
+
     // ---- everyone ----
 
     #[tool(
@@ -1042,6 +1130,56 @@ mod tests {
         recording_daemon, recording_daemon_answering, recording_daemon_answering_in_turn,
         recording_no_content_daemon, server_at,
     };
+
+    /// An explainer reads the diff of its task, narrowed as it asks, and puts
+    /// its steps to the explanation its environment names (044).
+    #[tokio::test]
+    async fn the_explainers_tools_read_its_change_and_put_its_steps() {
+        let (endpoint, seen) =
+            recording_daemon_answering(r#"{"status":"done","steps":[{"title":"t"}]}"#).await;
+        let mcp = server_at(
+            McpSeat::Explainer,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.get_diff(Parameters(GetDiffReq {
+            since: None,
+            stat: Some(true),
+            path: Some("src/lib.rs".into()),
+        }))
+        .await
+        .unwrap();
+        let steps = serde_json::json!({ "steps": [{
+            "title": "The parser",
+            "body": "It reads a list.",
+            "anchors": [{ "path": "src/lib.rs", "start_line": 3, "end_line": 9, "side": "new" }],
+        }, {
+            "title": "The old call",
+            "body": "It is gone.",
+            "anchors": [{ "path": "src/old.rs", "start_line": 1, "end_line": 1, "side": "old" }],
+        }] });
+        let answer = mcp
+            .submit_explanation(Parameters(serde_json::from_value(steps.clone()).unwrap()))
+            .await
+            .unwrap();
+        let ContentBlock::Text(text) = &answer.content[0] else {
+            panic!("a text answer");
+        };
+        assert_eq!(text.text, r#"{"status":"done"}"#, "no step is echoed");
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen[0].path,
+            "/v1/tasks/01TASK/diff?stat=true&path=src%2Flib.rs"
+        );
+        assert_eq!(
+            (seen[1].method.as_str(), seen[1].path.as_str()),
+            ("PUT", "/v1/explanations/01EXPLANATION")
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
+            steps
+        );
+    }
 
     /// `escalate_comment` posts its reason to the escalate route of the
     /// comment, on the request the keeper keeps (026).

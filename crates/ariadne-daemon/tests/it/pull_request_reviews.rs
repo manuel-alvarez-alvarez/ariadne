@@ -20,23 +20,23 @@ use ariadne_core::SessionStatus;
 use ariadne_daemon::forge::poll::Mode;
 use ariadne_store::{AgentSession, SessionFilter};
 
-const PIN: &str = "stub:review-model";
+pub(crate) const PIN: &str = "stub:review-model";
 
 /// How the stub forge shows the request: its state, whether it is a draft,
 /// its head, whether the list of requests that ask for my review holds it,
 /// and the events about me on its timeline, oldest first.
-struct Shown<'a> {
+pub(crate) struct Shown<'a> {
     /// Who opened it: `other`, or `me` for a request of mine.
-    author: &'a str,
-    state: &'a str,
-    draft: bool,
-    head: &'a str,
-    listed: bool,
-    timeline: &'a [&'a str],
+    pub(crate) author: &'a str,
+    pub(crate) state: &'a str,
+    pub(crate) draft: bool,
+    pub(crate) head: &'a str,
+    pub(crate) listed: bool,
+    pub(crate) timeline: &'a [&'a str],
 }
 
 impl Shown<'_> {
-    fn open(head: &str) -> Shown<'_> {
+    pub(crate) fn open(head: &str) -> Shown<'_> {
         Shown {
             author: "other",
             state: "OPEN",
@@ -50,7 +50,7 @@ impl Shown<'_> {
 
 /// What the stub forge answers for one request by `other` that asks for my
 /// review: the lists, its own read, its details, and the review it posts.
-fn script(shown: &Shown) -> Value {
+pub(crate) fn script(shown: &Shown) -> Value {
     let review_requests = match shown.listed {
         true => json!([{"login": "me"}]),
         false => json!([]),
@@ -155,7 +155,7 @@ fn script(shown: &Shown) -> Value {
 /// checkout on disk, which its GitHub URL is rewritten to, as the daemon
 /// fetches the base from it. Answers the
 /// checkout and that commit.
-fn checkout(h: &Harness) -> (PathBuf, String) {
+pub(crate) fn checkout(h: &Harness) -> (PathBuf, String) {
     let (repo_tpl, bare_tpl, head) = crate::common::review_git_template();
     let path = h.at("widgets");
     let bare = h.at("widgets-origin.git");
@@ -179,7 +179,7 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
 
 /// Push one more commit to `fix`, `b.txt`, without checking it out, and
 /// answer it.
-fn push(path: &Path) -> String {
+pub(crate) fn push(path: &Path) -> String {
     sh(
         path,
         "git worktree add -q ../push fix && cd ../push && echo b >> b.txt && \
@@ -190,7 +190,7 @@ fn push(path: &Path) -> String {
 }
 
 /// Register the repository with its integration enabled.
-async fn repository(h: &Harness, path: &Path) -> String {
+pub(crate) async fn repository(h: &Harness, path: &Path) -> String {
     let repo: Value = h
         .json(
             post_json(
@@ -217,7 +217,13 @@ async fn repository(h: &Harness, path: &Path) -> String {
 /// is written only once that read's answer is in hand, which is also this
 /// call's own write (`http/pull_requests.rs::ask_review`) racing a stale
 /// or still-running one.
-async fn ask_review(h: &Harness, id: &str, repo: &str, number: i64, model: &str) -> Value {
+pub(crate) async fn ask_review(
+    h: &Harness,
+    id: &str,
+    repo: &str,
+    number: i64,
+    model: &str,
+) -> Value {
     eventually(TIMEOUT, "the request's live details", async || {
         h.launcher.live.get(id).is_some_and(|l| l.evidence_ok)
     })
@@ -236,7 +242,7 @@ async fn ask_review(h: &Harness, id: &str, repo: &str, number: i64, model: &str)
 }
 
 /// The one request of the ledger, once the first fetch recorded it.
-async fn the_request(h: &Harness) -> String {
+pub(crate) async fn the_request(h: &Harness) -> String {
     let mut rows = Vec::new();
     eventually(
         TIMEOUT,
@@ -265,7 +271,7 @@ async fn no_rows(h: &Harness) -> bool {
 }
 
 /// The live session on a request, once its briefing turn has ended.
-async fn idle_session(h: &Harness, pull_request_id: &str) -> AgentSession {
+pub(crate) async fn idle_session(h: &Harness, pull_request_id: &str) -> AgentSession {
     let mut found = None;
     eventually(TIMEOUT, "the request's session to be idle", async || {
         found = sessions(h, pull_request_id)
@@ -296,7 +302,7 @@ async fn fetch_again(h: &Harness, stub: &StubForgeCli, repo: &str) {
     h.flush_scheduler().await;
 }
 
-fn get_as(uri: &str, session_id: &str) -> Request<Body> {
+pub(crate) fn get_as(uri: &str, session_id: &str) -> Request<Body> {
     Request::builder()
         .uri(uri)
         .header(SESSION_HEADER, session_id)

@@ -8171,3 +8171,124 @@ async fn a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft() {
     assert_eq!(waiting[0].moving.as_deref(), Some("m1"));
     assert_eq!(waiting[0].move_plan.as_deref(), Some("{}"));
 }
+
+/// What an explanation of `subject` starts with.
+fn an_explanation(subject: ExplanationSubject) -> NewExplanation {
+    NewExplanation {
+        subject,
+        base_sha: "base".into(),
+        head_sha: "head".into(),
+        pin: default_pin(),
+        worktree_path: "/tmp/wt".into(),
+    }
+}
+
+/// One explanation runs for a task at a time: the refused start leaves no
+/// session behind, and an ended one ends once and makes room for the next
+/// (044).
+#[tokio::test]
+async fn one_explanation_runs_for_a_subject_and_ends_once() {
+    let world = World::new().await;
+    let subject = ExplanationSubject::Task(world.task.id.clone());
+    assert!(
+        world
+            .store
+            .latest_explanation(&subject)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (first, session) = world
+        .store
+        .start_explanation(an_explanation(subject.clone()))
+        .await
+        .unwrap();
+    assert!(first.is_running());
+    assert_eq!(session.seat(), Some(Seat::Explainer));
+    assert_eq!(first.session_id, session.id);
+
+    assert!(matches!(
+        world
+            .store
+            .start_explanation(an_explanation(subject.clone()))
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert_eq!(
+        world.store.unsettled_explainers().await.unwrap().len(),
+        1,
+        "the refused start left no session"
+    );
+
+    let steps = serde_json::json!([{ "title": "t", "body": "b", "anchors": [] }]);
+    let done = world
+        .store
+        .finish_explanation(&first.id, &steps)
+        .await
+        .unwrap();
+    assert_eq!(
+        (done.status.as_str(), done.steps.as_str()),
+        ("done", steps.to_string().as_str())
+    );
+    assert!(done.ended_at.is_some());
+    assert!(matches!(
+        world.store.finish_explanation(&first.id, &steps).await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(
+        world
+            .store
+            .fail_explanation(&first.id, "late")
+            .await
+            .unwrap()
+            .is_none(),
+        "what it ended with stands"
+    );
+
+    let (second, _) = world
+        .store
+        .start_explanation(an_explanation(subject.clone()))
+        .await
+        .unwrap();
+    let failed = world
+        .store
+        .fail_explanation(&second.id, "the session died")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.error.as_deref(), Some("the session died"));
+    assert_eq!(
+        world
+            .store
+            .latest_explanation(&subject)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        second.id
+    );
+}
+
+/// An explanation of a request goes with the row, and its session stays
+/// for the record (044).
+#[tokio::test]
+async fn an_explanation_goes_with_its_pull_request_row() {
+    let (store, _dir, row) = store_with_my_pull_request().await;
+    let (explanation, session) = store
+        .start_explanation(an_explanation(ExplanationSubject::PullRequest(
+            row.id.clone(),
+        )))
+        .await
+        .unwrap();
+    let asks = PullRequestAsks::from(&row);
+    store
+        .delete_pull_request_unless_asked_since(&row.id, &asks)
+        .await
+        .unwrap()
+        .expect("the row is deleted");
+    assert!(matches!(
+        store.get_explanation(&explanation.id).await,
+        Err(StoreError::NotFound { .. })
+    ));
+    assert!(store.get_session(&session.id).await.is_ok());
+}
