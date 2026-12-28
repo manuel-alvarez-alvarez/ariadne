@@ -244,7 +244,8 @@ src/
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
-                   file's diff or contents beside it
+                   file's diff or contents beside it, and the walkthrough of an
+                   explanation (`walkthrough.tsx`)
     dashboard/     the Dashboards screen's data layer: the dashboard picker's list,
                    and the reset mutation — the iframe itself is `ui/dashboard/`
                    (see "The dashboard package")
@@ -372,7 +373,7 @@ the host first; below, the host is left out of each key for brevity:
 ```
 ["goals",        "list", filters]   ["goals",    "detail", id]
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
-["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file"]
+["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file" | "explanation"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
 ["tasks",        "detail", id, "diff", "stat"]  (the counts of each changed file)
 ["sessions",     "list", filters]   ["sessions", "detail", id]
@@ -395,7 +396,7 @@ the host first; below, the host is left out of each key for brevity:
 ["issues",       "list", repository, { assigned }]
 ["pull-requests", "list", filters]  ["pull-requests", "detail", id | "repository:number"]
 ["pull-requests", "search", { repo, q }]
-["pull-requests", "detail", id, "diff" | "tree" | "file"]  ["pull-requests", "detail", id, "diff" | "file", { path }]
+["pull-requests", "detail", id, "diff" | "tree" | "file" | "explanation"]  ["pull-requests", "detail", id, "diff" | "file", { path }]
 ["learned-permissions", "list", filters] ["learned-permissions", "detail", id]
 ["dashboards",   "list", {}]       ["dashboards", "detail", name]
 ["ai-gateways",  "list", {}]       ["ai-gateways", "detail", name]
@@ -521,6 +522,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
 | `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
+| `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
 | `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in (refetch one whose read is under way); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
 | `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
