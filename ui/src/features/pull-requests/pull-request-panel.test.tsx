@@ -7,7 +7,7 @@
  * the user picks, and the removal of one added by hand.
  */
 
-import { screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
@@ -16,6 +16,7 @@ import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
 import { aModel, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { pull } from "@/test/pull-request"
+import { asked, aWorktree, stubWorktree } from "@/test/worktree"
 import { PullRequestPanel } from "./pull-request-panel"
 
 const SKILLS = ["code-review", "research", "pr-reviewer", "pr-babysit", "orchestration"].map(
@@ -512,4 +513,85 @@ it("shows no group on a request that is not open", async () => {
   await screen.findByText("#42 Fix widgets")
   expect(screen.queryByRole("group", { name: "Review" })).toBeNull()
   expect(screen.queryByRole("group", { name: "Babysit" })).toBeNull()
+})
+
+const CHANGE = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-before
++after the review began
+`
+
+/** The daemon answering the request as `row`, and its browse routes from `stub`. */
+function daemonBrowsing(row: PullRequestDto, stub: ReturnType<typeof aWorktree>) {
+  daemon(() => row)
+  const answer = daemonFetch.getMockImplementation()
+  stubWorktree(`/v1/pull-requests/${row.id}`, stub, async (request) => answer?.(request))
+}
+
+it("browses the change of a request a session works on, one file at a time", async () => {
+  const stub = aWorktree({
+    entries: [
+      { path: "src/a.ts", kind: "file", change: "modified" },
+      { path: "src/b.ts", kind: "file" },
+    ],
+    diffs: { "src/a.ts": CHANGE },
+    files: { "src/b.ts": { text: "export const b = 2\n" } },
+  })
+  daemonBrowsing(pull, stub)
+  renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=pull-42",
+  })
+  await screen.findByText("#42 Fix widgets")
+
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "Changes" }))
+
+  expect(await screen.findByText("after the review began")).toBeTruthy()
+  expect(screen.getByText("1 file changed")).toBeTruthy()
+  expect(asked(stub, "diff")).toEqual(["src/a.ts"])
+  fireEvent.click(screen.getByRole("button", { name: "All files" }))
+  fireEvent.click(await screen.findByRole("button", { name: "b.ts" }))
+  // The highlighter splits the text into runs once its grammar has loaded: read the block whole.
+  await waitFor(() =>
+    expect(document.querySelector("[data-code-block]")?.textContent).toContain(
+      "export const b = 2",
+    ),
+  )
+  expect(asked(stub, "files")).toEqual(["src/b.ts"])
+})
+
+it("says the change shows while a session runs, with Start review beside it", async () => {
+  const user = userEvent.setup({ delay: null })
+  daemonBrowsing(pull, aWorktree({ refuse: 409 }))
+  renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=pull-42&tab=changes",
+  })
+
+  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  expect(
+    await within(changes).findByText("The change shows while a review or babysit session runs"),
+  ).toBeTruthy()
+  await user.click(within(changes).getByRole("button", { name: "Start review" }))
+
+  expect(await screen.findByRole("dialog", { name: "Start an Ariadne review" })).toBeTruthy()
+})
+
+it("reads no change of a request Ariadne does not work on, and says why", async () => {
+  const asks: string[] = []
+  daemon(() => ({ ...pull, id: null }))
+  const answer = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input) => {
+    asks.push(new URL((input as Request).url).pathname)
+    return answer?.(input)
+  })
+  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=repo%3A42&tab=changes",
+  })
+
+  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  expect(
+    await within(changes).findByText("The change shows while a review or babysit session runs"),
+  ).toBeTruthy()
+  expect(asks.filter((path) => path.endsWith("/tree"))).toEqual([])
 })

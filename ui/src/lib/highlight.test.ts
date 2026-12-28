@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { highlight, knownLanguage, languageLabel, loadGrammar } from "./highlight"
+import { highlight, knownLanguage, languageForPath, languageLabel, loadGrammar } from "./highlight"
 import { HIGHLIGHT_STYLES } from "./highlight-style"
 
 async function tokens(code: string, fence: string, dark = false) {
@@ -21,6 +21,14 @@ it("names a language by its fence or its extension, and labels it", () => {
   expect(knownLanguage("console")).toBe("shell")
   expect(languageLabel(knownLanguage("rs") ?? "")).toBe("Rust")
   expect(languageLabel(knownLanguage("kt") ?? "")).toBe("Kotlin")
+})
+
+it("names the language of a file by its path", () => {
+  expect(languageForPath("crates/core/src/lib.rs")).toBe("rust")
+  expect(languageForPath("ui/src/app.tsx")).toBe("tsx")
+  expect(languageForPath("Dockerfile")).toBe("dockerfile")
+  expect(languageForPath("docs/notes.mystery")).toBeUndefined()
+  expect(languageForPath("docs/README")).toBeUndefined()
 })
 
 it("leaves a name the data does not know, or plain text, unknown", () => {

@@ -117,8 +117,9 @@ export function dispatchDomainEvent(
         void queryClient.invalidateQueries({ queryKey: qk.tasks.transitions(host, task.id) })
         // Landing the task is a transition too, and the diff endpoint answers
         // for the merge commit once there is one: what it returned before the
-        // status moved is no longer what it would return now.
-        void queryClient.invalidateQueries({ queryKey: qk.tasks.diff(host, task.id) })
+        // status moved is no longer what it would return now. The tree and the
+        // files it browses answer for the same change.
+        invalidateTaskChange(queryClient, host, task.id)
       }
       // A failed task is a machine-resource recovery item's own evidence.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
@@ -126,8 +127,8 @@ export function dispatchDomainEvent(
     }
     case "task_branch_updated": {
       // A commit in the author's worktree. Nothing about the task row itself
-      // changed — only the diff it would answer with.
-      void queryClient.invalidateQueries({ queryKey: qk.tasks.diff(host, event.data.task_id) })
+      // changed — only the change it would answer with.
+      invalidateTaskChange(queryClient, host, event.data.task_id)
       break
     }
     case "session_created": {
@@ -318,6 +319,16 @@ export function dispatchDomainEvent(
       console.warn("[events] unhandled domain event", unknown)
     }
   }
+}
+
+/**
+ * The change of a task moved: its branch diff, narrowed or whole, and the tree
+ * and the files the worktree browser reads off the same head.
+ */
+function invalidateTaskChange(queryClient: QueryClient, host: Host, taskId: string): void {
+  void queryClient.invalidateQueries({ queryKey: qk.tasks.diff(host, taskId) })
+  void queryClient.invalidateQueries({ queryKey: qk.tasks.tree(host, taskId) })
+  void queryClient.invalidateQueries({ queryKey: qk.tasks.file(host, taskId) })
 }
 
 /**

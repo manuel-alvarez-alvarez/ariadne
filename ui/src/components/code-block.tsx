@@ -170,11 +170,13 @@ function HighlightedCode({
   language,
   firstLine,
   marked,
+  markLines,
 }: {
   code: string
   language: string | undefined
   firstLine?: number
   marked?: boolean
+  markLines?: [number, number]
 }) {
   const untrusted = useMemo(() => (marked ? untrustedSpans(code) : undefined), [code, marked])
   const tokens = useTokens(untrusted?.text ?? code, language)
@@ -190,12 +192,17 @@ function HighlightedCode({
       // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one text, never reordered
       key={index}
       data-line={firstLine + index}
+      data-marked={isMarked(markLines, firstLine + index) || undefined}
       style={{ "--gutter": gutter } as CSSProperties}
-      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none"
+      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none data-marked:bg-primary/15"
     >
       <span className="min-w-0 flex-1">{line.map(run)}</span>
     </div>
   ))
+}
+
+function isMarked(range: [number, number] | undefined, line: number): boolean {
+  return range !== undefined && line >= range[0] && line <= range[1]
 }
 
 function lineTone(line: string): string | undefined {
@@ -211,6 +218,7 @@ export function CodeBlock({
   diff = false,
   caption,
   firstLine,
+  markLines,
   marked = false,
   copy = code,
   className,
@@ -228,6 +236,8 @@ export function CodeBlock({
   caption?: string
   /** Number the lines from this one, in a gutter outside the text. */
   firstLine?: number
+  /** Tint these lines, first to last, by the numbers `firstLine` gives them. */
+  markLines?: [number, number]
   /** Hide untrusted markers and highlight the text between them (rule 114); Copy keeps the markers. */
   marked?: boolean
   /** The text Copy puts on the clipboard, where the block shows only a part of it. */
@@ -292,7 +302,13 @@ export function CodeBlock({
               </div>
             ))
           ) : (
-            <HighlightedCode code={code} language={known} firstLine={firstLine} marked={marked} />
+            <HighlightedCode
+              code={code}
+              language={known}
+              firstLine={firstLine}
+              marked={marked}
+              markLines={markLines}
+            />
           )}
         </code>
       </pre>

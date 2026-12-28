@@ -43,6 +43,12 @@ export function knownLanguage(name: string | undefined): string | undefined {
   return name === undefined ? undefined : describe(name)?.name.toLowerCase()
 }
 
+/** The language of a file by its name or extension, or undefined where it is not known. */
+export function languageForPath(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  return LanguageDescription.matchFilename(languages, name)?.name.toLowerCase()
+}
+
 /** The label shown for a language `knownLanguage` returned. */
 export function languageLabel(language: string): string {
   return describe(language)?.name ?? language
