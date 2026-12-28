@@ -1343,6 +1343,7 @@ impl Harness {
                 repository_path: String::new(),
                 permission_mode: PermissionMode::Auto,
                 orchestrated_goal: None,
+                default_mode: false,
             })
             .await
             .unwrap();

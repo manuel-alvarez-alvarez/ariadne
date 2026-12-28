@@ -363,6 +363,7 @@ impl Launcher {
                 repository_id,
                 repository_path,
                 permission_mode,
+                default_mode: crate::acp::starts_in_default_mode(agent_id),
                 orchestrated_goal: match (session.seat(), &session.pull_request_id) {
                     (Some(Seat::Orchestrator), None) => session.goal_id.clone(),
                     _ => None,
