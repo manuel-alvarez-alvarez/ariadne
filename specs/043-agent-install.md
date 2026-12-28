@@ -1,6 +1,6 @@
 ---
 id: 043
-status: draft
+status: current
 updated: 2026-12-29
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
@@ -10,7 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/agent_set_sync.rs
   - crates/ariadne-daemon/tests/it/hosts.rs
   - crates/ariadne-cli/tests/agent_install.rs
-  - ui/src/features/agents/agent-install.test.tsx (unbuilt)
+  - ui/src/features/agents/agent-install.test.tsx
 ---
 
 # Agent install
@@ -312,13 +312,15 @@ Out:
 
 50. An installed agent and a custom entry have a tab. An agent that each
     selected host reports as `not_installed` has none. The page names each
-    agent that is `pinned` and `not_installed` on `local`, with Install.
+    agent of `local` that is `not_installed` and is `pinned` or has an
+    `operation`, with Install.
 51. "Add agent" opens a dialog with the `not_installed` agents of `local`, a
     text search over id, name and description, and Install on each row. A row
     with a null `kind` has a disabled Install and says why. A tab of an
     installed agent shows its version and kind, Uninstall, and "Upgrade to
     <version>" where `upgrade_version` is set. Uninstall asks first. Each
-    write goes to `local`.
+    write goes to `local`. A tab whose agent has an `upgrade_version` on
+    `local` is marked "update".
 52. A running operation shows its phase and its bytes, and disables the
     controls of that agent. A failed one shows its `error`. The header line of
     each host (015 rule 30a) shows the version on that host.
@@ -436,15 +438,7 @@ Out:
 64. An update upgrades the selected runtimes and provider CLIs as before. It
     upgrades and removes no ACP agent package that an earlier setup installed.
 
-## Rules this spec replaces
-
-The task that builds the replacement changes the other spec in the same
-commit. Until then, the old text describes the code.
-
-| Rule | Change | Replaced by | Task |
-| --- | --- | --- | --- |
-| 015 rules 30 and 68 | A tab for every agent of `GET /v1/acp-agents` goes, and so does "picks up one installed since the daemon started". | 50, 51 | Desktop |
-| 015 rule 30a | The header line gets the version and the operation. | 52 | Desktop |
+## Compatibility
 
 037 rules 64 and 66 do not name the set: it is not a portable setting. Reason:
 `PortableConfigDto` refuses an unknown field, so a new field would stop every
@@ -520,13 +514,20 @@ In `crates/ariadne-cli/tests/agent_install.rs`:
 
 In `ui/src/features/agents/agent-install.test.tsx`:
 
-- Rule 50: `gives no tab to an available agent and names a pinned one` (unbuilt).
-- Rule 51: `installs from the add agent dialog on local` (unbuilt),
-  `upgrades to the version of the index` (unbuilt) and
-  `asks before an uninstall` (unbuilt).
-- Rule 52: `shows the progress and the error of an operation` (unbuilt),
-  `shows the version on each host` (unbuilt) and
-  `patches the agent of the host from the event` (unbuilt).
+- Rule 50: `gives no tab to an available agent and names a pinned one`.
+- Rule 51: `installs from the add agent dialog on local`,
+  `upgrades to the version of the index`,
+  `shows no upgrade where the index has no newer version`,
+  `asks before an uninstall`,
+  `keeps the add agent dialog open when the first agent appears` and
+  `gives a custom agent no install, upgrade or uninstall control`.
+- Rules 42 and 51: `shows the newer version of an agent after a refresh` and
+  `refreshes local too where only a named host is selected`.
+- Rule 52: `shows the progress and the error of an operation`,
+  `shows the version on each host`,
+  `names both hosts where local's operation joins a selected host`,
+  `patches the agent of the host from the event` and
+  `drops an uninstalled agent that left the index`.
 
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
@@ -558,12 +559,6 @@ In `crates/ariadne-daemon/tests/it/hosts.rs`:
 - Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package`.
 - Rule 63: `inspection_lists_the_installed_agents_of_the_source`.
 - Rule 64: `an_update_leaves_the_agent_packages_of_an_earlier_setup`.
-
-## Known gap
-
-Rules 1 to 49 and 53 to 64 are built. The task "Install, upgrade and remove
-agents on the Desktop Agents page" remains: rules 50 to 52. It removes the mark
-of the tests that it writes, sets `status: current` and removes this account.
 
 ## Sources
 

@@ -32,6 +32,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 
 import {
+  type AcpAgentDto,
   type DomainEvent,
   type Host,
   type HostDto,
@@ -310,7 +311,7 @@ export function dispatchDomainEvent(
       // it yet.
       break
     case "acp_agent_updated":
-      // No screen shows an install yet (043, rule 52 is not built).
+      patchAcpAgent(queryClient, host, event.data)
       break
     case "explanation_updated":
       // No screen reads an explanation yet.
@@ -321,6 +322,38 @@ export function dispatchDomainEvent(
       const unknown: never = event
       console.warn("[events] unhandled domain event", unknown)
     }
+  }
+}
+
+/**
+ * Write a changed agent into the host's agent list, in place. Download
+ * progress sends one event each second, so the list is not read again. A list
+ * that is still being read is, as `patchSessionLists` says why.
+ *
+ * An agent that is not installed and has no version of the index left it, so
+ * the daemon lists it no more, and it goes from the list.
+ *
+ * With no operation, the change is over: an install, an upgrade or an
+ * uninstall can move the agent's flags and models, so both are read again.
+ */
+function patchAcpAgent(queryClient: QueryClient, host: Host, agent: AcpAgentDto): void {
+  const queryKey = qk.acpAgents.list(host)
+  if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
+    void queryClient.invalidateQueries({ queryKey, exact: true })
+  } else {
+    queryClient.setQueryData<AcpAgentDto[]>(queryKey, (rows) => {
+      if (!rows) return rows
+      if (agent.status === "not_installed" && agent.index_version == null) {
+        return rows.filter((row) => row.id !== agent.id)
+      }
+      return rows.some((row) => row.id === agent.id)
+        ? rows.map((row) => (row.id === agent.id ? agent : row))
+        : [...rows, agent]
+    })
+  }
+  if (!agent.operation) {
+    void queryClient.invalidateQueries({ queryKey: qk.agents.lists(host) })
+    void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
   }
 }
 

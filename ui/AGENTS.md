@@ -274,8 +274,9 @@ src/
                    which takes a setup name and, for an update, its own retry;
                    `machine-setup.ts` holds the
                    selection defaults and the setup request they make
-    agents/        agents screen: the flags each registry agent is launched
-                   with, and the model catalog each may be staffed on (what
+    agents/        agents screen: the install, upgrade and uninstall of the
+                   registry agents, the flags each agent is launched with,
+                   and the model catalog each may be staffed on (what
                    `#/models` redirects onto)
     permissions/   the Permissions screen: Learned (every approval a `learn`
                    or `ai` repository has kept, and one added by hand) and AI
@@ -539,6 +540,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `learned_permission_deleted` | remove `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
 | `dashboard_created`, `dashboard_updated` | patch `dashboards.detail`, invalidate `dashboards.lists` |
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
+| `acp_agent_updated` | patch the agent into `acpAgents.list` (refetch one whose read is under way; drop one `not_installed` with no `index_version`); with no `operation`, also invalidate `agents.lists` and `models.lists` |
 | `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models` and `permissions.ai()`, whose state is what the gateway answers |
 | `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` and `permissions.ai()` |
 | `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
