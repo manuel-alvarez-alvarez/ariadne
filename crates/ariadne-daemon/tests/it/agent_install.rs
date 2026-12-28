@@ -175,14 +175,7 @@ enum Item<'a> {
 
 fn tar(items: &[Item]) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
-    for item in items {
-        let (kind, name, target, bytes) = match item {
-            Item::File(name, bytes) => (tar::EntryType::Regular, name, "", *bytes),
-            Item::Link(name, target) => (tar::EntryType::Symlink, name, *target, &[][..]),
-            Item::HardLink(name, target) => (tar::EntryType::Link, name, *target, &[][..]),
-            Item::Pipe(name) => (tar::EntryType::Fifo, name, "", &[][..]),
-            Item::Other(kind, bytes) => (*kind, &"other", "", *bytes),
-        };
+    let mut append = |kind, name: &str, target: &str, bytes: &[u8]| {
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(kind);
         header.set_size(bytes.len() as u64);
@@ -192,6 +185,27 @@ fn tar(items: &[Item]) -> Vec<u8> {
         old.linkname[..target.len()].copy_from_slice(target.as_bytes());
         header.set_cksum();
         tar.append(&header, bytes).unwrap();
+    };
+    for item in items {
+        let (kind, name, target, bytes) = match item {
+            Item::File(name, bytes) => (tar::EntryType::Regular, name, "", *bytes),
+            Item::Link(name, target) => (tar::EntryType::Symlink, name, *target, &[][..]),
+            Item::HardLink(name, target) => (tar::EntryType::Link, name, *target, &[][..]),
+            Item::Pipe(name) => (tar::EntryType::Fifo, name, "", &[][..]),
+            Item::Other(kind, bytes) => (*kind, &"other", "", *bytes),
+        };
+        // A header holds 100 bytes of a path, and a temporary directory of
+        // macOS can need more.
+        let mut short = |kind, path: &str| {
+            if path.len() <= 100 {
+                return path.to_string();
+            }
+            append(kind, "long", "", path.as_bytes());
+            String::new()
+        };
+        let name = short(tar::EntryType::GNULongName, name);
+        let target = short(tar::EntryType::GNULongLink, target);
+        append(kind, &name, &target, bytes);
     }
     tar.into_inner().unwrap()
 }

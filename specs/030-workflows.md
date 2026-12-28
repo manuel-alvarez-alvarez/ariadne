@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -17,6 +17,7 @@ tests:
   - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
   - crates/ariadne-daemon/src/agents/prompts.rs
   - crates/ariadne-daemon/tests/it/workflows.rs
+  - crates/ariadne-daemon/tests/it/explanations.rs
   - crates/ariadne-daemon/tests/it/workflow_steps.rs
   - crates/ariadne-daemon/tests/it/resume.rs
   - crates/ariadne-store/src/tasks.rs
@@ -503,9 +504,16 @@ every other kebab-case word in it; the wire spells the same gate
     5. A session's `step` stays the column of its agent while the task is
     in a column that names it. A workflow with no `session:` key runs as
     before.
+16. An explainer (044) runs beside the columns of a task and works none of
+    them. It runs on the model of the agent of the first column. The gates
+    and the step calls do not see it. Cleanup ends the agents of the columns,
+    and ends an explainer only when it removes the worktree.
 
 ## Acceptance criteria
 
+- Rule 16: `explanations::the_explainer_runs_on_the_pin_of_the_first_column`,
+  `explanations::the_explainer_acts_on_no_task_and_reads_no_other_change`,
+  `explanations::a_cleanup_ends_the_explainer_only_with_its_worktree`.
 - Rule 13: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
   Worker columns and gates: `remote_tasks::goal_less_remote_columns_keep_their_gates_and_can_retry`.
   No workflow: `remote_tasks::a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call`.

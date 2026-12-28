@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -35,7 +35,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    proxies to the daemon's REST API with a session header, so the daemon
    enforces the scoping itself. A review session (029) or a keeper session
    (032) carries `ARIADNE_PULL_REQUEST_ID` in place of a goal and a task,
-   and tools act on that request.
+   and tools act on that request. An explainer session (044) carries
+   `ARIADNE_EXPLANATION_ID` beside the id of its task or its request.
 2. The server's instructions, which every session receives before its first
    prompt, open with "Ariadne tools for this {seat} session." and name no
    session, goal, task, column or pull request id. They carry the session rules
@@ -51,12 +52,13 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    agent loads one with its tool search. So the rules tell every seat, in
    words that name no client, to load the tools it needs in one tool search
    first. The rules of the agent, reviewer and keeper seats say how every check
-   runs; the orchestrator's carry no such block. The rules say in one line
+   runs; the orchestrator's and the explainer's carry no such block. The rules say in one line
    that STE holds for every text, and that no text carries a trailer; no
    skill and no tool description repeats any of them.
 3. Whether anyone answers a question is the one rule picked by seat: the
    orchestrator's user answers in the console; a column's agent works alone, and asks only where
-   the task cannot go on without the answer, and a keeper where the request cannot. The rule names no channel — the seat's own
+   the task cannot go on without the answer, and a keeper where the request cannot. The explainer asks nothing: its rule is that one
+   sentence, and the rest of this rule is not for it. The rule names no channel — the seat's own
    playbook already says how to ask. Every seat is told to ask the user
    with the question tool of its own client. The orchestrator is told to ask
    every question with it and never to ask a question in its turn text, and
@@ -72,9 +74,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    rule, prompt, skill or tool description names one. The routes, tables
    and views behind them stay (018, 031).
 4. Tools are filtered by seat both in the listing and on the call, so a tool a
-   seat may not use is one it never sees. There are four seats
-   (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer` and
-   `PullRequestKeeper`.
+   seat may not use is one it never sees. There are five seats
+   (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer`,
+   `PullRequestKeeper` and `Explainer`.
    - **orchestrator**: `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow and none for a column
      with `session:` (030 rule 15), each naming its
@@ -164,6 +166,12 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      reviewer's: it has no goal, task or staffed agent to write to, and
      the user reaches it through its console. It resolves no thread and
      submits no review: those stay the reviewer seat's alone.
+   - **explainer** — a session of seat `explainer` (044), on a task or on a
+     request: `get_diff` and `submit_explanation` (`steps`, each a `title`,
+     a `body` and its `anchors` of `path`, `start_line`, `end_line` and
+     `side`). Two tools.
+
+   `get_diff` takes `stat` and `path` on a task as well.
 5. A call to a tool outside the seat's list is refused by name rather than
    forwarded. Its wording, and a tool's own refusal or built result string,
    hold to the two readable STE rules (006 rule 11).
@@ -205,6 +213,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
       the `host` of the task: the one it names, or the one the daemon picked.
     - `open_pull_request` answers the task's `id`, `status`, `step` and
       `pr_url`.
+    - `submit_explanation` answers the `status` of the explanation.
     - `finalize_plan` and `complete_goal` answer the goal's `id` and `status`.
 
     A tool description that names an empty field says it is left out: a model
@@ -212,7 +221,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 15. Every tool description says, in this order and only where the tool
     needs it: what the tool does, when to call it and when not, the field
     the agent fills by name, and what the result holds. It stays under 300
-    characters, since four seats read their listing on every session and
+    characters, since five seats read their listing on every session and
     small local models read it too. A parameter text says what the value
     is and where it comes from. So `complete_step` and `fail_step` say "in
     `reason`", `get_comment`, `reply_comment` and `resolve_thread` say "by
@@ -280,6 +289,10 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   session context it reads
   (`adapters.rs::a_spawn_plans_a_new_session_briefed_and_pinned`,
   `::every_launch_carries_the_session_context`).
+- The explainer reads its change and submits its steps
+  (`tools.rs::the_explainers_tools_read_its_change_and_put_its_steps`), and is
+  told to ask nothing
+  (`mcp.rs::the_explainer_seat_reads_a_task_or_a_request_and_is_told_to_ask_nothing`).
 - `list_models` holds only the models an agent can be staffed on, narrowed to
   an `agent_id` on request
   (`tools.rs::the_catalog_an_agent_sees_holds_only_the_models_it_can_be_staffed_on`).

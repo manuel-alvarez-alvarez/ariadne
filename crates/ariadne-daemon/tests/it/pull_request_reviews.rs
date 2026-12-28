@@ -12,7 +12,7 @@ use crate::common::forge::{
     StubForgeCli, answer, request_harness, settle_request_fetches, stub_forge_cli,
 };
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, next_event, post_json, sh,
+    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, get, next_event, post_json, sh,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::stream::DomainEvent;
@@ -20,23 +20,23 @@ use ariadne_core::SessionStatus;
 use ariadne_daemon::forge::poll::Mode;
 use ariadne_store::{AgentSession, SessionFilter};
 
-const PIN: &str = "stub:review-model";
+pub(crate) const PIN: &str = "stub:review-model";
 
 /// How the stub forge shows the request: its state, whether it is a draft,
 /// its head, whether the list of requests that ask for my review holds it,
 /// and the events about me on its timeline, oldest first.
-struct Shown<'a> {
+pub(crate) struct Shown<'a> {
     /// Who opened it: `other`, or `me` for a request of mine.
-    author: &'a str,
-    state: &'a str,
-    draft: bool,
-    head: &'a str,
-    listed: bool,
-    timeline: &'a [&'a str],
+    pub(crate) author: &'a str,
+    pub(crate) state: &'a str,
+    pub(crate) draft: bool,
+    pub(crate) head: &'a str,
+    pub(crate) listed: bool,
+    pub(crate) timeline: &'a [&'a str],
 }
 
 impl Shown<'_> {
-    fn open(head: &str) -> Shown<'_> {
+    pub(crate) fn open(head: &str) -> Shown<'_> {
         Shown {
             author: "other",
             state: "OPEN",
@@ -50,7 +50,7 @@ impl Shown<'_> {
 
 /// What the stub forge answers for one request by `other` that asks for my
 /// review: the lists, its own read, its details, and the review it posts.
-fn script(shown: &Shown) -> Value {
+pub(crate) fn script(shown: &Shown) -> Value {
     let review_requests = match shown.listed {
         true => json!([{"login": "me"}]),
         false => json!([]),
@@ -155,7 +155,7 @@ fn script(shown: &Shown) -> Value {
 /// checkout on disk, which its GitHub URL is rewritten to, as the daemon
 /// fetches the base from it. Answers the
 /// checkout and that commit.
-fn checkout(h: &Harness) -> (PathBuf, String) {
+pub(crate) fn checkout(h: &Harness) -> (PathBuf, String) {
     let (repo_tpl, bare_tpl, head) = crate::common::review_git_template();
     let path = h.at("widgets");
     let bare = h.at("widgets-origin.git");
@@ -179,7 +179,7 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
 
 /// Push one more commit to `fix`, `b.txt`, without checking it out, and
 /// answer it.
-fn push(path: &Path) -> String {
+pub(crate) fn push(path: &Path) -> String {
     sh(
         path,
         "git worktree add -q ../push fix && cd ../push && echo b >> b.txt && \
@@ -190,7 +190,7 @@ fn push(path: &Path) -> String {
 }
 
 /// Register the repository with its integration enabled.
-async fn repository(h: &Harness, path: &Path) -> String {
+pub(crate) async fn repository(h: &Harness, path: &Path) -> String {
     let repo: Value = h
         .json(
             post_json(
@@ -217,7 +217,13 @@ async fn repository(h: &Harness, path: &Path) -> String {
 /// is written only once that read's answer is in hand, which is also this
 /// call's own write (`http/pull_requests.rs::ask_review`) racing a stale
 /// or still-running one.
-async fn ask_review(h: &Harness, id: &str, repo: &str, number: i64, model: &str) -> Value {
+pub(crate) async fn ask_review(
+    h: &Harness,
+    id: &str,
+    repo: &str,
+    number: i64,
+    model: &str,
+) -> Value {
     eventually(TIMEOUT, "the request's live details", async || {
         h.launcher.live.get(id).is_some_and(|l| l.evidence_ok)
     })
@@ -236,7 +242,7 @@ async fn ask_review(h: &Harness, id: &str, repo: &str, number: i64, model: &str)
 }
 
 /// The one request of the ledger, once the first fetch recorded it.
-async fn the_request(h: &Harness) -> String {
+pub(crate) async fn the_request(h: &Harness) -> String {
     let mut rows = Vec::new();
     eventually(
         TIMEOUT,
@@ -265,7 +271,7 @@ async fn no_rows(h: &Harness) -> bool {
 }
 
 /// The live session on a request, once its briefing turn has ended.
-async fn idle_session(h: &Harness, pull_request_id: &str) -> AgentSession {
+pub(crate) async fn idle_session(h: &Harness, pull_request_id: &str) -> AgentSession {
     let mut found = None;
     eventually(TIMEOUT, "the request's session to be idle", async || {
         found = sessions(h, pull_request_id)
@@ -296,7 +302,7 @@ async fn fetch_again(h: &Harness, stub: &StubForgeCli, repo: &str) {
     h.flush_scheduler().await;
 }
 
-fn get_as(uri: &str, session_id: &str) -> Request<Body> {
+pub(crate) fn get_as(uri: &str, session_id: &str) -> Request<Body> {
     Request::builder()
         .uri(uri)
         .header(SESSION_HEADER, session_id)
@@ -878,6 +884,75 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
         StatusCode::FORBIDDEN,
     )
     .await;
+    let (status, body) = h.send(get(&format!("/v1/pull-requests/{id}/diff"))).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let user = String::from_utf8(body).unwrap();
+    assert!(
+        user.contains("+++ b/a.txt") && user.contains("+++ b/b.txt"),
+        "{user}"
+    );
+}
+
+/// The tree and one file are read at the head of the reviewer worktree, with
+/// no session, and against the base the diff picks. A session of another
+/// request is refused, and a request with no worktree left answers 409.
+#[tokio::test]
+async fn the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, first) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+
+    let tree: Value = h.get(&format!("/v1/pull-requests/{id}/tree")).await;
+    assert_eq!(tree["head_sha"], second);
+    assert_eq!(tree["base_sha"], sh(&path, "git merge-base main fix"));
+    let entries = tree["entries"].as_array().unwrap();
+    let change = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e["path"] == name)
+            .unwrap_or_else(|| panic!("{name} is not in {tree}"))["change"]
+            .clone()
+    };
+    assert_eq!(change("a.txt"), "added");
+    assert_eq!(change("b.txt"), "added");
+
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{id}/files?path=b.txt"))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    assert_eq!(file["text"], sh(&path, "git show fix:b.txt") + "\n");
+    assert_ne!(first, second);
+    h.error(
+        get(&format!("/v1/pull-requests/{id}/files")),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let stranger = h.lone_session("stranger").await;
+    for rest in ["tree", "files?path=b.txt"] {
+        h.error(
+            get_as(&format!("/v1/pull-requests/{id}/{rest}"), &stranger.id),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+
+    std::fs::remove_dir_all(session.worktree_path.as_deref().unwrap()).unwrap();
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        let (status, body) = h.send(get(&format!("/v1/pull-requests/{id}/{rest}"))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{rest}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(
+            body.contains("no live reviewer or keeper worktree"),
+            "{body}"
+        );
+    }
 }
 
 /// `stat` gives the changed files, and `path` narrows the diff to one file,
@@ -2922,4 +2997,186 @@ async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it()
         detail["ariadne_review_result"].is_null(),
         "an older commit cannot restore a clean result"
     );
+}
+
+/// A session that has ended keeps its worktree on disk, and the reads
+/// refuse it: only a live reviewer or keeper worktree is read.
+#[tokio::test]
+async fn an_ended_session_with_its_worktree_left_is_not_read() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    h.store
+        .set_session_status(&session.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(Path::new(session.worktree_path.as_deref().unwrap()).is_dir());
+
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        let uri = format!("/v1/pull-requests/{id}/{rest}");
+        h.error(get(&uri), StatusCode::CONFLICT).await;
+        h.error(get_as(&uri, &session.id), StatusCode::CONFLICT)
+            .await;
+    }
+}
+
+/// The current column's agent of the task that opened a request keeps it
+/// with no request of its own (030): its worktree is the one read, with no
+/// session, and not that of a live session of an earlier column. A task with
+/// no current agent has none to read.
+#[tokio::test]
+async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, first) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let record = h.store.get_repository(&repo).await.unwrap();
+    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let task = h
+        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .await;
+    h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
+    let task = h.store.get_task(&task.id).await.unwrap();
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let current = h.store.current_column_agent(&task).await.unwrap().unwrap();
+    let earlier = agents.iter().find(|a| a.id != current.id).unwrap();
+    let (pull, _) = h
+        .store
+        .upsert_pull_request(ariadne_store::NewPullRequest {
+            repository_id: repo.clone(),
+            number: 2,
+            url: "https://github.com/acme/widgets/pull/2".into(),
+            role: "author".into(),
+            origin_task_id: Some(task.id.clone()),
+        })
+        .await
+        .unwrap();
+    crate::common::forge::seed_review_evidence(
+        &h,
+        &pull,
+        crate::common::forge::ReviewEvidence {
+            checks: "success",
+            review_decision: "approved",
+            mergeable: "clean",
+            head_sha: &second,
+            details_head_sha: None,
+            evidence_ok: true,
+            comments: Vec::new(),
+        },
+    );
+    let session_at = async |name: &str, agent: &str, rev: &str| {
+        let worktree = h.at(name);
+        sh(
+            &path,
+            &format!("git worktree add -q --detach {} {rev}", worktree.display()),
+        );
+        h.store
+            .create_session(ariadne_store::NewSession {
+                goal_id: Some(goal.id.clone()),
+                task_id: Some(task.id.clone()),
+                seat: Some(ariadne_core::Seat::Agent),
+                task_agent_id: Some(agent.to_string()),
+                model: PIN.into(),
+                effort: None,
+                worktree_path: Some(worktree.display().to_string()),
+                pull_request_id: None,
+            })
+            .await
+            .unwrap()
+    };
+    // The earlier column's session sorts first and sits on another head.
+    session_at("earlier-worktree", &earlier.id, &first).await;
+    session_at("current-worktree", &current.id, &second).await;
+
+    let tree: Value = h.get(&format!("/v1/pull-requests/{}/tree", pull.id)).await;
+    assert_eq!(tree["head_sha"], second);
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{}/files?path=b.txt", pull.id))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    let (status, body) = h
+        .send(get(&format!("/v1/pull-requests/{}/diff", pull.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    h.unstaff_column(&task, task.step.as_deref().unwrap()).await;
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        h.error(
+            get(&format!("/v1/pull-requests/{}/{rest}", pull.id)),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+}
+
+/// One file is read at the worktree head with no base: no forge read and no
+/// fetch of the remote, so a request the forge cannot answer for still reads
+/// a file, and a missing `path` is 400, not 409.
+#[tokio::test]
+async fn a_file_read_needs_no_base_and_no_forge() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let record = h.store.get_repository(&repo).await.unwrap();
+    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let task = h
+        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .await;
+    h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
+    let task = h.store.get_task(&task.id).await.unwrap();
+    let current = h.store.current_column_agent(&task).await.unwrap().unwrap();
+    // No forge read is held, and the stub forge has no entry for this request.
+    let (pull, _) = h
+        .store
+        .upsert_pull_request(ariadne_store::NewPullRequest {
+            repository_id: repo.clone(),
+            number: 2,
+            url: "https://github.com/acme/widgets/pull/2".into(),
+            role: "author".into(),
+            origin_task_id: Some(task.id.clone()),
+        })
+        .await
+        .unwrap();
+    let worktree = h.at("current-worktree");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --detach {} {second}",
+            worktree.display()
+        ),
+    );
+    h.store
+        .create_session(ariadne_store::NewSession {
+            goal_id: Some(goal.id.clone()),
+            task_id: Some(task.id.clone()),
+            seat: Some(ariadne_core::Seat::Agent),
+            task_agent_id: Some(current.id.clone()),
+            model: PIN.into(),
+            effort: None,
+            worktree_path: Some(worktree.display().to_string()),
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{}/files?path=b.txt", pull.id))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    h.error(
+        get(&format!("/v1/pull-requests/{}/files", pull.id)),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
 }

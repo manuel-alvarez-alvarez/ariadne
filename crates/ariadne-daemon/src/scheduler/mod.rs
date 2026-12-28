@@ -15,6 +15,7 @@
 mod auto_retry;
 pub(crate) mod auto_switch;
 mod coalesce;
+mod explanations;
 pub(crate) mod goals;
 mod pull_requests;
 mod quiet;
@@ -516,6 +517,7 @@ impl Scheduler {
         if let Some(live) = self.liveness_sweep().await {
             self.sleep.set_active(self.prevent_sleep && live > 0);
         }
+        self.settle_explainers().await;
         self.exhausted_sweep().await;
         self.auto_retry_sweep().await;
         self.tell_exhausted_notices().await;
@@ -597,6 +599,12 @@ impl Scheduler {
             return;
         };
         if self.launcher.acp.is_user_resumed(&session.id) {
+            return;
+        }
+        // An explainer is no agent of its task's or its request's (044):
+        // its end is all there is to act on.
+        if session.seat() == Some(Seat::Explainer) {
+            self.settle_explainer(&session).await;
             return;
         }
         self.auto_switch_exhausted(&session).await;

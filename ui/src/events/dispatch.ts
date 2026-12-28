@@ -312,6 +312,9 @@ export function dispatchDomainEvent(
     case "acp_agent_updated":
       patchAcpAgent(queryClient, host, event.data)
       break
+    case "explanation_updated":
+      // No screen reads an explanation yet.
+      break
     default: {
       // A kind the generated types do not know about: the daemon is newer than
       // these types. Regenerate with `npm run gen:api`.

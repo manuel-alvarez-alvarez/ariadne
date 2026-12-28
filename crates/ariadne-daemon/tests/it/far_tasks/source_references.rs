@@ -1844,3 +1844,27 @@ async fn far_events_name_a_different_worker_or_an_unreachable_one_by_error() {
             .await;
     }
 }
+
+/// The worker sees no caller of a forwarded start, so the source refuses a
+/// session itself: only the user starts an explanation (044). The user's call
+/// reaches the worker, which has no worktree of the task to explain in.
+#[tokio::test]
+async fn only_the_user_starts_an_explanation_of_a_far_task() {
+    let l = listed().await;
+    let uri = format!("/v1/tasks/{}/explanations", l.task.id);
+    let from_orchestrator = axum::http::Request::builder()
+        .method("POST")
+        .uri(&uri)
+        .header(ariadne_api::SESSION_HEADER, &l.orchestrator)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    l.p.local
+        .error(from_orchestrator, StatusCode::FORBIDDEN)
+        .await;
+    let answer = l.p.local.error(post(&uri), StatusCode::CONFLICT).await;
+    assert!(
+        answer.error.message.contains("worktree"),
+        "{}",
+        answer.error.message
+    );
+}

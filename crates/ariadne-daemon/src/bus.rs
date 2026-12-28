@@ -450,6 +450,21 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
                 recorded: Some(Arc::new(recorded)),
             }
         }
+        Change::ExplanationUpdated(explanation) => {
+            // An explanation of a task is its goal's news as well.
+            let goal_id = match &explanation.task_id {
+                Some(id) => store.get_task(id).await?.goal_id,
+                None => None,
+            };
+            BusEvent {
+                goal_id,
+                task_id: explanation.task_id.clone(),
+                event: DomainEvent::ExplanationUpdated(crate::http::convert::explanation_dto(
+                    explanation,
+                )),
+                recorded: None,
+            }
+        }
         Change::SkillCreated(skill) => unscoped(DomainEvent::SkillCreated(skill_dto(skill))),
         Change::SkillUpdated(skill) => unscoped(DomainEvent::SkillUpdated(skill_dto(skill))),
         Change::SkillDeleted(name) => unscoped(DomainEvent::SkillDeleted(DeletedDto { id: name })),

@@ -636,12 +636,14 @@ fn a_filter_takes_only_the_values_the_daemon_knows() {
     assert!(msg.contains("invalid value 'done'"), "{msg}");
     assert!(msg.contains("completed"), "the refusal lists the real ones");
 
-    // The three seats: the orchestrator, the agent of a task's column, and
-    // the reviewer of a pull request the user was asked to review.
+    // The seats: the orchestrator, the agent of a task's column, the reviewer
+    // and the keeper of a pull request, and the explainer of a change.
     for (word, seat) in [
         ("orchestrator", Seat::Orchestrator),
         ("agent", Seat::Agent),
         ("reviewer", Seat::Reviewer),
+        ("keeper", Seat::Keeper),
+        ("explainer", Seat::Explainer),
     ] {
         let Command::Session {
             command: SessionCommand::Ls { seat: parsed, .. },

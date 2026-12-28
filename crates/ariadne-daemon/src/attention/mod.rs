@@ -20,6 +20,8 @@ use ariadne_store::{AgentSession, Result, Store, Task};
 
 use crate::launcher::Launcher;
 
+pub(crate) use recovery::last_session_error;
+
 /// The whole "Needs attention" list `GET /v1/attention` answers: every item
 /// every registered producer currently finds.
 ///
@@ -161,6 +163,11 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
             Some(pull_request_id) => store.get_pull_request(pull_request_id).await.is_ok(),
             None => false,
         },
+        // An explainer works until its explanation ends (044).
+        Some(Seat::Explainer) => store
+            .explanation_of_session(&session.id)
+            .await
+            .is_ok_and(|explanation| explanation.is_some_and(|e| e.is_running())),
     }
 }
 
@@ -211,6 +218,10 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
             },
             None => false,
         },
+        Some(Seat::Explainer) => store
+            .explanation_of_session(&session.id)
+            .await?
+            .is_some_and(|explanation| explanation.is_running()),
     })
 }
 

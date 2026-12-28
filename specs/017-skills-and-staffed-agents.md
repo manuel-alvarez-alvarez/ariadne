@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -74,10 +74,11 @@ written into the system prompt (006), and the lifecycle the seats sit in
    are both `agent`, and differ only in the column they staff and the
    skills they hold. In a shipped workflow the develop agent also works
    the last column, `merge` or `pr`, in its own session (030 rule 15).
-3. There are four seats. `orchestrator` belongs to a goal; `agent` belongs
+3. There are five seats. `orchestrator` belongs to a goal; `agent` belongs
    to one column of one task; `reviewer` belongs to a pull request (029,
    rule 14); `keeper` belongs to a request of the user's own asked for by
-   hand (032). A task has one agent per column of its goal's workflow (030),
+   hand (032); `explainer` belongs to one explanation of a change and
+   holds no skill (044). A task has one agent per column of its goal's workflow (030),
    and none for a column with `session:`. That agent also holds the skills
    of each column that names its column, after its own, each once
    (030 rule 15):

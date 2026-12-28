@@ -1,12 +1,26 @@
 /**
- * The models one gateway lists now, with the decision models marked. A gateway
- * that does not answer shows the daemon's own reason.
+ * The models one gateway lists now, as a table with the decision models
+ * marked. A row opens the model in a side panel (`ai-gateway-model-panel.tsx`).
+ * A gateway that does not answer shows the daemon's own reason.
  */
 
 import { useQuery } from "@tanstack/react-query"
+import { useState } from "react"
 
+import type { AiGatewayModelDto } from "@/api"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { formatTokens } from "@/lib/format"
+import { readModelDetails } from "./ai-gateway-model-details"
+import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
 import { aiGatewayModelsQueryOptions } from "./queries"
 
 export function AiGatewayModels({ name }: { name: string }) {
@@ -21,6 +35,7 @@ export function AiGatewayModels({ name }: { name: string }) {
     staleTime: 0,
     retry: false,
   })
+  const [openId, setOpenId] = useState<string | null>(null)
 
   if (error && !isFetching) {
     return (
@@ -33,15 +48,60 @@ export function AiGatewayModels({ name }: { name: string }) {
   if (models.length === 0) {
     return <p className="text-sm text-muted-foreground">This gateway lists no models.</p>
   }
+  const open = models.find((model) => model.id === openId)
   return (
-    <ul aria-label={`Models of ${name}`} className="flex flex-col gap-1">
-      {models.map((model) => (
-        <li key={model.id} className="flex flex-wrap items-center gap-2">
-          <span className="font-mono break-all">{model.id}</span>
-          <span className="text-muted-foreground">{model.model_type ?? "—"}</span>
-          {model.decision ? <Badge variant="secondary">decision</Badge> : null}
-        </li>
-      ))}
-    </ul>
+    <>
+      <Table aria-label={`Models of ${name}`}>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Model</TableHead>
+            <TableHead>Type</TableHead>
+            <TableHead className="text-right">Context</TableHead>
+            <TableHead>Owner</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {models.map((model) => (
+            <ModelRow key={model.id} model={model} onOpen={() => setOpenId(model.id)} />
+          ))}
+        </TableBody>
+      </Table>
+      {open ? (
+        <AiGatewayModelPanel gateway={name} model={open} onClose={() => setOpenId(null)} />
+      ) : null}
+    </>
+  )
+}
+
+function ModelRow({ model, onOpen }: { model: AiGatewayModelDto; onOpen: () => void }) {
+  const { context, owner } = readModelDetails(model)
+  return (
+    // Anywhere on the row opens the panel. The button is the keyboard's way
+    // in, and its click reaches the row. The panel gives the focus back to what
+    // had it, so a click on another cell focuses the button first.
+    <TableRow
+      className="cursor-pointer"
+      onClick={(event) => {
+        event.currentTarget.querySelector("button")?.focus()
+        onOpen()
+      }}
+    >
+      <TableCell className="whitespace-normal">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="cursor-pointer rounded-xs text-left font-mono break-all underline-offset-3 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {model.id}
+        </button>
+      </TableCell>
+      <TableCell className="text-muted-foreground">
+        {model.decision ? <Badge variant="secondary">decision</Badge> : (model.model_type ?? "—")}
+      </TableCell>
+      <TableCell className="text-right text-muted-foreground tabular-nums">
+        {context === null ? "—" : formatTokens(context)}
+      </TableCell>
+      <TableCell className="text-muted-foreground">{owner ?? "—"}</TableCell>
+    </TableRow>
   )
 }
