@@ -147,8 +147,8 @@ function GatewayRow({
         </TableCell>
       </TableRow>
       {expanded ? (
-        <TableRow>
-          <TableCell colSpan={4} className="whitespace-normal">
+        <TableRow className="hover:bg-transparent">
+          <TableCell colSpan={4} className="py-2 pr-2 pl-6 whitespace-normal">
             <AiGatewayModels name={gateway.name} />
           </TableCell>
         </TableRow>

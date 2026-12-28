@@ -61,7 +61,7 @@ it("reads the gateways and the models of one gateway", async () => {
   stubDaemon(() => jsonResponse([GATEWAY]))
   expect(await queryClient.fetchQuery(aiGatewaysQueryOptions())).toEqual([GATEWAY])
 
-  const models = [{ id: "d3-ultra", model_type: "decision", decision: true }]
+  const models = [{ id: "d3-ultra", model_type: "decision", decision: true, details: {} }]
   stubDaemon(() => jsonResponse({ items: models }))
   expect(await queryClient.fetchQuery(aiGatewayModelsQueryOptions("omlx"))).toEqual(models)
   expect(queryClient.getQueryData(MODELS)).toEqual(models)

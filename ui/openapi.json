@@ -7344,12 +7344,21 @@
         "required": [
           "id",
           "model_type",
-          "decision"
+          "decision",
+          "details"
         ],
         "properties": {
           "decision": {
             "type": "boolean",
             "description": "Whether `model_type` is `decision`."
+          },
+          "details": {
+            "type": "object",
+            "description": "Every other field the gateway gives the model, as it gives it.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "id": {
             "type": "string"

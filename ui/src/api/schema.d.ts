@@ -3689,6 +3689,10 @@ export interface components {
         AiGatewayModelDto: {
             /** @description Whether `model_type` is `decision`. */
             decision: boolean;
+            /** @description Every other field the gateway gives the model, as it gives it. */
+            details: {
+                [key: string]: unknown;
+            };
             id: string;
             /** @description The gateway's own `model_type`; null where it gives none. */
             model_type: string | null;
