@@ -705,6 +705,25 @@ async fn agent_install_records_survive_reopening() {
         .put_acp_catalog("amp", &["amp".into()], "1.0.0", "{}")
         .await
         .unwrap();
+    let new_session = || NewSession {
+        goal_id: None,
+        task_id: None,
+        seat: None,
+        task_agent_id: None,
+        model: "goose:test-model".into(),
+        effort: None,
+        worktree_path: None,
+        pull_request_id: None,
+    };
+    let installed = store.create_session(new_session()).await.unwrap();
+    let custom = store.create_session(new_session()).await.unwrap();
+    for (id, version) in [
+        (&installed.id, Some("2.0.0")),
+        (&custom.id, Some("1.0.0")),
+        (&custom.id, None),
+    ] {
+        store.set_session_agent_version(id, version).await.unwrap();
+    }
     store.close().await;
 
     let store = Store::open(&path).await.unwrap();
@@ -718,6 +737,10 @@ async fn agent_install_records_survive_reopening() {
     assert_eq!(goose.args(), ["acp"]);
     assert_eq!(goose.env()["KEY"], "value");
     assert!(!goose.installed_at.is_empty());
+    let session = store.get_session(&installed.id).await.unwrap();
+    assert_eq!(session.agent_version.as_deref(), Some("2.0.0"));
+    let session = store.get_session(&custom.id).await.unwrap();
+    assert_eq!(session.agent_version, None, "a custom agent has no version");
 
     // The catalog goes only where the caller says that it is the agent's.
     store.delete_installed_agent("amp", false).await.unwrap();
