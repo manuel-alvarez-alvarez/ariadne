@@ -333,6 +333,35 @@ it("opens an unchanged file at a line range, on the whole tree, and scrolls it i
   )
 })
 
+it("scrolls to the same range again when the same ask comes a second time", async () => {
+  const scrolled = stubScroll()
+  stubWorktree(PREFIX, worktree())
+  const subject = { kind: "task", id: TASK_ID, host: "local" } as const
+  const { rerender } = renderScreen(
+    <WorktreeBrowser subject={subject} open={{ path: "README.md", start: 2 }} />,
+  )
+  await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1))
+
+  rerender(<WorktreeBrowser subject={subject} open={{ path: "README.md", start: 2 }} />)
+
+  await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2))
+})
+
+it("marks the same range of a diff again when the same ask comes a second time", async () => {
+  stubWorktree(PREFIX, worktree())
+  const subject = { kind: "task", id: TASK_ID, host: "local" } as const
+  const ask = () => ({ path: "src/a.ts", start: 11, side: "new" as const })
+  const { rerender } = renderScreen(<WorktreeBrowser subject={subject} open={ask()} />)
+  await waitFor(() => expect(document.querySelectorAll(".cm-focusLine")).toHaveLength(1))
+  // The reader scrolls away and clears nothing: the marks are the ones the ask drew.
+  const before = document.querySelector(".cm-focusLine")
+
+  rerender(<WorktreeBrowser subject={subject} open={ask()} />)
+
+  await waitFor(() => expect(document.querySelector(".cm-focusLine")).not.toBe(before))
+  expect(document.querySelectorAll(".cm-focusLine")).toHaveLength(1)
+})
+
 it("opens a file again for a new ask", async () => {
   const stub = worktree()
   stubWorktree(PREFIX, stub)

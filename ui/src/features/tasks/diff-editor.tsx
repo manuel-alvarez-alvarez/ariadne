@@ -370,7 +370,7 @@ export function DiffEditor({
 }: {
   file: DiffFile
   wrap: boolean
-  /** A range to mark and scroll into view once the file is drawn. */
+  /** A range to mark and scroll into view once the file is drawn; a new object asks again. */
   focus?: DiffFocus
 }) {
   const { resolvedTheme } = useTheme()
@@ -381,18 +381,12 @@ export function DiffEditor({
   // Nothing to compare against: the file is new (or its whole content is one
   // added hunk), so there is no old side for the merge view to diff.
   const allAdded = docs.original.length === 0 && docs.doc.length > 0
-  const focusSide = focus?.side
-  const focusStart = focus?.start
-  const focusEnd = focus?.end
 
   useEffect(() => {
     const parent = host.current
     if (!parent) return
 
-    const focused =
-      focusSide && focusStart !== undefined && focusEnd !== undefined
-        ? focusLines(docs, { side: focusSide, start: focusStart, end: focusEnd })
-        : []
+    const focused = focus ? focusLines(docs, focus) : []
 
     const view = new EditorView({
       parent,
@@ -433,7 +427,7 @@ export function DiffEditor({
     return () => {
       view.destroy()
     }
-  }, [docs, dark, path, allAdded, wrap, focusSide, focusStart, focusEnd])
+  }, [docs, dark, path, allAdded, wrap, focus])
 
   return <div ref={host} />
 }

@@ -645,6 +645,8 @@ function ChangedFile({
   const diff = useQuery(worktreeDiffQueryOptions(subject, entry.path))
   const parsed = useMemo(() => parseUnifiedDiff(diff.data ?? ""), [diff.data])
   const [showRaw, setShowRaw] = useState(false)
+  // One object for one ask, so the editor marks and scrolls again for a new ask alone.
+  const diffFocus = useMemo(() => focusOf(focus), [focus])
   const file = parsed.files[0]
   const lineCount = useMemo(
     () => file?.hunks.reduce((total, hunk) => total + hunk.lines.length, 0) ?? 0,
@@ -692,7 +694,7 @@ function ChangedFile({
           showRaw={showRaw}
           onShowRaw={() => setShowRaw(true)}
           wrap={wrap}
-          focus={focusOf(focus)}
+          focus={diffFocus}
         />
       )}
     </section>
@@ -763,9 +765,11 @@ function PlainFile({
 
   // Brought into view once the lines are drawn, and again for a new ask.
   useEffect(() => {
-    if (start === undefined || text == null) return
-    box.current?.querySelector(`[data-line="${start}"]`)?.scrollIntoView?.({ block: "center" })
-  }, [start, text])
+    if (focus?.start === undefined || text == null) return
+    box.current
+      ?.querySelector(`[data-line="${focus.start}"]`)
+      ?.scrollIntoView?.({ block: "center" })
+  }, [focus, text])
 
   if (file.isPending) return <Skeleton className="h-40 w-full" />
   if (file.error) return <ReadError error={file.error} onRetry={() => void file.refetch()} />

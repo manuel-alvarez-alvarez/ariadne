@@ -3293,7 +3293,7 @@ content blocks that are not text.
      - The browser opens a path at a line range on a side when a caller asks,
        marks the range and scrolls it into view: the diff editor marks the
        lines of the new or the old side, and a file's contents tint the
-       lines. A new ask opens the file again. This is the hook the explain
+       lines. A new ask opens the file again, the same range of it included. This is the hook the explain
        task uses.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
@@ -4331,6 +4331,8 @@ content blocks that are not text.
   (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,
   `::opens an unchanged file at a line range, on the whole tree, and scrolls it into view`,
   `::opens a file again for a new ask`,
+  `::scrolls to the same range again when the same ask comes a second time`,
+  `::marks the same range of a diff again when the same ask comes a second time`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the opened line range into view in the box that scrolls`).
 - A `409` shows the daemon's words for a task and the caller's state where
   one is given, a Skeleton shows until the tree answers, and a branch with no
