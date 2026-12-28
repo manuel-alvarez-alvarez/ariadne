@@ -34,8 +34,8 @@ function fieldOf(error: unknown): "name" | "base_url" | "api_key" | null {
   if (!ApiError.is(error)) return null
   if (error.status === 409) return "name"
   if (error.status !== 400) return null
-  // A refused name can hold dots, so the field is the last part before the colon.
-  const field = /^ai_gateways\.[^:]*\.(name|base_url|api_key):/.exec(error.message)?.[1]
+  // A refused name can hold dots and colons, so match any name before the field.
+  const field = /^ai_gateways\..*\.(name|base_url|api_key):/.exec(error.message)?.[1]
   return (field as "name" | "base_url" | "api_key" | undefined) ?? null
 }
 

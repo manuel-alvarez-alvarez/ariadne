@@ -201,21 +201,24 @@ it("shows a taken name under the name field", async () => {
   expect(within(dialog).getByText(/already exists/)).toBeTruthy()
 })
 
-it("shows the 400 of a name with a dot under the name field", async () => {
-  const user = userEvent.setup({ delay: null })
-  const message = "ai_gateways.my.gateway.name: is not valid"
-  stubDaemon([], () => errorResponse(400, "bad_request", message))
-  mount()
+it.each(["my.gateway", "http://127.0.0.1:8000/v1"])(
+  "shows the 400 of the refused name %s under the name field",
+  async (name) => {
+    const user = userEvent.setup({ delay: null })
+    const message = `ai_gateways.${name}.name: is not valid`
+    stubDaemon([], () => errorResponse(400, "bad_request", message))
+    mount()
 
-  await user.click(screen.getByRole("button", { name: "Add gateway" }))
-  const dialog = await screen.findByRole("dialog")
-  type("Name", "my.gateway")
-  await user.click(within(dialog).getByRole("button", { name: "Add gateway" }))
+    await user.click(screen.getByRole("button", { name: "Add gateway" }))
+    const dialog = await screen.findByRole("dialog")
+    type("Name", name)
+    await user.click(within(dialog).getByRole("button", { name: "Add gateway" }))
 
-  await waitFor(() =>
-    expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true"),
-  )
-})
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true"),
+    )
+  },
+)
 
 /** Opens the edit dialog of `name`. */
 async function openEdit(user: ReturnType<typeof userEvent.setup>, name: string) {
