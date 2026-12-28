@@ -173,6 +173,13 @@ it("shows no pane for a change with no explanation", async () => {
   expect(screen.queryByRole("region", { name: "Walkthrough" })).toBeNull()
 })
 
+it("counts one step in the singular", async () => {
+  const [only] = explanation().steps
+  renderBrowser(worktree({ explanation: explanation({ steps: only ? [only] : [] }) }))
+
+  expect(within(await walkthrough()).getByText("1 step")).toBeTruthy()
+})
+
 it("lists each step with its title, its Markdown body and its anchors", async () => {
   renderBrowser(worktree({ explanation: explanation() }))
 

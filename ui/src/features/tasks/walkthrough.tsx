@@ -12,7 +12,7 @@ import type { AnchorDto, ExplanationDto, TreeEntryDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/format"
+import { cn, plural } from "@/lib/format"
 import { usePanelSessionTo } from "@/routes/paths"
 
 /** A file and the lines of it to open, as the browser's `open` takes them. */
@@ -167,7 +167,7 @@ function Steps({
     <>
       <div className="flex items-center gap-1">
         <span className="mr-auto text-xs text-muted-foreground">
-          {current < 0 ? `${steps.length} steps` : `Step ${current + 1} of ${steps.length}`}
+          {current < 0 ? plural(steps.length, "step") : `Step ${current + 1} of ${steps.length}`}
         </span>
         <Button
           variant="ghost"
