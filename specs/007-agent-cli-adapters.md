@@ -69,7 +69,9 @@ skill says (017).
    A name only the package gives, or the command its package installs, has to
    be the package's file as well. So does the command of a build that carries
    the package's name and not the registry id, as `claude-agent-acp` does for
-   `claude-acp`: another program can carry it as easily. For all of these,
+   `claude-acp`: another program can carry it as easily. Such a name is tried
+   after every name that needs no proof, so a program that fails its proof
+   does not hide a `claude-acp` beside it. For all of these,
    three checks prove it, in order, the first to prove it stopping the rest.
    First, the symlink chain: the program found under the name, or a link on
    the way to it, stands under the directories the package is unpacked into
@@ -234,6 +236,8 @@ skill says (017).
 
 ## Acceptance criteria
 
+- A build name that needs proof is tried after the registry id
+  (`acp_discovery.rs::an_unproven_build_name_does_not_hide_the_registry_id`).
 - An agent whose package installs a command of another name is found under
   that command, and an unrelated program of that name is not the agent
   (`acp_discovery.rs::an_agent_is_found_under_the_command_its_package_installs`).

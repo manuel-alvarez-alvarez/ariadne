@@ -499,7 +499,9 @@ pub(crate) fn registry_command(id: &str) -> &'static str {
 /// A name of the package's own carries that package, since a name only the
 /// package gives says nothing about which program answers to it here. So does
 /// a build named after the agent's package rather than its id: Claude's build
-/// is `claude-agent-acp`, as its npm package is.
+/// is `claude-agent-acp`, as its npm package is. Every name that needs that
+/// proof comes after the names that need none: the first name found is the
+/// one probed, so a program that fails its proof would hide a sound one.
 fn candidates(agent: &IndexAgent) -> Vec<Candidate> {
     let mut candidates: Vec<Candidate> = Vec::new();
     let packaged = [&agent.distribution.npx, &agent.distribution.uvx];
@@ -537,6 +539,8 @@ fn candidates(agent: &IndexAgent) -> Vec<Candidate> {
             });
         }
     }
+    // Stable, so names of one kind keep their order.
+    candidates.sort_by_key(|candidate| candidate.package.is_some());
     candidates
 }
 
