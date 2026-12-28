@@ -157,6 +157,7 @@ pub(super) async fn update(
         }
     }
 
+    let _change = state.ai_permissions.change().await;
     let before = state.store.ai_permission_settings().await?;
     let allow_threshold = req.allow_threshold.unwrap_or(before.allow_threshold);
     let deny_threshold = req.deny_threshold.unwrap_or(before.deny_threshold);

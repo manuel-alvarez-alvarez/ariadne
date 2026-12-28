@@ -33,6 +33,8 @@ fn models() -> Value {
 pub(crate) struct Listing {
     pub(crate) base_url: String,
     asked: Arc<AtomicUsize>,
+    /// A read of the models answers only once it can take this.
+    gate: Arc<tokio::sync::Mutex<()>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -40,10 +42,13 @@ impl Listing {
     pub(crate) async fn start() -> Self {
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let held = gate.clone();
         let app = axum::Router::new().route(
             "/v1/models",
             get(move || async move {
                 count.fetch_add(1, Ordering::SeqCst);
+                drop(held.lock().await);
                 axum::Json(models())
             }),
         );
@@ -53,6 +58,7 @@ impl Listing {
         Self {
             base_url,
             asked,
+            gate,
             task,
         }
     }
@@ -60,6 +66,11 @@ impl Listing {
     /// How many times the models were read.
     pub(crate) fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
+    }
+
+    /// Hold every read of the models until the guard is dropped.
+    pub(crate) async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.gate.lock().await
     }
 
     /// Answer nothing from now on.

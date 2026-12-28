@@ -54,7 +54,7 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 6. The status reads the models of the gateway at each call, bounded by `Timeouts::ai_gateway_models`. A decision reads the settings row and the gateway row only: it makes no call to the gateway before its own question.
 7. A decision and a test post to `<base_url>/systemone`, with `model` set to the selected ID, and with `Authorization: Bearer <api_key>` where the gateway has a key. No redirect is followed, so the key goes to no other address. An answer that is not 2xx, a redirect included, is a failed request, whatever its body holds.
 8. `GET` and `PUT /v1/permissions/ai` read and update the settings, and every accepted `PUT` emits `ai_permissions_updated` with the whole status.
-9. A `PUT` changes the fields it names, and a `null` `gateway` or `model` clears that field. A threshold outside 0 to 1, or an allow threshold at or above the deny threshold, is a 422 `invalid_request`. A `PUT` with `enabled: true` is a 422 `invalid_request` with the reason of rule 5 unless the model is `ready` with the values as merged. A refused `PUT` writes nothing. A change that does not name `enabled` is accepted while the model is on, and the status says what it leaves.
+9. A `PUT` changes the fields it names, and a `null` `gateway` or `model` clears that field. A threshold outside 0 to 1, or an allow threshold at or above the deny threshold, is a 422 `invalid_request`. A `PUT` with `enabled: true` is a 422 `invalid_request` with the reason of rule 5 unless the model is `ready` with the values as merged. A refused `PUT` writes nothing. One `PUT` runs at a time, from its read of the row to its write, so a `PUT` that arrives during the gateway check of another waits for it. A change that does not name `enabled` is accepted while the model is on, and the status says what it leaves.
 10. A repository create or update with `permission_mode = ai` is a 409 `ai_disabled` while `enabled` is false. A model that is on and `unavailable` does not refuse it: its requests go to the console (rule 14).
 11. `python_bin` and `nvidia_smi_bin` in `config.toml` stop the daemon with one message that names the change. `POST /v1/permissions/ai/refresh` and the other retired routes are a 404.
 12. The settings are written on `local` and pushed to every host (037, rule 28). Each host asks the gateway itself, so an address must work from each one.
@@ -96,9 +96,10 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 - Rule 9: each cause refuses `enabled: true` and writes nothing
   (`ai_permissions.rs::turning_on_what_cannot_answer_is_refused_and_writes_nothing`),
   a `null` clears a field and an absent one stays
-  (`::a_null_clears_a_selection_and_an_absent_field_keeps_it`), and the
+  (`::a_null_clears_a_selection_and_an_absent_field_keeps_it`), the
   thresholds are validated and kept
-  (`::the_thresholds_are_validated_and_kept`).
+  (`::the_thresholds_are_validated_and_kept`), and a change waits for the one
+  before it (`::an_update_waits_for_the_one_before_it`).
 - Rule 11: the retired keys are refused by name
   (`endpoint.rs::tests::a_key_of_the_retired_model_install_is_refused_by_name`,
   `config.rs::tests::a_key_of_the_retired_model_install_stops_the_daemon_and_names_the_change`),

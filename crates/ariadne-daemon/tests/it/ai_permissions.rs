@@ -15,7 +15,10 @@ use ariadne_core::PermissionMode;
 use ariadne_daemon::timeouts::Timeouts;
 
 use crate::common::gateway::{self, CHAT_MODEL, Listing, MODEL};
-use crate::common::{Harness, RUNS_OUT, delete, harness, next_event, post, post_json, put_json};
+use crate::common::{
+    Harness, QUIET, RUNS_OUT, TIMEOUT, delete, eventually, harness, next_event, post, post_json,
+    put_json,
+};
 
 async fn status(h: &Harness) -> AiPermissionsStatusDto {
     h.get("/v1/permissions/ai").await
@@ -250,6 +253,84 @@ async fn the_thresholds_are_validated_and_kept() {
     updated(&h, json!({"allow_threshold": 0.2})).await;
     let pair = updated(&h, json!({"deny_threshold": 0.8})).await;
     assert_eq!((pair.allow_threshold, pair.deny_threshold), (0.2, 0.8));
+}
+
+/// Send `second` while the gateway check of `first` is held, and answer both.
+async fn overlapped(
+    h: &Harness,
+    stub: &Listing,
+    first: Value,
+    second: Value,
+) -> [(StatusCode, Value); 2] {
+    let held = stub.hold().await;
+    let asked = stub.asked();
+    let mut first = std::pin::pin!(h.send(update(first)));
+    tokio::select! {
+        _ = &mut first => panic!("the first update did not wait for the gateway"),
+        () = eventually(TIMEOUT, "the first update asks the gateway", async || {
+            stub.asked() > asked
+        }) => {}
+    }
+    let mut second = std::pin::pin!(h.send(update(second)));
+    let early = tokio::time::timeout(QUIET, async {
+        tokio::select! {
+            _ = &mut first => "first",
+            _ = &mut second => "second",
+        }
+    })
+    .await;
+    assert_eq!(early.ok(), None, "an update ended while the first was held");
+    drop(held);
+    let (first, second) = tokio::join!(first, second);
+    [first, second].map(|(status, body)| (status, serde_json::from_slice(&body).unwrap()))
+}
+
+/// A change waits for the one before it, so what the gateway was asked about
+/// and what the thresholds were compared with is what is written.
+#[tokio::test]
+async fn an_update_waits_for_the_one_before_it() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    updated(&h, json!({"gateway": "stub", "model": MODEL})).await;
+
+    let [(first, on), (second, cleared)] = overlapped(
+        &h,
+        &stub,
+        json!({"enabled": true}),
+        json!({"gateway": null, "model": null}),
+    )
+    .await;
+    assert_eq!((first, second), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(on["state"], "ready");
+    assert_eq!(on["model"], MODEL);
+    assert_eq!(cleared["state"], "unavailable");
+    assert_eq!(cleared["unavailable_reason"], "no AI gateway is selected");
+
+    updated(&h, json!({"gateway": "stub", "model": MODEL})).await;
+    let [(first, _), (second, error)] = overlapped(
+        &h,
+        &stub,
+        json!({"allow_threshold": 0.6}),
+        json!({"deny_threshold": 0.5}),
+    )
+    .await;
+    assert_eq!(first, StatusCode::OK);
+    assert_eq!(second, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    let pair = h.store.ai_permission_settings().await.unwrap();
+    assert_eq!((pair.allow_threshold, pair.deny_threshold), (0.6, 0.6321));
+
+    let [(first, on), (second, off)] = overlapped(
+        &h,
+        &stub,
+        json!({"model": "absent"}),
+        json!({"enabled": false}),
+    )
+    .await;
+    assert_eq!((first, second), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(on["state"], "unavailable");
+    assert_eq!(off["state"], "disabled");
+    assert_eq!(off["unavailable_reason"], Value::Null);
 }
 
 /// The routes of the model install are gone, and its fields are not ignored.

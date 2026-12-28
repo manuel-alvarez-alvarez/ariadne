@@ -35,6 +35,8 @@ pub struct AiPermissions {
     store: Store,
     events: EventBus,
     timeouts: Timeouts,
+    /// Held by a change from its read of the row to its write.
+    changes: Arc<tokio::sync::Mutex<()>>,
     /// The one advisory failure-diagnosis request now reaching this model,
     /// if any (024, `crate::failure_diagnosis`). A permission decision
     /// aborts it before it asks the same model itself, so a diagnosis never
@@ -50,8 +52,15 @@ impl AiPermissions {
             store,
             events,
             timeouts,
+            changes: Arc::default(),
             diagnosis_request: Arc::default(),
         }
+    }
+
+    /// The turn of one change of the settings. A change checks the row it read
+    /// against the gateway, so no other change may write the row meanwhile.
+    pub(crate) async fn change(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.changes.lock().await
     }
 
     /// The settings, and whether the gateway lists the model now.
@@ -177,6 +186,8 @@ fn status_dto(
     row: AiPermissionSettings,
     unavailable_reason: Option<String>,
 ) -> AiPermissionsStatusDto {
+    // A model that is off has no reason to give.
+    let unavailable_reason = unavailable_reason.filter(|_| row.enabled);
     AiPermissionsStatusDto {
         enabled: row.enabled,
         allow_threshold: row.allow_threshold,
