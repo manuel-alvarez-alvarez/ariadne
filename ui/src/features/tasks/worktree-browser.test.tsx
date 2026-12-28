@@ -362,6 +362,71 @@ it("marks the same range of a diff again when the same ask comes a second time",
   expect(document.querySelectorAll(".cm-focusLine")).toHaveLength(1)
 })
 
+it("keeps an open unchanged file on show when the toggle goes back to Changed only", async () => {
+  renderBrowser(worktree())
+  await screen.findByRole("navigation", { name: "Files of the change" })
+  fireEvent.click(screen.getByRole("button", { name: "All files" }))
+  fireEvent.click(await screen.findByRole("button", { name: "main.rs" }))
+  await waitFor(() =>
+    expect(document.querySelector("[data-code-block]")?.textContent).toContain("fn main() {}"),
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: "Changed only" }))
+
+  expect(document.querySelector("[data-code-block]")?.textContent).toContain("fn main() {}")
+  expect(screen.queryByText("farewell text")).toBeNull()
+})
+
+it("leaves Raw when the change empties, and shows its empty state", async () => {
+  const stub = worktree()
+  const { queryClient } = renderBrowser(stub)
+  await screen.findByRole("navigation", { name: "Files of the change" })
+  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
+  expect(await screen.findByText(/diff --git a\/src\/lib\/b.ts/)).toBeTruthy()
+
+  stub.entries = [{ path: "README.md", kind: "file" }]
+  await act(() => queryClient.invalidateQueries())
+
+  expect(
+    await screen.findByText("The branch exists but has no changes against its base yet"),
+  ).toBeTruthy()
+  expect(screen.getByRole("button", { name: /Raw/ }).getAttribute("aria-pressed")).toBe("false")
+})
+
+it("shows what the caller says when a later file read answers 409", async () => {
+  const stub = worktree()
+  stubWorktree(PREFIX, stub)
+  renderScreen(
+    <WorktreeBrowser
+      subject={{ kind: "task", id: TASK_ID, host: "local" }}
+      unavailable={<EmptyState title="Nothing to read until a session runs" />}
+    />,
+  )
+  await screen.findByText("farewell text")
+
+  stub.refuse = 409
+  fireEvent.click(screen.getByRole("button", { name: "a.ts modified" }))
+
+  expect(await screen.findByText("Nothing to read until a session runs")).toBeTruthy()
+})
+
+it("opens another task in its own default view", async () => {
+  stubWorktree("/v1/tasks", worktree())
+  const first = { kind: "task", id: TASK_ID, host: "local" } as const
+  const { rerender } = renderScreen(<WorktreeBrowser subject={first} />)
+  await screen.findByRole("navigation", { name: "Files of the change" })
+  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
+  expect(screen.getByRole("button", { name: /Raw/ }).getAttribute("aria-pressed")).toBe("true")
+
+  rerender(<WorktreeBrowser subject={{ ...first, id: "01JTASK0000000000000000002" }} />)
+
+  // The other task's tree is read: the browser starts over rather than keeping Raw.
+  expect((await screen.findByRole("button", { name: /Raw/ })).getAttribute("aria-pressed")).toBe(
+    "false",
+  )
+  expect(await screen.findByRole("navigation", { name: "Files of the change" })).toBeTruthy()
+})
+
 it("opens a file again for a new ask", async () => {
   const stub = worktree()
   stubWorktree(PREFIX, stub)

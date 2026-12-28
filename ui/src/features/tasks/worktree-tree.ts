@@ -80,7 +80,7 @@ export function parseStat(text: string): Map<string, FileStat> {
     const found = /^\s*(.+)\s\|\s+(?:(\d+)\s*([+-]*)|Bin\b.*)$/.exec(line)
     if (!found?.[1]) continue
     const graph = found[3] ?? ""
-    stats.set(treeName(headPath(labelBytes(found[1].trim()))), {
+    stats.set(treeName(pathOf(found[1].trim())), {
       additions: graph.replaceAll("-", "").length,
       deletions: graph.replaceAll("+", "").length,
       binary: found[2] === undefined,
@@ -116,14 +116,30 @@ function labelBytes(label: string): number[] {
   return bytes
 }
 
-/** The new path of a label that names a rename, else the label, as bytes. */
-function headPath(bytes: number[]): number[] {
-  const name = String.fromCharCode(...bytes)
-  const braced = /^(.*)\{.* => (.*)\}(.*)$/.exec(name)
-  const joined = braced ? `${braced[1]}${braced[2]}${braced[3]}`.replace("//", "/") : undefined
-  const at = name.indexOf(" => ")
-  const head = joined ?? (at < 0 ? name : name.slice(at + 4))
-  return [...head].map((char) => char.charCodeAt(0))
+/**
+ * The bytes of the path a label names: the label itself, or for a rename the
+ * new path. Git writes a rename as `dir/{old => new}/file` where it can, and
+ * where a name needs quoting as two names, each quoted by itself:
+ * `"caf\303\251/a.txt" => "caf\303\251/b.txt"`.
+ */
+function pathOf(label: string): number[] {
+  if (label.startsWith('"')) {
+    const end = quotedEnd(label)
+    return labelBytes(end >= 0 && label.startsWith(" => ", end + 1) ? label.slice(end + 5) : label)
+  }
+  const braced = /^(.*)\{.* => (.*)\}(.*)$/.exec(label)
+  if (braced) return labelBytes(`${braced[1]}${braced[2]}${braced[3]}`.replace("//", "/"))
+  const at = label.indexOf(" => ")
+  return labelBytes(at < 0 ? label : label.slice(at + 4))
+}
+
+/** The index of the quote that closes the quoted name a label starts with. */
+function quotedEnd(label: string): number {
+  for (let at = 1; at < label.length; at++) {
+    if (label[at] === "\\") at++
+    else if (label[at] === '"') return at
+  }
+  return -1
 }
 
 /** The name the tree serves a path by: its UTF-8 text, or git's quoting of it where that is not safe. */

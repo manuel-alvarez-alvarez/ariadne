@@ -268,6 +268,9 @@ it("shows the empty state without a tree when the open expanded diff becomes emp
     await screen.findByText("The branch exists but has no changes against its base yet"),
   ).toBeTruthy()
   expect(screen.queryByRole("navigation", { name: "Files of the change" })).toBeNull()
+  // The dialog can still be left: its Collapse button stays enabled.
+  const collapse = screen.getByRole("button", { name: "Collapse the diff back into the panel" })
+  expect((collapse as HTMLButtonElement).disabled).toBe(false)
 })
 
 it("shows the tree beside the file in the compact view too", async () => {

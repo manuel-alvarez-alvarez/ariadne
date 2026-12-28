@@ -80,17 +80,21 @@ const CHANGE_META: Record<
   modified: { label: "modified", mark: "M", icon: FileIcon, tone: "text-muted-foreground" },
 }
 
-export function WorktreeBrowser({
-  subject,
-  open,
-  unavailable,
-}: {
+interface WorktreeBrowserProps {
   subject: WorktreeSubject
   /** A file to open at a line range; pass a new object for each ask. */
   open?: WorktreeOpen
   /** What shows while the daemon answers `409`; its own message where left out. */
   unavailable?: ReactNode
-}) {
+}
+
+/** One browser for one subject: another task or request opens in its own default view. */
+export function WorktreeBrowser(props: WorktreeBrowserProps) {
+  const { kind, host, id } = props.subject
+  return <Browser key={`${kind}:${host}:${id}`} {...props} />
+}
+
+function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   const tree = useQuery(worktreeTreeQueryOptions(subject))
   const [view, setView] = useState<"changed" | "all">("changed")
   const [selected, setSelected] = useState<string | null>(null)
@@ -123,6 +127,11 @@ export function WorktreeBrowser({
 
   const entries = tree.data?.entries
   const changed = useMemo(() => (entries ?? []).filter((entry) => entry.change), [entries])
+  // A change that empties has no diff left to show whole: leave Raw, which the toolbar still offers.
+  const emptied = tree.data !== undefined && changed.length === 0
+  useEffect(() => {
+    if (emptied) setRaw(false)
+  }, [emptied])
   // The counts of each changed file, from one `--stat` of the whole change.
   const stat = useQuery({
     ...worktreeStatQueryOptions(subject),
@@ -139,8 +148,9 @@ export function WorktreeBrowser({
     : shown
   const nodes = useMemo(() => foldTree(visible), [visible])
   const order = useMemo(() => treeFiles(nodes), [nodes])
-  const current =
-    shown.find((entry) => entry.path === selected) ?? (needle ? undefined : shown[0]) ?? undefined
+  // The file the pane shows: the one picked, wherever the tree now stands, else the first it draws.
+  const first = useMemo(() => treeFiles(foldTree(shown))[0], [shown])
+  const current = (entries ?? []).find((entry) => entry.path === selected) ?? first
 
   if (tree.isPending) {
     return (
@@ -213,7 +223,8 @@ export function WorktreeBrowser({
     <ContentPane
       subject={subject}
       entry={current}
-      empty={view === "changed" && none}
+      empty={view === "changed" && none && !current}
+      unavailable={unavailable}
       wrap={wrap}
       focus={focus?.path === current?.path ? focus : null}
     />
@@ -380,7 +391,7 @@ function Toolbar({
                 variant={raw ? "secondary" : "ghost"}
                 size="sm"
                 onClick={onRaw}
-                disabled={none}
+                disabled={!raw && none}
                 aria-pressed={raw}
               />
             }
@@ -399,7 +410,7 @@ function Toolbar({
                 variant="ghost"
                 size="icon-sm"
                 onClick={onExpanded}
-                disabled={none && view === "changed"}
+                disabled={!expanded && none && view === "changed"}
                 aria-pressed={expanded}
                 aria-label={expandLabel}
               />
@@ -591,6 +602,7 @@ function ContentPane({
   subject,
   entry,
   empty,
+  unavailable,
   wrap,
   focus,
 }: {
@@ -598,6 +610,7 @@ function ContentPane({
   entry: TreeEntryDto | undefined
   /** The change has no file at all. */
   empty: boolean
+  unavailable: ReactNode
   wrap: boolean
   focus: WorktreeOpen | null
 }) {
@@ -616,13 +629,28 @@ function ContentPane({
   if (!entry) return <EmptyState emphasis="quiet" title="Pick a file to read it" />
   if (entry.change) {
     return (
-      <ChangedFile key={entry.path} subject={subject} entry={entry} wrap={wrap} focus={focus} />
+      <ChangedFile
+        key={entry.path}
+        subject={subject}
+        entry={entry}
+        unavailable={unavailable}
+        wrap={wrap}
+        focus={focus}
+      />
     )
   }
   if (entry.kind === "submodule") {
     return <EmptyState emphasis="quiet" title="A submodule has no contents to show" />
   }
-  return <PlainFile key={entry.path} subject={subject} entry={entry} focus={focus} />
+  return (
+    <PlainFile
+      key={entry.path}
+      subject={subject}
+      entry={entry}
+      unavailable={unavailable}
+      focus={focus}
+    />
+  )
 }
 
 function focusOf(focus: WorktreeOpen | null): DiffFocus | undefined {
@@ -634,11 +662,13 @@ function focusOf(focus: WorktreeOpen | null): DiffFocus | undefined {
 function ChangedFile({
   subject,
   entry,
+  unavailable,
   wrap,
   focus,
 }: {
   subject: WorktreeSubject
   entry: TreeEntryDto
+  unavailable: ReactNode
   wrap: boolean
   focus: WorktreeOpen | null
 }) {
@@ -654,7 +684,11 @@ function ChangedFile({
   )
 
   if (diff.isPending) return <Skeleton className="h-40 w-full" />
-  if (diff.error) return <ReadError error={diff.error} onRetry={() => void diff.refetch()} />
+  if (diff.error) {
+    return (
+      <ReadError error={diff.error} unavailable={unavailable} onRetry={() => void diff.refetch()} />
+    )
+  }
 
   const change = entry.change ? CHANGE_META[entry.change] : CHANGE_META.modified
   const huge = lineCount > LARGE_FILE_LINES
@@ -751,10 +785,12 @@ function ChangedFileBody({
 function PlainFile({
   subject,
   entry,
+  unavailable,
   focus,
 }: {
   subject: WorktreeSubject
   entry: TreeEntryDto
+  unavailable: ReactNode
   focus: WorktreeOpen | null
 }) {
   const file = useQuery(worktreeFileQueryOptions(subject, entry.path))
@@ -772,7 +808,11 @@ function PlainFile({
   }, [focus, text])
 
   if (file.isPending) return <Skeleton className="h-40 w-full" />
-  if (file.error) return <ReadError error={file.error} onRetry={() => void file.refetch()} />
+  if (file.error) {
+    return (
+      <ReadError error={file.error} unavailable={unavailable} onRetry={() => void file.refetch()} />
+    )
+  }
 
   const { binary, truncated, size } = file.data
   return (

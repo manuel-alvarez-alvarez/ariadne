@@ -49,8 +49,20 @@ it("names a file that is not UTF-8 or starts with a quote as the tree quotes it"
   expect(stats.get("tab\there")).toEqual({ additions: 0, deletions: 1, binary: false })
 })
 
-it("names a renamed file with a quoted label by its new path", () => {
-  const stats = parseStat(' "caf\\303\\251/{a => b}.txt" | 1 +\n')
+it("names a renamed file by its new path, as git prints a rename that needs quoting", () => {
+  // The lines of `git diff --stat=100000,100000` for three renames of UTF-8 names.
+  const stats = parseStat(
+    [
+      ' "caf\\303\\251/a.txt" => "caf\\303\\251/b.txt" | 1 +',
+      ' dir/old.txt => "dir/caf\\303\\251.txt"       | 1 +',
+      ' old.txt => "r\\303\\251sum\\303\\251.txt"      | 1 +',
+      " 3 files changed, 3 insertions(+)",
+      "",
+    ].join("\n"),
+  )
 
-  expect([...stats.keys()]).toEqual(["café/b.txt"])
+  expect([...stats.keys()]).toEqual(["café/b.txt", "dir/café.txt", "résumé.txt"])
+  for (const stat of stats.values()) {
+    expect(stat).toEqual({ additions: 1, deletions: 0, binary: false })
+  }
 })

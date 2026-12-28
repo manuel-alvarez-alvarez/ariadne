@@ -3290,6 +3290,9 @@ content blocks that are not text.
        browser into a dialog with the tree beside the file, keeping the file
        picked. A request with no changed file shows the empty state and
        cannot be expanded.
+     - The file on show stays on show when the toggle changes, and a change
+       that empties leaves Raw and keeps the expanded dialog open with its
+       Collapse button. Another task or request opens in its own default view.
      - The browser opens a path at a line range on a side when a caller asks,
        marks the range and scrolls it into view: the diff editor marks the
        lines of the new or the old side, and a file's contents tint the
@@ -4306,7 +4309,7 @@ content blocks that are not text.
   `::marks a binary file`,
   `::names a file git quotes for its UTF-8 characters by the text the tree gives it`,
   `::names a file that is not UTF-8 or starts with a quote as the tree quotes it`,
-  `::names a renamed file with a quoted label by its new path`,
+  `::names a renamed file by its new path, as git prints a rename that needs quoting`,
   `ui/src/features/tasks/worktree-browser.test.tsx::counts a file whose name git quotes in its stat, such as a UTF-8 name`).
 - The worktree browser folds the tree by directory, marks each change, counts
   the changed files, filters by name and steps through the files, wrapping
@@ -4325,7 +4328,10 @@ content blocks that are not text.
 - It shows the changed files by default and the whole tree on a toggle, and
   Raw shows the whole diff with no tree
   (`ui/src/features/tasks/worktree-browser.test.tsx::shows the changed files by default and the whole tree on a toggle`,
-  `::shows the whole diff exactly as sent behind Raw, with no tree`).
+  `::shows the whole diff exactly as sent behind Raw, with no tree`,
+  `::keeps an open unchanged file on show when the toggle goes back to Changed only`,
+  `::leaves Raw when the change empties, and shows its empty state`,
+  `::opens another task in its own default view`).
 - It opens a path at a line range on a side, marks it and scrolls it into
   view in the box that scrolls, and opens again for a new ask
   (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,
@@ -4340,6 +4346,7 @@ content blocks that are not text.
   (`ui/src/features/tasks/worktree-browser.test.tsx::shows the daemon's own words while the branch does not exist yet`,
   `::shows what the caller says in place of the daemon's words on a 409`,
   `::shows a skeleton until the tree has answered`,
+  `::shows what the caller says when a later file read answers 409`,
   `::says there are no changes when the branch has none yet`).
 - A pull request's change is read under its own route on the panel's host
   (`ui/src/features/tasks/worktree-browser.test.tsx::reads a pull request's change under its own route, on the host it names`).
