@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1232,6 +1232,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     blocker, and unfinished dependencies show in every non-finished status.
 45b. The task panel's History tab lists the most recent transition first.
     The daemon sends transitions oldest first, and the tab reverses them.
+45c. The History tab draws each reason in a box of its own, at the size of
+    body text, with its headings at that size too. The newest reason shows
+    whole. An older reason of more than one line shows its first line and a
+    "Show the full report" button, with `aria-expanded`, that opens the
+    rest. The actor and the time stay on the row of the move.
+45d. The History tab marks a move to an earlier column of the workflow
+    "Sent back", with a warning dot. A status change inside one column
+    names the new status after the column, not the column again.
 46. The packaged webview has a content security policy that permits scripts,
     styles, fonts and images from the app, plus `blob:` URLs and images from
     the ACP registry's CDN (`https://cdn.agentclientprotocol.com`) alone — no
@@ -4258,6 +4266,15 @@ content blocks that are not text.
 - The History tab lists the most recent transition first
   (`ui/src/features/tasks/task-history.test.tsx::lists the most recent
   transition first`).
+- The History tab folds an older reason of several lines to its first line,
+  and a click opens the rest
+  (`ui/src/features/tasks/task-history.test.tsx::folds an older report of
+  several lines to its first line, and opens it on a click`).
+- The History tab marks a move to an earlier column "Sent back", and names
+  the new status of a change inside one column
+  (`ui/src/features/tasks/task-history.test.tsx::marks a move back to an
+  earlier column as sent back, and a move forward as not`, `::names the new
+  status of a task that changes status inside one column`).
 - On Linux every scroll area is restyled thin and in theme colours, scoped to a
   `data-platform="linux"` marker that macOS and Android never get
   (`ui/src/lib/platform.test.ts::marks <html> on Linux and leaves macOS and Android unmarked`,
