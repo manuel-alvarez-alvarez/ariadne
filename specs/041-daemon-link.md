@@ -337,6 +337,9 @@ changes them, toward a host that has the part:
       is (037 rule 121);
     - `tunnel`: the switch (037 rule 123);
     - `ai_gateway:<name>`: `base_url` and `api_key` (037 rule 145);
+    - `acp_agents`: the id and the version of each agent of the installed set.
+      The host digests the set that it saved. A host that saved none has no
+      such key (043, rules 58 and 60a);
     - `config`: the values that the host applies now for the fields that
       the source manages. These are each portable field (037 rule 64), each
       agent of the last accepted `PUT /v1/config/sync` body without its

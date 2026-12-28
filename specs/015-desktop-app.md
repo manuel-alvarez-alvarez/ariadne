@@ -1289,7 +1289,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     runs. A request that fails shows its error in a toast. The row shows each
     new status through `host_updated`. `local` has no button. The Status
     column shows the app's reach of the host, in the words of rule 55, and
-    the Error column its reason. A Daemon column shows the version and the
+    the Error column its reason. For a host that the app reaches, the Error
+    column shows `error`, else `sync.error`: the last failure of the sync, or
+    its warnings. So it names each agent that a host is blocked on or failed
+    to install (043, rule 59). A Daemon column shows the version and the
     uptime of each reachable host, from the last heartbeat of the app's
     stream to it, and "-" before one arrives or for a host the app cannot
     reach (rule 78).
@@ -1335,6 +1338,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::shows the error of a failed removal in a toast`).
     (`ui/src/features/hosts/hosts-page.test.tsx::titles the screen Hosts and opens the machine dialog from its Add machine action`,
     `::shows the hosts of local whatever the header host picker selects`,
+    `::shows the agents that a host is blocked on, failed to install or cannot take`,
     `ui/src/components/settings-dialog.test.tsx::has no Hosts section`).
     The sidebar lists Hosts after Agents, and the chord `g h` opens it
     (`ui/src/components/app-shell.test.tsx`,
@@ -1359,9 +1363,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     - Select shows the Ariadne programs that inspection reports as one line:
       the method and the version. "Advanced" holds the remote socket, the two
       program paths and the release inputs. The request has a `source` only
-      when the user fills them. Select lists each agent and GitHub CLI with a
-      checkbox and its group: Ariadne installs it, it is already on the new
-      machine, or the user installs it by hand with the command shown. The
+      when the user fills them. Select lists each agent of the inspection and
+      GitHub CLI with a checkbox and its group: Ariadne installs it, it is
+      already on the new machine, or the user installs it by hand with the
+      command shown. For an agent, the group is about what the agent needs
+      (043, rule 62): setup installs no agent, and the text says that the sync
+      does. The
       agents that run on this machine, GitHub CLI and every registered
       repository start selected. Each repository has a destination that starts
       as `~/workspace/<name>`. Each sign-in that the selection needs offers
@@ -1416,8 +1423,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       and no SSH input. It has two independent selections. "Ariadne programs"
       is selected and updates to the version of this machine (`source` is
       `{ "kind": "daemon" }`); "Advanced" holds the two program paths and the
-      release inputs. "Agents and tools" lists each agent by name and GitHub
-      CLI, and the saved selection of the setup starts selected. A request
+      release inputs. "Agents and tools" lists each agent that is
+      installed or configured on this machine by name and GitHub CLI, and the
+      saved selection of the setup starts selected. The update prepares the
+      machine for each selected agent (043, rules 62 and 64). A request
       with no program selection has no `source`. The dialog says that the
       update waits for running tasks, then shows live progress with the step
       titles and the manual actions through `SetupProgress`. A failed update

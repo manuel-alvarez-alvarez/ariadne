@@ -176,7 +176,7 @@ impl AppState {
         version,
         doctor::report,
         agents::list, agents::update, acp_agents::list, acp_agents::icon, acp_agents::refresh,
-        acp_agents::install, acp_agents::upgrade, acp_agents::uninstall,
+        acp_agents::set_status, acp_agents::put_set, acp_agents::install, acp_agents::upgrade, acp_agents::uninstall,
         skills::create, skills::list, skills::get, skills::update, skills::delete,
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
@@ -386,6 +386,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/agents", get(agents::list))
         .route("/v1/agents/{id}", put(agents::update))
         .route("/v1/acp-agents", get(acp_agents::list))
+        .route(
+            "/v1/acp-agents/installed",
+            get(acp_agents::set_status).put(acp_agents::put_set),
+        )
         .route("/v1/acp-agents/{id}/icon", get(acp_agents::icon))
         .route("/v1/acp-agents/refresh", post(acp_agents::refresh))
         .route(

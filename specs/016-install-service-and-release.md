@@ -1,7 +1,7 @@
 ---
 id: install-service-and-release
 status: current
-updated: 2026-12-03
+updated: 2026-12-28
 areas: [cli, daemon, install, scripts, store, workflows]
 commits: [affda30b, 7ac6b2e3, 60905e41, b0ab8333, 1bbd6251, d5d971a5, 03f9c8b7]
 tests:
@@ -500,7 +500,8 @@ Acceptance: hosts.rs::updates_wait_for_idle_and_retry_without_replacing_installe
 
 ### Worker program installation
 
-SSH worker setup follows spec 037, rules 53–55 for selected agent packages and credentials.
+SSH worker setup follows spec 037, rules 53–55 for the runtimes and provider CLIs of the selected agents, and for credentials.
+It installs no ACP agent package (043, rule 61).
 It uses user-owned installations and reports administrator prerequisites without privileged commands.
 Selected repository population follows spec 037 and uses the resulting worker Git authentication.
 Acceptance: `hosts.rs::setup_reports_custom_tools_without_executing_install_commands` and

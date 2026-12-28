@@ -37,7 +37,7 @@ const URL: &str = "https://archives.test/agent.tar.gz";
 
 /// One answer of the archive server.
 #[derive(Clone)]
-struct Answer {
+pub(crate) struct Answer {
     status: u16,
     location: Option<String>,
     length: Option<u64>,
@@ -47,7 +47,7 @@ struct Answer {
 }
 
 impl Answer {
-    fn bytes(bytes: Vec<u8>) -> Self {
+    pub(crate) fn bytes(bytes: Vec<u8>) -> Self {
         Self {
             status: 200,
             location: None,
@@ -70,7 +70,7 @@ impl Answer {
         }
     }
 
-    fn gated(mut self, gate: &Arc<Semaphore>) -> Self {
+    pub(crate) fn gated(mut self, gate: &Arc<Semaphore>) -> Self {
         self.gate = Some(gate.clone());
         self
     }
@@ -78,23 +78,23 @@ impl Answer {
 
 /// The archives by URL, and every URL that was asked for.
 #[derive(Default)]
-struct Archives {
+pub(crate) struct Archives {
     answers: Mutex<BTreeMap<String, Answer>>,
     asked: Mutex<Vec<String>>,
 }
 
 impl Archives {
-    fn of(url: &str, answer: Answer) -> Arc<Self> {
+    pub(crate) fn of(url: &str, answer: Answer) -> Arc<Self> {
         let archives = Arc::new(Self::default());
         archives.put(url, answer);
         archives
     }
 
-    fn put(&self, url: &str, answer: Answer) {
+    pub(crate) fn put(&self, url: &str, answer: Answer) {
         self.answers.lock().unwrap().insert(url.into(), answer);
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(crate) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -128,7 +128,7 @@ impl ArchiveFetch for Archives {
 }
 
 /// The index that a refresh downloads.
-struct Index(Mutex<String>);
+pub(crate) struct Index(pub(crate) Mutex<String>);
 
 impl IndexFetch for Index {
     fn fetch<'a>(
@@ -140,25 +140,25 @@ impl IndexFetch for Index {
     }
 }
 
-fn index(entries: &[Value]) -> String {
+pub(crate) fn index(entries: &[Value]) -> String {
     json!({"version": "1.0.0", "agents": entries}).to_string()
 }
 
 /// An entry with a build for [`PLATFORM`] at `url`.
-fn binary(id: &str, version: &str, url: &str) -> Value {
+pub(crate) fn binary(id: &str, version: &str, url: &str) -> Value {
     json!({"id": id, "version": version, "name": format!("The {id}"), "distribution": {
         "binary": {PLATFORM: {"archive": url, "cmd": "./agent", "args": ["acp"]}}
     }})
 }
 
-fn package(kind: &str, id: &str, package: &str) -> Value {
+pub(crate) fn package(kind: &str, id: &str, package: &str) -> Value {
     json!({"id": id, "version": "1.2.3", "distribution": {
         kind: {"package": package, "args": ["acp"]}
     }})
 }
 
 /// The text of a program that runs `stub`.
-fn program(stub: &StubAcpAgent) -> String {
+pub(crate) fn program(stub: &StubAcpAgent) -> String {
     format!("#!/bin/sh\nexec '{}' \"$@\"\n", stub.bin)
 }
 
@@ -257,14 +257,14 @@ fn zip(items: &[Item]) -> Vec<u8> {
 }
 
 /// An archive whose one file `agent` runs `stub`.
-fn archive(stub: &StubAcpAgent) -> Answer {
+pub(crate) fn archive(stub: &StubAcpAgent) -> Answer {
     Answer::bytes(gz(&tar(&[Item::File("agent", program(stub).as_bytes())])))
 }
 
 // -- what a test asks ---------------------------------------------------------
 
 /// The stub agent that an installed program runs, in a directory of its own.
-fn stub(script: Value) -> (tempfile::TempDir, StubAcpAgent) {
+pub(crate) fn stub(script: Value) -> (tempfile::TempDir, StubAcpAgent) {
     let dir = tempfile::tempdir().unwrap();
     let stub = stub_acp_agent(dir.path(), script);
     (dir, stub)
@@ -284,7 +284,7 @@ fn with(entry: Value, archives: &Arc<Archives>) -> HarnessBuilder {
         .archives(archives.clone())
 }
 
-fn uri(id: &str, action: &str) -> String {
+pub(crate) fn uri(id: &str, action: &str) -> String {
     format!("/v1/acp-agents/{id}/{action}")
 }
 
@@ -292,7 +292,7 @@ async fn listed(h: &Harness) -> Vec<AcpAgentDto> {
     h.get("/v1/acp-agents").await
 }
 
-async fn agent(h: &Harness, id: &str) -> AcpAgentDto {
+pub(crate) async fn agent(h: &Harness, id: &str) -> AcpAgentDto {
     let agents = listed(h).await;
     let found = agents.iter().find(|agent| agent.id == id);
     found
@@ -311,21 +311,21 @@ async fn ended(h: &Harness, id: &str) -> AcpAgentDto {
     .await
 }
 
-async fn install(h: &Harness, id: &str) -> AcpAgentDto {
+pub(crate) async fn install(h: &Harness, id: &str) -> AcpAgentDto {
     let _: AcpAgentDto = h
         .json(post(&uri(id, "install")), StatusCode::ACCEPTED)
         .await;
     ended(h, id).await
 }
 
-async fn upgrade(h: &Harness, id: &str) -> AcpAgentDto {
+pub(crate) async fn upgrade(h: &Harness, id: &str) -> AcpAgentDto {
     let _: AcpAgentDto = h
         .json(post(&uri(id, "upgrade")), StatusCode::ACCEPTED)
         .await;
     ended(h, id).await
 }
 
-async fn refresh(h: &Harness) -> Vec<AcpAgentDto> {
+pub(crate) async fn refresh(h: &Harness) -> Vec<AcpAgentDto> {
     h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await
 }
 
@@ -348,7 +348,7 @@ fn agent_dir(h: &Harness, id: &str) -> PathBuf {
 }
 
 /// The names in the directory of `id`.
-fn files(h: &Harness, id: &str) -> Vec<String> {
+pub(crate) fn files(h: &Harness, id: &str) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(agent_dir(h, id))
         .into_iter()
         .flatten()
@@ -359,7 +359,11 @@ fn files(h: &Harness, id: &str) -> Vec<String> {
 }
 
 /// The code of a refusal.
-async fn code(h: &Harness, request: axum::http::Request<axum::body::Body>, status: u16) -> String {
+pub(crate) async fn code(
+    h: &Harness,
+    request: axum::http::Request<axum::body::Body>,
+    status: u16,
+) -> String {
     let refusal = h
         .error(request, StatusCode::from_u16(status).unwrap())
         .await;
@@ -367,7 +371,7 @@ async fn code(h: &Harness, request: axum::http::Request<axum::body::Body>, statu
 }
 
 /// Start an orchestrator on `id`.
-async fn launch(h: &Harness, id: &str) -> anyhow::Result<AgentSession> {
+pub(crate) async fn launch(h: &Harness, id: &str) -> anyhow::Result<AgentSession> {
     let repo = h.repository(&h.git_repo(&format!("repo-{id}"))).await;
     let pin = AgentPin {
         model: format!("{id}:old-model"),
@@ -378,7 +382,7 @@ async fn launch(h: &Harness, id: &str) -> anyhow::Result<AgentSession> {
 }
 
 /// The stub's process of `session`, once it runs.
-async fn runs(stub: &StubAcpAgent, session: &AgentSession) {
+pub(crate) async fn runs(stub: &StubAcpAgent, session: &AgentSession) {
     eventually(TIMEOUT, "the agent to run", || async {
         !stub.prompts_for(&session.id).is_empty()
     })
@@ -982,12 +986,12 @@ async fn the_program_of_a_target_is_checked_and_executable() {
 
 /// A machine with `npm`, `node` and `uv`: scripts that log how they are
 /// called, and that copy the packages of the test in place of a download.
-struct Runners {
+pub(crate) struct Runners {
     dir: tempfile::TempDir,
 }
 
 impl Runners {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let runners = Self {
             dir: tempfile::tempdir().unwrap(),
         };
@@ -1031,11 +1035,11 @@ impl Runners {
         self.dir.path().join(name)
     }
 
-    fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         self.at("bin")
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub(crate) fn script(&self, name: &str, body: &str) {
         executable(&self.path().join(name), &format!("#!/bin/sh\n{body}\n"));
     }
 
@@ -1046,7 +1050,7 @@ impl Runners {
 
     /// The npm package `name` with the `bin` of its `package.json`, and each
     /// of `programs` linked as npm does.
-    fn npm_package(&self, name: &str, bin: Value, programs: &[&str], text: &str) {
+    pub(crate) fn npm_package(&self, name: &str, bin: Value, programs: &[&str], text: &str) {
         let modules = self.at("npm/node_modules");
         let package = modules.join(name);
         std::fs::create_dir_all(&package).unwrap();

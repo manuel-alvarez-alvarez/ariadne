@@ -68,6 +68,7 @@ function stub(setups: HostSetup[], extra: Record<string, unknown> = {}) {
         "/v1/acp-agents": [
           { id: "codex-acp", status: "ready" },
           { id: "claude-acp", status: "ready" },
+          { id: "goose", status: "not_installed" },
         ],
         ...extra,
       },
@@ -166,6 +167,7 @@ it("updates a machine with no name or SSH input, the programs of this machine an
   expect(
     within(dialog).getByRole("checkbox", { name: "Claude" }).getAttribute("aria-checked"),
   ).toBe("false")
+  expect(within(dialog).queryByRole("checkbox", { name: /goose/i })).toBeNull()
   expect(
     within(dialog).getByRole("checkbox", { name: "GitHub CLI" }).getAttribute("aria-checked"),
   ).toBe("true")

@@ -11,6 +11,17 @@ fn harness() -> common::HarnessBuilder {
     common::harness().cannot_spawn()
 }
 
+/// Record the agents `ids` of the shipped index as installed on this daemon.
+async fn install_here(h: &common::Harness, ids: &[&str]) {
+    let index = ariadne_daemon::acp_discovery::SHIPPED_INDEX;
+    let index: serde_json::Value = serde_json::from_str(index).unwrap();
+    for entry in index["agents"].as_array().unwrap() {
+        if ids.iter().any(|id| entry["id"] == *id) {
+            common::record_installed(&h.store, entry).await;
+        }
+    }
+}
+
 /// A home whose `config.toml` says `toml`.
 fn home_with(toml: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -1391,7 +1402,7 @@ async fn setup_reports_custom_tools_without_executing_install_commands() {
                 "/v1/hosts/tools/setup",
                 json!({
                     "ssh":"ssh://worker@box", "source":{"kind":"local","cli":cli,"daemon":daemon},
-                    "tools":{"agents":["custom-agent"],"github":false}, "credentials":["codex"]
+                    "tools":{"agents":[common::STUB],"github":false}, "credentials":["codex"]
                 }),
             ),
             axum::http::StatusCode::ACCEPTED,
@@ -1411,7 +1422,7 @@ async fn setup_reports_custom_tools_without_executing_install_commands() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["name"] == "tool:custom-agent")
+        .find(|s| s["name"] == format!("tool:{}", common::STUB))
         .unwrap();
     assert!(!step["complete"].as_bool().unwrap());
     assert!(
@@ -1494,6 +1505,7 @@ esac
     std::fs::write(remote.path().join("fail-auth"), "").unwrap();
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path()},"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let source = h.launcher.cfg.native_home.join(".codex/auth.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     let secret = r#"{"tokens":{"access_token":"selected-test-secret"}}"#;
@@ -1515,7 +1527,8 @@ esac
     assert!(!remote.path().join(".codex/auth.json").exists());
     let npm_runs = std::fs::read_to_string(remote.path().join("npm-runs")).unwrap();
     assert!(npm_runs.contains("install --global --prefix"));
-    assert!(npm_runs.contains("@agentclientprotocol/codex-acp@2.18.0"));
+    assert!(npm_runs.contains("@openai/codex"));
+    assert!(!npm_runs.contains("codex-acp"), "{npm_runs}");
     assert!(!npm_runs.lines().any(|line| line.starts_with("exec ")));
     let state: Value = h.get("/v1/hosts/unselected/setup").await;
     assert!(
@@ -1598,7 +1611,7 @@ esac
         npm_runs
             .lines()
             .any(|line| line.starts_with("list --global --prefix ")
-                && line.ends_with("@agentclientprotocol/codex-acp@2.18.0"))
+                && line.ends_with("@openai/codex"))
     );
 }
 
@@ -1937,6 +1950,7 @@ esac
         json!({"setup":{"home":remote.path(), "maintenance_fixture":true, "fail_service":fail}, "exit":0}),
     );
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let _: Value = h
         .json(
             post_json(
@@ -1996,7 +2010,7 @@ esac
         npm.lines()
             .filter(|line| line.starts_with("install "))
             .count(),
-        2,
+        1,
         "{npm}"
     );
     assert!(npm.contains("@openai/codex"));
@@ -2073,6 +2087,7 @@ esac
         setup["maintenance_fixture"] = json!(true);
         let ssh = common::ssh::stub_ssh(json!({"setup":setup,"exit":0}));
         let h = harness().ssh(&ssh).await;
+        install_here(&h, &["codex-acp", "fast-agent"]).await;
         let _: Value = h
             .json(
                 common::post_json(
@@ -2195,7 +2210,7 @@ async fn unsupported_tools_can_be_removed_on_retry_without_reinstalling_binaries
         s["name"] == "tool:unknown-agent"
             && s["error"]
                 .as_str()
-                .is_some_and(|e| e.contains("unsupported"))
+                .is_some_and(|e| e.contains("install it here first"))
     }));
     assert!(f.remote.path().join("maintenance-resumed").exists());
     std::fs::write(
@@ -2303,39 +2318,6 @@ async fn revised_binary_sources_invalidate_the_install_checkpoint() {
     );
 }
 
-#[tokio::test]
-async fn explicit_updates_upgrade_already_installed_uv_tools() {
-    let f = UpdateFixture::new(serde_json::json!({})).await;
-    let uv = common::shared_script(
-        r#"#!/bin/sh
-case "$*" in
-"--version") exit 0;;
-"python install") exit 0;;
-"tool install --upgrade -- "*) printf 'current' > "$HOME/uv-version";;
-"tool install -- "*) exit 0;;
-*) exit 1;;
-esac
-"#,
-    );
-    std::os::unix::fs::symlink(uv, f.remote.path().join(".local/bin/uv")).unwrap();
-    std::fs::write(f.remote.path().join("uv-version"), "older").unwrap();
-    f.start(serde_json::json!({"tools":{"agents":["fast-agent"]}}))
-        .await;
-    let result = f.terminal().await;
-    assert!(
-        result["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| { s["name"] == "tool:fast-agent" && s["complete"] == true }),
-        "{result}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(f.remote.path().join("uv-version")).unwrap(),
-        "current"
-    );
-}
-
 /// An update on a worker whose runtimes the user installed by hand. With `homebrew`, a
 /// Homebrew that owns none of them logs its calls to `$HOME/brew.log`. Each stub in
 /// `tools` logs its arguments to `$HOME/<name>.log` and succeeds.
@@ -2356,7 +2338,7 @@ async fn update_of_hand_installed_runtimes(
     std::fs::remove_file(bin.join("npm")).unwrap();
     for tool in tools {
         let stub = common::shared_script(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/${0##*/}.log\"\ncase \"$*\" in \"tool list\") echo 'fast-agent-acp v0.0.1';; esac\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/${0##*/}.log\"\nexit 0\n",
         );
         let link = bin.join(tool);
         let _ = std::fs::remove_file(&link);
@@ -2393,16 +2375,13 @@ async fn an_update_reuses_a_hand_installed_uv_without_homebrew() {
         .unwrap();
     assert_eq!(step["complete"], true, "{result}");
     let log = std::fs::read_to_string(f.remote.path().join("uv.log")).unwrap();
-    assert!(log.contains("tool install --upgrade"), "{log}");
+    assert!(!log.contains("install"), "{log}");
 }
 
 /// Homebrew is there, and it owns neither runtime nor Git: an update installs none of them.
 #[tokio::test]
 async fn an_update_installs_no_second_runtime_beside_a_hand_installed_one() {
-    for (agent, tool, log) in [
-        ("codex-acp", "npm", "install --global"),
-        ("fast-agent", "uv", "tool install --upgrade"),
-    ] {
+    for (agent, tool) in [("codex-acp", "npm"), ("fast-agent", "uv")] {
         let (f, result) = update_of_hand_installed_runtimes(agent, &[tool], true).await;
         let name = format!("tool:{agent}");
         for step in [name.as_str(), "tool:git"] {
@@ -2414,9 +2393,6 @@ async fn an_update_installs_no_second_runtime_beside_a_hand_installed_one() {
                 .unwrap();
             assert_eq!(item["complete"], true, "{result}");
         }
-        let tool_log =
-            std::fs::read_to_string(f.remote.path().join(format!("{tool}.log"))).unwrap();
-        assert!(tool_log.contains(log), "{tool_log}");
         let brew = std::fs::read_to_string(f.remote.path().join("brew.log")).unwrap_or_default();
         assert!(
             !brew.contains("install") && !brew.contains("upgrade"),
@@ -2540,6 +2516,7 @@ async fn inspection_names_who_installs_each_agent_github_and_each_sign_in() {
     let bin = worker_with_git_and_node(remote.path());
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
     let h = common::harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp", "fast-agent", "amp-acp"]).await;
     let inspect = || async {
         h.json::<Value>(
             common::post_json(
@@ -2573,10 +2550,11 @@ async fn inspection_names_who_installs_each_agent_github_and_each_sign_in() {
             .unwrap()
             .contains("astral.sh")
     );
+    // A build of its own needs nothing on the machine.
     let binary = group_of(agents, "amp-acp");
-    assert_eq!(binary["group"], "manual");
-    assert!(binary["manual"]["reason"].as_str().unwrap().contains("Amp"));
-    assert_eq!(binary["manual"]["command"], Value::Null);
+    assert_eq!(binary["name"], "Amp");
+    assert_eq!(binary["group"], "already_present");
+    assert_eq!(binary["manual"], Value::Null);
     let custom = group_of(agents, common::STUB);
     assert_eq!(custom["group"], "manual");
     assert!(
@@ -2611,6 +2589,7 @@ async fn review_plans_each_requested_item_in_one_of_three_groups() {
     let bin = worker_with_git_and_node(remote.path());
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let source = h.launcher.cfg.native_home.join(".codex/auth.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(source, r#"{"token":"plan-private-value"}"#).unwrap();
@@ -2704,7 +2683,7 @@ async fn a_step_that_waits_for_manual_work_says_what_its_plan_item_says() {
     assert!(
         steps
             .iter()
-            .any(|s| s["name"] == "tool:amp-acp" && s["title"] == "Install Amp")
+            .any(|s| s["name"] == "tool:amp-acp" && s["title"] == "Prepare amp-acp")
     );
     let waiting: Vec<_> = steps.iter().filter(|s| !s["manual"].is_null()).collect();
     assert_eq!(
@@ -2729,36 +2708,170 @@ async fn a_step_that_waits_for_manual_work_says_what_its_plan_item_says() {
 }
 
 /// A worker like [`worker_with_git_and_node`] whose `.local` npm prefix already
-/// holds the shipped Codex ACP package and the Codex CLI. Every npm install fails.
+/// holds the Codex CLI. Every npm install fails.
 fn worker_with_codex_installed(remote: &std::path::Path) -> std::path::PathBuf {
     let bin = worker_with_git_and_node(remote);
-    let index: serde_json::Value =
-        serde_json::from_str(ariadne_daemon::acp_discovery::SHIPPED_INDEX).unwrap();
-    let spec = index["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["id"] == "codex-acp")
-        .unwrap()["distribution"]["npx"]["package"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let npm = common::shared_script(&format!(
-        "#!/bin/sh\ncase \"$1\" in\nlist) case \"$*\" in *--parseable*) printf '%s\\n' \"$HOME/.local/lib/node_modules/codex-acp:{spec}\" \"$HOME/.local/lib/node_modules/@openai/codex:@openai/codex@1.0.0\";; esac; exit 0;;\n--version) exit 0;;\n*) exit 1;;\nesac\n"
-    ));
+    let npm = common::shared_script(
+        "#!/bin/sh\ncase \"$1\" in\nlist) case \"$*\" in *--parseable*) printf '%s\\n' \"$HOME/.local/lib/node_modules/@openai/codex:@openai/codex@1.0.0\";; esac; exit 0;;\n--version) exit 0;;\n*) exit 1;;\nesac\n",
+    );
     std::fs::remove_file(bin.join("npm")).unwrap();
     std::os::unix::fs::symlink(npm, bin.join("npm")).unwrap();
     bin
 }
 
+/// The install commands of every script that ran on the worker.
+fn agent_package_installs(ssh: &common::ssh::StubSsh) -> Vec<String> {
+    let commands = ssh.runs();
+    let commands = commands.iter().filter_map(|run| run.args.last());
+    let wanted = [
+        "codex-acp@",
+        "claude-agent-acp@",
+        "fast-agent-acp",
+        "uv tool",
+    ];
+    commands
+        .filter(|command| wanted.iter().any(|package| command.contains(package)))
+        .cloned()
+        .collect()
+}
+
 #[tokio::test]
-async fn an_agent_package_already_on_the_worker_is_already_present() {
-    use serde_json::{Value, json};
+async fn setup_prepares_an_agent_and_installs_no_agent_package() {
+    use serde_json::json;
     let remote = tempfile::tempdir().unwrap();
-    let bin = worker_with_codex_installed(remote.path());
+    // The worker has every runtime, and its npm gives each package that it installs.
+    let npm = r#"case $1 in
+--version) ;;
+list) for last; do :; done; [ -f "$HOME/npm-installed" ] || exit 1
+    while read -r name; do [ "$name" != "$last" ] || exit 0; done < "$HOME/npm-installed"
+    exit 1;;
+install) for last; do :; done; echo "$last" >> "$HOME/npm-installed";;
+esac"#;
+    let uv = "echo \"$*\" >> \"$HOME/uv.log\"";
+    let bin = worker_bin(
+        remote.path(),
+        "bin",
+        &[("node", "exit 0"), ("npm", npm), ("uv", uv)],
+    );
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
     let h = harness().ssh(&ssh).await;
-    let inspection: Value = h
+    let here = ["codex-acp", "claude-acp", "gemini", "fast-agent", "goose"];
+    install_here(&h, &here).await;
+    let request = json!({
+        "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
+        "tools":{"agents":["codex-acp","claude-acp","gemini","fast-agent","goose","amp-acp"]}
+    });
+    let review: serde_json::Value = h
+        .json(
+            common::post_json("/v1/hosts/prepared/setup/review", request.clone()),
+            axum::http::StatusCode::OK,
+        )
+        .await;
+    let state = setup_to_the_end(&h, "prepared", request).await;
+    for (id, title, group) in [
+        ("codex-acp", "Prepare Codex", "ariadne_installs"),
+        // Its build comes from the sync, and its CLI from npm.
+        ("claude-acp", "Prepare Claude Agent", "ariadne_installs"),
+        ("gemini", "Prepare Gemini CLI", "already_present"),
+        ("fast-agent", "Prepare fast-agent", "already_present"),
+        ("goose", "Prepare goose", "already_present"),
+    ] {
+        let id = format!("tool:{id}");
+        let (planned, done) = (group_of(&review["plan"], &id), step(&state, &id));
+        assert_eq!(planned["title"], title);
+        assert_eq!(done["title"], title);
+        assert_eq!(planned["group"], group, "{planned}");
+        assert_eq!(done["group"], group, "{done}");
+        assert_eq!(done["complete"], true, "{done}");
+    }
+    let installed = std::fs::read_to_string(remote.path().join("npm-installed")).unwrap();
+    assert_eq!(installed, "@openai/codex\n@anthropic-ai/claude-code\n");
+    let uv = std::fs::read_to_string(remote.path().join("uv.log")).unwrap();
+    assert!(uv.lines().all(|line| line == "--version"), "{uv}");
+    assert_eq!(agent_package_installs(&ssh), Vec::<String>::new());
+    // An agent that this machine does not have reaches no host.
+    let absent = step(&state, "tool:amp-acp");
+    let error = absent["error"].as_str().unwrap();
+    assert!(error.contains("install it here first"), "{error}");
+}
+
+#[tokio::test]
+async fn an_agent_with_nothing_to_prepare_needs_no_bash() {
+    use serde_json::json;
+    let remote = tempfile::tempdir().unwrap();
+    let bin = worker_bin(remote.path(), "bin", &[]);
+    let ssh = common::ssh::stub_ssh(json!({
+        "setup":{"home":remote.path(),"path":bin,"runtime_bash":"/missing/bash"},"exit":0
+    }));
+    let h = harness().ssh(&ssh).await;
+    install_here(&h, &["goose"]).await;
+    let request = json!({
+        "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
+        "tools":{"agents":["goose"]}
+    });
+    let state = setup_to_the_end(&h, "nobash", request).await;
+    let goose = step(&state, "tool:goose");
+    assert_eq!(goose["complete"], true, "{goose}");
+    assert_eq!(goose["group"], "already_present", "{goose}");
+}
+
+#[tokio::test]
+async fn a_review_names_the_node_that_a_missing_provider_cli_needs() {
+    use serde_json::{Value, json};
+    // Claude Agent is a binary here, and only its CLI comes from npm.
+    for (claude, needed) in [("exit 1", true), ("exit 0", false)] {
+        let remote = tempfile::tempdir().unwrap();
+        let tools = [("claude", claude), ("node", "exit 1"), ("npm", "exit 1")];
+        let bin = worker_bin(remote.path(), "bin", &tools);
+        let ssh =
+            common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
+        let h = harness().ssh(&ssh).await;
+        install_here(&h, &["claude-acp"]).await;
+        let request = json!({
+            "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
+            "tools":{"agents":["claude-acp"]}
+        });
+        let review: Value = h
+            .json(
+                common::post_json("/v1/hosts/box/setup/review", request),
+                axum::http::StatusCode::OK,
+            )
+            .await;
+        let listed = review["prerequisites"].as_array().unwrap();
+        for id in ["node", "npm"] {
+            let named = listed.iter().any(|check| check["id"] == id);
+            assert_eq!(named, needed, "{id} with claude `{claude}`: {listed:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn inspection_lists_the_installed_agents_of_the_source() {
+    use serde_json::{Value, json};
+    let remote = tempfile::tempdir().unwrap();
+    let bin = worker_bin(
+        remote.path(),
+        "bin",
+        &[
+            ("node", "exit 0"),
+            ("npm", "exit 0"),
+            ("claude", "exit 0"),
+            // A command that does not run is missing.
+            ("codex", "exit 1"),
+        ],
+    );
+    let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
+    let h = harness().ssh(&ssh).await;
+    let elsewhere = json!({"id":"elsewhere","name":"Elsewhere","version":"1.0.0","distribution":{
+        "binary":{"windows-x86_64":{"archive":"https://archives.test/a.zip","cmd":"agent"}}
+    }});
+    common::record_installed(&h.store, &elsewhere).await;
+    // A custom entry holds this id, so the installed agent is not listed twice.
+    let mut replaced = elsewhere.clone();
+    replaced["id"] = json!(common::STUB);
+    common::record_installed(&h.store, &replaced).await;
+    install_here(&h, &["claude-acp", "codex-acp", "gemini", "fast-agent"]).await;
+    let result: Value = h
         .json(
             common::post_json(
                 "/v1/hosts/builder/setup/inspect",
@@ -2767,27 +2880,74 @@ async fn an_agent_package_already_on_the_worker_is_already_present() {
             axum::http::StatusCode::OK,
         )
         .await;
+    let listed: Vec<_> = result["agents"].as_array().unwrap().iter().collect();
+    let groups: Vec<_> = listed
+        .iter()
+        .map(|agent| {
+            (
+                agent["id"].as_str().unwrap(),
+                agent["group"].as_str().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        group_of(&inspection["agents"], "codex-acp")["group"],
-        "already_present"
+        groups,
+        [
+            ("claude-acp", "already_present"),
+            ("codex-acp", "ariadne_installs"),
+            ("elsewhere", "manual"),
+            ("fast-agent", "manual"),
+            ("gemini", "already_present"),
+            (common::STUB, "manual"),
+        ]
+    );
+    for (id, words) in [
+        ("elsewhere", "no build of Elsewhere"),
+        ("fast-agent", "needs uv"),
+        (common::STUB, "configuration"),
+    ] {
+        let reason = &group_of(&result["agents"], id)["manual"]["reason"];
+        assert!(reason.as_str().unwrap().contains(words), "{reason}");
+    }
+    assert_eq!(
+        result["supported_agents"],
+        json!(["claude-acp", "codex-acp", "fast-agent", "gemini"])
+    );
+}
+
+#[tokio::test]
+async fn an_update_leaves_the_agent_packages_of_an_earlier_setup() {
+    let f = UpdateFixture::new(serde_json::json!({})).await;
+    let bin = f.remote.path().join(".local/bin");
+    // Every package is there, and each command logs what an update asks of it.
+    let log = "#!/bin/sh\necho \"${0##*/} $*\" >> \"$HOME/tools.log\"\nexit 0\n";
+    let tool = common::shared_script(log);
+    for name in ["npm", "uv", "codex-acp", "fast-agent-acp"] {
+        let _ = std::fs::remove_file(bin.join(name));
+        std::os::unix::fs::symlink(&tool, bin.join(name)).unwrap();
+    }
+    f.start(serde_json::json!({"tools":{"agents":["codex-acp","fast-agent"]}}))
+        .await;
+    let result = f.terminal().await;
+    for name in ["tool:codex-acp", "tool:fast-agent"] {
+        assert_eq!(step(&result, name)["complete"], true, "{result}");
+    }
+    let log = std::fs::read_to_string(f.remote.path().join("tools.log")).unwrap();
+    let changes: Vec<_> = log
+        .lines()
+        .filter(|line| !line.ends_with("--version") && !line.starts_with("npm list"))
+        .collect();
+    let codex = format!(
+        "npm install --global --prefix {}/.local -- @openai/codex",
+        f.remote.path().display()
     );
     assert_eq!(
-        group_of(&inspection["agents"], "codex-acp")["manual"],
-        Value::Null
+        changes,
+        [codex],
+        "the provider CLI is upgraded, no agent is"
     );
-    // The Claude ACP package is not in the prefix, so setup installs it.
-    assert_eq!(
-        group_of(&inspection["agents"], "claude-acp")["group"],
-        "ariadne_installs"
-    );
-    let review: Value = h.json(common::post_json("/v1/hosts/builder/setup/review", json!({
-        "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
-        "tools":{"agents":["codex-acp"],"github":false}
-    })), axum::http::StatusCode::OK).await;
-    assert_eq!(
-        group_of(&review["plan"], "tool:codex-acp")["group"],
-        "already_present"
-    );
+    assert_eq!(agent_package_installs(&f.ssh), Vec::<String>::new());
+    assert!(bin.join("codex-acp").exists() && bin.join("fast-agent-acp").exists());
 }
 
 #[tokio::test]
@@ -2797,6 +2957,7 @@ async fn progress_puts_a_step_that_reused_a_present_item_in_already_present() {
     let bin = worker_with_codex_installed(remote.path());
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let request = json!({
         "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
         "tools":{"agents":["codex-acp"],"github":false}
@@ -3723,6 +3884,7 @@ async fn skipped_failed_tool_and_sign_in_steps_let_setup_complete_and_connect_th
     let hold = Hold::new(remote.path().join("hold"));
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path()},"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let request = json!({
         "ssh":"ssh://worker@box", "source":{"kind":"local","cli":cli,"daemon":daemon},
         "tools":{"agents":["codex-acp"],"github":true}
@@ -3950,7 +4112,7 @@ async fn setup_rejects_a_control_character_in_the_interactive_shell_path() {
 }
 
 #[tokio::test]
-async fn inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_shell_path() {
+async fn inspection_finds_runtimes_and_provider_clis_on_the_interactive_shell_path() {
     use serde_json::{Value, json};
     let remote = tempfile::tempdir().unwrap();
     // The worker layout of a user with nvm: the tools are only on the interactive PATH.
@@ -3962,8 +4124,6 @@ async fn inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_s
             ("npm", "exit 0"),
             // A command that does not run is not a runtime.
             ("uv", "exit 1"),
-            ("claude-agent-acp", "exit 0"),
-            ("codex-acp", "exit 0"),
             ("claude", "exit 0"),
             ("codex", "exit 0"),
         ],
@@ -3972,6 +4132,7 @@ async fn inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_s
         json!({"setup":{"home":remote.path(), "path":"/usr/bin:/bin", "interactive_path":bin},"exit":0}),
     );
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp", "claude-acp", "fast-agent"]).await;
     let result: Value = h
         .json(
             common::post_json(
@@ -3996,84 +4157,19 @@ async fn inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_s
 }
 
 #[tokio::test]
-async fn setup_reuses_agents_and_provider_clis_that_the_user_installed_by_hand() {
-    use serde_json::{Value, json};
-    let remote = tempfile::tempdir().unwrap();
-    // No node, npm or Homebrew: only the commands themselves.
-    let bin = worker_bin(
-        remote.path(),
-        "hand-bin",
-        &[
-            ("claude-agent-acp", "exit 0"),
-            ("codex-acp", "exit 0"),
-            ("claude", "exit 0"),
-            ("codex", "exit 0"),
-        ],
-    );
-    let ssh = common::ssh::stub_ssh(
-        json!({"setup":{"home":remote.path(), "path":"/usr/bin:/bin", "interactive_path":bin},"exit":0}),
-    );
-    let h = harness().ssh(&ssh).await;
-    let request = json!({
-        "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
-        "tools":{"agents":["codex-acp", "claude-acp"],"github":false}
-    });
-    let review: Value = h
-        .json(
-            common::post_json("/v1/hosts/hand/setup/review", request.clone()),
-            axum::http::StatusCode::OK,
-        )
-        .await;
-    for id in ["tool:codex-acp", "tool:claude-acp"] {
-        assert_eq!(group_of(&review["plan"], id)["group"], "already_present");
-    }
-    let state = setup_to_the_end(&h, "hand", request).await;
-    for name in ["tool:codex-acp", "tool:claude-acp"] {
-        let item = step(&state, name);
-        assert_eq!(item["complete"], true, "{state}");
-        assert_eq!(item["group"], "already_present", "{state}");
-    }
-    assert!(!remote.path().join(".local/lib").exists());
-}
-
-#[tokio::test]
 async fn a_failed_agent_step_names_what_is_missing() {
     use serde_json::json;
     let npm_fails = "[ \"$1\" != --version ] || exit 0; exit 1";
     let node_works = [("node", "exit 0"), ("npm", npm_fails)];
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
-    let cases: [Case; 6] = [
+    let cases: [Case; 4] = [
         ("codex-acp", &[], "Node.js and npm are missing"),
         ("fast-agent", &[], "uv"),
-        ("codex-acp", &node_works, "ACP package"),
-        (
-            "codex-acp",
-            &[
-                ("node", "exit 0"),
-                ("npm", npm_fails),
-                ("codex-acp", "exit 0"),
-            ],
-            "provider CLI",
-        ),
+        ("codex-acp", &node_works, "provider CLI"),
         // A command that exists but does not run is missing.
         (
             "codex-acp",
-            &[
-                ("node", "exit 0"),
-                ("npm", npm_fails),
-                ("codex-acp", "exit 1"),
-                ("codex", "exit 0"),
-            ],
-            "ACP package",
-        ),
-        (
-            "codex-acp",
-            &[
-                ("node", "exit 0"),
-                ("npm", npm_fails),
-                ("codex-acp", "exit 0"),
-                ("codex", "exit 1"),
-            ],
+            &[("node", "exit 0"), ("npm", npm_fails), ("codex", "exit 1")],
             "provider CLI",
         ),
     ];
@@ -4084,6 +4180,7 @@ async fn a_failed_agent_step_names_what_is_missing() {
         let ssh =
             common::ssh::stub_ssh(json!({"setup":{"home":remote.path(), "path":bin},"exit":0}));
         let h = harness().ssh(&ssh).await;
+        install_here(&h, &["codex-acp", "fast-agent"]).await;
         let state = setup_to_the_end(
             &h,
             "missing",
@@ -4101,87 +4198,6 @@ async fn a_failed_agent_step_names_what_is_missing() {
         h.state.hosts.shutdown().await;
     }))
     .await;
-}
-
-#[tokio::test]
-async fn inspection_does_not_count_an_agent_or_provider_command_that_does_not_run() {
-    use serde_json::json;
-    let remote = tempfile::tempdir().unwrap();
-    let bin = worker_bin(
-        remote.path(),
-        "broken-bin",
-        &[
-            ("node", "exit 0"),
-            ("npm", "exit 0"),
-            ("claude-agent-acp", "exit 1"),
-            ("codex-acp", "exit 0"),
-            ("claude", "exit 0"),
-            ("codex", "exit 1"),
-        ],
-    );
-    let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(), "path":bin},"exit":0}));
-    let h = harness().ssh(&ssh).await;
-    let result: serde_json::Value = h
-        .json(
-            common::post_json(
-                "/v1/hosts/builder/setup/inspect",
-                json!({"ssh":"ssh://worker@box"}),
-            ),
-            axum::http::StatusCode::OK,
-        )
-        .await;
-    // The agent command does not run for Claude, and the provider command does not run for Codex.
-    for id in ["claude-acp", "codex-acp"] {
-        assert_eq!(
-            group_of(&result["agents"], id)["group"],
-            "ariadne_installs",
-            "{id}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn an_agent_whose_command_differs_from_its_package_name_is_found_by_its_command() {
-    use serde_json::json;
-    let remote = tempfile::tempdir().unwrap();
-    // Kilo's package is `@kilocode/cli` and installs `kilo`. An unrelated
-    // `cli` and `code` on the PATH are no proof of Kilo or of MiniMax Code.
-    let bin = worker_bin(
-        remote.path(),
-        "named-bin",
-        &[
-            ("node", "exit 0"),
-            ("npm", "exit 0"),
-            ("kilo", "exit 0"),
-            ("gemini", "exit 0"),
-            ("cli", "exit 0"),
-            ("code", "exit 0"),
-        ],
-    );
-    let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(), "path":bin},"exit":0}));
-    let h = harness().ssh(&ssh).await;
-    let result: serde_json::Value = h
-        .json(
-            common::post_json(
-                "/v1/hosts/builder/setup/inspect",
-                json!({"ssh":"ssh://worker@box"}),
-            ),
-            axum::http::StatusCode::OK,
-        )
-        .await;
-    assert_eq!(
-        group_of(&result["agents"], "kilo")["group"],
-        "already_present"
-    );
-    // `@google/gemini-cli` installs `gemini`, which is not the package name.
-    assert_eq!(
-        group_of(&result["agents"], "gemini")["group"],
-        "already_present"
-    );
-    assert_eq!(
-        group_of(&result["agents"], "minimax-code")["group"],
-        "ariadne_installs"
-    );
 }
 
 /// The worker of a runtime install: no Node.js, npm, uv or Homebrew, and a `curl` that
@@ -4325,6 +4341,7 @@ async fn setup_installs_the_node_js_lts_archive_into_the_home_when_no_homebrew_e
     let archive = w.serve_node(None);
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let state = w.setup(&h, "codex-acp").await;
     let item = step(&state, "tool:codex-acp");
     assert_eq!(item["complete"], true, "{state}");
@@ -4352,6 +4369,7 @@ async fn a_node_js_archive_that_fails_its_checksum_installs_nothing() {
     w.serve_node(Some(&"a".repeat(64)));
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let state = w.setup(&h, "codex-acp").await;
     let item = step(&state, "tool:codex-acp");
     assert_ne!(item["complete"], true, "{state}");
@@ -4399,6 +4417,7 @@ async fn a_failed_node_js_download_installs_nothing_and_names_the_download() {
     .unwrap();
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let state = w.setup(&h, "codex-acp").await;
     let item = step(&state, "tool:codex-acp");
     assert_ne!(item["complete"], true, "{state}");
@@ -4419,6 +4438,7 @@ async fn setup_installs_uv_with_the_standalone_installer_when_no_homebrew_exists
     w.serve_uv();
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["fast-agent"]).await;
     let state = w.setup(&h, "fast-agent").await;
     let item = step(&state, "tool:fast-agent");
     assert_eq!(item["complete"], true, "{state}");
@@ -4437,6 +4457,7 @@ async fn a_worker_without_bash_names_the_missing_runtime_supervisor() {
         "runtime_bash":w.remote.path().join("missing-bash")
     },"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["fast-agent"]).await;
     let state = w.setup(&h, "fast-agent").await;
     let error = step(&state, "tool:fast-agent")["error"].as_str().unwrap();
     assert!(
@@ -4455,6 +4476,7 @@ async fn a_failed_uv_download_names_astral_sh() {
     let w = RuntimeWorker::new();
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["fast-agent"]).await;
     let state = w.setup(&h, "fast-agent").await;
     let error = step(&state, "tool:fast-agent")["error"].as_str().unwrap();
     assert!(
@@ -4477,6 +4499,7 @@ async fn setup_uses_a_user_owned_homebrew_before_it_downloads_a_runtime() {
     std::os::unix::fs::symlink(brew, w.bin.join("brew")).unwrap();
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let state = w.setup(&h, "codex-acp").await;
     let brew_log = std::fs::read_to_string(remote.join("brew.log")).unwrap();
     assert!(brew_log.contains("install node"), "{brew_log}\n{state}");
@@ -4488,12 +4511,13 @@ async fn setup_uses_a_user_owned_homebrew_before_it_downloads_a_runtime() {
 async fn a_runtime_that_was_present_shows_as_already_present() {
     let w = RuntimeWorker::new();
     w.serve_node(None);
-    for tool in ["node", "npm", "codex-acp", "codex"] {
+    for tool in ["node", "npm", "codex"] {
         let stub = common::shared_script("#!/bin/sh\nexit 0\n");
         std::os::unix::fs::symlink(stub, w.bin.join(tool)).unwrap();
     }
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let state = w.setup(&h, "codex-acp").await;
     assert_eq!(
         step(&state, "tool:codex-acp")["group"],
@@ -4574,6 +4598,7 @@ async fn a_runtime_install_that_runs_past_its_timeout_stops_the_step() {
             ..Timeouts::default()
         })
         .await;
+    install_here(&h, &["codex-acp"]).await;
     let _release = ReleaseFifo(hold);
     let state = w.setup(&h, "codex-acp").await;
     let error = step(&state, "tool:codex-acp")["error"].as_str().unwrap();
@@ -4594,6 +4619,7 @@ async fn a_disconnected_runtime_install_ends_the_download_process() {
         "runtime_disconnect":disconnect_path
     },"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let _: Value = h
         .json(
             common::post_json(
@@ -4651,6 +4677,7 @@ async fn the_manual_action_of_a_failed_node_js_install_names_nodejs_org_and_the_
     let bin = worker_bin(remote.path(), "bin", &[]);
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
     let h = harness().ssh(&ssh).await;
+    install_here(&h, &["codex-acp"]).await;
     let result: Value = h
         .json(
             common::post_json(

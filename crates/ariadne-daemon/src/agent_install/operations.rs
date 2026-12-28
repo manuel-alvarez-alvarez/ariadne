@@ -1,13 +1,15 @@
 //! What the user commands on an agent: its install, its upgrade and its
 //! uninstall (043). One agent has one of them at a time.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use ariadne_api::agents::{
     AcpAgentDto, AcpAgentStatus, AgentOperationAction, AgentOperationDto, AgentOperationPhase,
@@ -26,16 +28,26 @@ pub(crate) struct Operations {
     state: Arc<Mutex<State>>,
     /// Cancelled when the daemon stops.
     stop: CancellationToken,
-    /// Read by each operation until its end, so a stop can wait for them.
-    running: Arc<tokio::sync::RwLock<()>>,
+    /// Counts the work that runs, so a stop can wait for it.
+    running: TaskTracker,
+    /// Told when an agent has no operation any more, or its last live
+    /// session ended: the set of a source may have work for it.
+    pub(super) wake: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
 struct State {
     /// The agents that have an operation now, an uninstall included.
-    claimed: HashSet<String>,
+    claimed: HashMap<String, Option<Work>>,
     /// What each agent shows: the operation that runs or that failed last.
     shown: BTreeMap<String, AgentOperationDto>,
+}
+
+/// The version that an operation installs, and what stops that operation
+/// alone.
+struct Work {
+    version: String,
+    stop: CancellationToken,
 }
 
 impl Operations {
@@ -53,17 +65,41 @@ impl Operations {
     }
 
     fn claim(&self, id: &str) -> Result<Claim, Refusal> {
-        match self.state().claimed.insert(id.to_string()) {
-            true => Ok(Claim {
-                operations: self.clone(),
-                id: id.to_string(),
-            }),
-            false => Err(Refusal::Busy(id.to_string())),
+        let mut state = self.state();
+        if state.claimed.contains_key(id) {
+            return Err(Refusal::Busy(id.to_string()));
+        }
+        state.claimed.insert(id.to_string(), None);
+        Ok(Claim {
+            operations: self.clone(),
+            id: id.to_string(),
+        })
+    }
+
+    pub(super) fn is_claimed(&self, id: &str) -> bool {
+        self.state().claimed.contains_key(id)
+    }
+
+    /// Stop each install and upgrade that `keep` does not want, by its agent
+    /// and its version.
+    pub(super) fn stop_unless(&self, keep: impl Fn(&str, &str) -> bool) {
+        for (id, work) in &self.state().claimed {
+            if let Some(work) = work
+                && !keep(id, &work.version)
+            {
+                work.stop.cancel();
+            }
         }
     }
 
-    fn is_claimed(&self, id: &str) -> bool {
-        self.state().claimed.contains(id)
+    /// Held by each operation until its end. It never waits, also not for a
+    /// stop: its caller can hold the set, which the work that ends needs.
+    pub(super) fn track(&self) -> TaskTrackerToken {
+        self.running.token()
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        self.stop.is_cancelled()
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut AgentOperationDto)) {
@@ -74,7 +110,7 @@ impl Operations {
 }
 
 /// The one operation of an agent. Dropped, the agent can have another.
-struct Claim {
+pub(super) struct Claim {
     operations: Operations,
     id: String,
 }
@@ -82,7 +118,7 @@ struct Claim {
 impl Claim {
     /// End the operation, and show `failed` in its place. Both in one step:
     /// a client that reads the end can start the next operation at once.
-    fn finish(mut self, failed: Option<String>) {
+    pub(super) fn finish(mut self, failed: Option<String>) {
         // The drop finds no id, so it cannot end a later claim.
         let id = std::mem::take(&mut self.id);
         let mut state = self.operations.state();
@@ -107,6 +143,7 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         self.operations.state().claimed.remove(&self.id);
+        self.operations.wake.notify_one();
     }
 }
 
@@ -133,6 +170,10 @@ pub(crate) enum Refusal {
     Busy(String),
     #[error("agent {id} runs in the live sessions {sessions}")]
     InUse { id: String, sessions: String },
+    #[error(
+        "another daemon manages the agents of this host; install, upgrade or uninstall agent {0} on that daemon"
+    )]
+    Managed(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -190,6 +231,7 @@ impl AgentRegistry {
     /// Start the install of `id`. True where an operation started, false
     /// where the version of the index is here already.
     pub(crate) async fn install(&self, id: &str) -> Result<(bool, AcpAgentDto), Refusal> {
+        let mut set = self.own_agents(id).await?;
         let indexed = self.indexed(id);
         self.refuse_unmanaged(id, indexed.is_some()).await?;
         let claim = self.claim(id).await?;
@@ -208,6 +250,7 @@ impl AgentRegistry {
             // The files are gone: the version of the record comes back.
             Some(record) => entry_of(&record)?,
         };
+        self.leave_set(&mut set).await?;
         let dto = self
             .begin(AgentOperationAction::Install, agent, claim)
             .await?;
@@ -216,6 +259,7 @@ impl AgentRegistry {
 
     /// Start the upgrade of `id` to the version of the index.
     pub(crate) async fn upgrade(&self, id: &str) -> Result<AcpAgentDto, Refusal> {
+        let mut set = self.own_agents(id).await?;
         let indexed = self.indexed(id);
         self.refuse_unmanaged(id, indexed.is_some()).await?;
         let claim = self.claim(id).await?;
@@ -230,6 +274,7 @@ impl AgentRegistry {
                 id: id.to_string(),
                 version: record.version.clone(),
             })?;
+        self.leave_set(&mut set).await?;
         self.begin(AgentOperationAction::Upgrade, newer, claim)
             .await
     }
@@ -237,6 +282,7 @@ impl AgentRegistry {
     /// Remove the record, the kept catalog and the files of `id`. The flags,
     /// the pins and the model settings of the agent stay.
     pub(crate) async fn uninstall(&self, id: &str) -> Result<AcpAgentDto, Refusal> {
+        drop(self.own_agents(id).await?);
         let custom = self.is_custom(id);
         let claim = self.claim(id).await?;
         let Some(record) = self.store.installed_agent(id).await? else {
@@ -246,6 +292,8 @@ impl AgentRegistry {
             });
         };
         let _discovery = self.discovery.lock().await;
+        // Again: a source can have come while this waited.
+        let mut set = self.own_agents(id).await?;
         {
             // No launch reads the record while it goes.
             let _files = self.files.write().await;
@@ -262,11 +310,13 @@ impl AgentRegistry {
                     sessions: sessions.join(", "),
                 });
             }
+            self.leave_set(&mut set).await?;
             // The catalog of an id that a custom entry holds is the custom
             // agent's.
             self.store.delete_installed_agent(id, !custom).await?;
             remove_tree(&self.installer.agent_dir(id)).await;
         }
+        drop(set);
         self.rebuild(None).await?;
         claim.finish(None);
         let agent = self.shown_agent(id, &record.entry).await?;
@@ -276,7 +326,7 @@ impl AgentRegistry {
 
     /// Take the one operation of `id`. A cleanup looks at the claims with the
     /// lock of the files, so a claim waits for a cleanup that runs.
-    async fn claim(&self, id: &str) -> Result<Claim, Refusal> {
+    pub(super) async fn claim(&self, id: &str) -> Result<Claim, Refusal> {
         let _files = self.files.read().await;
         self.operations.claim(id)
     }
@@ -284,7 +334,8 @@ impl AgentRegistry {
     /// End every operation, and wait until each one removed its files.
     pub async fn shutdown(&self) {
         self.operations.stop.cancel();
-        let _ended = self.operations.running.write().await;
+        self.operations.running.close();
+        self.operations.running.wait().await;
     }
 
     async fn refuse_unmanaged(&self, id: &str, indexed: bool) -> Result<(), Refusal> {
@@ -299,7 +350,7 @@ impl AgentRegistry {
 
     /// The agent as the list has it, or as an agent that is not installed
     /// where neither the index nor a record holds it any more.
-    async fn shown_agent(&self, id: &str, entry: &str) -> Result<AcpAgentDto, Refusal> {
+    pub(super) async fn shown_agent(&self, id: &str, entry: &str) -> Result<AcpAgentDto, Refusal> {
         if let Some(agent) = self.agent(id).await {
             return Ok(agent);
         }
@@ -312,7 +363,7 @@ impl AgentRegistry {
         Ok(agent)
     }
 
-    async fn begin(
+    pub(super) async fn begin(
         &self,
         action: AgentOperationAction,
         agent: IndexAgent,
@@ -322,36 +373,53 @@ impl AgentRegistry {
             Some(acp_index::Distribution::Binary(_)) => AgentOperationPhase::Downloading,
             _ => AgentOperationPhase::Installing,
         };
-        self.operations.state().shown.insert(
-            agent.id.clone(),
-            AgentOperationDto {
-                action,
+        let stop = self.operations.stop.child_token();
+        {
+            let mut state = self.operations.state();
+            let work = Work {
                 version: agent.version.clone(),
-                state: AgentOperationState::Running,
-                phase,
-                received_bytes: None,
-                total_bytes: None,
-                error: None,
-                started_at: now(),
-                finished_at: None,
-            },
-        );
+                stop: stop.clone(),
+            };
+            state.claimed.insert(agent.id.clone(), Some(work));
+            state.shown.insert(
+                agent.id.clone(),
+                AgentOperationDto {
+                    action,
+                    version: agent.version.clone(),
+                    state: AgentOperationState::Running,
+                    phase,
+                    received_bytes: None,
+                    total_bytes: None,
+                    error: None,
+                    started_at: now(),
+                    finished_at: None,
+                },
+            );
+        }
         let started = self
             .shown_agent(&agent.id, &agent.entry.to_string())
             .await?;
         self.announce(started.clone());
         let registry = self.clone();
-        let running = self.operations.running.clone().read_owned().await;
+        let running = self.operations.track();
         tokio::spawn(async move {
             let _running = running;
-            registry.run(action, agent, claim).await;
+            registry.run(action, agent, claim, &stop).await;
         });
         Ok(started)
     }
 
-    async fn run(&self, action: AgentOperationAction, agent: IndexAgent, claim: Claim) {
-        let failed = match self.perform(action, &agent).await {
+    async fn run(
+        &self,
+        action: AgentOperationAction,
+        agent: IndexAgent,
+        claim: Claim,
+        stop: &CancellationToken,
+    ) {
+        let failed = match self.perform(action, &agent, stop).await {
             Ok(()) | Err(Failure::Stopped) => None,
+            // Whatever it met, nobody wants its version any more.
+            Err(Failure::Failed(_)) if stop.is_cancelled() => None,
             Err(Failure::Failed(cause)) => {
                 tracing::warn!(
                     agent = agent.id,
@@ -363,6 +431,9 @@ impl AgentRegistry {
             }
         };
         self.remove_unused(&agent.id, true).await;
+        if let Some(cause) = &failed {
+            self.set_failed(&agent, cause).await;
+        }
         claim.finish(failed);
         self.publish(&agent.id).await;
         // A session that ended meanwhile left the agent to this operation.
@@ -373,13 +444,13 @@ impl AgentRegistry {
         &self,
         action: AgentOperationAction,
         agent: &IndexAgent,
+        stop: &CancellationToken,
     ) -> Result<(), Failure> {
         let progress = Progress {
             registry: self,
             id: &agent.id,
             published: Mutex::default(),
         };
-        let stop = &self.operations.stop;
         let staged = self.installer.install(agent, stop, &progress).await?;
         let record = {
             let _files = self.files.write().await;
@@ -389,6 +460,7 @@ impl AgentRegistry {
         if action == AgentOperationAction::Install {
             {
                 let _discovery = self.discovery.lock().await;
+                let _set = self.still_wanted(stop).await?;
                 self.store
                     .put_installed_agent(&record)
                     .await
@@ -415,6 +487,7 @@ impl AgentRegistry {
                     .unwrap_or_else(|| "the new version did not answer".into()),
             ));
         }
+        let _set = self.still_wanted(stop).await?;
         self.store
             .put_installed_agent(&record)
             .await
@@ -485,7 +558,7 @@ impl AgentRegistry {
     }
 
     /// The installed version that each live session runs.
-    async fn live_versions(&self) -> Result<Vec<LiveVersion>, StoreError> {
+    pub(super) async fn live_versions(&self) -> Result<Vec<LiveVersion>, StoreError> {
         let sessions = self
             .store
             .list_sessions(SessionFilter {
@@ -507,8 +580,8 @@ impl AgentRegistry {
 }
 
 /// A live session on an installed agent.
-struct LiveVersion {
-    agent: String,
+pub(super) struct LiveVersion {
+    pub(super) agent: String,
     version: String,
     session: String,
 }
@@ -520,7 +593,7 @@ fn entry_of(record: &InstalledAgent) -> Result<IndexAgent, StoreError> {
     IndexAgent::read(&entry).map_err(StoreError::Invalid)
 }
 
-async fn remove_tree(path: &Path) {
+pub(super) async fn remove_tree(path: &Path) {
     if let Err(error) = tokio::fs::remove_dir_all(path).await
         && error.kind() != std::io::ErrorKind::NotFound
     {

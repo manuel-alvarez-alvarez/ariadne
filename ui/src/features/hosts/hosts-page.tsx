@@ -3,7 +3,8 @@
  * the facts `ariadne host ls` prints — name, kind, status, endpoint and
  * error — and its load and hold (a Load column of three meters, a Held badge),
  * live through `host_updated`. A Sync column shows each named host's sync
- * state line (`HostSyncState`).
+ * state line (`HostSyncState`). The error of a host that answers is its last
+ * sync error or its sync warnings.
  *
  * Each row's "Sync now" asks for a full push to a named host
  * (`sync-host-button.tsx`), and "View logs" opens the shell's logs drawer on
@@ -219,7 +220,7 @@ function HostRow({
         {host.endpoint ?? "-"}
       </TableCell>
       <TableCell className="break-words whitespace-normal">
-        {host.unreachable ?? host.error ?? "-"}
+        {host.unreachable ?? host.error ?? host.sync.error ?? "-"}
       </TableCell>
       <TableCell>
         {host.url !== null && daemon

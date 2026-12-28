@@ -262,6 +262,7 @@ A symbolic link that escapes its skill directory fails that skill transfer.
 The error names its path. The worker keeps its previous skill, and other transfers continue.
 Explicit Markdown links to external local files produce warnings without blocking transfer.
 Web links produce no warning. External files and dependencies are never copied.
+A host that cannot install an agent of `local` gives a warning too.
 Warnings appear in `sync.error` while the state remains `in_sync`.
 The desktop and `ariadne host ls` show these messages.
 
@@ -287,6 +288,10 @@ The push also carries these settings of `local`, with no restart of the host:
   `local` is removed on the host. A gateway that only the host has stays. See
   [AI gateways](ai-gateways.md).
 - `ai_failure_diagnosis`, as part of the portable configuration below.
+- The agents that are installed on `local`, with their versions. Each host
+  installs the same versions for its own system, and removes a registry agent
+  that `local` does not have. See
+  [The agents of a host](hosts.md#the-agents-of-a-host).
 
 A host that refuses one of these pushes is `failed`, with the reason in
 `error`. The daemon tries the push again as for any other failed push.
@@ -354,6 +359,9 @@ Host checks detect later changes automatically.
 Cleanup policies, model switching, logging, and telemetry retention update on the worker immediately.
 An existing retention job uses the new cutoff on its next pass.
 The worker's `RUST_LOG` environment variable still takes precedence.
+
+The installed agents of the registry are not part of this configuration. They go to each host as
+[a set of their own](hosts.md#the-agents-of-a-host).
 
 Custom agents match by identifier. The worker keeps its existing command for a matching agent.
 New commands must use executable names available on the worker PATH.

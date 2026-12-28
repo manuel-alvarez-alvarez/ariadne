@@ -75,7 +75,8 @@ The Agents page of the desktop app does the same. **Add agent** installs an
 agent. The tab of an agent has **Upgrade** and **Uninstall**, and **Refresh**
 reads the newest registry.
 
-These three commands run on `local`. The complete rules are in
+These three commands run on `local`. Each host then gets [the same
+agents](hosts.md#the-agents-of-a-host). The complete rules are in
 [Agent install](../specs/043-agent-install.md).
 
 ### Add an agent the registry does not name

@@ -107,9 +107,9 @@ pub(super) mod acp_agents {
     use axum::http::{HeaderValue, StatusCode, header};
     use axum::response::IntoResponse;
 
-    use ariadne_api::agents::AcpAgentDto;
+    use ariadne_api::agents::{AcpAgentDto, AgentSetDto, AgentSetStatusDto};
 
-    use crate::agent_install::Refusal;
+    use crate::agent_install::{Refusal, Refused};
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
 
@@ -338,7 +338,7 @@ pub(super) mod acp_agents {
             (status = 202, description = "the install started", body = AcpAgentDto),
             (status = 200, description = "the version of the index is installed already", body = AcpAgentDto),
             (status = 404, description = "`unknown_agent`"),
-            (status = 409, description = "`custom_agent`, `agent_installed` or `agent_busy`"),
+            (status = 409, description = "`custom_agent`, `agent_installed`, `agent_busy` or `agent_managed`"),
         ))]
     pub(crate) async fn install(
         State(state): State<AppState>,
@@ -359,7 +359,7 @@ pub(super) mod acp_agents {
         responses(
             (status = 202, description = "the upgrade started", body = AcpAgentDto),
             (status = 404, description = "`unknown_agent` or `agent_not_installed`"),
-            (status = 409, description = "`custom_agent`, `agent_current` or `agent_busy`"),
+            (status = 409, description = "`custom_agent`, `agent_current`, `agent_busy` or `agent_managed`"),
         ))]
     pub(crate) async fn upgrade(
         State(state): State<AppState>,
@@ -376,13 +376,44 @@ pub(super) mod acp_agents {
         responses(
             (status = 200, body = AcpAgentDto),
             (status = 404, description = "`unknown_agent` or `agent_not_installed`"),
-            (status = 409, description = "`agent_busy` or `agent_in_use`"),
+            (status = 409, description = "`agent_busy`, `agent_in_use` or `agent_managed`"),
         ))]
     pub(crate) async fn uninstall(
         State(state): State<AppState>,
         Path(id): Path<String>,
     ) -> ApiResult<Json<AcpAgentDto>> {
         Ok(Json(state.agent_registry.uninstall(&id).await?))
+    }
+
+    /// Take the agents of a source, and install, upgrade and remove agents
+    /// until this host has the same ones.
+    ///
+    /// The answer comes when the set is saved. `GET` on the same path tells
+    /// how far the work is.
+    #[utoipa::path(put, path = "/v1/acp-agents/installed", tag = "acp-agents",
+        request_body = AgentSetDto,
+        responses(
+            (status = 202, description = "the set is saved", body = AgentSetStatusDto),
+            (status = 400, description = "an agent of the set is refused, and nothing changed"),
+        ))]
+    pub(crate) async fn put_set(
+        State(state): State<AppState>,
+        Json(set): Json<AgentSetDto>,
+    ) -> ApiResult<(StatusCode, Json<AgentSetStatusDto>)> {
+        match state.agent_registry.accept_set(set).await {
+            Ok(status) => Ok((StatusCode::ACCEPTED, Json(status))),
+            Err(Refused::Invalid(reason)) => Err(ApiError::bad_request(reason)),
+            Err(Refused::Store(error)) => Err(error.into()),
+        }
+    }
+
+    /// How far this host is with the set of its source.
+    #[utoipa::path(get, path = "/v1/acp-agents/installed", tag = "acp-agents",
+        responses((status = 200, body = AgentSetStatusDto)))]
+    pub(crate) async fn set_status(
+        State(state): State<AppState>,
+    ) -> ApiResult<Json<AgentSetStatusDto>> {
+        Ok(Json(state.agent_registry.set_status().await?))
     }
 
     impl From<Refusal> for ApiError {
@@ -399,6 +430,7 @@ pub(super) mod acp_agents {
                 Refusal::Current { .. } => (StatusCode::CONFLICT, "agent_current"),
                 Refusal::Busy(_) => (StatusCode::CONFLICT, "agent_busy"),
                 Refusal::InUse { .. } => (StatusCode::CONFLICT, "agent_in_use"),
+                Refusal::Managed(_) => (StatusCode::CONFLICT, "agent_managed"),
                 Refusal::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
             };
             Self::new(status, code, refusal.to_string())

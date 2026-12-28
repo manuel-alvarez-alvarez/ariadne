@@ -97,4 +97,33 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// The JSON of the last set of agents that a source sent, or None where
+    /// this daemon has none.
+    pub async fn synced_agent_set(&self) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT agents FROM synced_agent_set")
+            .fetch_optional(self.r())
+            .await?)
+    }
+
+    /// Keep `agents` as the only set. The store stamps `accepted_at`.
+    pub async fn put_synced_agent_set(&self, agents: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO synced_agent_set (id, agents, accepted_at) VALUES (1, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET agents = excluded.agents,
+                                           accepted_at = excluded.accepted_at",
+        )
+        .bind(agents)
+        .bind(now())
+        .execute(self.w())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_synced_agent_set(&self) -> Result<()> {
+        sqlx::query("DELETE FROM synced_agent_set")
+            .execute(self.w())
+            .await?;
+        Ok(())
+    }
 }

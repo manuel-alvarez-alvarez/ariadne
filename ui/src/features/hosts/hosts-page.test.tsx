@@ -435,3 +435,29 @@ it("disables Sync now with its reason while the host is not ready", async () => 
   await waitFor(() => expect(button("Sync now far").getAttribute("aria-disabled")).not.toBe("true"))
   expect(button("Sync now far").getAttribute("aria-describedby")).toBeNull()
 })
+
+it("shows the agents that a host is blocked on, failed to install or cannot take", async () => {
+  const blocked = "agent py: py needs uv, and this machine does not have it"
+  const failed = "agent goose: Checksum mismatch for goose"
+  const older = "installed agents: the host cannot install agents; update the host"
+  const at = "2026-12-28T10:00:00Z"
+  const host = (name: string, state: "in_sync" | "failed", error: string) => {
+    const [item = "", message = ""] = error.split(/: (.*)/)
+    const kind = state === "failed" ? ("failure" as const) : ("warning" as const)
+    const problems = [{ kind, item, message, at, attempts: 1 }]
+    return { ...BOX, name, sync: { ...BOX.sync, state, error, problems } }
+  }
+  stubHosts({}, [
+    LOCAL,
+    host("warned", "in_sync", blocked),
+    host("broken", "failed", failed),
+    host("older", "failed", older),
+  ])
+  renderScreen(<HostsPage />)
+
+  await waitFor(() => expect(hostRow("warned")[6]).toBe(blocked))
+  expect(hostRow("warned")[3]).toBe("In sync · 1 warning")
+  expect(hostRow("broken")[3]).toBe("Sync failed · 1 problem")
+  expect(hostRow("broken")[6]).toBe(failed)
+  expect(hostRow("older")[6]).toBe(older)
+})

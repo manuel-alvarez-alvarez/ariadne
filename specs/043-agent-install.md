@@ -1,14 +1,14 @@
 ---
 id: 043
-status: draft
-updated: 2026-12-28
+status: current
+updated: 2026-12-29
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
 tests:
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/tests/it/agent_install.rs
-  - crates/ariadne-daemon/tests/it/agent_set_sync.rs (unbuilt)
-  - crates/ariadne-daemon/tests/it/hosts.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/agent_set_sync.rs
+  - crates/ariadne-daemon/tests/it/hosts.rs
   - crates/ariadne-cli/tests/agent_install.rs
   - ui/src/features/agents/agent-install.test.tsx
 ---
@@ -201,7 +201,8 @@ Out:
     what the user commanded on the source.
 30. One agent has one operation at a time. Operations of different agents run
     at the same time. A daemon that stops ends its operations, and the next
-    start does not continue them.
+    start does not continue them. The stop waits for them, and no operation
+    that starts during the stop can hold it.
 31. An install ends with a probe that has 60 seconds
     (`Timeouts::agent_install_probe`). Reason: the first start of a program
     can unpack files, which takes more than the five seconds of 007 rule 3.
@@ -394,6 +395,11 @@ Out:
     - `pending` keeps the host `pending`.
     - `failed` makes the host `failed`, with a problem of kind `failure` and
       the item `agent <id>`. The set is pushed again as 037 rule 25 states.
+      Each push of 037 rule 23 sends the set again while an agent is failed,
+      also where the digest does not differ. So a sync request (037 rule 144)
+      tries the agent again at once.
+      `HostSyncDto.error` names each failed agent. An agent that fails while
+      the set waits for that push is in both at the next read.
     - `blocked` is a problem of kind `warning` with the item `agent <id>` and
       the `error` as its message. The host stays `in_sync`. Reason: a retry
       does not help.
@@ -435,28 +441,9 @@ Out:
 64. An update upgrades the selected runtimes and provider CLIs as before. It
     upgrades and removes no ACP agent package that an earlier setup installed.
 
-## Rules this spec replaces
+## Compatibility
 
-The task that builds the replacement changes the other spec in the same
-commit. Until then, the old text describes the code.
-
-| Rule | Change | Replaced by | Task |
-| --- | --- | --- | --- |
-| 015 rules 52a and 52b | The agent selection prepares the host, and installs no agent. | 61 to 63 | hosts |
-| 016, "Worker program installation" | "For selected agent packages" goes. No numbered rule of 016 changes. | 61 | hosts |
-| 037 rule 23 | The order of the pushes gets the set. | 58 | hosts |
-| 037 rule 47 | The presence, the reuse, the upgrade and the failure text of an ACP agent package go, and so does the registry command. The runtimes and the provider CLIs stay. | 21, 61 to 64 | hosts |
-| 037 rule 53 | The npm and uv distributions of the registry go. The provider CLIs still use the `.local` prefix. | 61, 62 | hosts |
-| 037 rule 55 | "Install their provider CLIs" stays, as part of the prepare step. | 62 | hosts |
-| 037 rule 65 | A custom entry keeps its rule. The report of a registry agent is separate from `skipped_agents`. | 55, 56, 59 | hosts |
-| 037 rule 72 | "npm reinstalls selected registry packages" and the upgrade of uv tools go. | 64 | hosts |
-| 037 rule 82 | The groups stay. For an agent, they are about its preparation. | 63 | hosts |
-| 037 rule 83 | The list of the shipped registry, the package checks and "binary distributions are `manual`" go. | 63 | hosts |
-| 037 rules 86 and 87 | The agent item and its step are the prepare step. | 62 | hosts |
-| 037 rule 143 | A `blocked` agent is a second source of a `warning`. | 59 | hosts |
-| 041 rule 33 | The digest gets the item `acp_agents`. | 58 | hosts |
-
-037 rules 64 and 66 stay: the set is not a portable setting. Reason:
+037 rules 64 and 66 do not name the set: it is not a portable setting. Reason:
 `PortableConfigDto` refuses an unknown field, so a new field would stop every
 setting of an older host.
 
@@ -517,8 +504,7 @@ In `crates/ariadne-daemon/tests/it/agent_install.rs`:
 
 In `crates/ariadne-store/tests/store.rs`:
 
-- Rules 26 and 27: `agent_install_records_survive_reopening`. The host sync task
-  adds rule 28 to this test.
+- Rules 26 to 28: `agent_install_records_survive_reopening`.
 
 In `crates/ariadne-cli/tests/agent_install.rs`:
 
@@ -548,46 +534,42 @@ In `ui/src/features/agents/agent-install.test.tsx`:
 
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
-- Rule 53: `the_source_sends_its_set_without_replaced_agents` (unbuilt).
-- Rule 54: `a_bad_set_changes_nothing_and_a_good_one_answers_at_once` (unbuilt),
-  `two_agents_of_a_set_can_share_a_version` (unbuilt) and
-  `a_set_whose_entry_names_another_id_or_version_is_refused` (unbuilt).
-- Rule 55: `a_host_installs_the_versions_of_the_set_for_its_platform` (unbuilt),
-  `a_host_removes_an_agent_outside_the_set_after_its_session` (unbuilt) and
-  `a_custom_entry_of_the_host_stays` (unbuilt).
-- Rules 56 and 57: `the_status_names_each_state` (unbuilt),
-  `a_blocked_agent_installs_when_its_runner_appears` (unbuilt) and
-  `a_restarted_host_continues_its_set` (unbuilt).
-- Rule 57a: `a_new_set_replaces_an_install_that_runs` (unbuilt),
-  `a_late_result_of_an_old_set_writes_no_record` (unbuilt) and
-  `a_new_set_ends_a_removal_that_waits` (unbuilt).
-- Rule 58: `each_change_and_a_drifted_digest_push_the_set` (unbuilt).
-- Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host` (unbuilt) and
-  `an_older_host_is_told_to_update_and_takes_its_other_settings` (unbuilt).
-- Rule 60: `a_managed_host_refuses_and_a_host_without_a_source_accepts` (unbuilt).
-- Rule 60a: `a_local_change_survives_a_restart_until_the_source_connects` (unbuilt) and
-  `an_unchanged_source_restores_its_set_after_a_local_change` (unbuilt).
+- Rule 30: `a_stop_ends_while_a_command_starts` and
+  `a_stop_ends_while_the_host_applies_a_set`.
+- Rule 53: `the_source_sends_its_set_without_replaced_agents`.
+- Rule 54: `a_bad_set_changes_nothing_and_a_good_one_answers_at_once`,
+  `two_agents_of_a_set_can_share_a_version` and
+  `a_set_whose_entry_names_another_id_or_version_is_refused`.
+- Rule 55: `a_host_installs_the_versions_of_the_set_for_its_platform`,
+  `a_host_removes_an_agent_outside_the_set_after_its_session` and
+  `a_custom_entry_of_the_host_stays`.
+- Rules 56 and 57: `the_status_names_each_state`,
+  `a_blocked_agent_installs_when_its_runner_appears` and
+  `a_restarted_host_continues_its_set`.
+- Rule 57a: `a_new_set_replaces_an_install_that_runs`,
+  `a_late_result_of_an_old_set_writes_no_record` and
+  `a_new_set_ends_a_removal_that_waits`.
+- Rule 58: `each_change_and_a_drifted_digest_push_the_set`.
+- Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host`,
+  `a_sync_request_tries_a_failed_agent_again_at_once`,
+  `an_agent_that_fails_after_another_one_is_a_problem_at_once` and
+  `an_older_host_is_told_to_update_and_takes_its_other_settings`.
+- Rule 60: `a_managed_host_refuses_and_a_host_without_a_source_accepts`.
+- Rule 60a: `a_local_change_survives_a_restart_until_the_source_connects` and
+  `an_unchanged_source_restores_its_set_after_a_local_change`.
 
 In `crates/ariadne-daemon/tests/it/hosts.rs`:
 
-- Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package` (unbuilt).
-- Rule 63: `inspection_lists_the_installed_agents_of_the_source` (unbuilt).
-- Rule 64: `an_update_leaves_the_agent_packages_of_an_earlier_setup` (unbuilt).
-
-## Known gap
-
-Rules 1 to 52 are built, without the refusal `agent_managed` and the table
-`synced_agent_set`. One task remains:
-
-- Replicate the installed agents to each host: rules 53 to 64, that refusal
-  and that table.
-
-That task removes the mark of the tests that it writes, sets `status: current`
-and removes this account.
+- Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package`,
+  `an_agent_with_nothing_to_prepare_needs_no_bash` and
+  `a_review_names_the_node_that_a_missing_provider_cli_needs`.
+- Rule 63: `inspection_lists_the_installed_agents_of_the_source`.
+- Rule 64: `an_update_leaves_the_agent_packages_of_an_earlier_setup`.
 
 ## Sources
 
-`crates/ariadne-daemon/src/agent_install/` (the installer and the operations),
+`crates/ariadne-daemon/src/agent_install/` (the installer, the operations, and the set of a host
+in `set.rs`),
 `crates/ariadne-daemon/src/acp_discovery.rs` and `acp_index.rs` (the registry
 and the index), `crates/ariadne-store/src/installed_agents.rs` (the records),
 `crates/ariadne-daemon/src/portable.rs`,

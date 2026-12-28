@@ -90,10 +90,25 @@ export function Section({
   )
 }
 
-/** Who installs one item, in the words of the Select step. */
-function GroupLine({ group, manual }: { group: SetupGroup; manual?: ManualAction | null }) {
-  if (group === "ariadne_installs") return <span>Ariadne installs it.</span>
-  if (group === "already_present") return <span>Already on the new machine.</span>
+/**
+ * Who installs one item, in the words of the Select step. For an `agent` the
+ * item is what the agent needs: the sync installs the agent itself.
+ */
+function GroupLine({
+  group,
+  manual,
+  agent = false,
+}: {
+  group: SetupGroup
+  manual?: ManualAction | null
+  agent?: boolean
+}) {
+  if (group === "ariadne_installs")
+    return <span>{agent ? "Ariadne installs what it needs." : "Ariadne installs it."}</span>
+  if (group === "already_present")
+    return (
+      <span>{agent ? "The new machine has what it needs." : "Already on the new machine."}</span>
+    )
   return (
     <span className="flex flex-col gap-1">
       <span>{manual?.command ? "You install it by hand:" : "You install it by hand."}</span>
@@ -165,7 +180,7 @@ export function SelectStep({
 
       <Section
         title="Agents and tools"
-        description="The agents that run on this machine start selected."
+        description="Setup prepares the new machine for each selected agent. The sync then installs the agents of this machine. The agents that run on this machine start selected."
       >
         {inspection.agents.map((agent) => (
           <CheckLine
@@ -176,7 +191,7 @@ export function SelectStep({
               change((d) => ({ ...d, agents: { ...d.agents, [agent.id]: checked } }))
             }
           >
-            <GroupLine group={agent.group} manual={agent.manual} />
+            <GroupLine group={agent.group} manual={agent.manual} agent />
           </CheckLine>
         ))}
         <CheckLine

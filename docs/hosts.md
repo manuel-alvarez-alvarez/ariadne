@@ -117,9 +117,52 @@ takes moved tasks. Upgrade an older host first. A copy left on an older host
 that did not answer cannot start. An older host cannot check which worker a
 cancel is for, so the daemon cancels that copy only after you upgrade the host.
 
+## The agents of a host
+
+Each host gets the agents that are installed on this machine, at the same
+versions. You install, upgrade and remove an agent on this machine only:
+
+```sh
+ariadne agent install codex-acp
+ariadne agent upgrade codex-acp
+ariadne agent uninstall codex-acp
+```
+
+The daemon then sends the list to each host, and the host does the work:
+
+- It downloads each agent for its own system. No agent file comes from this
+  machine. The versions of this machine win, also when a host had a newer one.
+- It keeps the old version of an agent until the new version answers and the
+  last session of the old version ends.
+- It removes a registry agent that this machine does not have. The removal
+  waits until the last session of that agent ends.
+- It keeps an agent of its own `[[acp_agents]]` table.
+
+An `npx` agent needs Node.js and npm on the host, and a `uvx` agent needs uv.
+Host setup and `ariadne host update` install them, with the provider CLI of the
+agent, when you select the agent. They install no agent. Sign in to each agent
+on the host yourself, or let setup copy the sign-in.
+
+`ariadne host ls` shows the reports in `sync_error`, and the desktop shows them
+on the Hosts screen and in the hosts drop down:
+
+| Report | `sync.state` | What to do |
+| --- | --- | --- |
+| `agent <id>: <id> has no build for <system>` | `in_sync`, with a warning | Nothing. The agent cannot run on that host. |
+| `agent <id>: <id> needs uv, and this machine does not have it` | `in_sync`, with a warning | Install the runner on the host. The host installs the agent when it finds the runner. |
+| `agent <id>: <cause>` | `failed` | Correct the cause. The daemon tries again by itself. |
+| `installed agents: the host cannot install agents; update the host` | `failed` | Update Ariadne on the host. Its other settings still arrive. |
+
+A host that this machine manages refuses `install`, `upgrade` and `uninstall`
+with `409 agent_managed`. When no source has contacted the host for five
+minutes, it accepts them. The agents of this machine come back when the source
+connects again.
+
+The rules are in [Agent install](../specs/043-agent-install.md).
+
 ## Why the models are those of the host
 
-Each host finds its own agents and models. A model of this machine can be
+Each host reads its own models from its agents. A model of this machine can be
 missing on a far host. For this reason, the orchestrator reads the models of
 each ready host, and the daemon places a task only on a host that lists its
 models.

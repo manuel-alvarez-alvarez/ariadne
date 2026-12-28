@@ -170,8 +170,11 @@ fn serve_gated(far: &Harness, listener: tokio::net::TcpListener, gate: &Gate) {
             let gate = gate.clone();
             async move {
                 let what = format!("{} {}", request.method(), request.uri());
-                // The digest read is no push: it neither waits nor takes a permit.
-                if request.uri().path() == "/v1/sync/digest" {
+                // A read of the digest or of the agents is no push: it neither
+                // waits nor takes a permit.
+                if request.uri().path() == "/v1/sync/digest"
+                    || what == "GET /v1/acp-agents/installed"
+                {
                     return next.run(request).await;
                 }
                 if request.uri().path() == "/v1/health" {
@@ -2270,8 +2273,8 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
 }
 
 /// The full push sends the settings in the order of rule 23: models,
-/// dashboards, the tunnel switch, the AI gateways, the AI permissions, then
-/// the configuration.
+/// dashboards, the tunnel switch, the AI gateways, the installed agents, the
+/// AI permissions, then the configuration.
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
     use ariadne_core::models::ModelRank;
@@ -2324,6 +2327,7 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         at("POST /v1/dashboards/"),
         at("PUT /v1/forge/tunnel"),
         at("PUT /v1/ai-gateways/omlx"),
+        at("PUT /v1/acp-agents/installed"),
         at("PUT /v1/permissions/ai"),
         at("PUT /v1/config/sync"),
     ];

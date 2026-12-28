@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use ariadne_api::agents::AgentSetEntryDto;
 use ariadne_api::hosts::{PortableAgentDto, PortableConfigDto, SkippedAgentDto, SyncDigestDto};
 use ariadne_api::permissions::LearnedPermissionDto;
 use ariadne_api::repositories::RepositoryDto;
@@ -215,6 +216,11 @@ pub(crate) fn ai_gateway(gateway: &ariadne_store::StoredAiGateway) -> String {
     of(&json!({"base_url": gateway.base_url, "api_key": gateway.api_key}))
 }
 
+/// The ids and the versions of a set of agents, in any order (043 rule 58).
+pub(crate) fn agent_set<'a>(agents: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    of(&json!(agents.collect::<BTreeMap<&str, &str>>()))
+}
+
 /// What a worker keeps of the last accepted `PUT /v1/config/sync`: the ids
 /// of its agents and of its flag entries. The digest of `config` covers
 /// those and no worker-only entry (041 rule 33).
@@ -293,6 +299,12 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
     items.insert("tunnel".into(), tunnel(tunnel_enabled));
     for row in store.list_ai_gateways().await.map_err(local)? {
         items.insert(format!("ai_gateway:{}", row.name), ai_gateway(&row));
+    }
+    if let Some(set) = store.synced_agent_set().await.map_err(local)?
+        && let Ok(agents) = serde_json::from_str::<Vec<AgentSetEntryDto>>(&set)
+    {
+        let agents = agents.iter().map(|a| (a.id.as_str(), a.version.as_str()));
+        items.insert("acp_agents".into(), agent_set(agents));
     }
     let settings = store.ai_permission_settings().await.map_err(local)?;
     items.insert("ai".into(), ai(&settings));

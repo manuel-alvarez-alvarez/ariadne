@@ -144,6 +144,9 @@ pub struct Timeouts {
     /// The shortest wait between two events for the bytes of one download
     /// (043, rule 43).
     pub agent_download_progress: Duration,
+    /// How long after a source read the digest of this daemon or sent it a
+    /// set of agents the source still manages it (043, rule 60).
+    pub agent_managed: Duration,
     /// How long one permission decision may take at the gateway model.
     pub ai_permissions_decision: Duration,
     /// How long an AI gateway may take to list its models (042).
@@ -242,6 +245,7 @@ impl Default for Timeouts {
             agent_package_install: Duration::from_secs(600),
             agent_install_probe: Duration::from_secs(60),
             agent_download_progress: Duration::from_secs(1),
+            agent_managed: Duration::from_secs(300),
             ai_permissions_decision: Duration::from_secs(5),
             ai_gateway_models: Duration::from_secs(3),
             failure_diagnosis_decision: Duration::from_secs(5),

@@ -27,6 +27,7 @@ pub(super) async fn digest(State(s): State<AppState>, headers: HeaderMap) -> Api
     let answer = crate::sync_digest::host_digest(&s.launcher.cfg, &s.store)
         .await
         .map_err(ApiError::bad_request)?;
+    s.agent_registry.source_came();
     let tag = format!("\"{}\"", answer.digest);
     let held = headers
         .get(header::IF_NONE_MATCH)

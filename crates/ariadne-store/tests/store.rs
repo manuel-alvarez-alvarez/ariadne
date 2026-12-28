@@ -705,6 +705,10 @@ async fn agent_install_records_survive_reopening() {
         .put_acp_catalog("amp", &["amp".into()], "1.0.0", "{}")
         .await
         .unwrap();
+    assert_eq!(store.synced_agent_set().await.unwrap(), None);
+    for set in ["[]", r#"[{"id":"goose"}]"#] {
+        store.put_synced_agent_set(set).await.unwrap();
+    }
     let new_session = || NewSession {
         goal_id: None,
         task_id: None,
@@ -727,6 +731,10 @@ async fn agent_install_records_survive_reopening() {
     store.close().await;
 
     let store = Store::open(&path).await.unwrap();
+    let set = store.synced_agent_set().await.unwrap();
+    assert_eq!(set.as_deref(), Some(r#"[{"id":"goose"}]"#), "the last set");
+    store.delete_synced_agent_set().await.unwrap();
+    assert_eq!(store.synced_agent_set().await.unwrap(), None);
     let kept = store.installed_agents().await.unwrap();
     assert_eq!(kept.len(), 2, "one record for each agent");
     let goose = store.installed_agent("goose").await.unwrap().unwrap();

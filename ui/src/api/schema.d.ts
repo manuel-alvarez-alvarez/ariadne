@@ -24,6 +24,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/acp-agents/installed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How far this host is with the set of its source. */
+        get: operations["acp-agents_set_status"];
+        /**
+         * Take the agents of a source, and install, upgrade and remove agents
+         *     until this host has the same ones.
+         * @description The answer comes when the set is saved. `GET` on the same path tells
+         *     how far the work is.
+         */
+        put: operations["acp-agents_put_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/acp-agents/refresh": {
         parameters: {
             query?: never;
@@ -3867,6 +3890,38 @@ export interface components {
         /** @enum {string} */
         AgentOperationState: "running" | "failed";
         /**
+         * @description Body of `PUT /v1/acp-agents/installed`: every agent that the source
+         *     installed, at the version that each host installs too.
+         */
+        AgentSetDto: {
+            agents: components["schemas"]["AgentSetEntryDto"][];
+        };
+        /** @description One agent of the set. */
+        AgentSetEntryDto: {
+            /**
+             * @description The entry of the ACP registry index at this version, with the
+             *     distributions of all platforms.
+             */
+            entry: Record<string, never>;
+            id: string;
+            version: string;
+        };
+        AgentSetRowDto: {
+            /** @description Why the agent is `blocked` or `failed`. */
+            error?: string | null;
+            id: string;
+            state: components["schemas"]["AgentSetState"];
+            /** @description The version of the set, or the installed one of a removal. */
+            version: string;
+        };
+        /** @enum {string} */
+        AgentSetState: "installed" | "custom" | "pending" | "removing" | "blocked" | "failed";
+        /** @description How far a host is with the set that it took last. Empty where it has none. */
+        AgentSetStatusDto: {
+            /** @description Each agent of the set, then each removal that waits. */
+            agents: components["schemas"]["AgentSetRowDto"][];
+        };
+        /**
          * @description What one staffed agent spent on a task, named the way a reader addresses
          *     it: an agent has no name of its own, so its column and its skills are what
          *     identify it.
@@ -5393,9 +5448,12 @@ export interface components {
         InspectRequest: {
             ssh: string;
         };
-        /** @description One agent that setup can install or that the user installs by hand. */
+        /**
+         * @description One agent that setup can prepare the inspected machine for (043). Setup
+         *     installs what the agent needs there, and the sync installs the agent.
+         */
         InspectedAgent: {
-            /** @description Who installs the agent on the inspected machine. */
+            /** @description Who installs what the agent needs on the inspected machine. */
             group: components["schemas"]["SetupGroup"];
             id: string;
             manual?: components["schemas"]["ManualAction"] | null;
@@ -5419,7 +5477,7 @@ export interface components {
             manual?: components["schemas"]["ManualAction"] | null;
         };
         InspectionDto: {
-            /** @description Each agent that a setup request can name. */
+            /** @description The installed agents of this daemon, then its custom entries. */
             agents: components["schemas"]["InspectedAgent"][];
             binaries: components["schemas"]["InspectedBinaries"];
             checks: components["schemas"]["SetupCheck"][];
@@ -5427,6 +5485,7 @@ export interface components {
             github: components["schemas"]["InspectedGithub"];
             /** @description Each sign-in that a setup request can name in `credentials`. */
             sign_ins: components["schemas"]["SignIn"][];
+            /** @description The installed agents that have a kind for the inspected machine. */
             supported_agents: string[];
             supported_credentials: string[];
             target: string;
@@ -7713,6 +7772,56 @@ export interface operations {
             };
         };
     };
+    "acp-agents_set_status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSetStatusDto"];
+                };
+            };
+        };
+    };
+    "acp-agents_put_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentSetDto"];
+            };
+        };
+        responses: {
+            /** @description the set is saved */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSetStatusDto"];
+                };
+            };
+            /** @description an agent of the set is refused, and nothing changed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     "acp-agents_refresh": {
         parameters: {
             query?: never;
@@ -7811,7 +7920,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `custom_agent`, `agent_installed` or `agent_busy` */
+            /** @description `custom_agent`, `agent_installed`, `agent_busy` or `agent_managed` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7847,7 +7956,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `agent_busy` or `agent_in_use` */
+            /** @description `agent_busy`, `agent_in_use` or `agent_managed` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7884,7 +7993,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `custom_agent`, `agent_current` or `agent_busy` */
+            /** @description `custom_agent`, `agent_current`, `agent_busy` or `agent_managed` */
             409: {
                 headers: {
                     [name: string]: unknown;

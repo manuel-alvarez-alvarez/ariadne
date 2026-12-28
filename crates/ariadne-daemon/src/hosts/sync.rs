@@ -10,11 +10,15 @@
 //! as the host stays `ready`, and holds back no other push. Nothing is ever read back from the host into this
 //! daemon: writes go to the local daemon, and flow one way.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ariadne_api::agents::{
+    AcpAgentDto, AgentOperationPhase, AgentOperationState, AgentSetDto, AgentSetRowDto,
+    AgentSetState, AgentSetStatusDto,
+};
 use ariadne_api::ai_gateways::{AiGatewayDto, UpdateAiGatewayRequest};
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
@@ -87,10 +91,18 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
         false,
     );
     let mut pushes = Pushes::default();
-    for push in pusher.everything().await? {
+    for push in pusher.everything(false).await? {
         pusher.push(&push, &mut pushes).await?;
     }
     Ok(())
+}
+
+/// Where a host takes the set of agents, and tells how far it is with it.
+const AGENT_SET: &str = "/v1/acp-agents/installed";
+
+fn agent_set_digest(set: &AgentSetDto) -> String {
+    let agents = set.agents.iter();
+    crate::sync_digest::agent_set(agents.map(|a| (a.id.as_str(), a.version.as_str())))
 }
 
 /// One thing to push to a host.
@@ -132,6 +144,16 @@ enum Push {
     /// carries its key (042).
     AiGateway(String),
     AiGatewayDeleted(String),
+    /// The installed agents (043, rule 58). Read afresh when pushed.
+    Agents,
+    /// The same, where a record can have changed: it sends nothing where the
+    /// host took the same set last.
+    AgentsMoved,
+    /// Read how far the host is with the set it took (043, rule 59).
+    AgentStatus,
+    /// One agent that the host failed to install. It is never queued: it is
+    /// the problem of that agent, which the push of the set tries again.
+    Agent(String),
 }
 
 /// Which repositories a push of the repositories covers.
@@ -166,6 +188,9 @@ enum Item<'a> {
     Dashboard(&'a str),
     Tunnel,
     AiGateway(&'a str),
+    Agents,
+    AgentStatus,
+    Agent(&'a str),
 }
 
 impl Push {
@@ -201,6 +226,9 @@ impl Push {
             Push::DashboardDeleted(name) => format!("dashboard {name}"),
             Push::Tunnel(_) => "tunnel switch".into(),
             Push::AiGateway(name) | Push::AiGatewayDeleted(name) => format!("AI gateway {name}"),
+            Push::Agents | Push::AgentsMoved => "installed agents".into(),
+            Push::AgentStatus => "agent status".into(),
+            Push::Agent(id) => format!("agent {id}"),
         }
     }
 
@@ -225,8 +253,20 @@ impl Push {
             Push::DashboardDeleted(name) => Item::Dashboard(name),
             Push::Tunnel(_) => Item::Tunnel,
             Push::AiGateway(name) | Push::AiGatewayDeleted(name) => Item::AiGateway(name),
+            Push::Agents | Push::AgentsMoved => Item::Agents,
+            Push::AgentStatus => Item::AgentStatus,
+            Push::Agent(id) => Item::Agent(id),
         }
     }
+}
+
+/// Whether the record of `agent` can have changed: an install writes it
+/// before its probe, and every other operation at its end.
+fn record_can_have_moved(agent: &AcpAgentDto) -> bool {
+    agent.operation.as_ref().is_none_or(|operation| {
+        operation.state == AgentOperationState::Running
+            && operation.phase == AgentOperationPhase::Probing
+    })
 }
 
 /// What the user chose for the AI permission model.
@@ -312,6 +352,7 @@ pub(super) async fn run(
         );
         pusher.warnings = std::mem::take(&mut warnings);
         pushes.failed.clear();
+        pushes.agents_tried_again = false;
         pushes.verify = false;
         pushes.after_drift = false;
         pushes.enqueue_all();
@@ -361,8 +402,10 @@ pub(super) async fn run(
                     }
                     () = pushes.run(&mut pusher, push) => {}
                 }
-                if pushes.failed.is_empty() {
+                if pushes.settled() {
                     backoff = base;
+                }
+                if pushes.failed.is_empty() {
                     retry_at = None;
                 } else if retry_at.is_none() {
                     retry_at = Some(Instant::now() + backoff);
@@ -373,7 +416,10 @@ pub(super) async fn run(
             }
             let far = Instant::now() + Duration::from_secs(86_400);
             tokio::select! {
-                _ = models_tick.tick() => pusher.models_tick(&mut pushes).await,
+                _ = models_tick.tick() => {
+                    pushes.agents_tick();
+                    pusher.models_tick(&mut pushes).await;
+                }
                 () = sleep_until(retry_at.unwrap_or(far)), if retry_at.is_some() => {
                     tokio::select! {
                         biased;
@@ -387,7 +433,7 @@ pub(super) async fn run(
                     backoff = (backoff * 2).min(BACKOFF_CAP);
                     retry_at = (!pushes.failed.is_empty()).then(|| Instant::now() + backoff);
                     pushes.next_retry_at = retry_at.map(wall_time);
-                    if pushes.failed.is_empty() {
+                    if pushes.settled() {
                         backoff = base;
                     }
                 }
@@ -487,9 +533,106 @@ struct Pushes {
     problems: Vec<Problem>,
     /// When the failed pushes are next tried, as RFC 3339.
     next_retry_at: Option<String>,
+    /// How far the host is with the set it took, as it said last.
+    agents: Vec<AgentSetRowDto>,
+    /// When each agent of `agents` became blocked, as RFC 3339.
+    blocked_at: HashMap<String, String>,
+    /// The set went to the host again after an agent failed, and the host is
+    /// not done with it. The wait of the retries keeps growing meanwhile.
+    agents_tried_again: bool,
+    /// The agents that failed since the set went to the host last. Each read
+    /// of the host names them again, and that is no new attempt.
+    agents_failed: HashSet<String>,
 }
 
 impl Pushes {
+    /// Whether nothing failed, so that the next failure waits the first wait.
+    fn settled(&self) -> bool {
+        self.failed.is_empty() && !self.agents_tried_again
+    }
+
+    fn agents_pending(&self) -> bool {
+        self.agents
+            .iter()
+            .any(|agent| agent.state == AgentSetState::Pending)
+    }
+
+    /// Ask the host again while it installs an agent.
+    fn agents_tick(&mut self) {
+        let asked = |push: &Push| push.item() == Item::AgentStatus;
+        if self.agents_pending()
+            && !self.queue.iter().any(asked)
+            && !self.failed.iter().any(|(push, _)| asked(push))
+        {
+            self.queue.push_back(Push::AgentStatus);
+        }
+    }
+
+    /// Take what the host says of each agent of its set. An agent that it
+    /// failed to install fails the push of the set, which is tried again as
+    /// any other one.
+    fn take_agents(&mut self, pusher: &Pusher<'_>, agents: Vec<AgentSetRowDto>) {
+        self.problems.retain(|problem| match &problem.push {
+            Push::Agent(id) => agents.iter().any(|agent| {
+                agent.id == *id
+                    && matches!(agent.state, AgentSetState::Failed | AgentSetState::Pending)
+            }),
+            _ => true,
+        });
+        let mut before = std::mem::take(&mut self.blocked_at);
+        for agent in &agents {
+            if agent.state == AgentSetState::Blocked {
+                let at = before.remove(&agent.id).unwrap_or_else(now);
+                self.blocked_at.insert(agent.id.clone(), at);
+            }
+        }
+        self.agents = agents;
+        let failed: Vec<(String, String)> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.state == AgentSetState::Failed)
+            .map(|agent| {
+                let cause = agent.error.clone().unwrap_or_default();
+                (agent.id.clone(), format!("agent {}: {cause}", agent.id))
+            })
+            .collect();
+        if failed.is_empty() {
+            self.agents_tried_again &= self.agents_pending();
+            return;
+        }
+        self.agents_tried_again = true;
+        // Where the set waits for its retry already, an agent that fails later
+        // joins that wait.
+        let waits = |(push, _): &(Push, String)| push.item() == Item::Agents;
+        if !self.failed.iter().any(waits) {
+            self.agents_failed.clear();
+        }
+        let mut reasons = Vec::new();
+        let mut later = false;
+        for (id, reason) in failed {
+            if self.agents_failed.insert(id.clone()) {
+                self.record_problem(&Push::Agent(id), &reason);
+                later = true;
+            }
+            reasons.push(reason);
+        }
+        if later {
+            self.retry_failed(pusher, Push::Agents, reasons.join("; "));
+        }
+    }
+
+    /// Read how far the host is with its set.
+    async fn agent_status(&mut self, pusher: &Pusher<'_>) {
+        self.supersede(&Push::AgentStatus);
+        match pusher.agent_status().await {
+            Ok(agents) => {
+                self.repair(&Push::AgentStatus);
+                self.take_agents(pusher, agents);
+            }
+            Err(error) => self.fail(pusher, Push::AgentStatus, error),
+        }
+    }
+
     /// Queue the push a local change asks for, if it asks for one. A newer
     /// push of the same item replaces a failed one, here and again when it
     /// runs.
@@ -521,6 +664,14 @@ impl Pushes {
             DomainEvent::AiGatewayUpdated(gateway) => Push::AiGateway(gateway.name.clone()),
             DomainEvent::AiGatewayDeleted(gateway) => Push::AiGatewayDeleted(gateway.name.clone()),
             DomainEvent::ForgeSettingsUpdated(tunnel) => Push::Tunnel(tunnel.enabled),
+            DomainEvent::AcpAgentUpdated(agent) => {
+                // No newer value comes with it, so it ends no failed push.
+                let covered = |push: &Push| matches!(push, Push::All | Push::AgentsMoved);
+                if record_can_have_moved(agent) && !self.queue.iter().any(covered) {
+                    self.queue.push_back(Push::AgentsMoved);
+                }
+                return;
+            }
             _ => return,
         };
         self.after_drift = false;
@@ -562,14 +713,25 @@ impl Pushes {
     /// Run one push. The push of everything puts a push of each item at the
     /// head of the queue, so one item the host refuses holds back no other.
     async fn run(&mut self, pusher: &mut Pusher<'_>, push: Push) {
+        if let Push::AgentStatus = push {
+            self.agent_status(pusher).await;
+            return;
+        }
         if let Push::All = push {
             self.after_drift = false;
-            match pusher.everything().await {
+            // The host has the set of an agent that it failed to install, so
+            // the digest alone asks for no new try.
+            let failed = |problem: &Problem| matches!(problem.push, Push::Agent(_));
+            let agents_again = self.problems.iter().any(failed);
+            match pusher.everything(agents_again).await {
                 Ok(items) => {
                     self.repair(&push);
                     for item in items.into_iter().rev() {
                         self.supersede(&item);
                         self.queue.push_front(item);
+                    }
+                    if pusher.agents_taken {
+                        self.agent_status(pusher).await;
                     }
                 }
                 Err(error) => self.fail(pusher, push, error),
@@ -629,6 +791,9 @@ impl Pushes {
                     for item in items.into_iter().rev() {
                         self.supersede(&item);
                         self.queue.push_front(item);
+                    }
+                    if pusher.agents_taken {
+                        self.agent_status(pusher).await;
                     }
                 }
                 Err(error) => self.fail(pusher, push, error),
@@ -770,7 +935,7 @@ impl Pushes {
 
     /// Publish where the sync stands: `failed` while any push has failed,
     /// else `pending` while one waits, else `in_sync`. Each unrepaired
-    /// failure is a problem, and so is each skill warning of a host whose
+    /// failure is a problem, and so is each warning of a host whose
     /// every push landed.
     fn show(
         &mut self,
@@ -787,6 +952,7 @@ impl Pushes {
                 matches!(push, Push::Drift(false))
                     || (pending_restart && matches!(push, Push::Config))
             }) && !self.verify
+                && !self.agents_pending()
                 && (!self.after_drift || pending_restart) =>
             {
                 // Every push landed: no failure is left to repair.
@@ -797,6 +963,14 @@ impl Pushes {
                         rows.iter().map(move |row| format!("skill {name}: {row}"))
                     })
                     .collect();
+                let blocked = || {
+                    let agents = self.agents.iter();
+                    agents.filter(|agent| agent.state == AgentSetState::Blocked)
+                };
+                messages.extend(blocked().map(|agent| {
+                    let cause = agent.error.as_deref().unwrap_or_default();
+                    format!("agent {}: {cause}", agent.id)
+                }));
                 messages.sort();
                 warned = warnings
                     .iter()
@@ -809,6 +983,13 @@ impl Pushes {
                             attempts: 0,
                         })
                     })
+                    .chain(blocked().map(|agent| SyncProblemDto {
+                        kind: SyncProblemKind::Warning,
+                        item: format!("agent {}", agent.id),
+                        message: agent.error.clone().unwrap_or_default(),
+                        at: self.blocked_at.get(&agent.id).cloned().unwrap_or_default(),
+                        attempts: 0,
+                    }))
                     .collect();
                 warned.sort_by(|a, b| (&a.item, &a.message).cmp(&(&b.item, &b.message)));
                 (
@@ -876,6 +1057,11 @@ struct Pusher<'a> {
     config_status_received: bool,
     /// The tunnel switch the host last took.
     last_tunnel: Option<bool>,
+    /// The digest of the set of agents the host last took.
+    last_agents: Option<String>,
+    /// Whether the last read of the digest found the set of this daemon on
+    /// the host.
+    agents_taken: bool,
     /// The model ranks and disabled models the host last took.
     models_sent: ModelSettings,
     /// Whether `models_sent` is what a push left, not a guess: the host has
@@ -972,6 +1158,8 @@ impl<'a> Pusher<'a> {
             last_config: None,
             config_status_received: false,
             last_tunnel: None,
+            last_agents: None,
+            agents_taken: false,
             models_sent,
             models_known,
             models_resend: false,
@@ -1044,8 +1232,8 @@ impl Pusher<'_> {
 
     async fn push(&mut self, push: &Push, pushes: &mut Pushes) -> Result<(), String> {
         match push {
-            Push::All | Push::Drift(_) => {
-                unreachable!("the push of everything runs as one push per item")
+            Push::All | Push::Drift(_) | Push::AgentStatus | Push::Agent(_) => {
+                unreachable!("this one runs as pushes of their own, or not at all")
             }
             Push::Skill(skill) => self.skill(skill).await,
             Push::SkillDeleted(name) => {
@@ -1087,6 +1275,7 @@ impl Pusher<'_> {
                 .delete(&format!("/v1/ai-gateways/{}", path_segment(name)))
                 .await
                 .map_err(|error| format!("AI gateway {name}: {error}")),
+            Push::Agents | Push::AgentsMoved => self.agents(pushes).await,
         }
     }
 
@@ -1094,10 +1283,11 @@ impl Pusher<'_> {
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
     /// learned permissions. The settings follow in the order of spec 037,
-    /// rule 23: models, dashboards, tunnel, AI gateways, AI permissions, configuration.
-    async fn everything(&mut self) -> Result<Vec<Push>, String> {
+    /// rule 23: models, dashboards, tunnel, AI gateways, agents, AI permissions,
+    /// configuration.
+    async fn everything(&mut self, agents_again: bool) -> Result<Vec<Push>, String> {
         if self.digest.mode != Mode::Absent
-            && let Some(items) = self.drift_pushes().await?
+            && let Some(items) = self.drift_pushes(agents_again).await?
         {
             return Ok(items);
         }
@@ -1125,6 +1315,7 @@ impl Pusher<'_> {
         for gateway in store.list_ai_gateways().await.map_err(local)? {
             pushes.push(Push::AiGateway(gateway.name));
         }
+        pushes.push(Push::Agents);
         let settings = store.ai_permission_settings().await.map_err(local)?;
         self.last_ai = None;
         pushes.push(Push::Ai(settings.into()));
@@ -1194,6 +1385,13 @@ impl Pusher<'_> {
                     None => Push::AiGatewayDeleted(name),
                 }
             }
+            Push::AgentsMoved => {
+                let now = agent_set_digest(&self.agent_set().await?);
+                if self.last_agents.as_ref() == Some(&now) {
+                    return Ok(None);
+                }
+                Push::Agents
+            }
             Push::LearnedDeleted(old) => {
                 let again = store
                     .list_learned_permissions(Some(&old.repository_id))
@@ -1219,12 +1417,12 @@ impl Pusher<'_> {
     /// digest differs from the host's (041 rules 34 and 35). Nothing is
     /// pushed for a key that only the host has.
     async fn drift(&mut self) -> Result<Vec<Push>, String> {
-        Ok(self.drift_pushes().await?.unwrap_or_default())
+        Ok(self.drift_pushes(false).await?.unwrap_or_default())
     }
 
     /// [`Pusher::drift`], or `None` for a host that has no digest, or one of
     /// a format this daemon does not know (041 rules 23 and 40).
-    async fn drift_pushes(&mut self) -> Result<Option<Vec<Push>>, String> {
+    async fn drift_pushes(&mut self, agents_again: bool) -> Result<Option<Vec<Push>>, String> {
         use crate::sync_digest as digest;
         self.next_digest = Some(Instant::now() + self.inner.timeouts.sync_digest_interval);
         let held = self.digest.last.as_ref().and_then(|(tag, _)| tag.clone());
@@ -1361,6 +1559,17 @@ impl Pusher<'_> {
             ) {
                 pushes.push(Push::AiGateway(gateway.name));
             }
+        }
+        // A set that cannot be read is pushed, so its failure shows.
+        let agents = self.agent_set().await.ok();
+        let agents = agents.as_ref().map(agent_set_digest);
+        self.agents_taken = !agents_again
+            && agents
+                .as_ref()
+                .is_some_and(|mine| !differs("acp_agents", mine));
+        self.last_agents = agents.filter(|_| self.agents_taken);
+        if !self.agents_taken {
+            pushes.push(Push::Agents);
         }
         let settings = store.ai_permission_settings().await.map_err(local)?;
         if differs("ai", &digest::ai(&settings)) {
@@ -2162,6 +2371,51 @@ impl Pusher<'_> {
             )),
             Err(error) => Err(failed(error.to_string())),
         }
+    }
+
+    /// The agents that this daemon installed, and that no configured agent
+    /// replaces.
+    async fn agent_set(&self) -> Result<AgentSetDto, String> {
+        let custom = &self.inner.cfg.acp_agents;
+        let custom: Vec<&str> = custom.iter().map(|agent| agent.id.as_str()).collect();
+        crate::agent_install::set_of(&self.inner.store, &custom)
+            .await
+            .map_err(|error| format!("installed agents: reading the local store: {error}"))
+    }
+
+    /// Send the whole set. The host answers before it works on it.
+    async fn agents(&mut self, pushes: &mut Pushes) -> Result<(), String> {
+        let set = self.agent_set().await?;
+        match self
+            .client
+            .put_json::<AgentSetStatusDto, _>(AGENT_SET, &set)
+            .await
+        {
+            Ok(status) => {
+                self.last_agents = Some(agent_set_digest(&set));
+                pushes.take_agents(self, status.agents);
+                Ok(())
+            }
+            Err(error) => {
+                self.last_agents = None;
+                if not_found(&error) {
+                    pushes.take_agents(self, Vec::new());
+                    return Err(
+                        "installed agents: the host cannot install agents; update the host".into(),
+                    );
+                }
+                Err(format!("installed agents: {error}"))
+            }
+        }
+    }
+
+    async fn agent_status(&self) -> Result<Vec<AgentSetRowDto>, String> {
+        let status: AgentSetStatusDto = self
+            .client
+            .get_json(AGENT_SET)
+            .await
+            .map_err(|error| format!("agent status: {error}"))?;
+        Ok(status.agents)
     }
 
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {

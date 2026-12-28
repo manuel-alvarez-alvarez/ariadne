@@ -72,9 +72,9 @@ const REVIEW: Review = {
   plan: [
     {
       id: "tool:codex-acp",
-      title: "Install Codex",
+      title: "Prepare Codex",
       group: "ariadne_installs",
-      detail: "Install Codex with npm.",
+      detail: "Prepare Codex with npm.",
       manual: null,
     },
     {
@@ -255,8 +255,12 @@ it("shows the programs as one line and selects available agents, GitHub CLI and 
 
   const line = (name: string) =>
     within(dialog).getByRole("checkbox", { name }).getAttribute("aria-describedby") ?? ""
-  expect(document.getElementById(line("Codex"))?.textContent).toBe("Ariadne installs it.")
-  expect(document.getElementById(line("Claude"))?.textContent).toBe("Already on the new machine.")
+  expect(document.getElementById(line("Codex"))?.textContent).toBe(
+    "Ariadne installs what it needs.",
+  )
+  expect(document.getElementById(line("Claude"))?.textContent).toBe(
+    "The new machine has what it needs.",
+  )
   expect(document.getElementById(line("Goose"))?.textContent).toContain("You install it by hand:")
   expect(document.getElementById(line("Goose"))?.textContent).toContain("brew install goose")
 
@@ -344,7 +348,7 @@ it("reviews the plan in three groups, keeps the inputs on Back, and reviews a ch
   await user.click(nextButton(dialog))
 
   const installs = await within(dialog).findByRole("region", { name: "Ariadne installs" })
-  expect(within(installs).getByText("Install Codex")).toBeTruthy()
+  expect(within(installs).getByText("Prepare Codex")).toBeTruthy()
   const present = within(dialog).getByRole("region", { name: "Already on the machine" })
   expect(within(present).getByText("Install Claude")).toBeTruthy()
   const manual = within(dialog).getByRole("region", { name: "You install by hand" })
