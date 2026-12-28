@@ -3173,11 +3173,26 @@ export interface paths {
         };
         /**
          * Diff of the task branch against its base (`git diff base...branch`), or,
-         *     once the task is merged, the diff its merge commit brought into the base —
-         *     after the merge the branch is contained in the base, so the three-dot diff
-         *     would be forever empty.
+         *     once the task is merged, the diff its merge commit brought into the base.
          */
         get: operations["tasks_diff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file at the head of the task's change. */
+        get: operations["tasks_file"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3319,6 +3334,23 @@ export interface paths {
         put?: never;
         /** Request a status transition. The actor is derived from the call context. */
         post: operations["tasks_transition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The files at the head of the task's change, and the ones it deleted. */
+        get: operations["tasks_tree"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4557,6 +4589,25 @@ export interface components {
         FetchDetailDto: {
             text?: string | null;
             url?: string | null;
+        };
+        /** @description One file at the head of a change. A symlink's text is its target. */
+        FileContentsDto: {
+            /** @description A NUL byte stands in the first 8000 bytes. */
+            binary: boolean;
+            head_sha: string;
+            path: string;
+            /**
+             * Format: int64
+             * @description In bytes.
+             */
+            size: number;
+            /**
+             * @description Null where the file is binary or truncated. Bytes that are not UTF-8
+             *     are replaced.
+             */
+            text?: string | null;
+            /** @description The file is larger than 1 MiB. */
+            truncated: boolean;
         };
         FileDetailDto: {
             language?: string | null;
@@ -7030,6 +7081,18 @@ export interface components {
             reason?: string | null;
             to: components["schemas"]["TaskStatus"];
         };
+        /** @enum {string} */
+        TreeEntryChange: "added" | "modified" | "deleted" | "renamed";
+        /** @description One file of a [`WorktreeTreeDto`]. */
+        TreeEntryDto: {
+            change?: components["schemas"]["TreeEntryChange"] | null;
+            /** @description The path a renamed file had at the base, else null. */
+            from_path?: string | null;
+            kind: components["schemas"]["TreeEntryKind"];
+            path: string;
+        };
+        /** @enum {string} */
+        TreeEntryKind: "file" | "symlink" | "submodule";
         /**
          * @description Where the webhook tunnel stands (027).
          * @enum {string}
@@ -7281,6 +7344,21 @@ export interface components {
              * @example Develop
              */
             title: string;
+        };
+        /**
+         * @description The files of a change: each one at the head, and each one deleted since
+         *     the base.
+         */
+        WorktreeTreeDto: {
+            /**
+             * @description The merge base the changes are relative to. Git's empty tree where the
+             *     head shares no commit with its base.
+             */
+            base_sha: string;
+            /** @description Sorted by path. */
+            entries: components["schemas"]["TreeEntryDto"][];
+            /** @description The commit the files are read at. */
+            head_sha: string;
         };
     };
     responses: never;
@@ -11623,7 +11701,15 @@ export interface operations {
     };
     tasks_diff: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Give `git diff --stat`, the changed files and their line counts,
+                 *     not the unified diff.
+                 */
+                stat?: boolean | null;
+                /** @description Narrow the diff to this path, relative to the repository root. */
+                path?: string | null;
+            };
             header?: never;
             path: {
                 /** @description task id */
@@ -11640,6 +11726,55 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_file: {
+        parameters: {
+            query: {
+                /** @description The file, relative to the repository root. Required. */
+                path: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContentsDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {
@@ -11947,6 +12082,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_tree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeTreeDto"];
                 };
             };
             404: {

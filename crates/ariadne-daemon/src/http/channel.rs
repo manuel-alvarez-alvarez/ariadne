@@ -1,4 +1,5 @@
-//! The diff of a task's work, and the request the `pr` column opens.
+//! The request the `pr` column opens, and the base a task's work is read
+//! against.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,7 +17,7 @@ use crate::forge::pulls;
 
 /// Git could not answer about the task's branch: a conflict, since what the
 /// caller asked for cannot be established rather than being wrong.
-fn unresolved(e: impl std::fmt::Display) -> ApiError {
+pub(super) fn unresolved(e: impl std::fmt::Display) -> ApiError {
     ApiError::conflict(e.to_string())
 }
 
@@ -250,51 +251,4 @@ pub(super) async fn task_base(
         }
     }
     Ok(repo.base_branch.clone())
-}
-
-/// Diff of the task branch against its base (`git diff base...branch`), or,
-/// once the task is merged, the diff its merge commit brought into the base —
-/// after the merge the branch is contained in the base, so the three-dot diff
-/// would be forever empty.
-#[utoipa::path(get, path = "/v1/tasks/{id}/diff", tag = "tasks",
-    params(("id" = String, Path, description = "task id")),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 404), (status = 409)))]
-pub(super) async fn diff(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<String> {
-    let task = state.store.get_task(&id).await?;
-    let repo = state.store.get_repository(&task.repo_id).await?;
-    let repo_path = std::path::PathBuf::from(&repo.path);
-
-    if let Some(merge_commit) = &task.merge_commit {
-        // Also the only diff that still exists once the merged branch and
-        // worktree have been cleaned up.
-        return state
-            .launcher
-            .git
-            .diff_against_first_parent(&repo_path, merge_commit)
-            .await
-            .map_err(unresolved);
-    }
-
-    if !state
-        .launcher
-        .git
-        .branch_exists(&repo_path, &task.branch)
-        .await
-        .map_err(unresolved)?
-    {
-        return Err(ApiError::conflict(format!(
-            "branch {} does not exist yet (task not started?)",
-            task.branch
-        )));
-    }
-    let base = task_base(&state, &repo, &task).await?;
-    state
-        .launcher
-        .git
-        .diff(&repo_path, &base, &task.branch)
-        .await
-        .map_err(unresolved)
 }

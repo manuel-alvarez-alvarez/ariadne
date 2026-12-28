@@ -1016,7 +1016,7 @@ pub(super) async fn diff(
 
 /// The `path` of a diff query, where it is a path inside the repository:
 /// not blank, not absolute, and with no `..` part.
-fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
+pub(super) fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
     let Some(path) = path else { return Ok(None) };
     let bad = path.trim().is_empty()
         || std::path::Path::new(path).is_absolute()

@@ -1,0 +1,231 @@
+//! The three reads of a change: its diff, the tree at its head and one file
+//! of that head (012). Each reads commits by git plumbing over a resolved
+//! [`Subject`], never a working file.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+
+use ariadne_api::browse::{
+    DiffQuery, FileContentsDto, FileQuery, TreeEntryChange, TreeEntryDto, TreeEntryKind,
+    WorktreeTreeDto,
+};
+
+use super::AppState;
+use super::channel::{task_base, unresolved};
+use super::error::{ApiError, ApiResult, Json};
+use super::pull_requests::diff_path;
+use crate::gitwt::{DiffView, EMPTY_TREE, TreeFile, normal_path};
+
+/// The largest file whose text is served.
+const MAX_TEXT: u64 = 1024 * 1024;
+/// A NUL in this many first bytes makes a file binary.
+const SNIFFED: u64 = 8000;
+
+/// A change to read: the commit `head`, against `base`, in the repository at
+/// `dir`.
+struct Subject {
+    dir: PathBuf,
+    /// A ref or a commit, or [`EMPTY_TREE`] where nothing came before.
+    base: String,
+    /// A full commit sha.
+    head: String,
+}
+
+/// The change of a task: its branch against [`task_base`], or, once it is
+/// merged, its merge commit against that commit's first parent — after the
+/// merge the branch is contained in the base, and it can be gone.
+async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
+    let task = state.store.get_task(id).await?;
+    let repo = state.store.get_repository(&task.repo_id).await?;
+    let dir = PathBuf::from(&repo.path);
+    let git = &state.launcher.git;
+
+    let (base, head) = match &task.merge_commit {
+        Some(merge_commit) => {
+            let head = git
+                .commit_id(&dir, merge_commit)
+                .await
+                .map_err(unresolved)?;
+            (git.first_parent(&dir, &head).await, head)
+        }
+        None => {
+            if !git
+                .branch_exists(&dir, &task.branch)
+                .await
+                .map_err(unresolved)?
+            {
+                return Err(ApiError::conflict(format!(
+                    "branch {} does not exist yet (task not started?)",
+                    task.branch
+                )));
+            }
+            let head = git
+                .commit_id(&dir, &format!("refs/heads/{}", task.branch))
+                .await
+                .map_err(unresolved)?;
+            (task_base(state, &repo, &task).await?, head)
+        }
+    };
+    Ok(Subject { dir, base, head })
+}
+
+impl Subject {
+    /// `git diff base...head`, narrowed by `query`.
+    async fn diff(&self, state: &AppState, query: &DiffQuery) -> ApiResult<String> {
+        let view = DiffView {
+            stat: query.stat.unwrap_or(false),
+            path: diff_path(query.path.as_deref())?,
+        };
+        state
+            .launcher
+            .git
+            .diff_view(&self.dir, &self.base, &self.head, view)
+            .await
+            .map_err(unresolved)
+    }
+
+    async fn tree(self, state: &AppState) -> ApiResult<WorktreeTreeDto> {
+        let git = &state.launcher.git;
+        let base_sha = git
+            .merge_base(&self.dir, &self.base, &self.head)
+            .await
+            .unwrap_or_else(|| EMPTY_TREE.to_string());
+        let mut changes: HashMap<String, _> = git
+            .changed_paths(&self.dir, &self.base, &self.head)
+            .await
+            .map_err(unresolved)?
+            .into_iter()
+            .map(|change| (change.path.clone(), change))
+            .collect();
+        let files = git
+            .tree_files(&self.dir, &self.head)
+            .await
+            .map_err(unresolved)?;
+        let mut entries: Vec<TreeEntryDto> = files
+            .into_iter()
+            .map(|file| {
+                let change = changes.remove(&file.path);
+                TreeEntryDto {
+                    kind: kind(&file.mode),
+                    change: change.as_ref().map(|change| match change.status {
+                        'A' => TreeEntryChange::Added,
+                        'R' => TreeEntryChange::Renamed,
+                        _ => TreeEntryChange::Modified,
+                    }),
+                    from_path: change.and_then(|change| change.from_path),
+                    path: file.path,
+                }
+            })
+            .collect();
+        // What no file at the head answered for is gone.
+        entries.extend(
+            changes
+                .into_values()
+                .filter(|change| change.status == 'D')
+                .map(|change| TreeEntryDto {
+                    kind: kind(&change.old_mode),
+                    change: Some(TreeEntryChange::Deleted),
+                    from_path: None,
+                    path: change.path,
+                }),
+        );
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(WorktreeTreeDto {
+            head_sha: self.head,
+            base_sha,
+            entries,
+        })
+    }
+
+    async fn file(self, state: &AppState, path: Option<&str>) -> ApiResult<FileContentsDto> {
+        let Some(path) = diff_path(path)? else {
+            return Err(ApiError::bad_request("path is required"));
+        };
+        let path = normal_path(path);
+        let git = &state.launcher.git;
+        let file: Option<TreeFile> = match path.is_empty() {
+            true => None,
+            false => git
+                .tree_entry(&self.dir, &self.head, &path)
+                .await
+                .map_err(unresolved)?,
+        };
+        // A directory or a submodule has no contents of its own.
+        let Some(file) = file.filter(|file| file.is_blob()) else {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("{path:?} names no file at {}", self.head),
+            ));
+        };
+        let size = git
+            .blob_size(&self.dir, &file.oid)
+            .await
+            .map_err(unresolved)?;
+        let truncated = size > MAX_TEXT;
+        let bytes = git
+            .blob_start(&self.dir, &file.oid, if truncated { SNIFFED } else { size })
+            .await
+            .map_err(unresolved)?;
+        let binary = bytes.iter().take(SNIFFED as usize).any(|byte| *byte == 0);
+        let text = (!binary && !truncated).then(|| String::from_utf8_lossy(&bytes).into_owned());
+        Ok(FileContentsDto {
+            path,
+            head_sha: self.head,
+            size,
+            binary,
+            truncated,
+            text,
+        })
+    }
+}
+
+/// What a tree entry's file mode says it is.
+fn kind(mode: &str) -> TreeEntryKind {
+    match mode {
+        "120000" => TreeEntryKind::Symlink,
+        "160000" => TreeEntryKind::Submodule,
+        _ => TreeEntryKind::File,
+    }
+}
+
+/// Diff of the task branch against its base (`git diff base...branch`), or,
+/// once the task is merged, the diff its merge commit brought into the base.
+#[utoipa::path(get, path = "/v1/tasks/{id}/diff", tag = "tasks",
+    params(("id" = String, Path, description = "task id"), DiffQuery),
+    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 404), (status = 409)))]
+pub(super) async fn diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<DiffQuery>,
+) -> ApiResult<String> {
+    task_subject(&state, &id).await?.diff(&state, &query).await
+}
+
+/// The files at the head of the task's change, and the ones it deleted.
+#[utoipa::path(get, path = "/v1/tasks/{id}/tree", tag = "tasks",
+    params(("id" = String, Path, description = "task id")),
+    responses((status = 200, body = WorktreeTreeDto), (status = 404), (status = 409)))]
+pub(super) async fn tree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorktreeTreeDto>> {
+    let subject = task_subject(&state, &id).await?;
+    Ok(Json(subject.tree(&state).await?))
+}
+
+/// One file at the head of the task's change.
+#[utoipa::path(get, path = "/v1/tasks/{id}/files", tag = "tasks",
+    params(("id" = String, Path, description = "task id"), FileQuery),
+    responses((status = 200, body = FileContentsDto), (status = 400), (status = 404), (status = 409)))]
+pub(super) async fn file(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileQuery>,
+) -> ApiResult<Json<FileContentsDto>> {
+    let subject = task_subject(&state, &id).await?;
+    Ok(Json(subject.file(&state, query.path.as_deref()).await?))
+}
