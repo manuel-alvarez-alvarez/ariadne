@@ -150,6 +150,67 @@ function remarkUntrusted() {
   }
 }
 
+/** The files a `path:line` in the prose can name, and what opens one. */
+interface References {
+  known: (path: string) => boolean
+  open: (path: string, start: number, end: number) => void
+}
+
+/** `path:line`, or `path:first-last`, of a file `known` knows. */
+function reference(text: string, known: References["known"], node: Node): Node | undefined {
+  const [, path, start, end] = /^(.+?):(\d+)(?:-(\d+))?$/.exec(text) ?? []
+  if (path === undefined || start === undefined || !known(path)) return undefined
+  return {
+    type: "reference",
+    data: {
+      hName: "button",
+      hProperties: { dataPath: path, dataStart: start, dataEnd: end ?? start },
+    },
+    children: [node],
+  }
+}
+
+/** A run of prose, with each reference inside it as a node of its own. */
+function splitReferences(node: Node, known: References["known"]): Node[] {
+  const value = node.value ?? ""
+  const parts: Node[] = []
+  let done = 0
+  for (const match of value.matchAll(/(?<!\S)\S+?:\d+(?:-\d+)?(?!\w)/g)) {
+    // The bracket or quote a reference is written inside is not of its path.
+    let skip = 0
+    let found: Node | undefined
+    for (;;) {
+      const text = match[0].slice(skip)
+      found = reference(text, known, { type: "text", value: text })
+      if (found || !/^[([{"'*]/.test(text)) break
+      skip += 1
+    }
+    if (!found) continue
+    const at = match.index + skip
+    if (at > done) parts.push({ type: "text", value: value.slice(done, at) })
+    parts.push(found)
+    done = match.index + match[0].length
+  }
+  if (done === 0) return [node]
+  if (done < value.length) parts.push({ type: "text", value: value.slice(done) })
+  return parts
+}
+
+function remarkReferences(known: References["known"]) {
+  const walk = (node: Node) => {
+    if (!node.children) return
+    node.children = node.children.flatMap((kid) => {
+      // A link keeps its own target.
+      if (kid.type === "link" || kid.type === "linkReference") return [kid]
+      if (kid.type === "inlineCode") return [reference(kid.value ?? "", known, kid) ?? kid]
+      if (kid.type === "text") return splitReferences(kid, known)
+      walk(kid)
+      return [kid]
+    })
+  }
+  return () => walk
+}
+
 /** The text of a fenced block's `code` child, and the language its fence names. */
 function fence(children: ReactNode): { code: string; language: string | undefined } | undefined {
   const child = Children.toArray(children)[0]
@@ -162,11 +223,14 @@ export function Markdown({
   children,
   className,
   fullText,
+  references,
 }: {
   children: string
   className?: string
   /** The source before folding, used to copy complete code blocks. */
   fullText?: string
+  /** Makes each inline `path:line` of a known file open it. */
+  references?: References
 }) {
   const copies = new Map<number, string>()
   if (fullText !== undefined) {
@@ -181,8 +245,29 @@ export function Markdown({
   return (
     <div className={cn(PROSE, className)}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkKbd, remarkUntrusted]}
+        remarkPlugins={[
+          remarkGfm,
+          remarkKbd,
+          remarkUntrusted,
+          ...(references ? [remarkReferences(references.known)] : []),
+        ]}
         components={{
+          // Only a reference is a button: raw HTML stays off, and GFM draws none.
+          button: ({ children: content, node }) => (
+            <button
+              type="button"
+              className="cursor-pointer text-primary underline underline-offset-3"
+              onClick={() =>
+                references?.open(
+                  String(node?.properties.dataPath),
+                  Number(node?.properties.dataStart),
+                  Number(node?.properties.dataEnd),
+                )
+              }
+            >
+              {content}
+            </button>
+          ),
           mark: ({ children: content, className }) => (
             <UntrustedMark block={className?.includes("untrusted-block")}>{content}</UntrustedMark>
           ),

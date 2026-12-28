@@ -33,6 +33,7 @@ import type { QueryClient } from "@tanstack/react-query"
 
 import {
   type AcpAgentDto,
+  cacheExplanation,
   type DomainEvent,
   type Host,
   type HostDto,
@@ -313,9 +314,11 @@ export function dispatchDomainEvent(
     case "acp_agent_updated":
       patchAcpAgent(queryClient, host, event.data)
       break
-    case "explanation_updated":
-      // No screen reads an explanation yet.
+    case "explanation_updated": {
+      // The whole explanation, its steps included: the walkthrough moves with no read.
+      cacheExplanation(queryClient, host, event.data)
       break
+    }
     default: {
       // A kind the generated types do not know about: the daemon is newer than
       // these types. Regenerate with `npm run gen:api`.

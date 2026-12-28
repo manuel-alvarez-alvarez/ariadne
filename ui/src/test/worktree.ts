@@ -8,6 +8,7 @@
 import type { components, TreeEntryDto } from "@/api"
 
 type FileContentsDto = components["schemas"]["FileContentsDto"]
+type ExplanationDto = components["schemas"]["ExplanationDto"]
 
 import { errorResponse, jsonResponse } from "./harness"
 import { daemonFetch } from "./setup"
@@ -23,12 +24,18 @@ export interface WorktreeStub {
   stat?: string
   /** The status the three routes answer with instead of their body, as the daemon's `409`. */
   refuse?: number
-  /** Every request the browser made, in order. */
+  /** Every read of the change the browser made, in order. */
   seen: URL[]
+  /** What `GET …/explanation` answers; `404` where there is none. */
+  explanation?: ExplanationDto
+  /** What `POST …/explanations` answers: the started explanation, or the daemon's `409` in these words. */
+  start?: ExplanationDto | string
+  /** The path of each `POST …/explanations`. */
+  posted: string[]
 }
 
 export function aWorktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
-  return { entries: [], diffs: {}, files: {}, seen: [], ...overrides }
+  return { entries: [], diffs: {}, files: {}, seen: [], posted: [], ...overrides }
 }
 
 /** The path of each request that ended in `route`, with its `path=` where it has one. */
@@ -55,6 +62,17 @@ export function stubWorktree(
     const url = new URL((input as Request).url)
     if (!url.pathname.startsWith(`${prefix}/`)) {
       return otherwise ? otherwise(input as Request) : new Promise(() => {})
+    }
+    if (url.pathname === `${prefix}/explanation`) {
+      return stub.explanation
+        ? jsonResponse(stub.explanation)
+        : errorResponse(404, "not_found", "the change has no explanation")
+    }
+    if (url.pathname === `${prefix}/explanations`) {
+      stub.posted.push(url.pathname)
+      return typeof stub.start === "object"
+        ? jsonResponse(stub.start, 202)
+        : errorResponse(409, "conflict", stub.start ?? "no start was stubbed")
     }
     stub.seen.push(url)
     if (stub.refuse) {

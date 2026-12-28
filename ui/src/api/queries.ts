@@ -23,8 +23,34 @@ import { QueryClient, useMutation, useQueries, useQueryClient } from "@tanstack/
 
 import type { Host } from "./client"
 import { ApiError } from "./errors"
+import { qk } from "./query-keys"
+import type { ExplanationDto } from "./types"
 
 // ── The cache, per entity ─────────────────────────────────────────────────
+
+/**
+ * An explanation into the one entry that holds its subject's newest, under the
+ * subject's detail key. A read under way is started again instead: it would
+ * land after this write and put the older answer back.
+ */
+export function cacheExplanation(
+  queryClient: QueryClient,
+  host: Host,
+  explanation: ExplanationDto,
+): void {
+  const { subject_kind, subject_id } = explanation
+  const queryKey =
+    subject_kind === "task"
+      ? qk.tasks.explanation(host, subject_id)
+      : qk.pullRequests.explanation(host, subject_id)
+  if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
+    void queryClient
+      .cancelQueries({ queryKey, exact: true })
+      .then(() => queryClient.invalidateQueries({ queryKey, exact: true }))
+    return
+  }
+  queryClient.setQueryData(queryKey, explanation)
+}
 
 /** The `qk` entry of anything the daemon lists and identifies by id. */
 interface EntityKeys {

@@ -13,6 +13,9 @@
  * browser can be lifted into a dialog that takes the width of the viewport,
  * with the tree beside the file. It is lifted rather than duplicated: one
  * instance, mounted in whichever of the two frames is showing.
+ *
+ * Explain asks an agent for a walkthrough of the change (044), which shows
+ * beside the browser and opens each step's file at its lines.
  */
 
 import { useQuery } from "@tanstack/react-query"
@@ -26,6 +29,7 @@ import {
   FilePlusIcon,
   FileTextIcon,
   FolderIcon,
+  LightbulbIcon,
   Maximize2Icon,
   Minimize2Icon,
   WrapTextIcon,
@@ -48,9 +52,12 @@ import { languageForPath } from "@/lib/highlight"
 import { DiffEditor, type DiffFocus, LARGE_FILE_LINES } from "./diff-editor"
 import { type DiffFile, parseUnifiedDiff } from "./diff-parse"
 import { useDiffWrap } from "./diff-prefs"
+import { Walkthrough } from "./walkthrough"
 import {
+  useExplain,
   type WorktreeSubject,
   worktreeDiffQueryOptions,
+  worktreeExplanationQueryOptions,
   worktreeFileQueryOptions,
   worktreeStatQueryOptions,
   worktreeTreeQueryOptions,
@@ -106,24 +113,38 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   const { wrap, setWrap } = useDiffWrap()
   const whole = useQuery({ ...worktreeDiffQueryOptions(subject), enabled: raw })
 
+  const explanation = useQuery({
+    ...worktreeExplanationQueryOptions(subject),
+    enabled: tree.data !== undefined,
+  })
+  const explain = useExplain(subject)
+  // The step of one walkthrough the reader is on, kept across the expanded view.
+  const [onStep, setOnStep] = useState<{ id: string; index: number }>()
+
+  // The caller's ask, or a step's of the walkthrough, whichever came last.
+  const [ask, setAsk] = useState(open)
+  useEffect(() => {
+    if (open) setAsk(open)
+  }, [open])
+
   // An ask to open a file picks it once, and brings the view to it once the
   // tree says whether it is a changed file or not.
   const picked = useRef<WorktreeOpen | null>(null)
   const switched = useRef<WorktreeOpen | null>(null)
   useEffect(() => {
-    if (!open) return
-    if (picked.current !== open) {
-      picked.current = open
-      setSelected(open.path)
-      setFocus(open)
+    if (!ask) return
+    if (picked.current !== ask) {
+      picked.current = ask
+      setSelected(ask.path)
+      setFocus(ask)
       setRaw(false)
     }
-    if (!tree.data || switched.current === open) return
-    switched.current = open
-    if (!tree.data.entries.some((entry) => entry.path === open.path && entry.change)) {
+    if (!tree.data || switched.current === ask) return
+    switched.current = ask
+    if (!tree.data.entries.some((entry) => entry.path === ask.path && entry.change)) {
       setView("all")
     }
-  }, [open, tree.data])
+  }, [ask, tree.data])
 
   const entries = tree.data?.entries
   const changed = useMemo(() => (entries ?? []).filter((entry) => entry.change), [entries])
@@ -199,8 +220,48 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
       onWrap={() => setWrap(!wrap)}
       expanded={expanded}
       onExpanded={() => setExpanded((value) => !value)}
+      explain={
+        explanation.isPending ? (
+          <Skeleton aria-label="Loading explanation" className="h-7 w-20" />
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            pending={explain.isPending}
+            disabled={explanation.data?.status === "running"}
+            onClick={() => explain.mutate()}
+          >
+            <LightbulbIcon />
+            Explain
+          </Button>
+        )
+      }
     />
   )
+
+  const startError = explain.error ? (
+    <ErrorState
+      title="Could not explain the change"
+      error={explain.error}
+      description={explain.error.message}
+    />
+  ) : null
+
+  const walkthrough =
+    explanation.data || explanation.error ? (
+      <Walkthrough
+        explanation={explanation.data}
+        error={explanation.error}
+        onRetry={() => void explanation.refetch()}
+        head={tree.data.head_sha}
+        entries={tree.data.entries}
+        step={onStep && onStep.id === explanation.data?.id ? onStep.index : -1}
+        onStep={(index) => setOnStep({ id: explanation.data?.id ?? "", index })}
+        onOpen={setAsk}
+        onExplain={() => explain.mutate()}
+        explaining={explain.isPending}
+      />
+    ) : null
 
   const treePane = (
     <TreePane
@@ -242,14 +303,27 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     return (
       <div className="space-y-3">
         {toolbar}
-        {raw ? (
-          rawPane
-        ) : (
-          <>
-            {none && view === "changed" ? null : treePane}
-            {contentPane}
-          </>
-        )}
+        {startError}
+        <div className="@container">
+          {/* Beside the browser where the panel is wide enough, else above it. */}
+          <div className="flex flex-col gap-3 @3xl:flex-row-reverse @3xl:items-start">
+            {walkthrough ? (
+              <div className="flex min-w-0 flex-col @3xl:sticky @3xl:top-0 @3xl:max-h-[80vh] @3xl:w-80 @3xl:shrink-0">
+                {walkthrough}
+              </div>
+            ) : null}
+            <div className="min-w-0 space-y-3 @3xl:flex-1">
+              {raw ? (
+                rawPane
+              ) : (
+                <>
+                  {none && view === "changed" ? null : treePane}
+                  {contentPane}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     )
   }
@@ -282,34 +356,42 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
             {subject.kind === "task" ? "Diff of the task branch" : "Diff of the pull request"}
           </DialogTitle>
           {toolbar}
-          {/* The padding keeps the Linux scrollbar (see `index.css`) off the diff
+          {startError}
+          <div className="flex min-h-0 gap-3">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {/* The padding keeps the Linux scrollbar (see `index.css`) off the diff
               text on a WebKitGTK that has no `scrollbar-gutter`; where it is
               supported the gutter reserves the space and the padding is spare. */}
-          {raw ? (
-            <div
-              data-testid="diff-scroll"
-              className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
-            >
-              {rawPane}
-            </div>
-          ) : (
-            <div
-              className={cn(
-                "grid min-h-0 gap-3",
-                none && view === "changed"
-                  ? "grid-cols-1"
-                  : "grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)]",
+              {raw ? (
+                <div
+                  data-testid="diff-scroll"
+                  className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
+                >
+                  {rawPane}
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    "grid min-h-0 gap-3",
+                    none && view === "changed"
+                      ? "grid-cols-1"
+                      : "grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)]",
+                  )}
+                >
+                  {none && view === "changed" ? null : treePane}
+                  <div
+                    data-testid="diff-scroll"
+                    className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
+                  >
+                    {contentPane}
+                  </div>
+                </div>
               )}
-            >
-              {none && view === "changed" ? null : treePane}
-              <div
-                data-testid="diff-scroll"
-                className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
-              >
-                {contentPane}
-              </div>
             </div>
-          )}
+            {walkthrough ? (
+              <div className="flex min-h-0 w-80 shrink-0 flex-col">{walkthrough}</div>
+            ) : null}
+          </div>
         </DialogContent>
       </Dialog>
     </>
@@ -327,6 +409,7 @@ function Toolbar({
   onWrap,
   expanded,
   onExpanded,
+  explain,
 }: {
   count: number
   none: boolean
@@ -338,6 +421,7 @@ function Toolbar({
   onWrap: () => void
   expanded: boolean
   onExpanded: () => void
+  explain: ReactNode
 }) {
   // Said once: the icon button is named by it and the hint behind it repeats it.
   const expandLabel = expanded ? "Collapse the diff back into the panel" : "Expand the diff"
@@ -368,6 +452,7 @@ function Toolbar({
         </Button>
       </ButtonGroup>
       <div className="ml-auto flex items-center gap-1">
+        {explain}
         <Tooltip>
           <TooltipTrigger
             render={
