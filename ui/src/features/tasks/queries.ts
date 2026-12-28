@@ -59,28 +59,6 @@ export function taskTransitionsQueryOptions(host: Host, taskId: string) {
 }
 
 /**
- * The branch diff, as `git diff base...branch` prints it.
- *
- * `text/plain`, so the client is told not to parse it as JSON; an empty diff
- * comes back with no body at all, hence the `?? ""`. It is refetched on
- * `task_branch_updated`, the daemon's word that a commit landed on the branch,
- * and on the transition that lands the task — so it follows the app's default
- * staleness like every other read, with no refresh of its own.
- */
-export function taskDiffQueryOptions(host: Host, taskId: string) {
-  return queryOptions({
-    queryKey: qk.tasks.diff(host, taskId),
-    queryFn: async () =>
-      (await unwrap(
-        api(host).GET("/v1/tasks/{id}/diff", {
-          params: { path: { id: taskId } },
-          parseAs: "text",
-        }),
-      )) ?? "",
-  })
-}
-
-/**
  * `POST /v1/goals/{goal_id}/tasks` — the create-task form's submit.
  *
  * The daemon owns the validation (profile roles, repo membership, dep cycles,

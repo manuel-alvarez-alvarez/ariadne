@@ -3268,6 +3268,50 @@ content blocks that are not text.
      The task panel's step track and the board card's step dots show, on that
      column, the agent of the column it names, with its session link and the
      line "shares <title>". A workflow with no `session:` shows as before.
+132. The worktree browser. The task panel's Diff tab and the pull request
+     panel's Changes tab mount one component on a subject, a task or a pull
+     request, with its host. It has a tree pane and a content pane, and it
+     reads on the panel's host through `api(host)`.
+     - The tree folds the flat entries of `GET …/tree` by directory, with the
+       directories that hold a changed file open. A changed entry carries its
+       change mark, added, modified, deleted or renamed, and a renamed one
+       names the path it had. It also carries its own counts of added and
+       removed lines, or says it is binary, read once for the whole change
+       from `GET …/diff?stat=true`, whose quoted names are read back to the tree's
+       names; a Skeleton stands in for them until they
+       arrive. The toolbar counts the changed files. A filter
+       narrows the tree by name, and Previous and Next step through the files
+       in the order the tree draws them, wrapping at each end.
+     - A toggle shows the changed files alone, which is the default, or the
+       whole tree. The file on show stays on show across the toggle.
+     - A changed file opens its diff alone, read with `path=`, in the diff
+       editor. A deleted file opens its diff. An unchanged file opens its
+       contents from `GET …/files?path=`, highlighted by its extension with
+       `CodeBlock` and `languageForPath`. A binary or a truncated file says
+       so and shows no text. Wrap, Raw and Expand stay: Raw shows the whole
+       diff exactly as the daemon sent it, with no tree, and Expand lifts the
+       browser into a dialog with the tree beside the file, keeping the file
+       picked. A request with no changed file shows the empty state and
+       cannot be expanded.
+     - The file on show stays on show when the toggle changes, and a change
+       that empties leaves Raw and keeps the expanded dialog open with its
+       Collapse button. Another task or request opens in its own default view.
+     - The browser opens a path at a line range on a side when a caller asks,
+       marks the range and scrolls it into view: the diff editor marks the
+       lines of the new or the old side, and a file's contents tint the
+       lines. A new ask opens the file again, the same range of it included. This is the hook the explain
+       task uses.
+     - With a `409` from the daemon, a task shows the daemon's own words, the
+       empty state of a branch that does not exist yet. A pull request shows
+       that the change shows while a review or babysit session runs, with the
+       panel's Start review action beside it, and reads nothing for a request
+       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+     - `task_branch_updated` and a `task_updated` that carries a transition
+       refresh the tree, the open file's diff and the files read, and a
+       pull request's reads follow its detail key, so a session that starts
+       ends the `409`. The keys are `tasks.tree`, `tasks.file`,
+       `tasks.diff`, and the same under `pullRequests`, each under the
+       detail key.
 
 ## Acceptance criteria
 
@@ -4257,18 +4301,86 @@ content blocks that are not text.
   scrollbar, independent of `scrollbar-gutter` support
   (`ui/src/components/form-dialog.test.tsx::keeps room on the right for a Linux scrollbar, whatever the engine supports`,
   `ui/src/features/tasks/task-diff.test.tsx::keeps room on the right of the expanded diff for a Linux scrollbar`).
-- The expanded task diff carries a file index above the diff: a filename
-  search, every changed file with its own counts, and previous / next buttons
-  that scroll to a file's section without changing folding or wrapping; the
-  compact and raw views carry no index; an empty diff cannot be expanded,
-  and one that becomes empty while expanded stays in the dialog with its
-  empty state and no index; nothing is marked as viewed
-  (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's file index by name and shows each file's counts`,
-  `::scrolls to the next file without changing folding`,
-  `::scrolls to the previous file, wrapping to the last from the start`,
-  `::offers no file index in the compact view`,
-  `::offers no file index in the raw view`,
-  `::shows the empty state without a file index when the open expanded diff becomes empty`).
+- The tree shows each changed file's added and removed lines, read once from
+  `--stat` of the whole change, says a binary file is binary, and keys a
+  renamed file by its new path, and a file whose name git quotes, as it does
+  for a UTF-8 name, by the name the tree gives it
+  (`ui/src/features/tasks/worktree-browser.test.tsx::shows each changed file's added and removed lines, read once for the whole change`,
+  `::says a binary file is binary in the tree, and counts a renamed file under its new path`,
+  `ui/src/features/tasks/worktree-tree.test.ts::reads the counts of each file, one line to each + and -`,
+  `::keys a renamed file by its new path, in both forms git prints`,
+  `::marks a binary file`,
+  `::names a file git quotes for its UTF-8 characters by the text the tree gives it`,
+  `::names a file that is not UTF-8 or starts with a quote as the tree quotes it`,
+  `::names a renamed file by its new path, as git prints a rename that needs quoting`,
+  `ui/src/features/tasks/worktree-browser.test.tsx::counts a file whose name git quotes in its stat, such as a UTF-8 name`).
+- The worktree browser folds the tree by directory, marks each change, counts
+  the changed files, filters by name and steps through the files, wrapping
+  (`ui/src/features/tasks/worktree-browser.test.tsx::folds the entries by directory, marks each changed file and counts them`,
+  `::marks a renamed file with the path it had`,
+  `::filters the tree by name and steps from one file to the next, wrapping`).
+- It opens a changed or a deleted file's diff alone, read with its path, and
+  an unchanged file's contents by its extension, and says a binary or a
+  truncated file has no text to show
+  (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file's diff alone, read with its path`,
+  `::opens a deleted file's diff`,
+  `::opens an unchanged file's contents, highlighted by its extension`,
+  `::says a binary file is binary and shows no text`,
+  `::says a truncated file is too large and shows no text`,
+  `ui/src/lib/highlight.test.ts::names the language of a file by its path`).
+- It shows the changed files by default and the whole tree on a toggle, and
+  Raw shows the whole diff with no tree
+  (`ui/src/features/tasks/worktree-browser.test.tsx::shows the changed files by default and the whole tree on a toggle`,
+  `::shows the whole diff exactly as sent behind Raw, with no tree`,
+  `::keeps an open unchanged file on show when the toggle goes back to Changed only`,
+  `::leaves Raw when the change empties, and shows its empty state`,
+  `::opens another task in its own default view`).
+- It opens a path at a line range on a side, marks it and scrolls it into
+  view in the box that scrolls, and opens again for a new ask
+  (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,
+  `::opens an unchanged file at a line range, on the whole tree, and scrolls it into view`,
+  `::opens a file again for a new ask`,
+  `::scrolls to the same range again when the same ask comes a second time`,
+  `::marks the same range of a diff again when the same ask comes a second time`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the opened line range into view in the box that scrolls`).
+- A `409` shows the daemon's words for a task and the caller's state where
+  one is given, a Skeleton shows until the tree answers, and a branch with no
+  change says so
+  (`ui/src/features/tasks/worktree-browser.test.tsx::shows the daemon's own words while the branch does not exist yet`,
+  `::shows what the caller says in place of the daemon's words on a 409`,
+  `::shows a skeleton until the tree has answered`,
+  `::shows what the caller says when a later file read answers 409`,
+  `::says there are no changes when the branch has none yet`).
+- A pull request's change is read under its own route on the panel's host
+  (`ui/src/features/tasks/worktree-browser.test.tsx::reads a pull request's change under its own route, on the host it names`).
+- The task panel's Diff tab keeps up with the branch from the event stream: the
+  tree and the open file are read again when the branch head moves or the
+  task transitions, and another task's event leaves them alone
+  (`ui/src/features/tasks/task-diff.test.tsx::refetches the tree and the open file when the daemon says the branch head moved`,
+  `::leaves the diff of another task alone`,
+  `::refetches the tree and the file when the task itself transitions, since landing moves the diff`,
+  `::refetches an open unchanged file when the branch head moves`,
+  `ui/src/events/dispatch.test.ts::refetches the diff of one file, the tree and each file read when the head moves`,
+  `::refetches the diff when the task lands, because it then diffs the merge commit`,
+  `::reads every request again on pull_requests_changed, which carries none`,
+  `::refetches the request a session watches when that session starts or moves, for its session_id`).
+- The expanded diff carries the tree beside the file, with the filter, each
+  file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
+  raw view, and one that becomes empty while expanded stays in the dialog
+  with its empty state and no tree; nothing is marked as viewed
+  (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's tree by name and shows each file's counts`,
+  `::keeps the picked file when the diff moves into the expanded view`,
+  `::steps to the next file, wrapping to the first from the last`,
+  `::steps to the previous file, wrapping to the last from the start`,
+  `::offers no tree in the raw view`,
+  `::shows the empty state without a tree when the open expanded diff becomes empty`,
+  `::shows the tree beside the file in the compact view too`).
+- The pull request panel's Changes tab mounts the browser on the request,
+  says the change shows while a session runs with Start review beside it,
+  and reads nothing for a request Ariadne holds no row of
+  (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
+  `::says the change shows while a session runs, with Start review beside it`,
+  `::reads no change of a request Ariadne does not work on, and says why`).
 - The `open_console` command is registered with `id` and `host`
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the

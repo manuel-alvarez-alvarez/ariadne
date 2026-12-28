@@ -51,7 +51,7 @@ export interface DiffFile {
   raw: string
 }
 
-export interface ParsedDiff {
+interface ParsedDiff {
   files: DiffFile[]
   additions: number
   deletions: number
