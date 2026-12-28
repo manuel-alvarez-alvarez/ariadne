@@ -169,6 +169,8 @@ enum Item<'a> {
     Link(&'a str, &'a str),
     HardLink(&'a str, &'a str),
     Pipe(&'a str),
+    /// An item of any kind, with a body.
+    Other(tar::EntryType, &'a [u8]),
 }
 
 fn tar(items: &[Item]) -> Vec<u8> {
@@ -179,6 +181,7 @@ fn tar(items: &[Item]) -> Vec<u8> {
             Item::Link(name, target) => (tar::EntryType::Symlink, name, *target, &[][..]),
             Item::HardLink(name, target) => (tar::EntryType::Link, name, *target, &[][..]),
             Item::Pipe(name) => (tar::EntryType::Fifo, name, "", &[][..]),
+            Item::Other(kind, bytes) => (*kind, &"other", "", *bytes),
         };
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(kind);
@@ -664,26 +667,63 @@ async fn an_archive_over_a_size_limit_fails() {
     let mut silent = Answer::bytes(vec![7; 3_000]);
     silent.length = None;
     let archives = Archives::of(URL, Answer::bytes(small));
+    // The readers hold a name, a header and the directory of a zip in memory,
+    // and they decompress the body of an item that is skipped.
+    let name = vec![b'a'; 20_000];
+    let mut pax = b"20012 path=".to_vec();
+    pax.extend([&name[..], b"\n"].concat());
+    let other = |kind, bytes: &[u8]| tar(&[Item::Other(kind, bytes), Item::File("agent", b"text")]);
+    let names: Vec<String> = (0..60).map(|n| format!("{n:0>90}")).collect();
+    let links: Vec<Item> = names.iter().map(|name| Item::Link(name, "agent")).collect();
+    let many: Vec<Item> = names[..10]
+        .iter()
+        .map(|name| Item::File(name, b""))
+        .collect();
+    let large = [
+        ("long-name", gz(&other(tar::EntryType::GNULongName, &name))),
+        ("long-link", gz(&other(tar::EntryType::GNULongLink, &name))),
+        ("pax", gz(&other(tar::EntryType::XHeader, &pax))),
+        (
+            "global-pax",
+            gz(&other(tar::EntryType::XGlobalHeader, &zeros)),
+        ),
+        ("skipped", gz(&other(tar::EntryType::Fifo, &zeros))),
+        ("links", gz(&tar(&links))),
+        ("directory", zip(&many)),
+    ];
     archives.put("https://a.test/told", Answer::bytes(vec![7; 3_000]));
     archives.put("https://a.test/silent", silent);
+    let mut entries = vec![
+        binary("told", "1.0.0", "https://a.test/told"),
+        binary("silent", "1.0.0", "https://a.test/silent"),
+        binary("expands", "1.0.0", URL),
+    ];
+    for (id, bytes) in &large {
+        let end = if *id == "directory" { "zip" } else { "tar.gz" };
+        let url = format!("https://a.test/{id}.{end}");
+        archives.put(&url, Answer::bytes(bytes.clone()));
+        entries.push(binary(id, "1.0.0", &url));
+    }
     let h = harness()
-        .acp_index(index(&[
-            binary("told", "1.0.0", "https://a.test/told"),
-            binary("silent", "1.0.0", "https://a.test/silent"),
-            binary("expands", "1.0.0", URL),
-        ]))
+        .acp_index(index(&entries))
         .archives(archives)
         .archive_limits(ArchiveLimits {
-            download: 2_000,
+            download: 2_900,
             extracted: 99_999,
+            metadata: 1_200,
         })
         .await;
     assert_eq!(cause(&h, "told").await, "archive is larger than 500 MiB");
     assert_eq!(cause(&h, "silent").await, "archive is larger than 500 MiB");
     assert_eq!(cause(&h, "expands").await, "archive is too large");
     assert_eq!(files(&h, "expands"), Vec::<String>::new());
+    for (id, _) in &large {
+        assert_eq!(cause(&h, id).await, "archive is too large", "{id}");
+        assert_eq!(files(&h, id), Vec::<String>::new(), "{id}");
+    }
     let limits = ArchiveLimits::default();
     assert_eq!((limits.download, limits.extracted), (500 << 20, 2 << 30));
+    assert_eq!(limits.metadata, 16 << 20);
 }
 
 #[tokio::test]

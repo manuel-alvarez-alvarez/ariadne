@@ -65,8 +65,11 @@ pub(crate) trait Reporter: Send + Sync {
 pub struct ArchiveLimits {
     /// The bytes of the download.
     pub download: u64,
-    /// The bytes of the extracted files in total.
+    /// The bytes of the extracted files in total, and of a tar archive once
+    /// it is decompressed.
     pub extracted: u64,
+    /// The bytes that the names and the headers may take in memory.
+    pub metadata: u64,
 }
 
 impl Default for ArchiveLimits {
@@ -74,6 +77,7 @@ impl Default for ArchiveLimits {
         Self {
             download: 500 * 1024 * 1024,
             extracted: 2 * 1024 * 1024 * 1024,
+            metadata: 16 * 1024 * 1024,
         }
     }
 }
@@ -174,11 +178,11 @@ impl Installer {
                 reporter.phase(AgentOperationPhase::Installing).await;
                 let format = archive::Format::of(&target.archive);
                 let (to, cmd) = (out.clone(), target.cmd.clone());
-                let (limit, stop) = (self.limits.extracted, stop.clone());
+                let (limits, stop) = (self.limits, stop.clone());
                 // Waited for even when the daemon stops: it reads `stop`
                 // itself, so nothing writes while the directory goes.
                 tokio::task::spawn_blocking(move || {
-                    archive::extract(&archive, format, &to, &cmd, limit, &stop)
+                    archive::extract(&archive, format, &to, &cmd, limits, &stop)
                 })
                 .await
                 .map_err(|error| Failure::Failed(format!("extracting the archive: {error}")))??

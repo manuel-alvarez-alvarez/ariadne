@@ -124,7 +124,12 @@ Out:
     `..` part, or a link that points outside fails with the cause `unsafe
     archive`. An item that is not a file, a directory or a link is skipped.
 17. The extracted files have a limit of 2 GiB in total. The cause is `archive
-    is too large`. Reason: a small archive can expand without limit.
+    is too large`. Reason: a small archive can expand without limit. The
+    limit also applies to a tar archive once it is decompressed, with its
+    headers and its skipped items. Three things have a limit of 16 MiB each,
+    with the same cause: the headers and names of one tar item, the directory
+    of a zip archive, and the paths of all links. Reason: Ariadne holds them in
+    memory.
 18. The program is `cmd` with each `\` read as `/` and one leading `./`
     removed. An absolute path or a `..` part fails with the cause `unsafe
     cmd`. A path with no file fails with the cause `cmd not found: <cmd>`. The
@@ -201,7 +206,8 @@ Out:
     can unpack files, which takes more than the five seconds of 007 rule 3.
     The record is written before this probe. An agent whose first probe is
     rejected stays installed, and the list shows the reason. Reason: many
-    agents are rejected until the user signs in.
+    agents are rejected until the user signs in. For the same reason, an
+    install whose daemon stops during this probe stays installed.
 32. An upgrade installs the version of the index beside the old one, and
     probes it with the limit of rule 31. The new version passes when it is
     `ready`. Where the old version is `rejected` at that time, the new version
