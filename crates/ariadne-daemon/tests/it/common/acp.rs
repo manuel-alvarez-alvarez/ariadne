@@ -218,8 +218,8 @@ impl StubAcpAgent {
         self.pid().is_some_and(pid_is_alive)
     }
 
-    /// A `PATH` holding this stub under each of `names`: the machine the
-    /// registry searches, with those agents installed on it.
+    /// A `PATH` holding this stub under each of `names`: a machine with those
+    /// programs on it.
     ///
     /// Every name is a link to the one launcher the stubs share, so no new
     /// executable is created — macOS checks each of those alone, and the
@@ -234,80 +234,19 @@ impl StubAcpAgent {
         dir.as_os_str().to_os_string()
     }
 
-    /// The same `PATH`, holding this stub under each `(package, name)` the
-    /// way a package manager leaves it: the file under the directories of
-    /// the package, and the command a link to it. That is what a name only
-    /// a package gives has to look like to be discovered under it.
-    pub(crate) fn path_with_packaged(&self, installed: &[(&str, &str)]) -> OsString {
-        let dir = Path::new(&self.bin).parent().unwrap();
-        for (package, name) in installed {
-            install_package(dir, package, name, Path::new(&self.bin));
+    /// Put this stub into `dir` as the program `agent`. It answers from this
+    /// stub's own script, whose files the program finds beside itself.
+    pub(crate) fn install_into(&self, dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        let home = Path::new(&self.bin).parent().unwrap();
+        for (name, file) in [
+            ("agent", "acp"),
+            ("acp-script.json", "acp-script.json"),
+            ("acp-parent-pid", "acp-parent-pid"),
+        ] {
+            std::os::unix::fs::symlink(home.join(file), dir.join(name)).unwrap();
         }
-        dir.as_os_str().to_os_string()
     }
-
-    /// A `PATH` holding this stub under `name` as a pnpm global shim: a
-    /// script, not a symlink, whose own text names the path pnpm resolves it
-    /// through — [`PNPM_LAUNCHER`] names `@agentclientprotocol/claude-agent-acp`
-    /// — so the symlink chain never reaches the package, and only the
-    /// shim's text does.
-    pub(crate) fn path_as_pnpm_shim(&self, name: &str) -> OsString {
-        let dir = Path::new(&self.bin).parent().unwrap();
-        let link = dir.join(name);
-        let _ = std::fs::remove_file(&link);
-        let script = pnpm_launcher(
-            "@agentclientprotocol+claude-agent-acp@0.79.0/node_modules/@agentclientprotocol/claude-agent-acp/bin/claude-agent-acp",
-        );
-        std::os::unix::fs::symlink(super::shared_script(&script), &link).unwrap();
-        dir.as_os_str().to_os_string()
-    }
-
-    /// The same shim, except its text names a path under a package whose
-    /// name only shares a prefix with the real one —
-    /// `claude-agent-acp-legacy` — the way a substring check would wrongly
-    /// accept but a path-component check does not.
-    pub(crate) fn path_as_pnpm_shim_for_a_similarly_prefixed_package(
-        &self,
-        name: &str,
-    ) -> OsString {
-        let dir = Path::new(&self.bin).parent().unwrap();
-        let link = dir.join(name);
-        let _ = std::fs::remove_file(&link);
-        let script = pnpm_launcher(
-            "@agentclientprotocol+claude-agent-acp-legacy@0.1.0/node_modules/@agentclientprotocol/claude-agent-acp-legacy/bin/claude-agent-acp",
-        );
-        std::os::unix::fs::symlink(super::shared_script(&script), &link).unwrap();
-        dir.as_os_str().to_os_string()
-    }
-}
-
-/// A pnpm global shim script whose comment names `package_path` and whose
-/// body execs the compiled `acp-stub` binary directly.
-fn pnpm_launcher(package_path: &str) -> String {
-    let stub_bin = env!("CARGO_BIN_EXE_acp-stub").replace('\'', "'\"'\"'");
-    format!(
-        "#!/bin/sh\n\
-         # .pnpm/{package_path}\n\
-         case \"$0\" in */*) dir=${{0%/*}} ;; *) resolved=$(command -v \"$0\"); dir=${{resolved%/*}} ;; esac\n\
-         IFS= read -r parent < \"$dir/acp-parent-pid\"\n\
-         exec '{stub_bin}' --script \"$parent\" \"$dir/acp-script.json\" \"$@\"\n"
-    )
-}
-
-/// Install `name` on `dir` as a package manager does: `program` under the
-/// directories `package` is unpacked into, and `name` itself a link to it.
-/// The program is the caller's — this stub, or anything else a test wants
-/// found under that name.
-pub(crate) fn install_package(dir: &Path, package: &str, name: &str, program: &Path) {
-    let home = dir.join("packages").join(package).join("bin");
-    std::fs::create_dir_all(&home).unwrap();
-    let file = home.join(name);
-    let link = dir.join(name);
-    for path in [&file, &link] {
-        let _ = std::fs::remove_file(path);
-    }
-    std::os::unix::fs::symlink(program, &file).unwrap();
-    std::os::unix::fs::symlink(&file, &link).unwrap();
 }
 
 /// Whether `pid` still exists. A relaunch starts a second agent process that
@@ -420,12 +359,17 @@ pub(crate) fn stub_acp_agent(dir: &Path, script: Value) -> StubAcpAgent {
     let bin = dir.join("acp");
     let _ = std::fs::remove_file(&bin);
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_acp-stub"), &bin).unwrap();
+    stub_at(dir)
+}
+
+/// The handle of the stub that [`stub_acp_agent`] wrote into `dir`.
+pub(crate) fn stub_at(dir: &Path) -> StubAcpAgent {
     StubAcpAgent {
-        bin: bin.display().to_string(),
-        script_file,
-        log,
-        launches,
-        pid_file,
+        bin: dir.join("acp").display().to_string(),
+        script_file: dir.join("acp-script.json"),
+        log: dir.join("acp-messages.jsonl"),
+        launches: dir.join("acp-launches.jsonl"),
+        pid_file: dir.join("acp-agent.pid"),
     }
 }
 

@@ -326,7 +326,34 @@ impl Client {
         .await
     }
 
-    /// Reprobe every ACP registry agent and return the new discovery result.
+    /// Every installed and configured agent, then the rest of the index.
+    pub async fn list_acp_agents(&self) -> Result<Vec<AcpAgentDto>, ClientError> {
+        self.get_json("/v1/acp-agents").await
+    }
+
+    /// Start the install of an agent of the index (043).
+    pub async fn install_agent(&self, id: &str) -> Result<AcpAgentDto, ClientError> {
+        self.post_empty(&format!("/v1/acp-agents/{id}/install"))
+            .await
+    }
+
+    /// Start the upgrade of an installed agent to the version of the index.
+    pub async fn upgrade_agent(&self, id: &str) -> Result<AcpAgentDto, ClientError> {
+        self.post_empty(&format!("/v1/acp-agents/{id}/upgrade"))
+            .await
+    }
+
+    /// Remove an installed agent and its files.
+    pub async fn uninstall_agent(&self, id: &str) -> Result<AcpAgentDto, ClientError> {
+        self.request(
+            Method::DELETE,
+            &format!("/v1/acp-agents/{id}/install"),
+            None::<&()>,
+        )
+        .await
+    }
+
+    /// Download the index, probe every agent again and return the new list.
     pub async fn refresh_acp_agents(&self) -> Result<Vec<AcpAgentDto>, ClientError> {
         self.post_empty("/v1/acp-agents/refresh").await
     }

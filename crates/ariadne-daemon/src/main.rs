@@ -166,8 +166,10 @@ async fn main() -> Result<()> {
         .with_context(|| format!("opening database {}", config.db_path.display()))?;
     ariadne_daemon::agents::sync_skills(&store, &config.skills_dir, &config.native_home).await?;
 
-    // The daemon's own `PATH`, which is the one its agents are started from:
-    // a service carries the `PATH` its service file was written with, not the
+    // Installed before anything writes, so no state change goes unannounced.
+    let events = ariadne_daemon::bus::start(store.clone());
+    // The daemon's own `PATH`, which is where an install finds npm and uv: a
+    // service carries the `PATH` its service file was written with, not the
     // user's.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let agent_registry = ariadne_daemon::acp_discovery::AgentRegistry::new(
@@ -175,9 +177,8 @@ async fn main() -> Result<()> {
         config.root.clone(),
         store.clone(),
         &path,
-    );
-    // Installed before anything writes, so no state change goes unannounced.
-    let events = ariadne_daemon::bus::start(store.clone());
+    )
+    .with_events(events.clone());
     // Fed from the first event on, so a link stream resumes across them (041).
     let link = ariadne_daemon::link::Ring::start(store.clone(), &events);
 
@@ -316,6 +317,8 @@ async fn main() -> Result<()> {
     // Far tasks follow the hosts' status from the event bus (037).
     let far = ariadne_daemon::far::start(&state, ariadne_daemon::timeouts::Timeouts::default());
     let acp_shutdown = state.launcher.acp.clone();
+    let agents_shutdown = state.agent_registry.clone();
+    let agents = state.agent_registry.clone();
     let closing = state.closing.clone();
     let drain = ariadne_daemon::timeouts::Timeouts::default().shutdown_drain;
     let unix_app = http::socket_router(state.clone(), &config.tcp_allowed_origins);
@@ -327,6 +330,7 @@ async fn main() -> Result<()> {
         // Open event streams end, so the HTTP drain is not held by them.
         closing.cancel();
         tunnel.shutdown().await;
+        agents.shutdown().await;
         hosts.shutdown().await;
         far.shutdown().await;
         drop(webhook_listen);
@@ -348,6 +352,7 @@ async fn main() -> Result<()> {
 
     // Best-effort cleanup of runtime files.
     acp_shutdown.detach_relays().await;
+    agents_shutdown.shutdown().await;
     failure_diagnosis.shutdown().await;
     // Flushes the last batch of logs and metrics; blocking (each provider
     // joins its own background thread), so off the async worker thread.

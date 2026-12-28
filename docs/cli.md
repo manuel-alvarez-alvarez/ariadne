@@ -29,16 +29,32 @@ ariadne goal attach <goal-id>
 The final command opens the orchestrator console. Answer its questions there;
 it writes the plan and starts the agreed tasks.
 
-## Refresh ACP agents
+## Install and refresh ACP agents
 
-When an ACP agent is installed or its command changes after the daemon has
-started, reprobe the whole registry:
+Install an agent of the ACP registry, upgrade it, and remove it by its id:
+
+```sh
+ariadne agent ls --available
+ariadne agent install codex-acp
+ariadne agent upgrade codex-acp
+ariadne agent uninstall codex-acp
+```
+
+`install` and `upgrade` wait for the end of the operation. On a terminal they
+show the phase and the received bytes. A failure prints its cause and exits
+non-zero. `ariadne agent ls` lists the installed and the configured agents:
+`version` is the installed version, and `upgrade` is a newer version of the
+registry. See [Connect an agent](install.md#connect-an-agent).
+
+Download the newest registry and probe every agent again after you sign in to
+an agent, or when its command changes:
 
 ```sh
 ariadne agent refresh
 ```
 
-The listing shows every agent's id, status and command. A rejected agent also
+It installs nothing. The listing shows the id, status and command of each
+installed and configured agent. A rejected agent also
 shows why it could not be used. Use `--format json` when a script needs the
 unchanged list returned by the daemon.
 
@@ -1001,8 +1017,10 @@ ariadne doctor
 ```
 
 `ariadne doctor` checks the CLI, daemon, configuration, service, and ACP
-registry. It distinguishes an agent command your shell cannot find from one
-the daemon cannot find or cannot use.
+agents. It gives the reason for each agent that cannot run a session. It also
+names each agent that an unfinished goal or task is pinned to and that is not
+installed, with its install command. With no ready agent, it names the
+commands that list and install one.
 
 ## Update an SSH worker
 
@@ -1328,6 +1346,7 @@ On a named host, these commands write the host's own settings:
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
 - `models rank`, `models enable`, `models disable`, `dashboard set`, `dashboard rm`, `dashboard reset`, `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm` and `forge tunnel on|off`. `local` writes these settings and syncs them to every host.
+- `agent install`, `agent upgrade` and `agent uninstall`. Agents are installed on `local`.
 - `host ls`, `host setup`, `host setup-status`, `host setups`, `host discard`, `host update`, and `host update-status`, which use the local daemon.
 - `daemon start`, `daemon stop` and `daemon restart`. `daemon status` and `daemon logs` accept a host name.
 - `completions install`, which writes the shell configuration of this machine.
@@ -1357,7 +1376,7 @@ the built-in help screen.
 | `host` | `ls` lists configured hosts and their connection status. |
 | `version`, `doctor` | No command-specific options. |
 | `daemon` | `start`, `stop [--timeout SECONDS]`, `restart [--timeout SECONDS]`, `status`, and `logs [-f]`; each accepts `--home PATH`. |
-| `agent` | `ls`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
+| `agent` | `ls [--available]`, `install AGENT`, `upgrade AGENT`, `uninstall AGENT`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
 | `models` | `ls`, `show MODEL`, `enable MODEL`, `disable MODEL`, `rank MODEL RANK\|--clear`. |
 | `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`. |
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |

@@ -335,6 +335,7 @@ mod tests {
             ended_at: None,
             switched_from: None,
             pull_request_id: Some(pull_request_id.into()),
+            agent_version: None,
         }
     }
 

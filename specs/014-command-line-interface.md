@@ -153,11 +153,14 @@ same binary also serves (013).
     and source beside its whole document, and `skill get` prints that
     document alone, raw, ready to pipe to a file a `skill set --file` can
     read back.
-19. `doctor` reports every ACP registry entry from the daemon's cached probe.
+19. `doctor` reports every installed and configured agent from the daemon's
+    cached probe, and each agent that is pinned and not installed (043, rule
+    49).
     It shows measured capabilities, every degraded feature, and the rejection
     reason when the agent cannot satisfy the required contract. One ready
     agent is enough; a registry with none is a failure, since no session can
-    be spawned. Beside the agents it checks `git` and `gh`, on this
+    be spawned, and the failure names `ariadne agent ls --available` and
+    `ariadne agent install <id>`. Beside the agents it checks `git` and `gh`, on this
     PATH and on the daemon's.
 20. Each `doctor` section is a shared output table: its check, verdict and
     detail columns fit the terminal, and `--no-trunc` prints their cells whole.
@@ -190,13 +193,17 @@ same binary also serves (013).
     A row's subject column is `title`, except that the agent listing keeps `agent`.
     Boolean columns use the shared `yes_no` wording. Every empty listing states
     what is empty, then gives the next command when one exists.
-25. `ariadne agent ls|update` lists and edits the flags each registry agent
-    is launched with, keyed by its registry id. `update` takes a flag list, a
+25. `ariadne agent ls|update` lists and edits the flags each installed or
+    configured agent is launched with, keyed by its registry id. `ls` also
+    shows the installed version and the version of an upgrade, and `ls
+    --available` lists the agents that are not installed. `ariadne agent
+    install|upgrade|uninstall` changes what is installed (043, rules 46 and
+    47). `update` takes a flag list, a
     clear, or a reset, and only one of them, and a flag value that reads like
     a flag of the CLI's own is taken as it is. `ariadne agent refresh` reprobes
-    every ACP registry agent, then lists the daemon's result with each id,
+    every installed and configured agent, then lists the daemon's result with each id,
     status and command, plus the reason of every rejected agent. Its JSON is
-    the daemon's list unchanged.
+    the daemon's list without the agents that are not installed.
 26. `ariadne session ls` lists one filtered page of Ariadne sessions and
     PR review sessions. Its columns are `id`, `title`, `status`, `goal`,
     `task`, `seat`, `agent`, `model`, `age` and `tokens`; `directory` is
@@ -420,7 +427,8 @@ same binary also serves (013).
     `models show`, `ai-gateway models`, `skill get`, `skill inspect`, `workflow show`); a stream
     (`events`, `session logs`, `task logs`, `daemon logs`); a write; a
     host-owned write (`repo add`, `repo update`, `repo rm`); and local only. `forge tunnel on|off`,
-    `models rank|enable|disable`, `dashboard set|rm|reset` and
+    `models rank|enable|disable`, `dashboard set|rm|reset`,
+    `agent install|upgrade|uninstall` (043, rule 48) and
     `ai-gateway add|edit|rm` (042) are local only:
     `local` writes them and syncs them to every host (037, rule 126).
 46. With `all`, the CLI reads a list from each ready host at the same time,

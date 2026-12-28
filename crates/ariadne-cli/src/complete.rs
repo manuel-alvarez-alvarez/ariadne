@@ -538,13 +538,33 @@ fn is_ulid(word: &str) -> bool {
 
 // ---- agents, prompts -----------------------------------------------------
 
-/// The registry agents, for `ariadne agent update <agent>` and every
+/// The installed and configured agents, for `ariadne agent update <agent>` and every
 /// `--agent` — the places an agent is named on its own, since what an agent
 /// *runs on* is chosen as a whole model (`--model`). In registry order, each
 /// with what discovery made of it.
 pub(crate) fn agent_ids() -> Vec<CompletionCandidate> {
+    agents(|agent| s(agent, "status") != "not_installed")
+}
+
+/// The agents that `ariadne agent install` takes.
+pub(crate) fn available_agents() -> Vec<CompletionCandidate> {
+    agents(|agent| s(agent, "status") == "not_installed")
+}
+
+/// The agents that `ariadne agent uninstall` takes.
+pub(crate) fn installed_agents() -> Vec<CompletionCandidate> {
+    agents(|agent| agent["install"].is_object())
+}
+
+/// The agents that `ariadne agent upgrade` takes.
+pub(crate) fn outdated_agents() -> Vec<CompletionCandidate> {
+    agents(|agent| agent["upgrade_version"].is_string())
+}
+
+fn agents(wanted: impl Fn(&Value) -> bool) -> Vec<CompletionCandidate> {
     fetch("/v1/acp-agents")
         .iter()
+        .filter(|agent| wanted(agent))
         .map(|agent| candidate(s(agent, "id"), s(agent, "status").to_string()))
         .collect()
 }

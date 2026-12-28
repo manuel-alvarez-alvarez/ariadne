@@ -460,6 +460,12 @@ fn first_argument_value(value: &serde_json::Value) -> Option<&str> {
     })
 }
 
+/// How the wire spells one value of an enum.
+fn word(value: &impl serde::Serialize) -> String {
+    let word = serde_json::to_value(value).unwrap_or_default();
+    word.as_str().unwrap_or_default().to_string()
+}
+
 /// One domain event as a line.
 fn domain_line(event: &DomainEvent) -> Line {
     let kind = event.kind().to_string();
@@ -565,6 +571,26 @@ fn domain_line(event: &DomainEvent) -> Line {
             kind,
             subject: f.source.daemon_id.clone(),
             detail: format!("fleet revision {}", f.revision),
+            session: None,
+            status: None,
+        },
+        DomainEvent::AcpAgentUpdated(a) => Line {
+            at: now(),
+            kind,
+            subject: a.id.clone(),
+            detail: match (&a.operation, &a.install) {
+                (Some(op), _) => match &op.error {
+                    Some(error) => format!("agent {} failed: {error}", word(&op.action)),
+                    None => format!(
+                        "agent {} {}: {}",
+                        word(&op.action),
+                        op.version,
+                        word(&op.phase)
+                    ),
+                },
+                (None, Some(install)) => format!("agent {} is installed", install.version),
+                (None, None) => "agent is not installed".into(),
+            },
             session: None,
             status: None,
         },

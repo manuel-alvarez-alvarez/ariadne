@@ -1,7 +1,7 @@
 //! Runtime discovery for ACP agents and their session configuration catalogs.
 
-use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -15,24 +15,29 @@ use futures_util::future::{BoxFuture, join_all};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 
 use ariadne_api::agents::{
     AcpAgentDto, AcpAgentSource, AcpAgentStatus, AcpCapabilitiesDto, AcpDegradation,
+    AgentInstallDto, AgentInstallKind, AgentOperationDto,
 };
 use ariadne_api::models::{EffortDto, ModelDto};
+use ariadne_api::stream::DomainEvent;
 use ariadne_client::endpoint::AcpAgentConfig;
-use ariadne_store::Store;
+use ariadne_core::models::agent_of;
+use ariadne_store::{InstalledAgent, Store, StoreError};
 
 use crate::acp::{apply_agent_launch_environment, find_config_option};
 use crate::acp_calls::call;
-use crate::acp_index;
-pub use crate::acp_index::ManagerHomes;
+use crate::acp_index::{self, IndexAgent};
 use crate::acp_transport::pipes;
+use crate::agent_install::{ArchiveFetch, ArchiveLimits, Failure, Installer, Operations};
+use crate::bus::EventBus;
 use crate::timeouts::Timeouts;
 
 /// The snapshot of the published ACP registry index Ariadne ships, vendored
 /// under `acp-registry/` on the date its README records. It says what every
-/// ACP agent is run by; the daemon's `PATH` says which of them is here.
+/// ACP agent is installed from; the store says which of them is here.
 pub const SHIPPED_INDEX: &str = include_str!("../acp-registry/registry.json");
 
 /// Update this date with the vendored snapshot and its README.
@@ -42,38 +47,38 @@ const SHIPPED_INDEX_DATE: &str = "2026-12-28T00:00:00Z";
 pub struct AgentRegistry {
     entries: Arc<std::sync::RwLock<Vec<RegistryEntry>>>,
     custom: Arc<Vec<AcpAgentConfig>>,
-    path: Arc<OsString>,
+    /// The index the daemon ships.
     index: Arc<str>,
-    manager_homes: Arc<ManagerHomes>,
-    discovery: Arc<tokio::sync::Mutex<()>>,
+    /// The agents of the index in use.
+    indexed: Arc<std::sync::RwLock<Arc<Vec<IndexAgent>>>>,
+    /// Held while the entries and their results are replaced.
+    pub(crate) discovery: Arc<tokio::sync::Mutex<()>>,
     results: Arc<RwLock<Vec<Discovery>>>,
     probe_cwd: Arc<PathBuf>,
     /// Where each agent's catalog is kept across restarts, under its version.
-    store: Store,
-    timeouts: Timeouts,
+    pub(crate) store: Store,
+    pub(crate) timeouts: Timeouts,
     /// How a registry index's bytes are fetched: [`HttpsFetch`] outside
     /// tests.
     fetch: Arc<dyn IndexFetch>,
+    pub(crate) installer: Installer,
+    pub(crate) operations: Operations,
+    /// Read by a launch until its session names the version it runs, and
+    /// written by whoever moves or removes a version directory (043, rule 33).
+    pub(crate) files: Arc<RwLock<()>>,
+    /// Who is told that an agent changed; nobody before the daemon has a bus.
+    events: Option<EventBus>,
 }
 
 #[derive(Clone)]
 struct RegistryEntry {
     id: String,
     command: Vec<String>,
-    /// The file a probe starts: the one discovery found on the `PATH` it
-    /// searched, or the program of a configured command.
-    program: PathBuf,
     source: AcpAgentSource,
-    /// Whether the `PATH` answered for this entry under the name of its
-    /// package rather than a name the agent is known by. A package name is
-    /// nobody's in particular, so a probe that shows the program is not an
-    /// ACP agent takes the entry off the registry rather than listing it.
-    named_by_package: bool,
-    /// Set where `named_by_package` is true and neither the symlink chain
-    /// nor a package manager's own file proved it: the registry package,
-    /// unpinned, that the probe's `agentInfo.name` has to answer before this
-    /// entry is kept at all, timeout included.
-    unproven_package: Option<String>,
+    /// The environment that the index gives an installed agent.
+    env: BTreeMap<String, String>,
+    /// The version of an installed agent, and None for a configured one.
+    version: Option<String>,
     /// Why this entry is refused outright, where it is: a configuration
     /// error, permanent until the config changes. A duplicate id is already
     /// another entry's, and only that one may answer for it. A refused entry
@@ -85,15 +90,68 @@ struct RegistryEntry {
     icon: Option<String>,
 }
 
-/// Why an entry is refused, or `None` for one in good standing: its id is
-/// empty or carries the catalog's `:` delimiter, or an entry before it
-/// already holds it. The rule is the id's, not the config's, so an index that
-/// names an agent Ariadne could never pin is refused the same way.
-///
-/// The ids an index entry takes are counted apart from the configured ones:
-/// a configured entry replaces the agent of a discovered id rather than
-/// duplicating it.
-fn refusal(id: &str, taken: &std::collections::HashSet<String>) -> Option<String> {
+impl RegistryEntry {
+    /// The entry of an installed agent: it starts the program of its record.
+    fn installed(record: &InstalledAgent, program: &Path, icon: Option<String>) -> Self {
+        Self {
+            id: record.id.clone(),
+            command: std::iter::once(program.to_string_lossy().into_owned())
+                .chain(record.args())
+                .collect(),
+            source: AcpAgentSource::Registry,
+            env: record.env(),
+            version: Some(record.version.clone()),
+            refused: None,
+            icon,
+        }
+    }
+
+    /// Why an installed agent cannot start, where its program is gone.
+    fn missing(&self) -> Option<String> {
+        let version = self.version.as_ref()?;
+        let program = self.command.first()?;
+        (!Path::new(program).is_file()).then(|| {
+            format!(
+                "the files of {id} {version} are missing; run \"ariadne agent install {id}\"",
+                id = self.id
+            )
+        })
+    }
+}
+
+/// What a launch starts for one agent.
+pub(crate) struct AgentProgram {
+    pub(crate) command: Vec<String>,
+    pub(crate) env: BTreeMap<String, String>,
+}
+
+/// The agent list entry of an index agent that is not installed.
+pub(crate) fn not_installed(agent: &IndexAgent, platform: &str) -> AcpAgentDto {
+    AcpAgentDto {
+        id: agent.id.clone(),
+        command: Vec::new(),
+        source: AcpAgentSource::Registry,
+        status: AcpAgentStatus::NotInstalled,
+        capabilities: AcpCapabilitiesDto::default(),
+        degraded: Vec::new(),
+        rejection_reason: None,
+        icon: agent.icon.clone(),
+        name: agent.name.clone(),
+        description: agent.description.clone(),
+        kind: agent.distribution(platform).map(|way| way.kind()),
+        index_version: Some(agent.version.clone()),
+        install: None,
+        upgrade_version: None,
+        pinned: false,
+        operation: None,
+    }
+}
+
+/// Why a configured entry is refused, or `None` for one in good standing: its
+/// id is empty or carries the catalog's `:` delimiter, or an entry before it
+/// already holds it. An installed agent with the id is no reason: the
+/// configured entry replaces it.
+fn refusal(id: &str, taken: &HashSet<String>) -> Option<String> {
     if id.trim().is_empty() {
         return Some("the id is empty; give the agent a stable id".into());
     }
@@ -110,38 +168,13 @@ fn refusal(id: &str, taken: &std::collections::HashSet<String>) -> Option<String
 }
 
 #[derive(Clone)]
-struct Discovery {
-    agent: AcpAgentDto,
+pub(crate) struct Discovery {
+    pub(crate) agent: AcpAgentDto,
     catalog: Catalog,
     /// The version the agent reported in `initialize`: what its catalog is
     /// kept under. An agent that reports none has its catalog read afresh on
     /// every probe, since nothing tells when it changes.
     version: Option<String>,
-    /// Whether the probe showed the program is no ACP agent at all: it never
-    /// negotiated the protocol, and it did not merely run out of time. A
-    /// probe that got that far answered for the agent, whatever it failed at
-    /// afterwards.
-    refuted: bool,
-    /// Whether the probe ran out of its time rather than answering, however
-    /// much it showed before then.
-    timed_out: bool,
-    /// The `agentInfo.name` the probe's `initialize` answered, once it
-    /// answered at all: what an unproven entry's package name is checked
-    /// against.
-    agent_info_name: Option<String>,
-}
-
-impl Discovery {
-    /// Whether this probe proved the program behind an unproven package name
-    /// is `expected`'s own: it negotiated the protocol, did not merely run
-    /// out of time doing so, and named itself as that package, unpinned. A
-    /// probe that reached this far but was rejected for some other gap — no
-    /// model option, say — still proved the identity; the rejection stands.
-    fn proves_package(&self, expected: &str) -> bool {
-        self.agent.capabilities.protocol_v1
-            && !self.timed_out
-            && self.agent_info_name.as_deref() == Some(expected)
-    }
 }
 
 /// What one `session/new` said about an agent's configuration.
@@ -169,18 +202,12 @@ struct Choice {
 }
 
 impl AgentRegistry {
-    /// The registry of a daemon: every agent of the shipped index that `path`
-    /// holds, and the configured agents over them. Probes run in `probe_cwd`,
-    /// and the catalogs they read are kept in `store`.
-    pub fn new(custom: &[AcpAgentConfig], probe_cwd: PathBuf, store: Store, path: &OsStr) -> Self {
-        Self::build(
-            custom,
-            probe_cwd,
-            store,
-            path,
-            SHIPPED_INDEX,
-            ManagerHomes::from_env(),
-        )
+    /// The registry of a daemon: the agents that Ariadne installed under
+    /// `home`, and the configured agents over them. Probes run in `home`, and
+    /// the catalogs they read are kept in `store`. An install finds its
+    /// package runner on `path`.
+    pub fn new(custom: &[AcpAgentConfig], home: PathBuf, store: Store, path: &OsStr) -> Self {
+        Self::test_registry(custom, home, store, path, SHIPPED_INDEX)
     }
 
     /// The same registry over an index the caller writes, so a test says
@@ -189,39 +216,79 @@ impl AgentRegistry {
     #[doc(hidden)]
     pub fn test_registry(
         custom: &[AcpAgentConfig],
-        probe_cwd: PathBuf,
+        home: PathBuf,
         store: Store,
         path: &OsStr,
         index: &str,
-        manager_homes: ManagerHomes,
     ) -> Self {
-        Self::build(custom, probe_cwd, store, path, index, manager_homes)
-    }
-
-    fn build(
-        custom: &[AcpAgentConfig],
-        probe_cwd: PathBuf,
-        store: Store,
-        path: &OsStr,
-        index: &str,
-        manager_homes: ManagerHomes,
-    ) -> Self {
-        let manager_homes = Arc::new(manager_homes);
-        let entries = Self::entries(custom, path, index, &manager_homes);
+        let indexed = acp_index::read(index);
+        let installer = Installer::new(&home, path.to_os_string());
+        // The installed agents join when discovery reads their records.
+        let entries = Self::entries(custom, &[], &indexed, &installer);
         let results = entries.iter().map(not_probed).collect();
         Self {
             entries: Arc::new(std::sync::RwLock::new(entries)),
             custom: Arc::new(custom.to_vec()),
-            path: Arc::new(path.to_os_string()),
             index: Arc::from(index),
-            manager_homes,
+            indexed: Arc::new(std::sync::RwLock::new(Arc::new(indexed))),
             discovery: Arc::default(),
             results: Arc::new(RwLock::new(results)),
-            probe_cwd: Arc::new(probe_cwd),
+            probe_cwd: Arc::new(home),
             store,
             timeouts: Timeouts::default(),
             fetch: Arc::new(HttpsFetch),
+            installer,
+            operations: Operations::default(),
+            files: Arc::default(),
+            events: None,
         }
+    }
+
+    /// The same registry, telling `events` of each agent that changes. An
+    /// ended session is where an old version loses its last user, so its
+    /// files go then.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        let mut ended = events.subscribe();
+        self.events = Some(events);
+        let registry = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let event = tokio::select! {
+                    () = registry.operations.stopped() => return,
+                    event = ended.recv() => event,
+                };
+                match event {
+                    Ok(event) => {
+                        if let DomainEvent::SessionUpdated(session) = event.event
+                            && !session.status.is_live()
+                        {
+                            registry
+                                .remove_unused(agent_of(&session.model), false)
+                                .await;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        registry.remove_unused_everywhere().await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        self
+    }
+
+    /// The same registry with a test's archives, limits and platform.
+    #[doc(hidden)]
+    pub fn with_archives(
+        mut self,
+        fetch: Arc<dyn ArchiveFetch>,
+        limits: ArchiveLimits,
+        platform: &str,
+    ) -> Self {
+        self.installer.fetch = fetch;
+        self.installer.limits = limits;
+        self.installer.platform = platform.into();
+        self
     }
 
     /// The same registry, fetching a registry index over `fetch` rather
@@ -234,36 +301,29 @@ impl AgentRegistry {
         self
     }
 
+    /// The installed agents in index order, then the ones that left the index,
+    /// then the configured agents. A configured entry with the id of an
+    /// installed agent replaces it in its place: the user's command is the
+    /// one to run. Every other id is kept by the first entry that holds it,
+    /// in configuration order.
     fn entries(
         custom: &[AcpAgentConfig],
-        path: &OsStr,
-        index: &str,
-        manager_homes: &ManagerHomes,
+        records: &[InstalledAgent],
+        indexed: &[IndexAgent],
+        installer: &Installer,
     ) -> Vec<RegistryEntry> {
-        let mut found_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut entries: Vec<RegistryEntry> = acp_index::installed(index, path, manager_homes)
+        let place = |id: &str| indexed.iter().position(|agent| agent.id == id);
+        let icon_of = |id: &str| place(id).and_then(|at| indexed[at].icon.clone());
+        let mut records: Vec<&InstalledAgent> = records.iter().collect();
+        records.sort_by_key(|record| (place(&record.id).unwrap_or(usize::MAX), record.id.clone()));
+        let mut entries: Vec<RegistryEntry> = records
             .into_iter()
-            .map(|found| {
-                let refused = refusal(&found.id, &found_ids);
-                found_ids.insert(found.id.clone());
-                RegistryEntry {
-                    id: found.id,
-                    command: found.command,
-                    program: found.program,
-                    source: AcpAgentSource::Registry,
-                    named_by_package: found.named_by_package,
-                    unproven_package: found.unproven_package,
-                    refused,
-                    icon: found.icon,
-                }
+            .map(|record| {
+                let icon = icon_of(&record.id).or_else(|| recorded(record).and_then(|a| a.icon));
+                RegistryEntry::installed(record, &installer.program(record), icon)
             })
             .collect();
-        // A configured entry with a discovered id replaces it, wherever the
-        // discovered agent stands: the user's command is the one to run.
-        // Every other id is kept by the first entry that holds it, in
-        // configuration order.
-        let index_icons = acp_index::icons(index);
-        let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut taken: HashSet<String> = HashSet::new();
         for agent in custom {
             let refused = refusal(&agent.id, &taken);
             taken.insert(agent.id.clone());
@@ -274,42 +334,73 @@ impl AgentRegistry {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_string)
-                .or_else(|| index_icons.get(&agent.id).cloned());
+                .or_else(|| icon_of(&agent.id));
             let entry = RegistryEntry {
                 id: agent.id.clone(),
                 command: agent.command.clone(),
-                program: agent.command.first().cloned().unwrap_or_default().into(),
                 source: AcpAgentSource::Config,
-                named_by_package: false,
-                unproven_package: None,
+                env: BTreeMap::new(),
+                version: None,
                 refused,
                 icon,
             };
-            let discovered = entries
+            let installed = entries
                 .iter_mut()
-                .find(|discovered| discovered.id == agent.id)
+                .find(|installed| installed.id == agent.id)
                 .filter(|_| replaces);
-            match discovered {
-                Some(discovered) => *discovered = entry,
+            match installed {
+                Some(installed) => *installed = entry,
                 None => entries.push(entry),
             }
         }
         entries
     }
 
+    /// The entries as the records and the index have them now.
+    async fn current_entries(&self) -> Result<Vec<RegistryEntry>, StoreError> {
+        let records = self.store.installed_agents().await?;
+        let indexed = self.index_agents();
+        Ok(Self::entries(
+            &self.custom,
+            &records,
+            &indexed,
+            &self.installer,
+        ))
+    }
+
+    fn index_agents(&self) -> Arc<Vec<IndexAgent>> {
+        self.indexed.read().unwrap().clone()
+    }
+
+    /// The agent that the index has under `id`.
+    pub(crate) fn indexed(&self, id: &str) -> Option<IndexAgent> {
+        self.index_agents()
+            .iter()
+            .find(|agent| agent.id == id)
+            .cloned()
+    }
+
+    /// Whether a configured entry holds `id`.
+    pub(crate) fn is_custom(&self, id: &str) -> bool {
+        self.custom.iter().any(|agent| agent.id == id)
+    }
+
     /// The same registry, probing and listing agents as long as `timeouts`
     /// says.
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
+        self.installer.timeouts = timeouts;
         self
     }
 
     /// Discovery as a daemon start runs it: every agent is asked to
     /// `initialize`, and only one whose version has no kept catalog opens a
-    /// session to read one.
+    /// session to read one. The files that nothing uses go first.
     pub async fn discover(&self) -> Vec<AcpAgentDto> {
+        self.remove_unused_everywhere().await;
         let _guard = self.discovery.lock().await;
-        self.probe_all(false, None).await
+        self.probe_all(false, None).await;
+        self.agents().await
     }
 
     /// Populate discovery results with the exact snapshot produced by probing
@@ -321,7 +412,7 @@ impl AgentRegistry {
     #[doc(hidden)]
     pub async fn seed_default_stub(&self) {
         let _guard = self.discovery.lock().await;
-        let entries = self.entries.read().unwrap().clone();
+        let entries = self.current_entries().await.expect("read the records");
         let capabilities = AcpCapabilitiesDto {
             stdio: true,
             protocol_v1: true,
@@ -349,25 +440,15 @@ impl AgentRegistry {
                     return rejected(entry, reason.clone());
                 }
                 Discovery {
-                    agent: AcpAgentDto {
-                        id: entry.id.clone(),
-                        command: entry.command.clone(),
-                        source: entry.source,
-                        status: AcpAgentStatus::Ready,
-                        capabilities: capabilities.clone(),
-                        degraded: Vec::new(),
-                        rejection_reason: None,
-                        icon: entry.icon.clone(),
-                    },
+                    agent: listed(entry, AcpAgentStatus::Ready, capabilities.clone(), None),
                     catalog: catalog.clone(),
                     version: None,
-                    refuted: false,
-                    timed_out: false,
-                    agent_info_name: None,
                 }
             })
             .collect();
-        *self.results.write().await = discovered;
+        let mut results = self.results.write().await;
+        *self.entries.write().unwrap() = entries;
+        *results = discovered;
     }
 
     /// Discovery on demand: every agent opens a session and its catalog is
@@ -375,10 +456,12 @@ impl AgentRegistry {
     /// configured, or installed locally.
     pub async fn refresh(&self) -> Vec<AcpAgentDto> {
         let _guard = self.discovery.lock().await;
-        self.probe_all(true, None).await
+        self.probe_all(true, None).await;
+        self.agents().await
     }
 
-    /// Download and keep an accepted index before searching PATH and probing.
+    /// Download and keep an accepted index before probing. It installs
+    /// nothing; each agent that the index has a newer version of is announced.
     pub(crate) async fn download_and_refresh(&self, url: &str) -> Vec<AcpAgentDto> {
         let _guard = self.discovery.lock().await;
         let index = match self.download_index(url).await {
@@ -388,7 +471,21 @@ impl AgentRegistry {
                 None
             }
         };
-        self.probe_all(true, index.as_deref()).await
+        let before: BTreeMap<String, Option<String>> = self
+            .agents()
+            .await
+            .into_iter()
+            .map(|agent| (agent.id, agent.upgrade_version))
+            .collect();
+        self.probe_all(true, index.as_deref()).await;
+        let agents = self.agents().await;
+        for agent in &agents {
+            let older = before.get(&agent.id).and_then(Option::as_ref);
+            if agent.upgrade_version.as_ref() != older {
+                self.announce(agent.clone());
+            }
+        }
+        agents
     }
 
     async fn download_index(&self, url: &str) -> Result<String> {
@@ -433,12 +530,19 @@ impl AgentRegistry {
 
     /// Probe every command concurrently, replace the results as one snapshot,
     /// and keep every catalog read afresh under its agent's version.
-    async fn probe_all(&self, reread: bool, downloaded: Option<&str>) -> Vec<AcpAgentDto> {
+    async fn probe_all(&self, reread: bool, downloaded: Option<&str>) {
         let index = match downloaded {
             Some(index) => index.to_string(),
             None => self.selected_index().await,
         };
-        let entries = Self::entries(&self.custom, &self.path, &index, &self.manager_homes);
+        *self.indexed.write().unwrap() = Arc::new(acp_index::read(&index));
+        let entries = match self.current_entries().await {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(error = %error, "reading the installed agents failed");
+                self.entries.read().unwrap().clone()
+            }
+        };
         // Every kept catalog is on hand, a refresh included: a refresh reads
         // the catalogs again rather than trusting these, but a probe that
         // runs out of time still falls back on the one it did not replace.
@@ -454,39 +558,10 @@ impl AgentRegistry {
                 if let Some(reason) = &entry.refused {
                     return rejected(&entry, reason.clone());
                 }
-                probe(entry, &cwd, cached, reread, self.timeouts.probe).await
+                probe(&entry, &cwd, cached, reread, self.timeouts.probe).await
             }
         });
-        let discovered = join_all(probes).await;
-        // A name only a package gives is another program's as easily as the
-        // agent's. One proven by the symlink chain or a manager's own file
-        // stands unless the probe shows it is no ACP agent at all; one
-        // unproven stands only where the probe itself named it the package,
-        // unpinned — timeout included, since silence proves nothing here.
-        // Either way, what fails to stand is registered no more than an
-        // agent the `PATH` never had.
-        let (entries, discovered): (Vec<RegistryEntry>, Vec<Discovery>) = entries
-            .into_iter()
-            .zip(discovered)
-            .filter(|(entry, result)| {
-                let mistaken = entry.refused.is_none()
-                    && match &entry.unproven_package {
-                        Some(expected) => !result.proves_package(expected),
-                        None => entry.named_by_package && result.refuted,
-                    };
-                if mistaken {
-                    tracing::info!(
-                        agent = entry.id,
-                        command = entry.command.join(" "),
-                        program = %entry.program.display(),
-                        reason = result.agent.rejection_reason.as_deref().unwrap_or_default(),
-                        "a program under the package name of an agent is not that agent; it is registered as nothing"
-                    );
-                }
-                !mistaken
-            })
-            .unzip();
-
+        let discovered: Vec<Discovery> = join_all(probes).await;
         for result in &discovered {
             let (AcpAgentStatus::Ready, Some(version)) = (result.agent.status, &result.version)
             else {
@@ -502,14 +577,86 @@ impl AgentRegistry {
             }
         }
 
-        let agents = discovered
-            .iter()
-            .map(|result| result.agent.clone())
-            .collect();
         let mut results = self.results.write().await;
         *self.entries.write().unwrap() = entries;
         *results = discovered;
-        agents
+    }
+
+    /// Read the records again after one changed. Every entry that is still
+    /// the same keeps its result, and `probed` is the answer of the one that
+    /// changed. The caller holds `discovery`.
+    pub(crate) async fn rebuild(&self, probed: Option<Discovery>) -> Result<(), StoreError> {
+        let entries = self.current_entries().await?;
+        if let Some(probed) = &probed
+            && probed.agent.status == AcpAgentStatus::Ready
+            && let Some(version) = &probed.version
+            && !self.is_custom(&probed.agent.id)
+        {
+            self.keep_catalog(&probed.agent, version, &probed.catalog)
+                .await;
+        }
+        let mut results = self.results.write().await;
+        let rebuilt = entries
+            .iter()
+            .map(|entry| {
+                let same = |result: &&Discovery| {
+                    let agent = &result.agent;
+                    agent.id == entry.id
+                        && agent.source == entry.source
+                        && agent.command == entry.command
+                };
+                match &entry.refused {
+                    Some(reason) => rejected(entry, reason.clone()),
+                    None => probed
+                        .iter()
+                        .chain(results.iter())
+                        .find(same)
+                        .cloned()
+                        .unwrap_or_else(|| not_probed(entry)),
+                }
+            })
+            .collect();
+        *self.entries.write().unwrap() = entries;
+        *results = rebuilt;
+        Ok(())
+    }
+
+    /// Probe the program of a record that this machine just got.
+    pub(crate) async fn probe_record(
+        &self,
+        record: &InstalledAgent,
+        stop: &CancellationToken,
+    ) -> Result<Discovery, Failure> {
+        let icon = recorded(record).and_then(|agent| agent.icon);
+        let entry = RegistryEntry::installed(record, &self.installer.program(record), icon);
+        let limit = self.timeouts.agent_install_probe;
+        tokio::select! {
+            probed = probe(&entry, &self.probe_cwd, None, true, limit) => Ok(probed),
+            () = stop.cancelled() => Err(Failure::Stopped),
+        }
+    }
+
+    /// Whether the last probe of `id` rejected it.
+    pub(crate) async fn is_rejected(&self, id: &str) -> bool {
+        let results = self.results.read().await;
+        results
+            .iter()
+            .any(|result| result.agent.id == id && result.agent.status == AcpAgentStatus::Rejected)
+    }
+
+    /// Tell every client how `id` is now.
+    pub(crate) async fn publish(&self, id: &str) {
+        if self.events.is_some()
+            && let Some(agent) = self.agent(id).await
+        {
+            self.announce(agent);
+        }
+    }
+
+    pub(crate) fn announce(&self, agent: AcpAgentDto) {
+        if let Some(events) = &self.events {
+            events.acp_agent_updated(agent);
+        }
     }
 
     /// Every catalog the store keeps, by agent id. One the store cannot give
@@ -551,29 +698,103 @@ impl AgentRegistry {
         }
     }
 
+    /// Every installed and configured agent, then every other agent of the
+    /// index, as `GET /v1/acp-agents` lists them.
     pub async fn agents(&self) -> Vec<AcpAgentDto> {
-        self.results
+        let facts = self.facts().await;
+        let mut agents: Vec<AcpAgentDto> = self
+            .results
             .read()
             .await
             .iter()
             .map(|result| result.agent.clone())
-            .collect()
+            .collect();
+        let known: HashSet<String> = agents.iter().map(|agent| agent.id.clone()).collect();
+        agents.extend(
+            facts
+                .indexed
+                .iter()
+                .filter(|agent| !known.contains(&agent.id))
+                .map(|agent| not_installed(agent, &self.installer.platform)),
+        );
+        for agent in &mut agents {
+            facts.complete(agent, &self.installer.platform);
+        }
+        agents
     }
 
-    /// The command one registry agent is spawned with, by its stable id —
-    /// what the launcher runs for a session pinned to that agent. `None`
-    /// where nothing in the registry carries the id. A refused entry — a
+    /// The agents that a session can be pinned to: installed or configured.
+    pub(crate) async fn known(&self) -> Vec<AcpAgentDto> {
+        let mut agents = self.agents().await;
+        agents.retain(|agent| agent.status != AcpAgentStatus::NotInstalled);
+        agents
+    }
+
+    /// The one agent of the list with this id.
+    pub(crate) async fn agent(&self, id: &str) -> Option<AcpAgentDto> {
+        let agents = self.agents().await;
+        agents.into_iter().find(|agent| agent.id == id)
+    }
+
+    /// Everything the list says that no probe measured. What the store cannot
+    /// give back is left out, so a fault there never hides an agent.
+    async fn facts(&self) -> Facts {
+        let records = self.store.installed_agents().await.unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "reading the installed agents failed");
+            Vec::new()
+        });
+        let pinned = self.store.pinned_agents().await.unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "reading the pinned agents failed");
+            HashSet::new()
+        });
+        Facts {
+            indexed: self.index_agents(),
+            records: records
+                .into_iter()
+                .map(|record| (record.id.clone(), record))
+                .collect(),
+            pinned,
+            operations: self.operations.shown(),
+        }
+    }
+
+    /// What a launch of `id` starts for `session`. The session row names the
+    /// version from here on, which is what keeps its files (043, rule 33).
+    pub(crate) async fn launch_program(&self, id: &str, session: &str) -> Result<AgentProgram> {
+        let _files = self.files.read().await;
+        let Some(entry) = self.entry_of(id) else {
+            if self.indexed(id).is_some() {
+                bail!("agent {id} is not installed; run \"ariadne agent install {id}\"");
+            }
+            bail!("the ACP registry holds no agent `{id}`");
+        };
+        if let Some(reason) = entry.missing() {
+            bail!(reason);
+        }
+        self.store
+            .set_session_agent_version(session, entry.version.as_deref())
+            .await?;
+        Ok(AgentProgram {
+            command: entry.command,
+            env: entry.env,
+        })
+    }
+
+    /// The command one registry agent is spawned with, by its stable id.
+    /// `None` where no installed or configured agent carries the id. A refused entry — a
     /// duplicate of an earlier entry's — never answers: the id belongs to
     /// its first holder.
     pub fn command_of(&self, id: &str) -> Option<Vec<String>> {
         self.entry_of(id).map(|entry| entry.command.clone())
     }
 
-    /// The resolved icon URL of one registry agent, by its stable id. `None`
-    /// where nothing in the registry holds the id, the entry was refused, or
-    /// it carries no icon URL.
+    /// The icon URL of one agent, by its stable id, installed or not. `None`
+    /// where nothing holds the id, or it carries no icon URL.
     pub(crate) fn icon_of(&self, id: &str) -> Option<String> {
-        self.entry_of(id).and_then(|entry| entry.icon)
+        match self.entry_of(id) {
+            Some(entry) => entry.icon,
+            None => self.indexed(id)?.icon,
+        }
     }
 
     fn entry_of(&self, id: &str) -> Option<RegistryEntry> {
@@ -632,6 +853,59 @@ impl AgentRegistry {
             })
             .collect()
     }
+}
+
+/// What the list says of the agents beside their probes.
+struct Facts {
+    indexed: Arc<Vec<IndexAgent>>,
+    records: BTreeMap<String, InstalledAgent>,
+    pinned: HashSet<String>,
+    operations: BTreeMap<String, AgentOperationDto>,
+}
+
+impl Facts {
+    fn complete(&self, agent: &mut AcpAgentDto, platform: &str) {
+        agent.pinned = self.pinned.contains(&agent.id);
+        agent.operation = self.operations.get(&agent.id).cloned();
+        let indexed = self.indexed.iter().find(|entry| entry.id == agent.id);
+        let record = self.records.get(&agent.id);
+        // The record still names an agent that left the index.
+        let kept = match indexed {
+            Some(_) => None,
+            None => record.and_then(recorded),
+        };
+        if let Some(entry) = indexed.or(kept.as_ref()) {
+            agent.name = entry.name.clone();
+            agent.description = entry.description.clone();
+            if agent.source == AcpAgentSource::Registry {
+                agent.kind = entry.distribution(platform).map(|way| way.kind());
+            }
+        }
+        if agent.source == AcpAgentSource::Config {
+            return;
+        }
+        agent.index_version = indexed.map(|entry| entry.version.clone());
+        agent.install = record.map(|record| AgentInstallDto {
+            version: record.version.clone(),
+            kind: match record.kind.as_str() {
+                "binary" => AgentInstallKind::Binary,
+                "npx" => AgentInstallKind::Npx,
+                _ => AgentInstallKind::Uvx,
+            },
+            installed_at: record.installed_at.clone(),
+        });
+        agent.upgrade_version = agent
+            .index_version
+            .clone()
+            .zip(record)
+            .filter(|(newer, record)| acp_index::is_newer(newer, &record.version))
+            .map(|(newer, _)| newer);
+    }
+}
+
+/// The index entry that a record keeps.
+fn recorded(record: &InstalledAgent) -> Option<IndexAgent> {
+    IndexAgent::read(&serde_json::from_str(&record.entry).ok()?).ok()
 }
 
 /// Refuse a registry index URL that is not `https`: the index names the
@@ -712,40 +986,46 @@ fn not_probed(entry: &RegistryEntry) -> Discovery {
 }
 
 fn rejected(entry: &RegistryEntry, reason: String) -> Discovery {
-    rejected_with(
-        entry,
-        AcpCapabilitiesDto::default(),
-        reason,
-        false,
-        false,
-        None,
-    )
+    rejected_with(entry, AcpCapabilitiesDto::default(), reason)
 }
 
 fn rejected_with(
     entry: &RegistryEntry,
     capabilities: AcpCapabilitiesDto,
     reason: String,
-    refuted: bool,
-    timed_out: bool,
-    agent_info_name: Option<String>,
 ) -> Discovery {
     Discovery {
-        agent: AcpAgentDto {
-            id: entry.id.clone(),
-            command: entry.command.clone(),
-            source: entry.source,
-            status: AcpAgentStatus::Rejected,
-            capabilities,
-            degraded: Vec::new(),
-            rejection_reason: Some(reason),
-            icon: entry.icon.clone(),
-        },
+        agent: listed(entry, AcpAgentStatus::Rejected, capabilities, Some(reason)),
         catalog: Catalog::default(),
         version: None,
-        refuted,
-        timed_out,
-        agent_info_name,
+    }
+}
+
+/// What one probe says of an agent. [`Facts`] adds the rest when it is
+/// listed.
+fn listed(
+    entry: &RegistryEntry,
+    status: AcpAgentStatus,
+    capabilities: AcpCapabilitiesDto,
+    rejection_reason: Option<String>,
+) -> AcpAgentDto {
+    AcpAgentDto {
+        id: entry.id.clone(),
+        command: entry.command.clone(),
+        source: entry.source,
+        status,
+        capabilities,
+        degraded: Vec::new(),
+        rejection_reason,
+        icon: entry.icon.clone(),
+        name: entry.id.clone(),
+        description: None,
+        kind: None,
+        index_version: None,
+        install: None,
+        upgrade_version: None,
+        pinned: false,
+        operation: None,
     }
 }
 
@@ -757,18 +1037,22 @@ fn rejected_with(
 /// runs out of time hands it back rather than nothing: what the agent
 /// offers is replaced by an answer, never by silence.
 async fn probe(
-    entry: RegistryEntry,
+    entry: &RegistryEntry,
     cwd: &Path,
     cached: Option<CachedCatalog>,
     reread: bool,
     timeout: Duration,
 ) -> Discovery {
-    let Some((_, args)) = entry.command.split_first() else {
-        return rejected(&entry, "command is empty".into());
+    let Some((program, args)) = entry.command.split_first() else {
+        return rejected(entry, "command is empty".into());
     };
-    let mut command = Command::new(&entry.program);
+    if let Some(reason) = entry.missing() {
+        return rejected(entry, reason);
+    }
+    let mut command = Command::new(program);
     command
         .args(args)
+        .envs(&entry.env)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -780,14 +1064,14 @@ async fn probe(
         Ok(child) => child,
         Err(error) => {
             return rejected(
-                &entry,
+                entry,
                 format!("starting `{}`: {error}", entry.command.join(" ")),
             );
         }
     };
     let mut capabilities = AcpCapabilitiesDto::default();
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return rejected(&entry, "agent did not open stdio".into());
+        return rejected(entry, "agent did not open stdio".into());
     };
     capabilities.stdio = true;
     // A probe answers nothing: the SDK rejects a request it has no handler
@@ -797,7 +1081,6 @@ async fn probe(
     // with every capability it showed before it stopped answering.
     let mut discovered = None;
     let mut opened_session = None;
-    let mut agent_info_name = None;
     let result = tokio::time::timeout(
         timeout,
         Client
@@ -807,13 +1090,12 @@ async fn probe(
                 let shortcut = cached.clone().filter(|_| !reread);
                 discovered = Some(
                     probe_protocol(
-                        &entry,
+                        entry,
                         &cx,
                         cwd,
                         shortcut,
                         &mut opened_session,
                         &mut capabilities,
-                        &mut agent_info_name,
                     )
                     .await,
                 );
@@ -835,22 +1117,12 @@ async fn probe(
     if is_opencode(&entry.id)
         && let Some(session_id) = opened_session
     {
-        delete_opencode_catalog_session(&entry, cwd, &session_id, timeout).await;
+        delete_opencode_catalog_session(entry, cwd, &session_id, timeout).await;
     }
     match result {
         Ok(discovery) => discovery,
         Err(error) => {
-            // Nothing spoke ACP here, and time is not what it ran out of:
-            // whatever this program is, it is not the agent.
-            let refuted = !capabilities.protocol_v1 && !timed_out;
-            let mut rejection = rejected_with(
-                &entry,
-                capabilities,
-                format!("{error:#}"),
-                refuted,
-                timed_out,
-                agent_info_name,
-            );
+            let mut rejection = rejected_with(entry, capabilities, format!("{error:#}"));
             // A probe out of time said nothing about the models. The catalog
             // the store kept for this very command is still the agent's last
             // word, and it stays on offer until an answer replaces it: a busy
@@ -871,16 +1143,11 @@ async fn probe_protocol(
     cached: Option<CachedCatalog>,
     opened_session: &mut Option<String>,
     capabilities: &mut AcpCapabilitiesDto,
-    agent_info_name: &mut Option<String>,
 ) -> Result<Discovery> {
     let initialized = call(cx, "initialize", initialize())
         .await
         .context("initialize failed")?;
     capabilities.protocol_v1 = initialized.protocol_version == ProtocolVersion::V1;
-    *agent_info_name = initialized
-        .agent_info
-        .as_ref()
-        .map(|info| info.name.clone());
     if !capabilities.protocol_v1 {
         bail!("agent did not negotiate ACP version 1");
     }
@@ -915,22 +1182,11 @@ async fn probe_protocol(
     if !capabilities.session_load {
         degraded.push(AcpDegradation::NoRestartResume);
     }
+    let ready = listed(entry, AcpAgentStatus::Ready, capabilities.clone(), None);
     Ok(Discovery {
-        agent: AcpAgentDto {
-            id: entry.id.clone(),
-            command: entry.command.clone(),
-            source: entry.source,
-            status: AcpAgentStatus::Ready,
-            capabilities: capabilities.clone(),
-            degraded,
-            rejection_reason: None,
-            icon: entry.icon.clone(),
-        },
+        agent: AcpAgentDto { degraded, ..ready },
         catalog,
         version,
-        refuted: false,
-        timed_out: false,
-        agent_info_name: agent_info_name.clone(),
     })
 }
 
@@ -1003,9 +1259,13 @@ async fn delete_opencode_catalog_session(
     session_id: &str,
     timeout: Duration,
 ) {
-    let mut command = Command::new(&entry.program);
+    let Some(program) = entry.command.first() else {
+        return;
+    };
+    let mut command = Command::new(program);
     command
         .args(["session", "delete", session_id])
+        .envs(&entry.env)
         .current_dir(cwd)
         .stdout(Stdio::null())
         .stderr(Stdio::null())

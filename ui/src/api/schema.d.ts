@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every discovered and configured ACP agent with its cached probe result. */
+        /**
+         * Every installed and configured ACP agent with its last probe result,
+         *     then every other agent of the index as `not_installed`.
+         */
         get: operations["acp-agents_list"];
         put?: never;
         post?: never;
@@ -30,7 +33,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Probe every registry entry and replace the cached discovery snapshot. */
+        /**
+         * Download the index, and probe every installed and configured agent
+         *     again. It installs nothing: an agent with a newer version in the index
+         *     gets an `upgrade_version`.
+         */
         post: operations["acp-agents_refresh"];
         delete?: never;
         options?: never;
@@ -56,6 +63,51 @@ export interface paths {
         get: operations["acp-agents_icon"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/acp-agents/{id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install an agent of the index at the version of the index.
+         * @description The answer comes when the install starts. `GET /v1/acp-agents` and the
+         *     event `acp_agent_updated` carry its `operation` until it ends.
+         */
+        post: operations["acp-agents_install"];
+        /**
+         * Remove an installed agent and its files. Its flags, pins and model
+         *     settings stay.
+         */
+        delete: operations["acp-agents_uninstall"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/acp-agents/{id}/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upgrade an installed agent to the version of the index. The old
+         *     version stays until the new one passes its probe.
+         */
+        post: operations["acp-agents_upgrade"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3427,10 +3479,15 @@ export interface components {
         /** @description One ACP agent known to the daemon and its latest discovery result. */
         AcpAgentDto: {
             capabilities: components["schemas"]["AcpCapabilitiesDto"];
-            /** @description Program followed by its arguments. */
+            /**
+             * @description Program followed by its arguments. Empty for an agent that is not
+             *     installed.
+             */
             command: string[];
             /** @description One flag for every optional capability that is absent. */
             degraded: components["schemas"]["AcpDegradation"][];
+            /** @description The description of the index entry, or null. */
+            description?: string | null;
             /**
              * @description The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
              *     else taken from the ACP registry index for its id, or null where
@@ -3439,20 +3496,31 @@ export interface components {
             icon?: string | null;
             /** @description Stable id used as the model-id prefix. */
             id: string;
+            /** @description The version of the index, or null. */
+            index_version?: string | null;
+            install?: components["schemas"]["AgentInstallDto"] | null;
+            kind?: components["schemas"]["AgentInstallKind"] | null;
+            /** @description The name of the index entry, else the id. */
+            name?: string;
+            operation?: components["schemas"]["AgentOperationDto"] | null;
+            /** @description True when an unfinished goal or task pins a model of the agent. */
+            pinned?: boolean;
             /** @description Why discovery rejected this agent. */
             rejection_reason?: string | null;
             /** @description Where the entry came from. */
             source: components["schemas"]["AcpAgentSource"];
             status: components["schemas"]["AcpAgentStatus"];
+            /** @description The version of the index where it is newer than the installed one. */
+            upgrade_version?: string | null;
         };
         /**
-         * @description Where one registry entry came from: an agent of the ACP registry index
-         *     found on the daemon's `PATH`, or an `[[acp_agents]]` entry of its config.
+         * @description Where one registry entry came from: an agent of the ACP registry index,
+         *     or an `[[acp_agents]]` entry of the daemon config.
          * @enum {string}
          */
         AcpAgentSource: "registry" | "config";
         /** @enum {string} */
-        AcpAgentStatus: "ready" | "rejected";
+        AcpAgentStatus: "ready" | "rejected" | "not_installed";
         /** @description Required and optional ACP capabilities measured by discovery. */
         AcpCapabilitiesDto: {
             model: boolean;
@@ -3593,6 +3661,49 @@ export interface components {
             summary: string;
             task_id?: string | null;
         };
+        /** @description The installed version of a registry agent. */
+        AgentInstallDto: {
+            installed_at: string;
+            kind: components["schemas"]["AgentInstallKind"];
+            version: string;
+        };
+        /**
+         * @description How a registry agent installs: a build of its own, an npm package or a
+         *     Python package.
+         * @enum {string}
+         */
+        AgentInstallKind: "binary" | "npx" | "uvx";
+        /** @enum {string} */
+        AgentOperationAction: "install" | "upgrade";
+        /**
+         * @description One install or upgrade of an agent. A success clears it. A failure stays
+         *     until the next operation of the agent or the next daemon start.
+         */
+        AgentOperationDto: {
+            action: components["schemas"]["AgentOperationAction"];
+            /** @description Why the operation failed. */
+            error?: string | null;
+            finished_at?: string | null;
+            phase: components["schemas"]["AgentOperationPhase"];
+            /**
+             * Format: int64
+             * @description The bytes of the archive so far, or null outside an archive download.
+             */
+            received_bytes?: number | null;
+            started_at: string;
+            state: components["schemas"]["AgentOperationState"];
+            /**
+             * Format: int64
+             * @description The length of the archive, or null where the server gives none.
+             */
+            total_bytes?: number | null;
+            /** @description The version that the operation installs. */
+            version: string;
+        };
+        /** @enum {string} */
+        AgentOperationPhase: "downloading" | "installing" | "probing";
+        /** @enum {string} */
+        AgentOperationState: "running" | "failed";
         /**
          * @description What one staffed agent spent on a task, named the way a reader addresses
          *     it: an agent has no name of its own, so its column and its skills are what
@@ -4462,6 +4573,14 @@ export interface components {
             data: components["schemas"]["FleetStateDto"];
             /** @enum {string} */
             event: "fleet_updated";
+        } | {
+            /**
+             * @description An operation, the installed version or the newer version of an agent
+             *     changed (043).
+             */
+            data: components["schemas"]["AcpAgentDto"];
+            /** @enum {string} */
+            event: "acp_agent_updated";
         };
         /**
          * @description One reasoning effort an entry can be run at: the name it is passed by, and
@@ -7371,6 +7490,125 @@ export interface operations {
             };
         };
     };
+    "acp-agents_install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the version of the index is installed already */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcpAgentDto"];
+                };
+            };
+            /** @description the install started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcpAgentDto"];
+                };
+            };
+            /** @description `unknown_agent` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `custom_agent`, `agent_installed` or `agent_busy` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "acp-agents_uninstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcpAgentDto"];
+                };
+            };
+            /** @description `unknown_agent` or `agent_not_installed` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `agent_busy` or `agent_in_use` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "acp-agents_upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the upgrade started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcpAgentDto"];
+                };
+            };
+            /** @description `unknown_agent` or `agent_not_installed` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `custom_agent`, `agent_current` or `agent_busy` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     agents_list: {
         parameters: {
             query?: never;
@@ -7414,7 +7652,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentConfigDto"];
                 };
             };
-            /** @description no such agent in the local registry or on any ready host */
+            /** @description no installed or configured agent has the id, here or on any ready host */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -75,8 +75,8 @@ tunnel_channel = "Tl13s4JZbHs6Ww60eXq7Ab"
                                    # (default: the one already stored, else a
                                    # random one kept on first use)
 
-[[acp_agents]]                     # an agent of your own, or one the registry
-id = "my-agent"                    # names under another command (default: [])
+[[acp_agents]]                     # an agent of your own, or one of the
+id = "my-agent"                    # registry with your command (default: [])
 command = ["my-agent", "acp"]      # program followed by its arguments
 icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg"
                                    # optional icon URL (default: the registry
@@ -381,9 +381,12 @@ Installed services keep their supervision. Open event streams do not delay the r
 `local` is always `in_sync`. Each change of `sync` publishes one
 `host_updated` event. See [Hosts](../specs/037-hosts.md).
 
-An `[[acp_agents]]` entry adds an ACP agent the shipped registry snapshot
-does not name, or replaces one it does name, command and all, by reusing its
-id. Its optional `icon` sets the icon URL returned on `GET /v1/acp-agents`;
+An `[[acp_agents]]` entry adds an ACP agent that the registry does not name,
+or replaces one that it does name, command and all, by reusing its id. Ariadne
+starts the command of the entry as it is, and never installs, upgrades or
+removes its program. The agents of the registry need no entry: [`ariadne agent
+install`](install.md#connect-an-agent) puts them under `agents/` in the
+Ariadne home. Its optional `icon` sets the icon URL returned on `GET /v1/acp-agents`;
 when omitted, an entry whose id appears in the registry index inherits that
 entry's icon. See [Installing Ariadne](install.md) for how the daemon discovers and
 probes agents, and [Permission modes](permissions.md) to choose, per
@@ -397,11 +400,13 @@ link with the same skill name is left untouched and reported in the daemon
 log; the skill remains available through Ariadne's normal index path.
 
 `POST /v1/acp-agents/refresh` downloads the index from `acp_registry_url`,
-then searches `PATH` again and probes every agent. The download has a
+then probes every installed and configured agent. It installs nothing. An
+installed agent that the index has a newer version of gets an
+`upgrade_version`, which `ariadne agent ls` shows. The download has a
 30-second timeout. The database keeps the last accepted document, its URL,
 and its fetch time in one row. A failed download or refused document logs a
-warning and keeps that row. Refresh still searches `PATH`, probes agents,
-and returns the agent list.
+warning and keeps that row. Refresh still probes the agents and returns the
+agent list.
 
 Startup downloads nothing. It uses the kept index only when its fetch time
 is after the snapshot date at midnight UTC. Otherwise, it uses the shipped

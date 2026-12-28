@@ -1,13 +1,14 @@
 ---
 id: agent-cli-adapters
 status: current
-updated: 2026-11-25
+updated: 2026-12-28
 areas: [daemon, core]
 commits: [ed1c40d3, 03fbf02d, 090c5158, e94647fd, a69b953f, 03f9c8b7]
 tests:
   - crates/ariadne-daemon/tests/it/adapters.rs
   - crates/ariadne-daemon/tests/it/agents.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
+  - crates/ariadne-daemon/tests/it/agent_install.rs
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/resume.rs
   - crates/ariadne-daemon/tests/it/skill_documents.rs
@@ -23,7 +24,7 @@ the launch file, and the resume.
 Every agent is an ACP agent in the daemon's registry. A launch runs the
 registry command of the agent the session's pin names, as a child of the
 daemon, and the ACP runtime (021) drives it from the launch file this spec
-describes.
+describes. What Ariadne installs, and how, is 043.
 
 ## Scope
 
@@ -38,82 +39,31 @@ skill says (017).
 
 ## Behavior
 
-1. The registry holds the agents of the ACP registry index that the daemon's
-   `PATH` holds, and every `[[acp_agents]]` entry of the daemon config, each
-   an `id`, a `command`, and an optional `icon`. `GET /v1/acp-agents` lists them
-   all, the discovered ones first, each with the `source` it came from —
-   `registry` or `config`. Each also carries an optional `icon`: the `icon`
+1. The registry holds the agents of the ACP registry index that Ariadne
+   installed (043, rules 1 to 5), and every `[[acp_agents]]` entry of the
+   daemon config, each an `id`, a `command`, and an optional `icon`. A program
+   on `PATH` is never a registry agent. `GET /v1/acp-agents` lists the
+   installed agents first, then the configured ones, then each other entry of
+   the index (043, rule 38), each with the `source` it came from — `registry`
+   or `config`. Each also carries an optional `icon`: the `icon`
    configured on an `[[acp_agents]]` entry, else the URL the index gives its
    id, and null where neither names one. `GET /v1/acp-agents/{id}/icon`
    proxies only the HTTP(S) icon URL recorded for a known agent, verifying an
    `image/*` response within 1 MiB and isolating it with a sandbox CSP and
-   `nosniff`. Ariadne installs nothing: the index is
-   vendored as a snapshot
-   (`crates/ariadne-daemon/acp-registry/`), and what exists here is whatever
-   `PATH` answers for.
-
-   An agent of the index takes the id the index gives it, and the command it
-   is looked up and started by comes from its distribution. A `binary`
-   distribution gives one name: the basename of the `cmd` of this platform's
-   build (`darwin-aarch64`, `darwin-x86_64`, `linux-aarch64` or
-   `linux-x86_64`), with its arguments behind it — `./goose` with `["acp"]`
-   is `goose acp`. An `npx` or `uvx` distribution gives up to three, tried in order:
-   the entry id, then the package without its `@scope/` and without its
-   version — `@google/gemini-cli` is `gemini` first and `gemini-cli` after
-   it — then the command that setup knows the package installs (037, rule
-   47), where it is neither: `@moonshot-ai/kimi-code` installs `kimi`. The
-   first name the `PATH` holds as an executable is the agent's
-   command, and an entry that no name of it finds is registered as nothing at
-   all.
-
-   A name only the package gives, or the command its package installs, has to
-   be the package's file as well. So does the command of a build that carries
-   the package's name and not the registry id, as `claude-agent-acp` does for
-   `claude-acp`: another program can carry it as easily. Such a name is tried
-   after every name that needs no proof, so a program that fails its proof
-   does not hide a `claude-acp` beside it. For all of these,
-   three checks prove it, in order, the first to prove it stopping the rest.
-   First, the symlink chain: the program found under the name, or a link on
-   the way to it, stands under the directories the package is unpacked into
-   — `@scope` and then the name, or the name alone. That is what npm and uv
-   leave behind. Second, where the chain never reaches the package — a
-   Volta shim links every tool it manages to one binary and tells them
-   apart by name alone, never by a link into the package — a package
-   manager's own file: Volta's own record of what it linked
-   (`$VOLTA_HOME/tools/user/bins/<name>.json`, default `~/.volta`, whose
-   `package` field has to name the same package, unpinned); a pnpm global
-   shim, a script rather than a symlink, whose own text has to hold a path
-   under the package's directories; or an asdf or mise install
-   (`<data dir>/installs/*/*/bin/<name>`, asdf's `$ASDF_DATA_DIR` default
-   `~/.asdf`, mise's `$MISE_DATA_DIR` default `$XDG_DATA_HOME/mise` else
-   `~/.local/share/mise`) that itself passes the symlink check. Third, where
-   neither proves it and the name is not on the daemon's own short skip
-   list — `code` starts it, the collision `@minimax-ai/code` makes with an
-   editor that speaks no ACP at all — the ACP probe itself, which rule 4
-   says how it decides.
-
-   A program of another origin than the package carries none of this, and
-   one on the skip list is passed over without being started at all, either
-   way the next name is tried. A name the agent itself is known by — its
-   registry id, or any other command of its own build — stands for the agent
-   wherever it was installed from, and is taken as it is found. Only the
-   absolute entries of the `PATH` are searched, in their own order: an empty
-   entry — and an empty `PATH` is one — or a relative one names the
-   directory the daemon was started in, which is not where its agents come
-   from. Such an entry is dropped, and the entries behind it are searched as
-   they always were.
-2. A registry id is any non-empty word without `:`, the delimiter that splits
-   a pin into its agent and its model. A configured entry whose id an agent of
-   the index already holds replaces that agent, where it stands: the
-   configured command is the one that is probed and launched. Between
-   configured entries the first holder of an id keeps it, in configuration
-   order, and between index entries the first holder keeps it too. An entry
-   with a taken id of its own kind, an empty id, or an id with `:` is listed
-   as rejected with the reason on it, is never probed, and never answers for
-   its id — an index entry as much as a configured one.
-3. Discovery probes every entry at once: it starts the command — for a
-   discovered agent, the very file the `PATH` search found — runs
-   `initialize`, and caches what it measured. An agent's catalog — its
+   `nosniff`. The index is vendored as a snapshot
+   (`crates/ariadne-daemon/acp-registry/`).
+2. The id of a configured entry is any non-empty word without `:`, the
+   delimiter that splits a pin into its agent and its model. A configured
+   entry whose id an installed agent already holds replaces that agent, where
+   it stands: the configured command is the one that is probed and launched.
+   Between configured entries the first holder of an id keeps it, in
+   configuration order. A configured entry with a taken id, an empty id, or an
+   id with `:` is listed as rejected with the reason on it, is never probed,
+   and never answers for its id. An entry of the index with an id outside 043
+   rule 3 is skipped.
+3. Discovery probes every installed and configured agent at once: it starts
+   the command — for an installed agent, the program of its record (043, rule
+   23) — runs `initialize`, and caches what it measured. An agent's catalog — its
    models and efforts — comes off a `session/new`, and the store keeps it
    under the command and the version the agent reported in `initialize`
    (`agentInfo.version`). A daemon start opens a session only on an agent
@@ -124,14 +74,14 @@ skill says (017).
    Startup downloads nothing. It takes the stored index only when its fetch
    time is after the shipped snapshot's date at midnight UTC. Otherwise,
    it takes the snapshot. `POST /v1/acp-agents/refresh` downloads the index
-   from `acp_registry_url`, then searches `PATH` again and reads every
-   catalog again. The default URL is
+   from `acp_registry_url`, then reads every catalog again. It installs
+   nothing. The default URL is
    `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`.
    `Timeouts::registry_download` bounds the download to 30 seconds.
    The store keeps one row: the URL, accepted document, and fetch time.
    Each good download replaces it. A failed download or refused document
-   logs a warning and keeps the last good copy. Refresh still searches
-   `PATH`, probes every entry, and returns the agent list.
+   logs a warning and keeps the last good copy. Refresh still probes
+   every agent, and returns the agent list.
 
    Discovery replaces the cache as one snapshot. The session a read
    opens is closed (`session/close`) where the agent advertises it. No
@@ -145,38 +95,21 @@ skill says (017).
    session — now, or at the version its kept catalog was read from — and
    offers a model option with at least one choice. Anything short of that is
    `rejected`, with the reason on the entry.
-
-   An entry the `PATH` answered for under the name of its package alone,
-   proven by the symlink chain or a package manager's own file (rule 1),
-   is the one exception: a probe that shows the program is no ACP agent at
-   all — it never negotiated the protocol, and it did not merely run out of
-   time — takes the entry off the registry, which then holds it no more
-   than it holds an agent the `PATH` never had. Only an answer does that. A
-   probe that ran out of time showed nothing either way and leaves the
-   agent listed with what it measured, so a loaded machine keeps the agents
-   its sessions are pinned to, and an agent that negotiated the protocol
-   answered for itself whatever it is rejected for afterwards.
-
-   An entry neither check proved is unproven, and its probe has the whole
-   answer rather than the last word: the entry is kept only where the probe
-   negotiates ACP version 1 and its `agentInfo.name` names the registry
-   package, unpinned, exactly. A wrong name, no `agentInfo` at all, a
-   failure to negotiate, or a probe that runs out of time all take the
-   entry off the registry the same way — timeout included, unlike the
-   proven entry above, since silence proves nothing of an identity nothing
-   else already vouched for.
 5. A ready agent that lacks an optional capability is degraded, one flag per
    gap: `no_efforts` for no effort option and `no_restart_resume` for no `session_load`.
 6. `GET /v1/models` lists the models of every agent whose catalog the
    registry knows: what a ready agent has just answered, and what a kept
    catalog holds for an agent whose probe ran out of time. An agent that
    answered and was rejected has no catalog and offers no model.
-7. Each registry agent has one list of extra flags. `GET /v1/agents` lists
-   every registry agent with its flags and an empty `default_flags`.
+7. Each installed or configured agent has one list of extra flags. `GET
+   /v1/agents` lists every such agent with its flags and an empty
+   `default_flags`.
    `PUT /v1/agents/{id}` replaces the list whole, an empty list included, and
    refuses an id the registry does not hold by name.
-8. A launch runs the registry command of the agent the pin names, with that
-   agent's flags behind it. The flags are read on every launch, spawn and
+8. A launch runs the command of the agent the pin names, with that agent's
+   flags behind it: the program of the record of an installed agent (043,
+   rules 23 to 25), or the `command` of a configured entry. The flags are read
+   on every launch, spawn and
    resume alike, and the launch adds no flag of its own.
 9. The pin is `<agent>:<model>` (011). The agent is told only the model half,
    and the effort only where the session pinned one. Both come off the
@@ -236,11 +169,6 @@ skill says (017).
 
 ## Acceptance criteria
 
-- A build name that needs proof is tried after the registry id
-  (`acp_discovery.rs::an_unproven_build_name_does_not_hide_the_registry_id`).
-- An agent whose package installs a command of another name is found under
-  that command, and an unrelated program of that name is not the agent
-  (`acp_discovery.rs::an_agent_is_found_under_the_command_its_package_installs`).
 - OpenCode gets one process MCP entry equal to the ACP server on spawn and
   resume, and other agents get no such setting
   (`acp.rs::opencode_config_content_matches_the_acp_mcp_entry`, which covers
@@ -263,76 +191,38 @@ skill says (017).
   schemes, non-image responses, oversized bodies and unknown agents
   (`acp_discovery.rs::the_icon_proxy_serves_configured_images_and_blocks_unsafe_upstreams`).
 
-- Refresh downloads the configured index and registers its installed agent
-  (`acp_discovery.rs::refresh_downloads_the_configured_index_and_registers_its_installed_agent`).
+- Refresh downloads the configured index and lists its agents
+  (`acp_discovery.rs::refresh_downloads_the_configured_index_and_lists_its_agents`).
 - A newer stored index survives a restart without a download
   (`::a_newer_kept_index_survives_a_restart_without_a_download`). An older
   index or one fetched at the snapshot date leaves the snapshot in use
   (`::a_kept_index_no_newer_than_the_snapshot_does_not_replace_it`).
 - Failed downloads and refused documents keep the index, log a warning,
-  and still search `PATH` and probe agents
-  (`::a_failed_download_keeps_the_index_and_still_rescans_and_reprobes`,
-  `::a_refused_document_keeps_the_index_and_still_rescans_and_reprobes`).
+  and still probe agents
+  (`::a_failed_download_keeps_the_index_and_still_reprobes`,
+  `::a_refused_document_keeps_the_index_and_still_reprobes`).
 - Each good download replaces the single stored row
   (`::each_good_download_replaces_the_single_kept_index`,
   `store.rs::one_acp_index_survives_reopen_and_each_download_replaces_it`).
 - A stalled response body times out without replacing the kept index
   (`acp_discovery.rs::a_stalled_index_body_times_out_and_keeps_the_last_good_copy`).
 
-- The registry lists an installed agent of the index, under the command the
-  index gives it, beside a configured agent, each with its source
+- The registry lists an installed agent of the index, under the program that
+  Ariadne installed, beside a configured agent, each with its source
   (`acp_discovery.rs::the_api_lists_an_installed_index_agent_and_one_user_agent`).
-- A `PATH` holding no agent of the index registers none
-  (`acp_discovery.rs::an_empty_path_registers_no_agent`), a relative entry of
-  a `PATH` is not searched
-  (`::a_relative_path_entry_registers_no_agent`) and does not hide an
-  absolute entry behind it
-  (`::an_absolute_entry_behind_a_relative_one_is_still_searched`), a package
-  entry is
-  found under the name of its package where its id finds nothing
-  (`::an_npx_agent_is_found_under_the_name_of_its_package`), and the index
-  decides which name is tried first and what follows it
-  (`::the_index_maps_an_entry_to_the_first_name_the_path_holds`).
-- A program that only shares the name of an agent's package is never started
-  and registers nothing
-  (`acp_discovery.rs::a_program_that_only_shares_a_package_name_is_not_the_agent`),
-  one the package did install that speaks no ACP registers nothing either
-  (`::a_program_under_the_package_name_that_speaks_no_acp_is_registered_as_nothing`),
-  and one whose probe runs out of time stays registered with what it showed
-  (`::a_package_named_agent_whose_probe_times_out_is_still_registered`).
-- A Volta shim whose own file names the right package is registered under
-  the shim's command
-  (`acp_discovery.rs::a_volta_shim_naming_the_right_package_is_registered`),
-  one naming a different package falls to the probe instead of registering
-  or dropping outright
-  (`::a_volta_shim_naming_a_different_package_goes_to_the_probe`), a pnpm
-  shim whose own text names the package is registered
-  (`::a_pnpm_shim_naming_the_right_package_is_registered`), a path is a
-  whole component rather than a substring, so a shim naming a package that
-  only shares a prefix with the real one does not pass
-  (`::a_pnpm_shim_naming_a_similarly_prefixed_package_does_not_pass_check_2`),
-  and an asdf shim and a mise shim each with a matching install are
-  registered
-  (`::an_asdf_shim_and_a_mise_shim_with_a_matching_install_are_registered`).
-- A shim neither check proves is registered once its probe names the
-  registry package exactly
-  (`acp_discovery.rs::an_unproven_shim_is_registered_when_the_probe_names_the_package`),
-  and it is dropped outright for a wrong `agentInfo.name`, no `agentInfo`,
-  or a timeout — unlike a proven entry, which a timeout leaves listed
-  (`::an_unproven_shim_is_dropped_unless_the_probe_names_it_exactly`).
-- A program on the daemon's skip list is never started, even unproven
-  (`acp_discovery.rs::a_skip_listed_program_name_is_never_started`).
-- A configured entry replaces the discovered agent of its id, and a launch
+- A program on `PATH` that Ariadne did not install is not an agent
+  (`agent_install.rs::a_registry_program_on_the_path_is_not_an_agent`).
+- A configured entry replaces the installed agent of its id, and a launch
   runs the configured command
-  (`acp_discovery.rs::a_configured_agent_replaces_the_discovered_agent_of_its_id`).
+  (`acp_discovery.rs::a_configured_agent_replaces_the_installed_agent_of_its_id`).
 - An id that spells a CLI name is an agent like any other
   (`acp_discovery.rs::a_registry_id_that_spells_a_cli_name_is_an_agent_like_any_other`),
   a taken id is rejected and its first holder keeps it
   (`::a_registry_id_already_taken_is_rejected`), and an id with `:` is
-  rejected, configured
-  (`::a_registry_id_with_the_catalog_delimiter_is_rejected`) or of the index
-  (`::an_index_id_that_cannot_be_pinned_is_rejected`, which takes an empty
-  index id too).
+  rejected
+  (`::a_registry_id_with_the_catalog_delimiter_is_rejected`). An index entry
+  with an unsafe id is skipped
+  (`agent_install.rs::an_entry_with_an_unsafe_id_or_version_is_skipped`).
 - Discovery refreshes on demand and replaces the cache
   (`acp_discovery.rs::discovery_refreshes_on_demand`), sends no prompt
   (`::discovery_sends_no_prompt`), and a probe that runs out its time keeps
@@ -412,7 +302,7 @@ binary, so the suite proves that probe only through the refresh endpoint.
 ## Sources
 
 `crates/ariadne-daemon/src/acp_discovery.rs` (the registry and discovery),
-`crates/ariadne-daemon/src/acp_index.rs` (the index and what it maps to),
+`crates/ariadne-daemon/src/acp_index.rs` (the index and what it accepts),
 `crates/ariadne-daemon/acp-registry/` (the vendored snapshot and its date),
 `crates/ariadne-daemon/src/agents/` (the launch plan and the launch file),
 `crates/ariadne-core/src/acp.rs` (the launch-file format),

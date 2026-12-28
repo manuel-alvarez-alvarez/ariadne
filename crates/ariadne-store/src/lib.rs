@@ -24,6 +24,7 @@ mod forge;
 mod goal_parts;
 mod goals;
 mod hosts;
+mod installed_agents;
 mod models;
 mod permissions;
 mod pr_operations;

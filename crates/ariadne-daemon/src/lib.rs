@@ -10,6 +10,7 @@ mod acp_schema;
 pub mod acp_sessions;
 pub(crate) mod acp_subagents;
 mod acp_transport;
+pub mod agent_install;
 pub mod agents;
 mod ai_gateways;
 pub mod ai_permissions;

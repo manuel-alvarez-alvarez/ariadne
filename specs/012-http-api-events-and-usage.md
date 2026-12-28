@@ -19,6 +19,7 @@ tests:
   - crates/ariadne-daemon/tests/it/agents.rs
   - crates/ariadne-daemon/tests/it/models.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
+  - crates/ariadne-daemon/tests/it/agent_install.rs
   - crates/ariadne-daemon/src/acp_discovery.rs
   - crates/ariadne-daemon/src/acp_index.rs
   - crates/ariadne-daemon/tests/it/task_failure.rs
@@ -261,23 +262,27 @@ and the ACP runtime that reports the agent events (021).
     input, to one decimal place, and the two spell it alike
     (`ui/src/lib/format.test.ts`,
     `ariadne-console/src/usage.rs::the_cached_share_is_a_percent_to_one_decimal_between_zero_and_a_hundred`).
-17. `GET /v1/agents` lists every registry agent's flags, in registry order,
+17. `GET /v1/agents` lists the flags of every installed and configured agent,
+    in registry order,
     as `AgentConfigDto{agent_id, extra_flags, default_flags}`. `PUT
     /v1/agents/{id}` replaces one agent's list whole, an empty one included,
-    and refuses an agent the registry does not hold by name. A launch passes
-    the flags after the agent's registry command.
+    and refuses by name an agent that is not installed or configured here or
+    on a `ready` host (037, rule 127). A launch passes the flags after the
+    agent's command.
 18. See [033](033-telemetry.md) for the daemon's own log: the telemetry
     store it is read from, and its snapshot and stream routes.
 19. `doctor` reports the environment the daemon actually runs in: its own
-    paths, every registry agent with what discovery made of it, the tools a
+    paths, every installed and configured agent with what discovery made of
+    it, each agent that is pinned and not installed (043, rule 49), the tools a
     session and a published task need (`git`, `gh`), and a worktree root it
     cannot write.
-20. `GET /v1/acp-agents` serves the cached ACP registry. `POST
-    /v1/acp-agents/refresh` downloads the configured registry index, searches
-    `PATH` again, probes every entry, and replaces that cache. A download
+20. `GET /v1/acp-agents` serves the cached ACP registry: the installed and
+    configured agents, then the agents of the index that are not installed
+    (043, rules 38 to 41). `POST /v1/acp-agents/refresh` downloads the
+    configured registry index, probes every installed and configured agent,
+    and replaces that cache. It installs nothing. A download
     failure or refused document logs a warning and keeps the last good
-    index. Refresh still searches `PATH`, probes agents, and answers the
-    agent list. Both
+    index. Refresh still probes agents, and answers the agent list. Both
     responses include status, measured capabilities, degradation flags, and
     a rejection reason when discovery failed. `acp_registry_url` is fetched
     only over `https`, with no exception: a plain `http` URL is refused and
@@ -285,8 +290,8 @@ and the ACP runtime that reports the agent events (021).
     fetched. A redirect is followed by hand rather than by the HTTP client,
     and each hop's `Location` is checked the same way the first URL was: a
     hop to `http` is refused there too, rather than silently taken. An index
-    entry is refused by id, logged, and left out of what `PATH` search and
-    probing consider when any word of its command names a shell interpreter
+    entry is refused by id, logged, and cannot be installed (043, rule 4)
+    when any word of its command names a shell interpreter
     (`sh`, `bash`, `zsh`, `dash`, `fish`, `cmd`, `powershell`, `pwsh`),
     compared without case — a case-insensitive volume answers `SH` the same
     file `sh` names — or is a flag shaped like `-c` (bundled short options
@@ -306,7 +311,7 @@ and the ACP runtime that reports the agent events (021).
     these for `--split-string`, since no other long option of its starts
     with `s`. So the escape grammar, and the exact spelling, are never the
     thing deciding whether the flag was even seen. The rest of the index
-    still installs.
+    still loads.
 21. `GET /v1/events` answers one page of the recorded events. `order=asc` is
     the default and answers the oldest of them, oldest first, which is what a
     client sweeping forward reads. `order=desc` answers the newest, newest
@@ -712,10 +717,10 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
 - ACP registry endpoints expose the cached result and refresh it on demand
   (`acp_discovery.rs::the_api_lists_an_installed_index_agent_and_one_user_agent`,
   `::discovery_refreshes_on_demand`). Refresh downloads the configured index
-  (`::refresh_downloads_the_configured_index_and_registers_its_installed_agent`)
+  (`::refresh_downloads_the_configured_index_and_lists_its_agents`)
   and still returns the agent list after failed downloads or refused documents
-  (`::a_failed_download_keeps_the_index_and_still_rescans_and_reprobes`,
-  `::a_refused_document_keeps_the_index_and_still_rescans_and_reprobes`). A
+  (`::a_failed_download_keeps_the_index_and_still_reprobes`,
+  `::a_refused_document_keeps_the_index_and_still_reprobes`). A
   plain `http` registry URL is refused, loopback included, and a redirect to
   `http` is refused the same way
   (`acp_discovery.rs::tests::a_plain_http_registry_url_is_refused`,
@@ -723,18 +728,13 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   `::https_fetch_refuses_a_redirect_to_a_plain_http_location`). An index
   entry naming a shell interpreter — directly, behind a launcher such as
   `env`, or in any case — or carrying a bundled `-c`-shaped flag such as
-  `-lc`, is refused by id and the rest of the index still installs
-  (`acp_index.rs::tests::an_index_entry_naming_a_shell_is_refused_and_the_rest_of_the_index_still_installs`,
-  `::a_shell_behind_env_and_a_bundled_dash_c_is_refused`,
-  `::an_uppercase_shell_name_is_refused_the_same_as_lowercase`). `env -S`
+  `-lc`, cannot be installed, and the rest of the index still loads
+  (`agent_install.rs::an_entry_that_names_a_shell_cannot_be_installed`,
+  `acp_index.rs::tests::each_spelling_of_a_shell_is_refused`). `env -S`
   and `--split-string` are refused outright, a string this check cannot
   promise to parse correctly included, and the same whether `-S` stands on
-  its own or is attached to or bundled with another short option
-  (`::env_dash_cap_s_splitting_a_shell_command_is_refused`,
-  `::env_dash_cap_s_with_shell_quoting_is_refused`,
-  `::env_dash_cap_s_is_refused_outright_whatever_it_holds`,
-  `::env_dash_cap_s_attached_or_bundled_is_refused`,
-  `::env_dash_cap_s_abbreviated_long_form_is_refused`).
+  its own or is attached to or bundled with another short option (the same
+  two tests).
 - A descending page is the events recorded last, newest first
   (`events.rs::the_newest_page_is_the_events_recorded_last`,
   `store.rs::a_descending_page_answers_the_newest_events_newest_first`), and a

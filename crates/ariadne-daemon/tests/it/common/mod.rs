@@ -44,7 +44,8 @@ use ariadne_core::{
     Actor, AttentionReason, ForgeKind, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus,
 };
 use ariadne_daemon::acp::AcpLaunch;
-use ariadne_daemon::acp_discovery::{IndexFetch, ManagerHomes};
+use ariadne_daemon::acp_discovery::IndexFetch;
+use ariadne_daemon::agent_install::{ArchiveFetch, ArchiveLimits, ArchiveResponse};
 use ariadne_daemon::branch::BranchWatchers;
 use ariadne_daemon::bus::{BusEvent, EventBus};
 use ariadne_daemon::config::Config;
@@ -167,7 +168,10 @@ pub(crate) struct HarnessBuilder {
     failure_diagnosis_deadline: Option<Arc<Notify>>,
     path: std::ffi::OsString,
     index: String,
-    manager_homes: Option<ManagerHomes>,
+    installed: Vec<(String, PathBuf)>,
+    archives: Arc<dyn ArchiveFetch>,
+    archive_limits: ArchiveLimits,
+    platform: String,
     gh_bin: Option<String>,
     ssh_bin: Option<String>,
     daemon_build: Option<ariadne_daemon::build::Build>,
@@ -186,13 +190,64 @@ pub(crate) fn test_pin() -> AgentPin {
     }
 }
 
+/// The platform that a harness installs for.
+pub(crate) const PLATFORM: &str = "linux-x86_64";
+
+/// An archive source for a test that installs nothing.
+struct NoArchives;
+
+impl ArchiveFetch for NoArchives {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, anyhow::Result<ArchiveResponse>> {
+        Box::pin(async move { anyhow::bail!("no archive at {url}") })
+    }
+}
+
+/// Leave `id` of `index` as an earlier install did: its record, and a version
+/// directory whose program is the stub in `stub`.
+async fn install(store: &Store, home: &Path, index: &str, id: &str, stub: &Path) {
+    let index: serde_json::Value = serde_json::from_str(index).unwrap();
+    let agents = index["agents"].as_array().unwrap();
+    let entry = agents.iter().find(|entry| entry["id"] == id).unwrap();
+    let ways = &entry["distribution"];
+    let (kind, way) = [
+        ("binary", &ways["binary"][PLATFORM]),
+        ("npx", &ways["npx"]),
+        ("uvx", &ways["uvx"]),
+    ]
+    .into_iter()
+    .find(|(_, way)| way.is_object())
+    .unwrap();
+    let version = entry["version"].as_str().unwrap();
+    acp::stub_at(stub).install_into(&home.join("agents").join(id).join(version));
+    let or = |value: &serde_json::Value, empty: &str| match value.is_null() {
+        true => empty.to_string(),
+        false => value.to_string(),
+    };
+    store
+        .put_installed_agent(&ariadne_store::InstalledAgent {
+            id: id.into(),
+            version: version.into(),
+            kind: kind.into(),
+            entry: entry.to_string(),
+            program: "agent".into(),
+            args: or(&way["args"], "[]"),
+            env: or(&way["env"], "{}"),
+            installed_at: String::new(),
+        })
+        .await
+        .unwrap();
+}
+
 /// A daemon in a temporary directory, its registry holding the stub agent,
 /// and no scheduler.
 ///
-/// The `PATH` its registry searches is empty, so no agent of the ACP registry
-/// index is found on the machine running the tests: the agents of a harness
-/// are the ones it registers itself, unless a test hands it a `PATH` of its
-/// own ([`HarnessBuilder::agents_on_path`]).
+/// It has no agent of the ACP registry installed unless a test says so
+/// ([`HarnessBuilder::installed`]), its platform is [`PLATFORM`] whatever
+/// machine runs the tests, its `PATH` for a package runner is empty, and it
+/// downloads nothing.
 pub(crate) fn harness() -> HarnessBuilder {
     HarnessBuilder {
         session_place: None,
@@ -218,7 +273,10 @@ pub(crate) fn harness() -> HarnessBuilder {
         failure_diagnosis_deadline: None,
         path: std::ffi::OsString::new(),
         index: ariadne_daemon::acp_discovery::SHIPPED_INDEX.to_string(),
-        manager_homes: None,
+        installed: Vec::new(),
+        archives: Arc::new(NoArchives),
+        archive_limits: ArchiveLimits::default(),
+        platform: PLATFORM.into(),
         gh_bin: None,
         ssh_bin: None,
         daemon_build: None,
@@ -310,11 +368,35 @@ impl HarnessBuilder {
         self
     }
 
-    /// Search `path` for the agents of the registry index, as a daemon
-    /// searches its own: what the machine running the daemon holds.
-    /// [`acp::StubAcpAgent::path_with`] makes one out of the stub.
-    pub(crate) fn agents_on_path(mut self, path: impl Into<std::ffi::OsString>) -> Self {
+    /// Find the package runners of an install on `path`.
+    pub(crate) fn runners_on_path(mut self, path: impl Into<std::ffi::OsString>) -> Self {
         self.path = path.into();
+        self
+    }
+
+    /// Start with `ids` of the index installed at the version of the index,
+    /// each one running `stub`.
+    pub(crate) fn installed(mut self, stub: &acp::StubAcpAgent, ids: &[&str]) -> Self {
+        let home = Path::new(&stub.bin).parent().unwrap();
+        self.installed
+            .extend(ids.iter().map(|id| (id.to_string(), home.to_path_buf())));
+        self
+    }
+
+    /// Download the archives of an install from `fetch`.
+    pub(crate) fn archives(mut self, fetch: Arc<dyn ArchiveFetch>) -> Self {
+        self.archives = fetch;
+        self
+    }
+
+    pub(crate) fn archive_limits(mut self, limits: ArchiveLimits) -> Self {
+        self.archive_limits = limits;
+        self
+    }
+
+    /// Install for the platform `key` of the index.
+    pub(crate) fn platform(mut self, key: &str) -> Self {
+        self.platform = key.into();
         self
     }
 
@@ -322,15 +404,6 @@ impl HarnessBuilder {
     /// ships: for a test about what the mapping makes of an entry.
     pub(crate) fn acp_index(mut self, index: impl Into<String>) -> Self {
         self.index = index.into();
-        self
-    }
-
-    /// Fake homes for the package managers `acp_index` consults when a name
-    /// only a package gives passes neither the symlink chain nor the ACP
-    /// probe: none of the three exist by default, so the machine running the
-    /// tests never answers for a shim a test did not set up itself.
-    pub(crate) fn manager_homes(mut self, homes: ManagerHomes) -> Self {
-        self.manager_homes = Some(homes);
         self
     }
 
@@ -455,36 +528,33 @@ impl HarnessBuilder {
         if let Some(build) = self.daemon_build {
             config.build = build;
         }
-        let manager_homes = self.manager_homes.unwrap_or_else(|| ManagerHomes {
-            volta: dir.path().join("no-volta-home"),
-            asdf: dir.path().join("no-asdf-home"),
-            mise: dir.path().join("no-mise-home"),
-        });
-        let agent_registry = ariadne_daemon::acp_discovery::AgentRegistry::test_registry(
-            &config.acp_agents,
-            config.root.clone(),
-            store.clone(),
-            &self.path,
-            &self.index,
-            manager_homes,
-        )
-        .with_timeouts(self.timeouts);
-        let agent_registry = match self.index_fetch {
-            Some(fetch) => agent_registry.with_index_fetch(fetch),
-            None => agent_registry,
-        };
+        for (id, stub) in &self.installed {
+            install(&store, &config.root, &self.index, id, stub).await;
+        }
         // Installed before anything writes, exactly as the daemon does at
         // startup.
         let bus = ariadne_daemon::bus::start_with_capacity(
             store.clone(),
             self.bus_capacity.unwrap_or(1024),
         );
+        let agent_registry = ariadne_daemon::acp_discovery::AgentRegistry::test_registry(
+            &config.acp_agents,
+            config.root.clone(),
+            store.clone(),
+            &self.path,
+            &self.index,
+        )
+        .with_timeouts(self.timeouts)
+        .with_archives(self.archives, self.archive_limits, &self.platform);
+        let agent_registry = match self.index_fetch {
+            Some(fetch) => agent_registry.with_index_fetch(fetch),
+            None => agent_registry,
+        }
+        .with_events(bus.clone());
         let settle = own_home && self.spawns && !self.dies;
-        let seed_stub = settle && !self.discover_agents && self.path.is_empty();
-        let discover = self.discover_agents || (settle && !seed_stub);
-        if seed_stub {
+        if settle && !self.discover_agents {
             agent_registry.seed_default_stub().await;
-        } else if discover {
+        } else if self.discover_agents {
             agent_registry.discover().await;
         }
         let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
@@ -623,7 +693,7 @@ impl HarnessBuilder {
         };
         // A probe under full-suite load can run out its timeout: probe again
         // until the stub is accepted, so no test reads a timed-out snapshot.
-        if settle && !seed_stub {
+        if settle && self.discover_agents {
             let deadline = Instant::now() + TIMEOUT;
             while !h.launcher.registry.agents().await.iter().any(|agent| {
                 agent.id == STUB && agent.status == ariadne_api::agents::AcpAgentStatus::Ready

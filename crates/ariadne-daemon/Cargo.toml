@@ -31,6 +31,11 @@ hmac = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 getrandom = { workspace = true }
+# The extraction of an agent archive (043).
+flate2 = { workspace = true }
+tar = { workspace = true }
+zip = { workspace = true }
+bzip2 = { workspace = true }
 agent-client-protocol = { workspace = true }
 tokio-util = { workspace = true }
 ariadne-core = { workspace = true }
@@ -75,6 +80,7 @@ serde_urlencoded = { workspace = true }
 pulldown-cmark = { workspace = true }
 promql-parser = { workspace = true, features = ["ser"] }
 sqlx = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 # Relay remote terminal consoles, and connect terminal tests.
 tokio-tungstenite = { workspace = true }

@@ -1,7 +1,7 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
@@ -74,18 +74,19 @@ orchestrator decides (003).
     keeps its conversation. A session there with no turn running or owed
     gets its seat's resume, so it goes on with its work (021 rule 4). A
     cross-agent switch starts a new session (008).
-12. The registry holds the agents of the shipped ACP registry index that the
-    daemon's `PATH` holds — `claude-acp` (command `claude-agent-acp`),
-    `codex-acp` (`codex-acp`) and `opencode` (`opencode acp`) among them —
-    plus every entry configured under `acp_agents` (007). Each entry's id is
-    the agent half of every pin on it.
+12. The registry holds the agents of the ACP registry index that Ariadne
+    installed (043) — `claude-acp`, `codex-acp` and `opencode` among those it
+    can install — plus every entry configured under `acp_agents` (007). Each
+    entry's id is the agent half of every pin on it. A pin names no agent that
+    is not installed.
 13. A registry id is any word without the `:` delimiter. An id that spells a
     CLI's own name is an agent like any other. A configured entry replaces
-    the discovered agent of its id; between configured entries the first
+    the installed agent of its id; between configured entries the first
     with an id keeps it, in configuration order. A later entry with a taken
     id, or an entry whose id carries `:`, stays listed, rejected with the
     reason, and is never resolved.
-14. The daemon probes every registry entry at startup and caches the result.
+14. The daemon probes every installed and configured agent at startup and
+    caches the result.
     `POST /v1/acp-agents/refresh` replaces that cache on demand. A probe
     speaks ACP version 1 over standard input and output. It creates a
     session only to read a catalog the store does not keep for the agent's

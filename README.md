@@ -32,8 +32,8 @@
 <p align="center">
   Every agent runs as an ACP session, and every task gets its own git worktree. Connect to an
   agent console at any moment to read events, send a prompt, or answer a permission question.
-  Ariadne ships the ACP registry and runs whichever of its 41 agents — <b>Claude Code ACP</b>,
-  <b>Codex ACP</b>, <b>OpenCode</b>, <b>goose</b> and the rest — you have installed; you can add
+  Ariadne installs the agents of the ACP registry for you — <b>Claude Code ACP</b>,
+  <b>Codex ACP</b>, <b>OpenCode</b>, <b>goose</b> and the rest — and you can add
   any compatible agent. A goal picks each agent's model and effort.
 </p>
 

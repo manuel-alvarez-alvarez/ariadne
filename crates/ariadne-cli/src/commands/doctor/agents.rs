@@ -12,7 +12,8 @@ use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
 use super::Check;
 use super::checks::{THERE, forge_check, required_tool};
 
-/// The daemon's cached discovery result for each ACP registry entry — and,
+/// The daemon's last probe result for each installed or configured agent,
+/// each agent that work is pinned to and that is not installed — and,
 /// where none of them is ready, the failure that says no session can be
 /// spawned at all.
 ///
@@ -21,7 +22,13 @@ use super::checks::{THERE, forge_check, required_tool};
 pub(super) fn acp_agents(agents: &[AcpAgentDto]) -> Vec<Check> {
     let mut checks: Vec<Check> = agents
         .iter()
+        .filter(|agent| agent.pinned || agent.status != AcpAgentStatus::NotInstalled)
         .map(|agent| match agent.status {
+            AcpAgentStatus::NotInstalled => Check::warn(
+                agent.id.clone(),
+                "not installed, and an unfinished goal or task is pinned to it",
+            )
+            .hint(format!("run `ariadne agent install {}`", agent.id)),
             AcpAgentStatus::Rejected => Check::warn(
                 agent.id.clone(),
                 format!(
@@ -60,12 +67,10 @@ pub(super) fn acp_agents(agents: &[AcpAgentDto]) -> Vec<Check> {
         .iter()
         .any(|agent| agent.status == AcpAgentStatus::Ready)
     {
-        checks.push(
-            Check::fail("any agent", "no ACP agent is ready on the daemon's PATH").hint(
-                "install an agent of the ACP registry on the daemon's PATH, or add an \
-                 [[acp_agents]] entry to config.toml — sessions cannot be spawned without one",
-            ),
-        );
+        checks.push(Check::fail("any agent", "no ACP agent is ready").hint(
+            "run `ariadne agent ls --available`, then `ariadne agent install <id>`, or add \
+                 an [[acp_agents]] entry to config.toml — sessions cannot be spawned without one",
+        ));
     }
     checks
 }
@@ -194,6 +199,27 @@ mod tests {
     use super::super::Status;
     use super::super::tests::{binary, by_name};
 
+    fn agent(id: &str, status: AcpAgentStatus) -> AcpAgentDto {
+        AcpAgentDto {
+            id: id.into(),
+            command: vec![id.into()],
+            source: AcpAgentSource::Registry,
+            status,
+            capabilities: AcpCapabilitiesDto::default(),
+            degraded: Vec::new(),
+            rejection_reason: None,
+            icon: None,
+            name: id.into(),
+            description: None,
+            kind: None,
+            index_version: None,
+            install: None,
+            upgrade_version: None,
+            pinned: false,
+            operation: None,
+        }
+    }
+
     #[test]
     fn acp_probe_results_show_rejections_and_gaps() {
         let capabilities = AcpCapabilitiesDto {
@@ -205,24 +231,14 @@ mod tests {
             session_load: false,
         };
         let rejected = AcpAgentDto {
-            id: "broken".into(),
-            command: vec!["broken".into()],
-            source: AcpAgentSource::Config,
-            status: AcpAgentStatus::Rejected,
             capabilities: capabilities.clone(),
-            degraded: Vec::new(),
             rejection_reason: Some("model option is missing".into()),
-            icon: None,
+            ..agent("broken", AcpAgentStatus::Rejected)
         };
         let degraded = AcpAgentDto {
-            id: "limited".into(),
-            command: vec!["limited".into()],
-            source: AcpAgentSource::Config,
-            status: AcpAgentStatus::Ready,
             capabilities,
             degraded: vec![AcpDegradation::NoEfforts, AcpDegradation::NoRestartResume],
-            rejection_reason: None,
-            icon: None,
+            ..agent("limited", AcpAgentStatus::Ready)
         };
 
         let checks = acp_agents(&[rejected, degraded]);
@@ -234,26 +250,16 @@ mod tests {
 
     /// A registry with no ready agent is a failure: nothing can be spawned.
     /// One ready agent is enough, and a rejected one beside it is a warning.
-    /// The advice says where an agent comes from — the ACP registry — and
-    /// where the daemon looks for one: its `PATH`.
+    /// The advice names the commands that list the agents of the ACP registry
+    /// and install one.
     #[test]
     fn no_ready_agent_fails_the_report_and_one_is_enough() {
-        let agent = |id: &str, status| AcpAgentDto {
-            id: id.into(),
-            command: vec![id.into()],
-            source: AcpAgentSource::Registry,
-            status,
-            capabilities: AcpCapabilitiesDto::default(),
-            degraded: Vec::new(),
-            rejection_reason: None,
-            icon: None,
-        };
         let checks = acp_agents(&[agent("gone", AcpAgentStatus::Rejected)]);
         let none = by_name(&checks, "any agent");
         assert_eq!(none.status, Status::Fail);
         let hint = none.hint.as_deref().unwrap();
-        assert!(hint.contains("ACP registry"), "{hint}");
-        assert!(hint.contains("PATH"), "{hint}");
+        assert!(hint.contains("ariadne agent ls --available"), "{hint}");
+        assert!(hint.contains("ariadne agent install <id>"), "{hint}");
 
         let checks = acp_agents(&[
             agent("gone", AcpAgentStatus::Rejected),
