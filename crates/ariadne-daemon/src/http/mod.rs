@@ -202,6 +202,7 @@ impl AppState {
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
+        browse::pull_request_tree, browse::pull_request_file,
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
@@ -327,6 +328,14 @@ pub fn router(state: AppState) -> Router {
             post(pull_requests::escalate),
         )
         .route("/v1/pull-requests/{id}/diff", get(pull_requests::diff))
+        .route(
+            "/v1/pull-requests/{id}/tree",
+            get(browse::pull_request_tree),
+        )
+        .route(
+            "/v1/pull-requests/{id}/files",
+            get(browse::pull_request_file),
+        )
         .route(
             "/v1/pull-requests/{id}/reviews",
             post(pull_requests::submit_review),
