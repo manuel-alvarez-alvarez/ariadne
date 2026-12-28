@@ -4,9 +4,10 @@
  *
  * The flags used to live on the profile that ran on the agent, which meant the
  * same flag written into every profile and drifting between them. They belong
- * to the agent, not to the persona, so there is one tab per registry agent
- * and nothing to create or delete — only the flag list to edit, and the
- * switches deciding which of that agent's models a plan may use.
+ * to the agent, not to the persona, so there is one tab per installed or
+ * custom agent: the flag list to edit, and the switches deciding which of that
+ * agent's models a plan may use. A registry agent is installed, upgraded and
+ * uninstalled here too (043), always on `local`.
  *
  * The models were a screen of their own, a flat list of every agent's catalog
  * at once with the agent repeated under each id. They are here instead
@@ -62,6 +63,7 @@ import { describeError, plural } from "@/lib/format"
 import { AgentFlagsDialog } from "./agent-flags-dialog"
 import { sameFlags } from "./agent-flags-values"
 import { AgentIcon } from "./agent-icon"
+import { AddAgent, InstallControls, MissingAgents, OperationNote } from "./agent-install"
 import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } from "./queries"
 
 /**
@@ -69,7 +71,7 @@ import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } 
  * button's tooltip and nowhere else, since there is no dialog to put it in.
  */
 const REFRESH_HINT =
-  "The daemon reprobes every agent, and picks up an agent installed since it started."
+  "The daemon downloads the registry index and reprobes every agent. It installs nothing."
 
 /** A host's read, from the hosts the reader selected only. */
 function selectedOf<T extends { host: Host }>(rows: readonly T[], hosts: readonly Host[]): T[] {
@@ -112,8 +114,11 @@ export function AgentsPage() {
   // What each host's discovery made of its agents, and the registry's icon
   // URLs; the page reads fine without them, so a failed request leaves the
   // bundled icons and the letters, with no error of its own.
-  const acpReads = useHostLists(hosts, acpAgentsQueryOptions)
-  const acp = acpReads.rows
+  const acpReads = useHostLists(readHosts, acpAgentsQueryOptions)
+  const acp = selectedOf(acpReads.rows, hosts)
+  // The install state that the controls act on is `local`'s.
+  const localAcp = acpReads.rows.filter((agent) => agent.host === LOCAL_HOST)
+  const localAcpPending = hosts.length === 0 || acpReads.pending.includes(LOCAL_HOST)
   const icons = new Map<string, { icon: string | null | undefined; host: Host }>()
   for (const agent of acp) {
     const existing = icons.get(agent.id)
@@ -159,8 +164,21 @@ export function AgentsPage() {
         onRetry={() => configs.refetch()}
       />
 
+      <HostListErrors
+        what="the agent registry"
+        errors={acpReads.errors}
+        hostCount={readHosts.length}
+        hasRows={acpReads.rows.length > 0}
+        onRetry={() => acpReads.refetch()}
+      />
+
+      <MissingAgents agents={localAcp} />
+
       <AgentTabs
         hosts={hosts}
+        readHosts={readHosts}
+        localAcp={localAcp}
+        localAcpPending={localAcpPending}
         configs={configs}
         acp={acp}
         icons={icons}
@@ -213,6 +231,9 @@ interface ModelsQuery {
 
 function AgentTabs({
   hosts,
+  readHosts,
+  localAcp,
+  localAcpPending,
   configs,
   acp,
   icons,
@@ -222,6 +243,10 @@ function AgentTabs({
   onEdit,
 }: {
   hosts: Host[]
+  /** The selected hosts, and `local`. */
+  readHosts: Host[]
+  localAcp: HostRow<AcpAgentDto>[]
+  localAcpPending: boolean
   configs: ConfigsQuery
   acp: HostRow<AcpAgentDto>[]
   icons: Map<string, { icon: string | null | undefined; host: Host }>
@@ -232,8 +257,12 @@ function AgentTabs({
 }) {
   const refresh = useRefreshAcpAgents()
   // The agents of the selected hosts: the configs the daemons list, in their
-  // order, then an agent a host discovered that it lists no config for.
-  const agents = [...new Set([...configs.rows.map((row) => row.agent_id), ...acp.map((a) => a.id)])]
+  // order, then an agent a host discovered that it lists no config for. An
+  // agent that each host that knows it reports as not installed has no tab.
+  const present = acp.filter((one) => one.status !== "not_installed").map((one) => one.id)
+  const agents = [...new Set([...configs.rows.map((row) => row.agent_id), ...present])].filter(
+    (agent) => present.includes(agent) || !acp.some((one) => one.id === agent),
+  )
   // Each tab's catalog is merged over the selected hosts, so the count is whole
   // only once every one of them has answered.
   const catalogKnown = models.loading.length === 0 && models.errors.length === 0
@@ -244,21 +273,22 @@ function AgentTabs({
       ? merged.filter((model) => !model.enabled).length
       : undefined
 
+  const actions = (
+    <div className="flex gap-2">
+      <AddAgent agents={localAcp} pending={localAcpPending} />
+      <RefreshAgents refresh={refresh} hosts={readHosts} off={off} />
+    </div>
+  )
+
   // Every selected host failed: the errors above say why, and Refresh stays.
   if (agents.length === 0 && configs.errors.length > 0 && configs.errors.length === hosts.length) {
-    return (
-      <div className="flex justify-end">
-        <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
-      </div>
-    )
+    return <div className="flex justify-end">{actions}</div>
   }
 
   if (configs.isPending && agents.length === 0) {
     return (
       <>
-        <div className="flex justify-end">
-          <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
-        </div>
+        <div className="flex justify-end">{actions}</div>
         {hosts.length ? (
           hosts.map((host) => (
             <Skeleton key={host} aria-label={`Loading agents on ${host}`} className="h-10 w-28" />
@@ -273,9 +303,7 @@ function AgentTabs({
   if (agents.length === 0) {
     return (
       <>
-        <div className="flex justify-end">
-          <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
-        </div>
+        <div className="flex justify-end">{actions}</div>
         <NoAgents />
       </>
     )
@@ -319,10 +347,15 @@ function AgentTabs({
                 }
                 noun="model"
               />
+              {localAcp.some((one) => one.id === agent && one.upgrade_version) ? (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                  update
+                </Badge>
+              ) : null}
             </TabsTrigger>
           ))}
         </TabsList>
-        <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
+        {actions}
       </div>
       {agents.map((agent) => (
         <TabsContent key={agent} value={agent} className="pt-3">
@@ -331,6 +364,7 @@ function AgentTabs({
             hosts={hosts}
             configs={configs.all.filter((config) => config.agent_id === agent)}
             acp={acp.filter((one) => one.id === agent)}
+            local={localAcp.find((one) => one.id === agent)}
             // The catalog is one list per host; each tab takes its own agent's.
             models={models.all.filter((model) => model.agent_id === agent)}
             modelsLoading={models.loading}
@@ -394,7 +428,7 @@ function NoAgents() {
   return (
     <EmptyState
       title="No agents"
-      description="An agent config is the flag list an ACP agent is launched with. There is none to create — the daemon lists one per registry agent — so an empty list means it reported none; the flags can also be set with ariadne agent update."
+      description="No agent is installed. Use Add agent to install one from the registry."
     />
   )
 }
@@ -410,7 +444,10 @@ function AcpStatus({ agent, showHost }: { agent: HostRow<AcpAgentDto>; showHost:
   return (
     <li className="flex items-center gap-1.5 text-sm" data-testid={`acp-${agent.host}`}>
       {showHost ? <HostLabel host={agent.host} /> : null}
-      {agent.status === "rejected" ? (
+      {agent.install ? <span className="tabular-nums">{agent.install.version}</span> : null}
+      {agent.status === "not_installed" ? (
+        <Badge variant="outline">not installed</Badge>
+      ) : agent.status === "rejected" ? (
         <>
           <Badge variant="destructive">rejected</Badge>
           {agent.rejection_reason ? (
@@ -427,6 +464,7 @@ function AcpStatus({ agent, showHost }: { agent: HostRow<AcpAgentDto>; showHost:
           ))}
         </>
       )}
+      {agent.operation ? <OperationNote operation={agent.operation} /> : null}
     </li>
   )
 }
@@ -436,6 +474,7 @@ function AgentPanel({
   hosts,
   configs,
   acp,
+  local: localAgent,
   models,
   modelsLoading,
   localModelsLoading,
@@ -451,6 +490,8 @@ function AgentPanel({
   configs: HostRow<AgentConfigDto>[]
   /** What discovery made of the agent on each selected host that knows it. */
   acp: HostRow<AcpAgentDto>[]
+  /** What `local` says of the agent, selected or not. */
+  local: HostRow<AcpAgentDto> | undefined
   /** The agent's models on every host read. */
   models: HostRow<ModelDto>[]
   modelsLoading: Host[]
@@ -474,11 +515,15 @@ function AgentPanel({
       default_flags: [],
     }
   const customized = !sameFlags(config.extra_flags, config.default_flags)
+  // `local`'s operation shows also where `local` is not selected: the
+  // controls here are its own.
+  const statuses = localAgent?.operation && !hosts.includes(LOCAL_HOST) ? [...acp, localAgent] : acp
   return (
     <div className="flex flex-col gap-3">
-      {acp.length > 0 ? (
+      {localAgent ? <InstallControls agent={localAgent} /> : null}
+      {statuses.length > 0 ? (
         <ul aria-label="ACP status" className="flex flex-col gap-1">
-          {acp.map((one) => (
+          {statuses.map((one) => (
             <AcpStatus key={one.host} agent={one} showHost={showHosts} />
           ))}
         </ul>

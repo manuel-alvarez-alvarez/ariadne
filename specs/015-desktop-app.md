@@ -647,7 +647,8 @@ Out: the daemon endpoints themselves (012).
     while a dialog or a menu is up.
 30. The agents screen has one tab per agent of the selected hosts, named by its
     agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents` reports
-    on any of them, the configs first in the daemons' order. A tab is every
+    on any of them, the configs first in the daemons' order. 043 rule 50 says
+    which agents have no tab. A tab is every
     selected host at once, with no switcher chip per host, and `local` is read
     beside the selected hosts, since it owns the flags, the rank and the switch
     of every agent (037). Each tab holds the agent's extra flags and the
@@ -659,9 +660,9 @@ Out: the daemon endpoints themselves (012).
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
-    calls `POST /v1/acp-agents/refresh` once on each selected host, which
-    reprobes every registry agent and picks up one installed since the daemon
-    started; on its answer the agent configs, the ACP agents and the models are
+    calls `POST /v1/acp-agents/refresh` once on each selected host and on
+    `local`, which downloads the index and probes the agents again (043 rule
+    42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
     control shows a pending state while the call runs, and a failed call is
     toasted, leaving the screen as it was. Its tooltip also says how many
@@ -669,8 +670,9 @@ Out: the daemon endpoints themselves (012).
     answered; each tab keeps its own model count, one for each model `id`.
 30a. A tab's header lists what each selected host's discovery made of the
     agent, from `GET /v1/acp-agents`: `ready`, with a badge for each degraded
-    capability (`no_efforts`, `no_restart_resume`), or `rejected` with its
-    `rejection_reason`. Each line names its host with `HostLabel` where rule 74
+    capability (`no_efforts`, `no_restart_resume`), `rejected` with its
+    `rejection_reason`, or `not installed`. A line also has the installed
+    version and the operation of its host (043 rule 52). Each line names its host with `HostLabel` where rule 74
     shows hosts on rows, and names none under one selected host.
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
@@ -1679,7 +1681,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::shows a skeleton in the Hosts column while the hosts load`).
 68. The agents screen reads the agents and models of the selected hosts, and
     `local`'s beside them (rule 30). One tab holds one agent id over every
-    selected host, with no chip per host. Refresh reprobes every selected host.
+    selected host, with no chip per host. Refresh reprobes every selected host
+    and `local`.
     Each host whose agents or models failed to load follows rule 75. The
     screen shows no sync state, no sync problem and no note of a host whose
     flags are not `local`'s yet (rule 65); the ACP status of rule 30a shows

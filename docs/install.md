@@ -71,6 +71,10 @@ version it started with. Its next launch or resume uses the new one.
 An uninstall removes the files of the agent. It keeps your flags, pins and
 model settings, and it is refused while a session runs the agent.
 
+The Agents page of the desktop app does the same. **Add agent** installs an
+agent. The tab of an agent has **Upgrade** and **Uninstall**, and **Refresh**
+reads the newest registry.
+
 These three commands run on `local`. The complete rules are in
 [Agent install](../specs/043-agent-install.md).
 

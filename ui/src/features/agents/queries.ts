@@ -1,5 +1,5 @@
 /**
- * The agents screen's reads and its two writes.
+ * The agents screen's reads and writes.
  *
  * `GET /v1/agents` answers with every registry agent at once — the daemon
  * takes no filters and there is no per-agent endpoint to read — so there is a
@@ -62,6 +62,49 @@ export function useRefreshAcpAgents() {
       }
     },
   })
+}
+
+/**
+ * The install, upgrade and uninstall of a registry agent (043). Each goes to
+ * `local`, which syncs its agents to the other hosts.
+ *
+ * The answer is not written into the cache: an operation can end before its
+ * `202` arrives, and the older answer would then show it running. The lists
+ * are read again instead, and the write stays pending until they are.
+ * `acp_agent_updated` then carries the operation to its end.
+ */
+function useAgentWrite(write: (id: string) => Promise<unknown>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: write,
+    onSuccess: () =>
+      Promise.all(
+        [qk.acpAgents, qk.agents, qk.models].map((entity) =>
+          queryClient.invalidateQueries({ queryKey: entity.lists(LOCAL_HOST) }),
+        ),
+      ),
+  })
+}
+
+/** `POST /v1/acp-agents/{id}/install` */
+export function useInstallAcpAgent() {
+  return useAgentWrite((id) =>
+    unwrap(api(LOCAL_HOST).POST("/v1/acp-agents/{id}/install", { params: { path: { id } } })),
+  )
+}
+
+/** `POST /v1/acp-agents/{id}/upgrade` */
+export function useUpgradeAcpAgent() {
+  return useAgentWrite((id) =>
+    unwrap(api(LOCAL_HOST).POST("/v1/acp-agents/{id}/upgrade", { params: { path: { id } } })),
+  )
+}
+
+/** `DELETE /v1/acp-agents/{id}/install` */
+export function useUninstallAcpAgent() {
+  return useAgentWrite((id) =>
+    unwrap(api(LOCAL_HOST).DELETE("/v1/acp-agents/{id}/install", { params: { path: { id } } })),
+  )
 }
 
 /**

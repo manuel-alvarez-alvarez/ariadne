@@ -10,7 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/agent_set_sync.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/hosts.rs (unbuilt)
   - crates/ariadne-cli/tests/agent_install.rs
-  - ui/src/features/agents/agent-install.test.tsx (unbuilt)
+  - ui/src/features/agents/agent-install.test.tsx
 ---
 
 # Agent install
@@ -311,13 +311,15 @@ Out:
 
 50. An installed agent and a custom entry have a tab. An agent that each
     selected host reports as `not_installed` has none. The page names each
-    agent that is `pinned` and `not_installed` on `local`, with Install.
+    agent of `local` that is `not_installed` and is `pinned` or has an
+    `operation`, with Install.
 51. "Add agent" opens a dialog with the `not_installed` agents of `local`, a
     text search over id, name and description, and Install on each row. A row
     with a null `kind` has a disabled Install and says why. A tab of an
     installed agent shows its version and kind, Uninstall, and "Upgrade to
     <version>" where `upgrade_version` is set. Uninstall asks first. Each
-    write goes to `local`.
+    write goes to `local`. A tab whose agent has an `upgrade_version` on
+    `local` is marked "update".
 52. A running operation shows its phase and its bytes, and disables the
     controls of that agent. A failed one shows its `error`. The header line of
     each host (015 rule 30a) shows the version on that host.
@@ -440,8 +442,6 @@ commit. Until then, the old text describes the code.
 
 | Rule | Change | Replaced by | Task |
 | --- | --- | --- | --- |
-| 015 rules 30 and 68 | A tab for every agent of `GET /v1/acp-agents` goes, and so does "picks up one installed since the daemon started". | 50, 51 | Desktop |
-| 015 rule 30a | The header line gets the version and the operation. | 52 | Desktop |
 | 015 rules 52a and 52b | The agent selection prepares the host, and installs no agent. | 61 to 63 | hosts |
 | 016, "Worker program installation" | "For selected agent packages" goes. No numbered rule of 016 changes. | 61 | hosts |
 | 037 rule 23 | The order of the pushes gets the set. | 58 | hosts |
@@ -531,13 +531,17 @@ In `crates/ariadne-cli/tests/agent_install.rs`:
 
 In `ui/src/features/agents/agent-install.test.tsx`:
 
-- Rule 50: `gives no tab to an available agent and names a pinned one` (unbuilt).
-- Rule 51: `installs from the add agent dialog on local` (unbuilt),
-  `upgrades to the version of the index` (unbuilt) and
-  `asks before an uninstall` (unbuilt).
-- Rule 52: `shows the progress and the error of an operation` (unbuilt),
-  `shows the version on each host` (unbuilt) and
-  `patches the agent of the host from the event` (unbuilt).
+- Rule 50: `gives no tab to an available agent and names a pinned one`.
+- Rule 51: `installs from the add agent dialog on local`,
+  `upgrades to the version of the index`,
+  `shows no upgrade where the index has no newer version`,
+  `asks before an uninstall` and
+  `gives a custom agent no install, upgrade or uninstall control`.
+- Rules 42 and 51: `shows the newer version of an agent after a refresh` and
+  `refreshes local too where only a named host is selected`.
+- Rule 52: `shows the progress and the error of an operation`,
+  `shows the version on each host` and
+  `patches the agent of the host from the event`.
 
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
@@ -569,16 +573,14 @@ In `crates/ariadne-daemon/tests/it/hosts.rs`:
 
 ## Known gap
 
-Rules 1 to 49 are built, without the refusal `agent_managed` and the table
-`synced_agent_set`. Two tasks remain:
+Rules 1 to 52 are built, without the refusal `agent_managed` and the table
+`synced_agent_set`. One task remains:
 
 - Replicate the installed agents to each host: rules 53 to 64, that refusal
   and that table.
-- Install, upgrade and remove agents on the Desktop Agents page: rules 50 to
-  52.
 
-Each task removes the mark of the tests that it writes. The last one to land
-sets `status: current` and removes this account.
+That task removes the mark of the tests that it writes, sets `status: current`
+and removes this account.
 
 ## Sources
 
