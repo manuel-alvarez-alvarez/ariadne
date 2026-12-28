@@ -218,7 +218,7 @@ async fn a_kept_index_no_newer_than_the_snapshot_does_not_replace_it() {
         .agents_on_path(path.clone())
         .await;
     let _: Vec<Value> = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
-    for date in ["2026-09-22T23:59:59Z", "2026-09-23T00:00:00Z"] {
+    for date in ["2026-12-27T23:59:59Z", "2026-12-28T00:00:00Z"] {
         sqlx::query("UPDATE acp_registry_index SET fetched_at = ?")
             .bind(date)
             .execute(&index_db(&h))
@@ -900,6 +900,63 @@ async fn a_skip_listed_program_name_is_never_started() {
         agent.pid(),
         None,
         "a skip-listed program must never be started"
+    );
+}
+
+/// Claude's build and its npm package share the name `claude-agent-acp`, which
+/// needs proof. A program that fails it does not hide a `claude-acp` beside it:
+/// the registry id is tried first.
+#[tokio::test]
+async fn an_unproven_build_name_does_not_hide_the_registry_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let h = harness()
+        .home(empty_home(dir.path()))
+        .agents_on_path(agent.path_with(&["claude-acp", "claude-agent-acp"]))
+        .discover_agents()
+        .await;
+    assert_eq!(
+        h.launcher.registry.command_of("claude-acp"),
+        Some(vec!["claude-acp".to_string()])
+    );
+}
+
+/// Kimi Code and Qwen Code install a command that is neither their registry id
+/// nor their package name. Such a command needs the same proof as a package
+/// name: an unrelated program called `kimi` is not the agent.
+#[tokio::test]
+async fn an_agent_is_found_under_the_command_its_package_installs() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let path = agent.path_with_packaged(&[
+        ("@moonshot-ai/kimi-code", "kimi"),
+        ("@qwen-code/qwen-code", "qwen"),
+    ]);
+    let h = settled(
+        harness().home(empty_home(dir.path())).agents_on_path(path),
+        "kimi-code",
+    )
+    .await;
+    assert_eq!(
+        h.launcher.registry.command_of("kimi-code"),
+        Some(vec!["kimi".to_string(), "acp".to_string()])
+    );
+    assert_eq!(
+        h.launcher.registry.command_of("qwen-code"),
+        Some(vec!["qwen".to_string(), "--acp".to_string()])
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let h = harness()
+        .home(empty_home(dir.path()))
+        .agents_on_path(agent.path_with(&["kimi"]))
+        .discover_agents()
+        .await;
+    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
+    assert!(
+        !agents.iter().any(|a| a["id"] == "kimi-code"),
+        "{agents:#?}"
     );
 }
 

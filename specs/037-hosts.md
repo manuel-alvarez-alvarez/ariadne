@@ -1674,6 +1674,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rules 47 and 48, PATH order: `hosts.rs::setup_reads_the_interactive_shell_path_first_and_falls_back_in_order`.
 - Rule 48, real bash, zsh and sh without a terminal: `setup.rs::tests::the_path_probe_reads_the_path_of_real_shells_without_a_terminal`.
 - Rule 47, a command that differs from its package name: `hosts.rs::an_agent_whose_command_differs_from_its_package_name_is_found_by_its_command` and `plan.rs::tests::every_npm_or_uv_registry_agent_has_its_executable_named`.
+- Rule 47, no executable for an agent that the shipped index does not have: `plan.rs::tests::every_named_executable_belongs_to_a_shipped_npm_or_uv_agent`.
 - Rule 47, a command that exists but does not run: `hosts.rs::inspection_does_not_count_an_agent_or_provider_command_that_does_not_run` and the last two cases of `hosts.rs::a_failed_agent_step_names_what_is_missing`.
 - Rule 48, control characters of the interactive PATH: `hosts.rs::setup_rejects_a_control_character_in_the_interactive_shell_path`.
 - Rule 47, runtimes, agents and provider CLIs on the PATH: `hosts.rs::inspection_finds_runtimes_agents_and_provider_clis_on_the_interactive_shell_path`.

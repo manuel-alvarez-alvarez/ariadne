@@ -1,6 +1,7 @@
 //! Plain titles and manual work for setup items. Review and progress share them,
 //! so a step that waits for the user says what its plan item says.
 use super::*;
+pub(super) use crate::acp_index::registry_command;
 use ariadne_api::hosts::{ManualAction, SetupGroup, SignIn};
 
 const GITHUB_LOGIN: &str = "gh auth login --hostname github.com";
@@ -92,46 +93,6 @@ pub(super) fn package_name(package: &str) -> &str {
         Some(at) => &name[..at + 1],
         None => name,
     }
-}
-
-/// The executable that each npm or uv registry agent installs on the PATH, from the
-/// `bin` of its npm package or the console script of its Python package. The
-/// registry names none, and it is not the package name: `@google/gemini-cli`
-/// installs `gemini`. A test checks that every such agent has one here.
-const REGISTRY_COMMANDS: &[(&str, &str)] = &[
-    ("agoragentic-acp", "agoragentic-mcp"),
-    ("auggie", "auggie"),
-    ("autohand", "autohand-acp"),
-    ("claude-acp", "claude-agent-acp"),
-    ("cline", "cline"),
-    ("codebuddy-code", "codebuddy"),
-    ("codex-acp", "codex-acp"),
-    ("deepagents", "deepagents-acp"),
-    ("dimcode", "dimcode"),
-    ("dirac", "dirac"),
-    ("factory-droid", "droid"),
-    ("fast-agent", "fast-agent-acp"),
-    ("gemini", "gemini"),
-    ("github-copilot-cli", "copilot"),
-    ("glm-acp-agent", "glm-acp-agent"),
-    ("grok-build", "grok"),
-    ("kilo", "kilo"),
-    ("minimax-code", "mcode"),
-    ("minion-code", "minion-code"),
-    ("nova", "nova"),
-    ("pi-acp", "pi-acp"),
-    ("qoder", "qodercli"),
-    ("qwen-code", "qwen"),
-    ("sigit", "sigit"),
-];
-
-/// The command that a registry agent installs on the PATH, or none for an agent
-/// that the table does not list.
-pub(super) fn registry_command(id: &str) -> &'static str {
-    REGISTRY_COMMANDS
-        .iter()
-        .find(|(agent, _)| *agent == id)
-        .map_or("", |(_, command)| command)
 }
 
 /// A read-only probe that prints `package:<name>` for each package that setup
@@ -494,6 +455,20 @@ mod tests {
                 let id = agent["id"].as_str().unwrap();
                 assert!(!registry_command(id).is_empty(), "{id} has no executable");
             }
+        }
+    }
+
+    #[test]
+    fn every_named_executable_belongs_to_a_shipped_npm_or_uv_agent() {
+        let index = index();
+        let agents = index["agents"].as_array().unwrap();
+        for (id, _) in crate::acp_index::REGISTRY_COMMANDS {
+            assert!(
+                agents.iter().any(|agent| agent["id"] == *id
+                    && (agent["distribution"]["npx"].is_object()
+                        || agent["distribution"]["uvx"].is_object())),
+                "{id} is not an npm or uv agent of the shipped index"
+            );
         }
     }
 }

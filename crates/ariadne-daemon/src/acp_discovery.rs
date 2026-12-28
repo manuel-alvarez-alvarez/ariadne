@@ -36,7 +36,7 @@ use crate::timeouts::Timeouts;
 pub const SHIPPED_INDEX: &str = include_str!("../acp-registry/registry.json");
 
 /// Update this date with the vendored snapshot and its README.
-const SHIPPED_INDEX_DATE: &str = "2026-09-23T00:00:00Z";
+const SHIPPED_INDEX_DATE: &str = "2026-12-28T00:00:00Z";
 
 #[derive(Clone)]
 pub struct AgentRegistry {

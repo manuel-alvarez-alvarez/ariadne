@@ -20,6 +20,7 @@ use common::{STUB, TIMEOUT, eventually, get, harness, heard_from, put_json};
 /// Every agent the registry holds is listed, in registry order — the agents
 /// of the index the `PATH` holds, then the configured ones — and one nobody
 /// configured is launched with nothing of ours.
+/// `opencode` and `opencode-v2` both start `opencode`, so one program lists both.
 #[tokio::test]
 async fn every_registry_agent_is_listed_with_its_flags_and_its_defaults() {
     let dir = tempfile::tempdir().unwrap();
@@ -33,7 +34,7 @@ async fn every_registry_agent_is_listed_with_its_flags_and_its_defaults() {
             .iter()
             .map(|c| c.agent_id.as_str())
             .collect::<Vec<_>>(),
-        ["goose", "opencode", STUB]
+        ["goose", "opencode", "opencode-v2", STUB]
     );
     for config in &configs {
         assert!(config.extra_flags.is_empty(), "{}", config.agent_id);

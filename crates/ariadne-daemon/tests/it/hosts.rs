@@ -1515,7 +1515,7 @@ esac
     assert!(!remote.path().join(".codex/auth.json").exists());
     let npm_runs = std::fs::read_to_string(remote.path().join("npm-runs")).unwrap();
     assert!(npm_runs.contains("install --global --prefix"));
-    assert!(npm_runs.contains("@agentclientprotocol/codex-acp@1.13.1"));
+    assert!(npm_runs.contains("@agentclientprotocol/codex-acp@2.18.0"));
     assert!(!npm_runs.lines().any(|line| line.starts_with("exec ")));
     let state: Value = h.get("/v1/hosts/unselected/setup").await;
     assert!(
@@ -1598,7 +1598,7 @@ esac
         npm_runs
             .lines()
             .any(|line| line.starts_with("list --global --prefix ")
-                && line.ends_with("@agentclientprotocol/codex-acp@1.13.1"))
+                && line.ends_with("@agentclientprotocol/codex-acp@2.18.0"))
     );
 }
 
