@@ -490,13 +490,18 @@ async fn claude_left_in_auto_gets_no_prompt_where_the_repository_decides() {
             let (h, stub, cast) = claude(dir.path(), scripted.clone()).await;
             h.set_permission_mode(&cast.repo, mode).await;
             // Held after discovery, which opens a session of its own.
-            let release = dir.path().join("open-the-session");
+            let socket = dir.path().join("gate");
+            let gate = tokio::net::UnixListener::bind(&socket).unwrap();
             let mut held = scripted.clone();
-            held["new_wait_for"] = json!(release);
+            held["new_wait_for"] = json!(socket);
             stub.reprogram(held);
 
             let session = h.start_agent(&cast.task, "develop").await;
-            std::fs::write(&release, "").unwrap();
+            let (connection, _) = tokio::time::timeout(TIMEOUT, gate.accept())
+                .await
+                .expect("the launch opens a session")
+                .unwrap();
+            drop(connection);
             eventually(TIMEOUT, "the launch to end", || async {
                 h.session_status(&session).await == SessionStatus::Exited
             })
