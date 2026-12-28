@@ -176,6 +176,7 @@ impl AppState {
         version,
         doctor::report,
         agents::list, agents::update, acp_agents::list, acp_agents::icon, acp_agents::refresh,
+        acp_agents::install, acp_agents::upgrade, acp_agents::uninstall,
         skills::create, skills::list, skills::get, skills::update, skills::delete,
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
@@ -261,7 +262,7 @@ impl AppState {
     tags(
         (name = "system", description = "Daemon health and metadata"),
         (name = "agents", description = "Per-agent launch configuration: the flags behind each registry command"),
-        (name = "acp-agents", description = "The ACP agent registry: what's on PATH or configured, and what discovery found"),
+        (name = "acp-agents", description = "The ACP agent registry: what is installed, configured or in the index, and what discovery found"),
         (name = "skills", description = "The documents an agent loads to do one kind of work"),
         (name = "workflows", description = "The kanban of columns a task is staged through"),
         (name = "hosts", description = "The daemons a client can address: this one and the configured others"),
@@ -387,6 +388,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/acp-agents", get(acp_agents::list))
         .route("/v1/acp-agents/{id}/icon", get(acp_agents::icon))
         .route("/v1/acp-agents/refresh", post(acp_agents::refresh))
+        .route(
+            "/v1/acp-agents/{id}/install",
+            post(acp_agents::install).delete(acp_agents::uninstall),
+        )
+        .route("/v1/acp-agents/{id}/upgrade", post(acp_agents::upgrade))
         // skills
         .route("/v1/skills", post(skills::create).get(skills::list))
         .route(

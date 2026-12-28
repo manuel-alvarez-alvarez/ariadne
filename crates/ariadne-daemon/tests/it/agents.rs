@@ -17,16 +17,15 @@ use ariadne_core::TaskStatus;
 use common::acp::{script, stub_acp_agent};
 use common::{STUB, TIMEOUT, eventually, get, harness, heard_from, put_json};
 
-/// Every agent the registry holds is listed, in registry order — the agents
-/// of the index the `PATH` holds, then the configured ones — and one nobody
+/// Every agent the registry holds is listed, in registry order — the
+/// installed agents in index order, then the configured ones — and one nobody
 /// configured is launched with nothing of ours.
-/// `opencode` and `opencode-v2` both start `opencode`, so one program lists both.
 #[tokio::test]
 async fn every_registry_agent_is_listed_with_its_flags_and_its_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(dir.path(), script());
     let h = harness()
-        .agents_on_path(agent.path_with(&["goose", "opencode"]))
+        .installed(&agent, &["goose", "opencode", "opencode-v2"])
         .await;
     let configs: Vec<AgentConfigDto> = h.json(get("/v1/agents"), StatusCode::OK).await;
     assert_eq!(
@@ -50,7 +49,7 @@ async fn flags_are_replaced_whole_and_the_defaults_stay_readable() {
     let dir = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(dir.path(), script());
     let h = harness()
-        .agents_on_path(agent.path_with(&["goose", "opencode"]))
+        .installed(&agent, &["goose", "opencode", "opencode-v2"])
         .await;
     let updated: AgentConfigDto = h
         .json(
@@ -112,7 +111,7 @@ async fn an_unknown_agent_is_refused_by_name() {
     assert_eq!(err.error.code, "invalid_request");
     assert!(err.error.message.contains("emacs"), "{}", err.error.message);
     assert!(
-        err.error.message.contains("ACP registry"),
+        err.error.message.contains("GET /v1/acp-agents"),
         "{}",
         err.error.message
     );

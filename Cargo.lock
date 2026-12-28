@@ -263,10 +263,12 @@ dependencies = [
  "ariadne-store",
  "axum",
  "base64 0.23.1",
+ "bzip2",
  "chrono",
  "clap",
  "crossterm",
  "dirs",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "hex",
@@ -291,7 +293,9 @@ dependencies = [
  "similar",
  "sqlx",
  "sysinfo",
+ "tar",
  "tempfile",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
@@ -305,6 +309,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "vt100",
  "zbus 6.9.0",
+ "zip",
 ]
 
 [[package]]
@@ -754,6 +759,15 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+
+[[package]]
+name = "bzip2"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
+dependencies = [
+ "libbz2-rs-sys",
+]
 
 [[package]]
 name = "cactus"
@@ -2456,6 +2470,12 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "libbz2-rs-sys"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d7ec35daa100c021d93d843dffb47767f7a042751403fccb254424fb4ba9252"
 
 [[package]]
 name = "libc"
@@ -4613,6 +4633,16 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "windows",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]

@@ -15,7 +15,7 @@
         "tags": [
           "acp-agents"
         ],
-        "summary": "Every discovered and configured ACP agent with its cached probe result.",
+        "summary": "Every installed and configured ACP agent with its last probe result,\nthen every other agent of the index as `not_installed`.",
         "operationId": "list",
         "responses": {
           "200": {
@@ -38,7 +38,7 @@
         "tags": [
           "acp-agents"
         ],
-        "summary": "Probe every registry entry and replace the cached discovery snapshot.",
+        "summary": "Download the index, and probe every installed and configured agent\nagain. It installs nothing: an agent with a newer version in the index\ngets an `upgrade_version`.",
         "operationId": "refresh",
         "responses": {
           "200": {
@@ -87,6 +87,128 @@
           },
           "502": {
             "description": "upstream icon fetch failed or returned a non-image"
+          }
+        }
+      }
+    },
+    "/v1/acp-agents/{id}/install": {
+      "post": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Install an agent of the index at the version of the index.",
+        "description": "The answer comes when the install starts. `GET /v1/acp-agents` and the\nevent `acp_agent_updated` carry its `operation` until it ends.",
+        "operationId": "install",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the version of the index is installed already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcpAgentDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "the install started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcpAgentDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown_agent`"
+          },
+          "409": {
+            "description": "`custom_agent`, `agent_installed` or `agent_busy`"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Remove an installed agent and its files. Its flags, pins and model\nsettings stay.",
+        "operationId": "uninstall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcpAgentDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown_agent` or `agent_not_installed`"
+          },
+          "409": {
+            "description": "`agent_busy` or `agent_in_use`"
+          }
+        }
+      }
+    },
+    "/v1/acp-agents/{id}/upgrade": {
+      "post": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Upgrade an installed agent to the version of the index. The old\nversion stays until the new one passes its probe.",
+        "operationId": "upgrade",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "the upgrade started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcpAgentDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown_agent` or `agent_not_installed`"
+          },
+          "409": {
+            "description": "`custom_agent`, `agent_current` or `agent_busy`"
           }
         }
       }
@@ -154,7 +276,7 @@
             }
           },
           "400": {
-            "description": "no such agent in the local registry or on any ready host"
+            "description": "no installed or configured agent has the id, here or on any ready host"
           }
         }
       }
@@ -7165,7 +7287,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Program followed by its arguments."
+            "description": "Program followed by its arguments. Empty for an agent that is not\ninstalled."
           },
           "degraded": {
             "type": "array",
@@ -7173,6 +7295,13 @@
               "$ref": "#/components/schemas/AcpDegradation"
             },
             "description": "One flag for every optional capability that is absent."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The description of the index entry, or null."
           },
           "icon": {
             "type": [
@@ -7184,6 +7313,54 @@
           "id": {
             "type": "string",
             "description": "Stable id used as the model-id prefix."
+          },
+          "index_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of the index, or null."
+          },
+          "install": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentInstallDto",
+                "description": "What Ariadne installed, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentInstallKind",
+                "description": "How this machine installs the agent, or null where it cannot."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the index entry, else the id."
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentOperationDto",
+                "description": "The install or upgrade that runs, or that failed last."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "True when an unfinished goal or task pins a model of the agent."
           },
           "rejection_reason": {
             "type": [
@@ -7198,12 +7375,19 @@
           },
           "status": {
             "$ref": "#/components/schemas/AcpAgentStatus"
+          },
+          "upgrade_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of the index where it is newer than the installed one."
           }
         }
       },
       "AcpAgentSource": {
         "type": "string",
-        "description": "Where one registry entry came from: an agent of the ACP registry index\nfound on the daemon's `PATH`, or an `[[acp_agents]]` entry of its config.",
+        "description": "Where one registry entry came from: an agent of the ACP registry index,\nor an `[[acp_agents]]` entry of the daemon config.",
         "enum": [
           "registry",
           "config"
@@ -7213,7 +7397,8 @@
         "type": "string",
         "enum": [
           "ready",
-          "rejected"
+          "rejected",
+          "not_installed"
         ]
       },
       "AcpCapabilitiesDto": {
@@ -7463,6 +7648,117 @@
             ]
           }
         }
+      },
+      "AgentInstallDto": {
+        "type": "object",
+        "description": "The installed version of a registry agent.",
+        "required": [
+          "version",
+          "kind",
+          "installed_at"
+        ],
+        "properties": {
+          "installed_at": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AgentInstallKind"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentInstallKind": {
+        "type": "string",
+        "description": "How a registry agent installs: a build of its own, an npm package or a\nPython package.",
+        "enum": [
+          "binary",
+          "npx",
+          "uvx"
+        ]
+      },
+      "AgentOperationAction": {
+        "type": "string",
+        "enum": [
+          "install",
+          "upgrade"
+        ]
+      },
+      "AgentOperationDto": {
+        "type": "object",
+        "description": "One install or upgrade of an agent. A success clears it. A failure stays\nuntil the next operation of the agent or the next daemon start.",
+        "required": [
+          "action",
+          "version",
+          "state",
+          "phase",
+          "started_at"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AgentOperationAction"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the operation failed."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/AgentOperationPhase"
+          },
+          "received_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The bytes of the archive so far, or null outside an archive download.",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentOperationState"
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The length of the archive, or null where the server gives none.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "string",
+            "description": "The version that the operation installs."
+          }
+        }
+      },
+      "AgentOperationPhase": {
+        "type": "string",
+        "enum": [
+          "downloading",
+          "installing",
+          "probing"
+        ]
+      },
+      "AgentOperationState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "failed"
+        ]
       },
       "AgentUsageDto": {
         "type": "object",
@@ -9918,6 +10214,26 @@
                 "type": "string",
                 "enum": [
                   "fleet_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An operation, the installed version or the newer version of an agent\nchanged (043).",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AcpAgentDto",
+                "description": "An operation, the installed version or the newer version of an agent\nchanged (043)."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "acp_agent_updated"
                 ]
               }
             }
@@ -17554,7 +17870,7 @@
     },
     {
       "name": "acp-agents",
-      "description": "The ACP agent registry: what's on PATH or configured, and what discovery found"
+      "description": "The ACP agent registry: what is installed, configured or in the index, and what discovery found"
     },
     {
       "name": "skills",

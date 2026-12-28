@@ -270,15 +270,19 @@ pub(crate) enum Kind {
 }
 
 const SYNCED: &str = "these settings are written on local and synced to every host";
+const AGENTS: &str = "agents are installed on local, and local syncs them to every host";
 const LIFECYCLE: &str = "daemon lifecycle commands run on the local daemon";
 const REGISTRY_WRITE: &str = "hosts are stored in the database of the local daemon";
 const REGISTRY: &str = "`host ls` reads the registry of the local daemon";
 
 /// The kind of every command path, as `main::command_path` spells it.
 const KINDS: &[(&str, Kind)] = &[
+    ("agent install", Kind::Local(AGENTS)),
     ("agent ls", Kind::List),
     ("agent refresh", Kind::Write),
+    ("agent uninstall", Kind::Local(AGENTS)),
     ("agent update", Kind::Write),
+    ("agent upgrade", Kind::Local(AGENTS)),
     ("ai-gateway add", Kind::Local(SYNCED)),
     ("ai-gateway edit", Kind::Local(SYNCED)),
     ("ai-gateway ls", Kind::List),

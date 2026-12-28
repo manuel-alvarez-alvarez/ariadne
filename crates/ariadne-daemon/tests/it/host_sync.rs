@@ -56,12 +56,12 @@ async fn local_with_host_reading(
     local_with_agents(endpoint, interval, None, RUNS_OUT / 3).await
 }
 
-/// [`local_with_host_reading`] with `path` as the `PATH` that holds the
-/// agents, and a failed push tried again after `retry`.
+/// [`local_with_host_reading`] with goose and opencode installed as `agent`,
+/// and a failed push tried again after `retry`.
 async fn local_with_agents(
     endpoint: &str,
     interval: std::time::Duration,
-    path: Option<std::ffi::OsString>,
+    agent: Option<&crate::common::acp::StubAcpAgent>,
     retry: std::time::Duration,
 ) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
@@ -81,8 +81,10 @@ async fn local_with_agents(
         sync_digest_interval: interval,
         ..Timeouts::default()
     });
-    if let Some(path) = path {
-        builder = builder.agents_on_path(path);
+    if let Some(agent) = agent {
+        builder = builder
+            .installed(agent, &["goose", "opencode"])
+            .discover_agents();
     }
     let h = builder.await;
     (h, dir)
@@ -3083,7 +3085,7 @@ struct Spy {
     swallow: Arc<Mutex<Option<(String, String, usize)>>>,
     /// The directory of the agents on the `PATH` of both daemons, kept for as
     /// long as the spy is.
-    _agents: Arc<dyn std::any::Any + Send + Sync>,
+    _agents: Arc<(tempfile::TempDir, crate::common::acp::StubAcpAgent)>,
 }
 
 /// A listener that counts the connections it accepts.
@@ -3152,14 +3154,7 @@ async fn spied_retrying(
     use crate::common::acp::{script, stub_acp_agent};
     let agents = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(agents.path(), script());
-    // `/bin` holds the `sh` that a pushed agent may name.
-    let path = std::env::join_paths([
-        std::path::PathBuf::from(agent.path_with(&["goose", "opencode"])),
-        "/usr/bin".into(),
-        "/bin".into(),
-    ])
-    .unwrap();
-    let far = harness().agents_on_path(path.clone()).await;
+    let far = harness().installed(&agent, &["goose", "opencode"]).await;
     let spy = Spy {
         seen: Arc::new(Mutex::new(Vec::new())),
         digest: Arc::new(Mutex::new(digest)),
@@ -3221,8 +3216,13 @@ async fn spied_retrying(
         connections: spy.connections.clone(),
     };
     tokio::spawn(async move { axum::serve(counting, router).await.unwrap() });
-    let (local, dir) =
-        local_with_agents(&format!("http://{address}"), interval, Some(path), retry).await;
+    let (local, dir) = local_with_agents(
+        &format!("http://{address}"),
+        interval,
+        Some(&spy._agents.1),
+        retry,
+    )
+    .await;
     (far, spy, local, dir)
 }
 

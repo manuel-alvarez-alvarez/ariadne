@@ -26,7 +26,7 @@ pub(super) mod agents {
         State(state): State<AppState>,
     ) -> ApiResult<Json<Vec<AgentConfigDto>>> {
         let mut out = Vec::new();
-        for agent in state.agent_registry.agents().await {
+        for agent in state.agent_registry.known().await {
             let extra_flags = state.store.agent_flags(&agent.id).await?;
             out.push(AgentConfigDto {
                 agent_id: agent.id,
@@ -51,7 +51,7 @@ pub(super) mod agents {
         params(("id" = String, Path, description = "the agent's registry id")),
         responses(
             (status = 200, body = AgentConfigDto),
-            (status = 400, description = "no such agent in the local registry or on any ready host")
+            (status = 400, description = "no installed or configured agent has the id, here or on any ready host")
         ))]
     pub(crate) async fn update(
         State(state): State<AppState>,
@@ -62,7 +62,7 @@ pub(super) mod agents {
             && !super::remote_agent_known(&state, &id).await
         {
             return Err(ApiError::bad_request(format!(
-                "unknown agent: {id} — name an agent of the ACP registry \
+                "unknown agent: {id} — name an installed or a configured agent \
                  (`GET /v1/acp-agents`)"
             )));
         }
@@ -89,7 +89,9 @@ async fn remote_agent_known(state: &crate::http::AppState, id: &str) -> bool {
         if let Ok(agents) = client
             .get_json::<Vec<ariadne_api::agents::AcpAgentDto>>("/v1/acp-agents")
             .await
-            && agents.iter().any(|agent| agent.id == id)
+            && agents.iter().any(|agent| {
+                agent.id == id && agent.status != ariadne_api::agents::AcpAgentStatus::NotInstalled
+            })
         {
             return true;
         }
@@ -107,6 +109,7 @@ pub(super) mod acp_agents {
 
     use ariadne_api::agents::AcpAgentDto;
 
+    use crate::agent_install::Refusal;
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
 
@@ -117,7 +120,8 @@ pub(super) mod acp_agents {
     /// Timeout for one icon fetch attempt.
     const ICON_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-    /// Every discovered and configured ACP agent with its cached probe result.
+    /// Every installed and configured ACP agent with its last probe result,
+    /// then every other agent of the index as `not_installed`.
     #[utoipa::path(get, path = "/v1/acp-agents", tag = "acp-agents",
         responses((status = 200, body = [AcpAgentDto])))]
     pub(crate) async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<AcpAgentDto>>> {
@@ -308,7 +312,9 @@ pub(super) mod acp_agents {
         Ok(parsed)
     }
 
-    /// Probe every registry entry and replace the cached discovery snapshot.
+    /// Download the index, and probe every installed and configured agent
+    /// again. It installs nothing: an agent with a newer version in the index
+    /// gets an `upgrade_version`.
     #[utoipa::path(post, path = "/v1/acp-agents/refresh", tag = "acp-agents",
         responses((status = 200, body = [AcpAgentDto])))]
     pub(crate) async fn refresh(
@@ -320,6 +326,83 @@ pub(super) mod acp_agents {
                 .download_and_refresh(&state.launcher.cfg.acp_registry_url)
                 .await,
         ))
+    }
+
+    /// Install an agent of the index at the version of the index.
+    ///
+    /// The answer comes when the install starts. `GET /v1/acp-agents` and the
+    /// event `acp_agent_updated` carry its `operation` until it ends.
+    #[utoipa::path(post, path = "/v1/acp-agents/{id}/install", tag = "acp-agents",
+        params(("id" = String, Path, description = "the agent's registry id")),
+        responses(
+            (status = 202, description = "the install started", body = AcpAgentDto),
+            (status = 200, description = "the version of the index is installed already", body = AcpAgentDto),
+            (status = 404, description = "`unknown_agent`"),
+            (status = 409, description = "`custom_agent`, `agent_installed` or `agent_busy`"),
+        ))]
+    pub(crate) async fn install(
+        State(state): State<AppState>,
+        Path(id): Path<String>,
+    ) -> ApiResult<(StatusCode, Json<AcpAgentDto>)> {
+        let (started, agent) = state.agent_registry.install(&id).await?;
+        let status = match started {
+            true => StatusCode::ACCEPTED,
+            false => StatusCode::OK,
+        };
+        Ok((status, Json(agent)))
+    }
+
+    /// Upgrade an installed agent to the version of the index. The old
+    /// version stays until the new one passes its probe.
+    #[utoipa::path(post, path = "/v1/acp-agents/{id}/upgrade", tag = "acp-agents",
+        params(("id" = String, Path, description = "the agent's registry id")),
+        responses(
+            (status = 202, description = "the upgrade started", body = AcpAgentDto),
+            (status = 404, description = "`unknown_agent` or `agent_not_installed`"),
+            (status = 409, description = "`custom_agent`, `agent_current` or `agent_busy`"),
+        ))]
+    pub(crate) async fn upgrade(
+        State(state): State<AppState>,
+        Path(id): Path<String>,
+    ) -> ApiResult<(StatusCode, Json<AcpAgentDto>)> {
+        let agent = state.agent_registry.upgrade(&id).await?;
+        Ok((StatusCode::ACCEPTED, Json(agent)))
+    }
+
+    /// Remove an installed agent and its files. Its flags, pins and model
+    /// settings stay.
+    #[utoipa::path(delete, path = "/v1/acp-agents/{id}/install", tag = "acp-agents",
+        params(("id" = String, Path, description = "the agent's registry id")),
+        responses(
+            (status = 200, body = AcpAgentDto),
+            (status = 404, description = "`unknown_agent` or `agent_not_installed`"),
+            (status = 409, description = "`agent_busy` or `agent_in_use`"),
+        ))]
+    pub(crate) async fn uninstall(
+        State(state): State<AppState>,
+        Path(id): Path<String>,
+    ) -> ApiResult<Json<AcpAgentDto>> {
+        Ok(Json(state.agent_registry.uninstall(&id).await?))
+    }
+
+    impl From<Refusal> for ApiError {
+        fn from(refusal: Refusal) -> Self {
+            let refusal = match refusal {
+                Refusal::Store(error) => return error.into(),
+                refusal => refusal,
+            };
+            let (status, code) = match &refusal {
+                Refusal::Unknown(_) => (StatusCode::NOT_FOUND, "unknown_agent"),
+                Refusal::NotInstalled(_) => (StatusCode::NOT_FOUND, "agent_not_installed"),
+                Refusal::Custom(_) => (StatusCode::CONFLICT, "custom_agent"),
+                Refusal::Installed { .. } => (StatusCode::CONFLICT, "agent_installed"),
+                Refusal::Current { .. } => (StatusCode::CONFLICT, "agent_current"),
+                Refusal::Busy(_) => (StatusCode::CONFLICT, "agent_busy"),
+                Refusal::InUse { .. } => (StatusCode::CONFLICT, "agent_in_use"),
+                Refusal::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+            };
+            Self::new(status, code, refusal.to_string())
+        }
     }
 }
 

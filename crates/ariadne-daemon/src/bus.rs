@@ -188,6 +188,11 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::FleetUpdated(state)));
     }
 
+    /// Publish an agent whose operation, record or newer version changed (043).
+    pub fn acp_agent_updated(&self, agent: ariadne_api::agents::AcpAgentDto) {
+        self.publish(unscoped(DomainEvent::AcpAgentUpdated(Box::new(agent))));
+    }
+
     pub fn host_updated(&self, host: ariadne_api::hosts::HostDto) {
         self.publish(unscoped(DomainEvent::HostUpdated(host)));
     }

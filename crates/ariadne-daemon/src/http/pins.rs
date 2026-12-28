@@ -113,6 +113,12 @@ fn named(effort: Option<&str>) -> Option<&str> {
 fn parsed(model: &str, registry: &AgentRegistry) -> ApiResult<ModelRef> {
     let chosen: ModelRef = model.parse().map_err(ApiError::bad_request)?;
     if registry.command_of(&chosen.agent).is_none() {
+        if registry.indexed(&chosen.agent).is_some() {
+            return Err(ApiError::bad_request(format!(
+                "agent {id} is not installed; run \"ariadne agent install {id}\"",
+                id = chosen.agent
+            )));
+        }
         return Err(ApiError::bad_request(format!(
             "unknown agent `{}` in `{model}` — what stands before the `:` is the \
              id of an agent in the ACP registry (`GET /v1/acp-agents`)",

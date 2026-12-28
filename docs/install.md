@@ -21,36 +21,58 @@ Run `scripts/install.sh --help` for the complete flag list.
 ## Connect an agent
 
 Every agent runs through the [Agent Client Protocol][ACP] (ACP). Ariadne
-ships a snapshot of the ACP registry — the index of every agent that speaks
-the protocol, and of the command each one is run by — and installs none of
-them: the daemon registers the agents whose command is on its `PATH`. Install
-the one you want to use, and it is there at the daemon's next start.
-
-| Agent id | Command Ariadne starts | Where it comes from |
-| --- | --- | --- |
-| `claude-acp` | `claude-agent-acp` | `npm install -g @agentclientprotocol/claude-agent-acp` |
-| `codex-acp` | `codex-acp` | `npm install -g @agentclientprotocol/codex-acp` |
-| `opencode` | `opencode acp` | [OpenCode](https://opencode.ai) itself |
-
-The registry names 46 agents, and those three are only the ones this page
-walks through. An agent takes the id the registry gives it, which is the half
-of a `<agent-id>:<model-id>` pin before the `:`.
-
-Start the daemon, then check which agents and models it found:
+ships a snapshot of the ACP registry, the index of the agents that speak the
+protocol. Ariadne installs an agent of it when you ask, and only then:
 
 ```sh
 ariadne daemon start
-ariadne doctor
-ariadne models ls
+ariadne agent ls --available       # the agents that you can install
+ariadne agent install claude-acp   # download it, and check that it answers
+ariadne models ls                  # the models that it offers
 ```
 
-`ariadne doctor` reports an agent that does not meet the ACP contract, and
-says so where no agent at all is ready. An agent it does not name is an agent
-whose command is not on the daemon's `PATH` — a service carries the `PATH` of
-the service file it was installed with, which is not always the shell's.
-`ariadne models ls` lists only models that a ready agent offered. Use the
-printed `<agent-id>:<model-id>` value in `--model`; there is no implicit agent
-or model default.
+`claude-acp`, `codex-acp` and `opencode` are the ids of Claude Code, Codex and
+OpenCode. The id is also the half of a `<agent-id>:<model-id>` pin before the
+`:`. Use the pin that `ariadne models ls` prints in `--model`. There is no
+default agent or model.
+
+The install puts the version that the registry names into
+`~/.ariadne/agents/<id>/<version>/`, and changes no other program of your
+machine. An agent comes in one of three kinds, and Ariadne picks the first one
+that the registry has for your machine:
+
+| Kind | What Ariadne does | What your machine needs |
+| --- | --- | --- |
+| `binary` | Downloads the build over HTTPS, and compares its checksum where the registry gives one. | Nothing |
+| `npx` | Installs the npm package at its exact version. | Node.js and npm |
+| `uvx` | Installs the Python package at its exact version. | [uv](https://docs.astral.sh/uv/) |
+
+A failed install prints its cause and leaves no files. An agent that is
+installed and cannot run yet, most often because you are not signed in, stays
+installed. `ariadne doctor` shows the reason. Sign in with the agent's own
+command, then run `ariadne agent refresh`.
+
+An agent that is only on your `PATH` is not used. Install it with Ariadne, or
+[add it with a command of your own](#add-an-agent-the-registry-does-not-name).
+
+### Upgrade or remove an agent
+
+```sh
+ariadne agent refresh              # read the newest registry
+ariadne agent ls                   # `upgrade` shows each newer version
+ariadne agent upgrade claude-acp
+ariadne agent uninstall claude-acp
+```
+
+Nothing upgrades by itself. An upgrade installs the new version beside the old
+one, and replaces it only when the new one answers. A running session keeps the
+version it started with. Its next launch or resume uses the new one.
+
+An uninstall removes the files of the agent. It keeps your flags, pins and
+model settings, and it is refused while a session runs the agent.
+
+These three commands run on `local`. The complete rules are in
+[Agent install](../specs/043-agent-install.md).
 
 ### Add an agent the registry does not name
 
@@ -72,8 +94,8 @@ ariadne models ls --agent my-agent
 ```
 
 The id must be non-empty, unique, and contain no `:`. It becomes the model
-prefix, for example `my-agent:my-model`. An entry whose id is one the registry
-found replaces that agent: the configured command is the one Ariadne starts,
+prefix, for example `my-agent:my-model`. An entry whose id is one of the
+registry replaces that agent, installed or not: the configured command is the one Ariadne starts,
 exactly as the list gives it. To pass flags to every session of an agent, use
 `ariadne agent update my-agent --flag --my-agent-flag`; `ariadne agent ls`
 shows the active flags. The next launch uses the new flags.
@@ -92,7 +114,7 @@ version it has not read yet, and closes again. The database keeps the result
 under that version, so later starts open no session at all. An agent that
 reports no version is read on every start. After you configure a new model
 without upgrading the agent, for example by pulling a local one, re-read
-every catalog with `POST /v1/acp-agents/refresh`.
+every catalog with `ariadne agent refresh`.
 
 An agent may omit `thought_level`; Ariadne can run it, but the model has no
 selectable effort. `loadSession` enables reviving an ended Ariadne session,

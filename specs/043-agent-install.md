@@ -5,11 +5,11 @@ updated: 2026-12-28
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
 tests:
-  - crates/ariadne-store/tests/store.rs (unbuilt)
-  - crates/ariadne-daemon/tests/it/agent_install.rs (unbuilt)
+  - crates/ariadne-store/tests/store.rs
+  - crates/ariadne-daemon/tests/it/agent_install.rs
   - crates/ariadne-daemon/tests/it/agent_set_sync.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/hosts.rs (unbuilt)
-  - crates/ariadne-cli/tests/agent_install.rs (unbuilt)
+  - crates/ariadne-cli/tests/agent_install.rs
   - ui/src/features/agents/agent-install.test.tsx (unbuilt)
 ---
 
@@ -124,7 +124,13 @@ Out:
     `..` part, or a link that points outside fails with the cause `unsafe
     archive`. An item that is not a file, a directory or a link is skipped.
 17. The extracted files have a limit of 2 GiB in total. The cause is `archive
-    is too large`. Reason: a small archive can expand without limit.
+    is too large`. Reason: a small archive can expand without limit. The
+    limit also applies to a tar archive once it is decompressed, with its
+    headers and its skipped items. The hole of a sparse item counts in full.
+    Three things have a limit of 16 MiB each,
+    with the same cause: the headers and names of one tar item, the directory
+    of a zip archive, and the paths of all links. Reason: Ariadne holds them in
+    memory.
 18. The program is `cmd` with each `\` read as `/` and one leading `./`
     removed. An absolute path or a `..` part fails with the cause `unsafe
     cmd`. A path with no file fails with the cause `cmd not found: <cmd>`. The
@@ -201,7 +207,8 @@ Out:
     can unpack files, which takes more than the five seconds of 007 rule 3.
     The record is written before this probe. An agent whose first probe is
     rejected stays installed, and the list shows the reason. Reason: many
-    agents are rejected until the user signs in.
+    agents are rejected until the user signs in. For the same reason, an
+    install whose daemon stops during this probe stays installed.
 32. An upgrade installs the version of the index beside the old one, and
     probes it with the limit of rule 31. The new version passes when it is
     `ready`. Where the old version is `rejected` at that time, the new version
@@ -433,19 +440,6 @@ commit. Until then, the old text describes the code.
 
 | Rule | Change | Replaced by | Task |
 | --- | --- | --- | --- |
-| 007 rule 1 | The registry on `PATH`, the names of an agent and the three proofs go. The custom entries, `source` and the icon stay. | 1 to 5, 21, 38 | daemon and CLI |
-| 007 rule 2 | "A configured entry replaces that agent" stays. An id outside rule 3 is skipped, not listed as rejected. | 2, 3 | daemon and CLI |
-| 007 rule 3 | "The very file the `PATH` search found" and each `PATH` search of a refresh go. | 23, 42 | daemon and CLI |
-| 007 rule 4 | The two exceptions for a package name, proven and unproven, go. | 1 | daemon and CLI |
-| 007 rule 7 | The registry agents of the flags are the installed agents and the custom entries. | 44 | daemon and CLI |
-| 007 rule 8 | "The registry command" of a registry agent is the program of its record. | 23, 24 | daemon and CLI |
-| 011 rules 12 and 14 | The agents on `PATH` go. | 1, 38 | daemon and CLI |
-| 012 rule 17 | As 007 rule 7. | 44 | daemon and CLI |
-| 012 rule 19 | `doctor` adds the pinned agents that are not installed. | 49 | daemon and CLI |
-| 012 rule 20 | The `PATH` search of a refresh goes. The list gets the new agents and fields. The HTTPS rule and the refusal of shells stay. | 4, 38 to 42 | daemon and CLI |
-| 014 rule 19 | The failure with no ready agent names the install. | 49 | daemon and CLI |
-| 014 rule 25 | `agent` gets three commands, and `ls` gets columns and `--available`. | 46, 47 | daemon and CLI |
-| 014 rule 45 | The three commands join the local-only list. | 48 | daemon and CLI |
 | 015 rules 30 and 68 | A tab for every agent of `GET /v1/acp-agents` goes, and so does "picks up one installed since the daemon started". | 50, 51 | Desktop |
 | 015 rule 30a | The header line gets the version and the operation. | 52 | Desktop |
 | 015 rules 52a and 52b | The agent selection prepares the host, and installs no agent. | 61 to 63 | hosts |
@@ -459,7 +453,6 @@ commit. Until then, the old text describes the code.
 | 037 rule 82 | The groups stay. For an agent, they are about its preparation. | 63 | hosts |
 | 037 rule 83 | The list of the shipped registry, the package checks and "binary distributions are `manual`" go. | 63 | hosts |
 | 037 rules 86 and 87 | The agent item and its step are the prepare step. | 62 | hosts |
-| 037 rule 127 | "The local registry or a host lists the id" excludes `not_installed`. | 44 | daemon and CLI |
 | 037 rule 143 | A `blocked` agent is a second source of a `warning`. | 59 | hosts |
 | 041 rule 33 | The digest gets the item `acp_agents`. | 58 | hosts |
 
@@ -468,73 +461,73 @@ commit. Until then, the old text describes the code.
 setting of an older host.
 
 An agent that ran from `PATH` before this change stops until the user installs
-it. Rules 25, 49 and 50 name it. The daemon and CLI task lands as a breaking
-change.
+it. Rules 25, 49 and 50 name it.
 
 ## Acceptance criteria
 
 In `crates/ariadne-daemon/tests/it/agent_install.rs`:
 
-- Rule 1: `a_registry_program_on_the_path_is_not_an_agent` (unbuilt).
-- Rule 2: `a_custom_entry_replaces_the_installed_agent_and_is_never_installed` (unbuilt).
-- Rule 3: `an_entry_with_an_unsafe_id_or_version_is_skipped` (unbuilt).
-- Rule 4: `an_entry_that_names_a_shell_cannot_be_installed` (unbuilt).
-- Rule 5: `an_agent_that_left_the_index_still_starts` (unbuilt).
-- Rules 6 and 7: `the_kind_is_binary_then_npx_then_uvx` (unbuilt) and
-  `an_entry_with_no_kind_fails_and_names_the_platform` (unbuilt).
-- Rule 8: `each_system_has_its_platform_key_and_musl_uses_only_musl` (unbuilt).
-- Rule 9: `a_failed_install_leaves_no_directory` (unbuilt) and
-  `a_uvx_agent_starts_after_the_rename_of_its_directory` (unbuilt).
-- Rule 10: `a_start_removes_temporary_and_unrecorded_directories` (unbuilt).
-- Rule 11: `an_archive_or_a_redirect_over_plain_http_is_refused` (unbuilt) and
-  `ten_redirects_install_and_the_eleventh_fails` (unbuilt).
-- Rules 12 and 17: `an_archive_over_a_size_limit_fails` (unbuilt).
-- Rule 13: `a_download_with_no_byte_for_the_limit_stops` (unbuilt).
-- Rule 14: `a_checksum_is_compared_without_case_and_a_wrong_one_fails` (unbuilt)
-  and `a_target_without_a_checksum_installs` (unbuilt).
-- Rule 15: `each_archive_format_and_a_raw_binary_install` (unbuilt).
-- Rule 16: `an_unsafe_archive_writes_nothing_outside` (unbuilt).
-- Rule 18: `the_program_of_a_target_is_checked_and_executable` (unbuilt).
-- Rule 19: `a_package_installs_at_its_exact_version_in_the_version_directory` (unbuilt)
-  and `a_package_without_an_exact_version_fails` (unbuilt).
-- Rule 20: `a_missing_runner_names_node_and_npm_or_uv` (unbuilt).
-- Rule 21: `the_program_of_a_package_comes_from_the_package` (unbuilt).
-- Rule 22: `a_package_runner_past_its_limit_ends_with_its_group` (unbuilt)
-  and `a_failed_runner_gives_its_last_error_line` (unbuilt).
-- Rules 23 and 24: `a_launch_uses_the_record_with_no_network_and_no_runner` (unbuilt)
-  and `the_environment_of_the_entry_reaches_the_agent` (unbuilt).
-- Rule 25: `a_launch_of_an_agent_that_is_not_installed_names_the_command` (unbuilt)
-  and `an_installed_agent_with_missing_files_is_rejected_and_installs_again` (unbuilt).
-- Rule 27: `a_launch_records_the_agent_version_of_its_session` (unbuilt).
-- Rules 29 and 42: `a_start_a_refresh_and_a_launch_install_nothing` (unbuilt)
-  and `a_refresh_marks_an_agent_with_a_newer_version` (unbuilt).
-- Rule 30: `one_agent_has_one_operation_and_two_agents_run_together` (unbuilt).
-- Rule 31: `a_first_install_stays_when_its_probe_is_rejected` (unbuilt).
-- Rule 32: `an_upgrade_replaces_the_record_after_its_probe_passes` (unbuilt),
-  `a_failed_upgrade_probe_keeps_the_old_version` (unbuilt) and
-  `a_rejected_agent_upgrades_when_the_new_version_speaks_acp` (unbuilt).
-- Rule 33: `a_running_session_keeps_its_process_and_its_directory` (unbuilt).
-- Rules 34 to 36: `install_upgrade_and_uninstall_answer_the_agent` (unbuilt) and
-  `an_uninstall_keeps_the_flags_the_pins_and_the_model_settings` (unbuilt).
-- Rule 37: `each_refusal_has_its_status_and_code` (unbuilt).
-- Rules 38 to 40: `the_list_holds_installed_custom_and_available_agents` (unbuilt).
-- Rule 41: `an_operation_reports_its_phase_its_bytes_and_its_error` (unbuilt).
-- Rule 43: `each_change_publishes_the_agent_and_progress_is_limited` (unbuilt).
-- Rule 44: `an_available_agent_has_no_flags_no_models_and_no_pin` (unbuilt).
-- Rule 45: `openapi_carries_the_install_routes_fields_and_event` (unbuilt).
+- Rule 1: `a_registry_program_on_the_path_is_not_an_agent`.
+- Rule 2: `a_custom_entry_replaces_the_installed_agent_and_is_never_installed`.
+- Rule 3: `an_entry_with_an_unsafe_id_or_version_is_skipped`.
+- Rule 4: `an_entry_that_names_a_shell_cannot_be_installed`.
+- Rule 5: `an_agent_that_left_the_index_still_starts`.
+- Rules 6 and 7: `the_kind_is_binary_then_npx_then_uvx` and
+  `an_entry_with_no_kind_fails_and_names_the_platform`.
+- Rule 8: `each_system_has_its_platform_key_and_musl_uses_only_musl`.
+- Rule 9: `a_failed_install_leaves_no_directory` and
+  `a_uvx_agent_starts_after_the_rename_of_its_directory`.
+- Rule 10: `a_start_removes_temporary_and_unrecorded_directories`.
+- Rule 11: `an_archive_or_a_redirect_over_plain_http_is_refused` and
+  `ten_redirects_install_and_the_eleventh_fails`.
+- Rules 12 and 17: `an_archive_over_a_size_limit_fails`.
+- Rule 13: `a_download_with_no_byte_for_the_limit_stops`.
+- Rule 14: `a_checksum_is_compared_without_case_and_a_wrong_one_fails`
+  and `a_target_without_a_checksum_installs`.
+- Rule 15: `each_archive_format_and_a_raw_binary_install`.
+- Rule 16: `an_unsafe_archive_writes_nothing_outside`.
+- Rule 18: `the_program_of_a_target_is_checked_and_executable`.
+- Rule 19: `a_package_installs_at_its_exact_version_in_the_version_directory`
+  and `a_package_without_an_exact_version_fails`.
+- Rule 20: `a_missing_runner_names_node_and_npm_or_uv`.
+- Rule 21: `the_program_of_a_package_comes_from_the_package`.
+- Rule 22: `a_package_runner_past_its_limit_ends_with_its_group`
+  and `a_failed_runner_gives_its_last_error_line`.
+- Rules 23 and 24: `a_launch_uses_the_record_with_no_network_and_no_runner`
+  and `the_environment_of_the_entry_reaches_the_agent`.
+- Rule 25: `a_launch_of_an_agent_that_is_not_installed_names_the_command`
+  and `an_installed_agent_with_missing_files_is_rejected_and_installs_again`.
+- Rule 27: `a_launch_records_the_agent_version_of_its_session`.
+- Rules 29 and 42: `a_start_a_refresh_and_a_launch_install_nothing`
+  and `a_refresh_marks_an_agent_with_a_newer_version`.
+- Rule 30: `one_agent_has_one_operation_and_two_agents_run_together`.
+- Rule 31: `a_first_install_stays_when_its_probe_is_rejected`.
+- Rule 32: `an_upgrade_replaces_the_record_after_its_probe_passes`,
+  `a_failed_upgrade_probe_keeps_the_old_version` and
+  `a_rejected_agent_upgrades_when_the_new_version_speaks_acp`.
+- Rule 33: `a_running_session_keeps_its_process_and_its_directory`.
+- Rules 34 to 36: `install_upgrade_and_uninstall_answer_the_agent` and
+  `an_uninstall_keeps_the_flags_the_pins_and_the_model_settings`.
+- Rule 37: `each_refusal_has_its_status_and_code`.
+- Rules 38 to 40: `the_list_holds_installed_custom_and_available_agents`.
+- Rule 41: `an_operation_reports_its_phase_its_bytes_and_its_error`.
+- Rule 43: `each_change_publishes_the_agent_and_progress_is_limited`.
+- Rule 44: `an_available_agent_has_no_flags_no_models_and_no_pin`.
+- Rule 45: `openapi_carries_the_install_routes_fields_and_event`.
 
 In `crates/ariadne-store/tests/store.rs`:
 
-- Rules 26 to 28: `agent_install_records_survive_reopening` (unbuilt).
+- Rules 26 and 27: `agent_install_records_survive_reopening`. The host sync task
+  adds rule 28 to this test.
 
 In `crates/ariadne-cli/tests/agent_install.rs`:
 
-- Rule 46: `install_and_upgrade_follow_the_operation_to_its_end` (unbuilt),
-  `a_failed_operation_prints_its_cause_and_fails` (unbuilt) and
-  `uninstall_calls_the_route_and_prints_the_id` (unbuilt).
-- Rule 47: `ls_shows_versions_and_available_lists_the_rest` (unbuilt).
-- Rule 48: `the_install_commands_refuse_a_host` (unbuilt).
-- Rule 49: `doctor_names_each_pinned_agent_that_is_not_installed` (unbuilt).
+- Rule 46: `install_and_upgrade_follow_the_operation_to_its_end`,
+  `a_failed_operation_prints_its_cause_and_fails` and
+  `uninstall_calls_the_route_and_prints_the_id`.
+- Rule 47: `ls_shows_versions_and_available_lists_the_rest`.
+- Rule 48: `the_install_commands_refuse_a_host`.
+- Rule 49: `doctor_names_each_pinned_agent_that_is_not_installed`.
 
 In `ui/src/features/agents/agent-install.test.tsx`:
 
@@ -576,11 +569,9 @@ In `crates/ariadne-daemon/tests/it/hosts.rs`:
 
 ## Known gap
 
-No rule of this spec is built, and no test that it cites exists. Three tasks
-remain:
+Rules 1 to 49 are built, without the refusal `agent_managed` and the table
+`synced_agent_set`. Two tasks remain:
 
-- Install, upgrade and remove agents in the daemon and the CLI: rules 1 to 49,
-  without the refusal `agent_managed` and the table `synced_agent_set`.
 - Replicate the installed agents to each host: rules 53 to 64, that refusal
   and that table.
 - Install, upgrade and remove agents on the Desktop Agents page: rules 50 to
@@ -591,8 +582,10 @@ sets `status: current` and removes this account.
 
 ## Sources
 
+`crates/ariadne-daemon/src/agent_install/` (the installer and the operations),
 `crates/ariadne-daemon/src/acp_discovery.rs` and `acp_index.rs` (the registry
-and the index today), `crates/ariadne-daemon/src/portable.rs`,
+and the index), `crates/ariadne-store/src/installed_agents.rs` (the records),
+`crates/ariadne-daemon/src/portable.rs`,
 `crates/ariadne-daemon/src/sync_digest.rs` and
 `crates/ariadne-daemon/src/hosts/` (the sync and the setup),
 `crates/ariadne-api/src/agents.rs` (`AcpAgentDto`),

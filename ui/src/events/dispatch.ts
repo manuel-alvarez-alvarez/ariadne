@@ -309,6 +309,9 @@ export function dispatchDomainEvent(
       // The fleet state is for a daemon that reads it, and no screen shows
       // it yet.
       break
+    case "acp_agent_updated":
+      // No screen shows an install yet (043, rule 52 is not built).
+      break
     case "explanation_updated":
       // No screen reads an explanation yet.
       break

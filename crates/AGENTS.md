@@ -220,10 +220,11 @@ own path, size and modified time — not the path alone, which cargo can leave
 unchanged across a rebuild whose content differs — and copies them for every
 harness after, opening the private copies with `open_prepared` (skipping
 redundant migration checksum checks and synchronous fsyncs on copied templates).
-Default harnesses whose home, stub, and empty `PATH` are unchanged also seed
+Default harnesses whose home and stub are unchanged also seed
 their `AgentRegistry` with the default stub's discovery snapshot directly rather
 than spawning `python3` to probe it on every test; tests that exercise discovery
-call `.discover_agents()` or supply a custom `.home(...)` / `.agents_on_path(...)`.
+call `.discover_agents()` or supply a custom `.home(...)`. `.installed(&stub, ids)`
+starts a harness with agents of the index installed, each one running the stub.
 Nextest runs every
 test in a process of its own, so an exclusive `flock` on a lock file beside
 the template, not an in-process cache, keeps every other process racing to

@@ -154,6 +154,9 @@ pub enum DomainEvent {
     AiGatewayDeleted(AiGatewayDto),
     /// A source daemon pushed a new fleet state to this host (041).
     FleetUpdated(crate::fleet::FleetStateDto),
+    /// An operation, the installed version or the newer version of an agent
+    /// changed (043).
+    AcpAgentUpdated(Box<crate::agents::AcpAgentDto>),
     /// An explanation of a change started or ended (044).
     ExplanationUpdated(crate::explanations::ExplanationDto),
 }
@@ -208,6 +211,7 @@ impl DomainEvent {
             Self::AiGatewayUpdated(_) => "ai_gateway_updated",
             Self::AiGatewayDeleted(_) => "ai_gateway_deleted",
             Self::FleetUpdated(_) => "fleet_updated",
+            Self::AcpAgentUpdated(_) => "acp_agent_updated",
             Self::ExplanationUpdated(_) => "explanation_updated",
         }
     }
@@ -247,6 +251,7 @@ impl DomainEvent {
             Self::HostDeleted(h) => json(h),
             Self::AiGatewayUpdated(g) | Self::AiGatewayDeleted(g) => json(g),
             Self::FleetUpdated(f) => json(f),
+            Self::AcpAgentUpdated(a) => json(a),
         }
     }
 }
