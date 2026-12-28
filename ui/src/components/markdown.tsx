@@ -175,7 +175,7 @@ function splitReferences(node: Node, known: References["known"]): Node[] {
   const value = node.value ?? ""
   const parts: Node[] = []
   let done = 0
-  for (const match of value.matchAll(/\S+?:\d+(?:-\d+)?(?!\w)/g)) {
+  for (const match of value.matchAll(/(?<!\S)\S+?:\d+(?:-\d+)?(?!\w)/g)) {
     // The bracket or quote a reference is written inside is not of its path.
     let skip = 0
     let found: Node | undefined
