@@ -68,6 +68,13 @@ function worktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
       "src/lib/b.ts": ADDED,
       "docs/old.md": DELETED,
     },
+    stat: [
+      " docs/old.md    |  2 --",
+      " src/a.ts       |  4 ++--",
+      " src/lib/b.ts   |  2 ++",
+      " 3 files changed, 4 insertions(+), 4 deletions(-)",
+      "",
+    ].join("\n"),
     files: {
       "README.md": { text: README },
       "src/main.rs": { text: "fn main() {}\n" },
@@ -113,6 +120,38 @@ it("folds the entries by directory, marks each changed file and counts them", as
   // A directory folds away its files.
   fireEvent.click(within(nav).getByRole("button", { name: "lib" }))
   expect(within(nav).queryByRole("button", { name: "b.ts added" })).toBeNull()
+})
+
+it("shows each changed file's added and removed lines, read once for the whole change", async () => {
+  const stub = worktree()
+  renderBrowser(stub)
+  const nav = await screen.findByRole("navigation", { name: "Files of the change" })
+
+  const row = (name: string) => within(nav).getByRole("button", { name })
+  await waitFor(() => expect(within(row("a.ts modified")).getByText("+2")).toBeTruthy())
+  expect(within(row("a.ts modified")).getByText("−2")).toBeTruthy()
+  expect(within(row("b.ts added")).getByText("+2")).toBeTruthy()
+  expect(within(row("b.ts added")).getByText("−0")).toBeTruthy()
+  expect(within(row("old.md deleted")).getByText("−2")).toBeTruthy()
+  expect(asked(stub, "stat")).toEqual([""])
+})
+
+it("says a binary file is binary in the tree, and counts a renamed file under its new path", async () => {
+  renderBrowser(
+    worktree({
+      entries: [
+        { path: "img.png", kind: "file", change: "modified" },
+        { path: "src/new.ts", kind: "file", change: "renamed", from_path: "src/old.ts" },
+      ],
+      diffs: { "img.png": "", "src/new.ts": "" },
+      stat: " img.png | Bin 10 -> 20 bytes\n src/{old.ts => new.ts} | 3 ++-\n 2 files changed\n",
+    }),
+  )
+  const nav = await screen.findByRole("navigation", { name: "Files of the change" })
+
+  expect(await within(nav).findByText("binary")).toBeTruthy()
+  expect(within(nav).getByText("+2")).toBeTruthy()
+  expect(within(nav).getByText("−1")).toBeTruthy()
 })
 
 it("marks a renamed file with the path it had", async () => {
@@ -332,7 +371,9 @@ it("reads a pull request's change under its own route, on the host it names", as
   renderScreen(<WorktreeBrowser subject={{ kind: "pull_request", id: "pull-42", host: "box" }} />)
 
   expect(await screen.findByText("farewell text")).toBeTruthy()
-  expect(stub.seen.map((url) => url.origin)).toEqual([BOX.endpoint, BOX.endpoint])
+  // The tree, the first file's diff and the counts, all of them on the host.
+  await waitFor(() => expect(asked(stub, "stat")).toEqual([""]))
+  expect(stub.seen.map((url) => url.origin)).toEqual([BOX.endpoint, BOX.endpoint, BOX.endpoint])
   expect(asked(stub, "tree")).toEqual([""])
   expect(asked(stub, "diff")).toEqual(["docs/old.md"])
   await act(async () => {})

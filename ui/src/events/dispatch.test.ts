@@ -150,6 +150,7 @@ describe("task events", () => {
     queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
     queryClient.setQueryData(qk.tasks.diff("local", TASK.id), "diff --git a/one b/one\n")
     queryClient.setQueryData(qk.tasks.diff("local", TASK.id, "one"), "diff --git a/one b/one\n")
+    queryClient.setQueryData(qk.tasks.stat("local", TASK.id), " one | 1 +\n")
     queryClient.setQueryData(qk.tasks.tree("local", TASK.id), { entries: [] })
     queryClient.setQueryData(qk.tasks.file("local", TASK.id, "one"), { text: "one" })
     queryClient.setQueryData(qk.sessions.list("local"), [])
@@ -186,6 +187,7 @@ describe("task events", () => {
     })
 
     expect(stale(queryClient, qk.tasks.diff("local", TASK.id, "one"))).toBe(true)
+    expect(stale(queryClient, qk.tasks.stat("local", TASK.id))).toBe(true)
     expect(stale(queryClient, qk.tasks.tree("local", TASK.id))).toBe(true)
     expect(stale(queryClient, qk.tasks.file("local", TASK.id, "one"))).toBe(true)
   })

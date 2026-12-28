@@ -48,6 +48,27 @@ export function worktreeFileQueryOptions({ kind, id, host }: WorktreeSubject, pa
   })
 }
 
+/** `git diff --stat` of the whole change: one line of counts for each changed file. */
+export function worktreeStatQueryOptions({ kind, id, host }: WorktreeSubject) {
+  return queryOptions({
+    queryKey: kind === "task" ? qk.tasks.stat(host, id) : qk.pullRequests.stat(host, id),
+    queryFn: async () =>
+      (await (kind === "task"
+        ? unwrap(
+            api(host).GET("/v1/tasks/{id}/diff", {
+              params: { path: { id }, query: { stat: true } },
+              parseAs: "text",
+            }),
+          )
+        : unwrap(
+            api(host).GET("/v1/pull-requests/{id}/diff", {
+              params: { path: { id }, query: { stat: true } },
+              parseAs: "text",
+            }),
+          ))) ?? "",
+  })
+}
+
 /**
  * The diff as `git diff` prints it, narrowed to `path` or whole.
  *

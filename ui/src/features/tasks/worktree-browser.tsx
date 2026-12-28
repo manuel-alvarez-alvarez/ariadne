@@ -52,9 +52,10 @@ import {
   type WorktreeSubject,
   worktreeDiffQueryOptions,
   worktreeFileQueryOptions,
+  worktreeStatQueryOptions,
   worktreeTreeQueryOptions,
 } from "./worktree-queries"
-import { foldTree, type TreeNode, treeFiles } from "./worktree-tree"
+import { type FileStat, foldTree, parseStat, type TreeNode, treeFiles } from "./worktree-tree"
 
 /** A file to open, and the lines of it to bring into view. */
 interface WorktreeOpen {
@@ -122,6 +123,15 @@ export function WorktreeBrowser({
 
   const entries = tree.data?.entries
   const changed = useMemo(() => (entries ?? []).filter((entry) => entry.change), [entries])
+  // The counts of each changed file, from one `--stat` of the whole change.
+  const stat = useQuery({
+    ...worktreeStatQueryOptions(subject),
+    enabled: changed.length > 0,
+  })
+  const stats = useMemo(
+    () => (stat.data === undefined ? undefined : parseStat(stat.data)),
+    [stat.data],
+  )
   const shown = view === "changed" ? changed : (entries ?? [])
   const needle = filter.trim().toLowerCase()
   const visible = needle
@@ -189,6 +199,8 @@ export function WorktreeBrowser({
       filter={filter}
       onFilter={setFilter}
       filtering={needle !== ""}
+      stats={stats}
+      counting={stat.isPending && changed.length > 0}
       openDirs={openDirs}
       onToggleDir={(path, value) => setOpenDirs((dirs) => ({ ...dirs, [path]: value }))}
       onSelect={select}
@@ -408,6 +420,8 @@ function TreePane({
   filter,
   onFilter,
   filtering,
+  stats,
+  counting,
   openDirs,
   onToggleDir,
   onSelect,
@@ -419,6 +433,10 @@ function TreePane({
   filter: string
   onFilter: (filter: string) => void
   filtering: boolean
+  /** The counts of each changed file, once read. */
+  stats: Map<string, FileStat> | undefined
+  /** The counts are still being read. */
+  counting: boolean
   openDirs: Record<string, boolean>
   onToggleDir: (path: string, open: boolean) => void
   onSelect: (path: string) => void
@@ -457,6 +475,8 @@ function TreePane({
           depth={0}
           current={current}
           forceOpen={filtering}
+          stats={stats}
+          counting={counting}
           openDirs={openDirs}
           onToggleDir={onToggleDir}
           onSelect={onSelect}
@@ -471,6 +491,8 @@ function TreeList({
   depth,
   current,
   forceOpen,
+  stats,
+  counting,
   openDirs,
   onToggleDir,
   onSelect,
@@ -479,6 +501,8 @@ function TreeList({
   depth: number
   current: string | undefined
   forceOpen: boolean
+  stats: Map<string, FileStat> | undefined
+  counting: boolean
   openDirs: Record<string, boolean>
   onToggleDir: (path: string, open: boolean) => void
   onSelect: (path: string) => void
@@ -508,6 +532,11 @@ function TreeList({
                 )}
               >
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{node.name}</span>
+                {change && stats?.get(node.entry.path) ? (
+                  <StatCounts stat={stats.get(node.entry.path) as FileStat} />
+                ) : change && counting ? (
+                  <Skeleton className="h-3 w-8 shrink-0" />
+                ) : null}
                 {change ? (
                   <span aria-hidden className={cn("shrink-0 font-mono text-xs", change.tone)}>
                     {change.mark}
@@ -544,6 +573,8 @@ function TreeList({
                 depth={depth + 1}
                 current={current}
                 forceOpen={forceOpen}
+                stats={stats}
+                counting={counting}
                 openDirs={openDirs}
                 onToggleDir={onToggleDir}
                 onSelect={onSelect}
@@ -771,6 +802,15 @@ function PlainFile({
         )}
       </div>
     </section>
+  )
+}
+
+/** One file's counts in the tree: its added and removed lines, or that it is binary. */
+function StatCounts({ stat }: { stat: FileStat }) {
+  return stat.binary ? (
+    <span className="shrink-0 font-mono text-xs text-muted-foreground">binary</span>
+  ) : (
+    <DiffStat additions={stat.additions} deletions={stat.deletions} />
   )
 }
 

@@ -372,6 +372,7 @@ the host first; below, the host is left out of each key for brevity:
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
 ["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
+["tasks",        "detail", id, "diff", "stat"]  (the counts of each changed file)
 ["sessions",     "list", filters]   ["sessions", "detail", id]
 ["sessions",     "detail", id, "questions"]
 ["sessions",     "detail", id, "questions", { stamp }]

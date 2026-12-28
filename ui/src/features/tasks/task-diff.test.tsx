@@ -47,21 +47,23 @@ new file mode 100644
 `
 
 /** The branch with one file changed. */
-function oneFile(): Pick<WorktreeStub, "entries" | "diffs"> {
+function oneFile(): Pick<WorktreeStub, "entries" | "diffs" | "stat"> {
   return {
     entries: [{ path: "one.txt", kind: "file", change: "modified" }],
     diffs: { "one.txt": FIRST },
+    stat: " one.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n",
   }
 }
 
 /** The branch after a commit that added `two.txt`. */
-function twoFiles(): Pick<WorktreeStub, "entries" | "diffs"> {
+function twoFiles(): Pick<WorktreeStub, "entries" | "diffs" | "stat"> {
   return {
     entries: [
       { path: "one.txt", kind: "file", change: "modified" },
       { path: "two.txt", kind: "file", change: "added" },
     ],
     diffs: { "one.txt": FIRST, "two.txt": SECOND },
+    stat: " one.txt | 2 +-\n two.txt | 1 +\n 2 files changed, 2 insertions(+), 1 deletion(-)\n",
   }
 }
 
@@ -181,12 +183,14 @@ it("keeps room on the right of the expanded diff for a Linux scrollbar", async (
   expect(scroll.className).toContain("pr-2")
 })
 
-it("filters the expanded diff's tree by name", async () => {
+it("filters the expanded diff's tree by name and shows each file's counts", async () => {
   Object.assign(stub, twoFiles())
   await renderDiff()
   fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
 
   const nav = await screen.findByRole("navigation", { name: "Files of the change" })
+  expect(await within(nav).findAllByText("+1")).toHaveLength(2)
+  expect(within(nav).getAllByText("−1")).toHaveLength(1)
   expect(within(nav).getByText("one.txt")).toBeTruthy()
   fireEvent.change(within(nav).getByRole("searchbox"), { target: { value: "two" } })
 

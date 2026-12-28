@@ -19,6 +19,8 @@ export interface WorktreeStub {
   diffs: Record<string, string>
   /** What `GET …/files?path=<key>` answers. */
   files: Record<string, Partial<FileContentsDto>>
+  /** What `GET …/diff?stat=true` answers: `git diff --stat` of the whole change. */
+  stat?: string
   /** The status the three routes answer with instead of their body, as the daemon's `409`. */
   refuse?: number
   /** Every request the browser made, in order. */
@@ -30,9 +32,13 @@ export function aWorktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
 }
 
 /** The path of each request that ended in `route`, with its `path=` where it has one. */
-export function asked(stub: WorktreeStub, route: "tree" | "diff" | "files"): string[] {
+export function asked(stub: WorktreeStub, route: "tree" | "diff" | "files" | "stat"): string[] {
   return stub.seen
-    .filter((url) => url.pathname.endsWith(`/${route}`))
+    .filter((url) =>
+      route === "stat"
+        ? url.pathname.endsWith("/diff") && url.searchParams.has("stat")
+        : url.pathname.endsWith(`/${route}`) && !url.searchParams.has("stat"),
+    )
     .map((url) => url.searchParams.get("path") ?? "")
 }
 
@@ -61,6 +67,9 @@ export function stubWorktree(
         head_sha: "a".repeat(40),
         entries: stub.entries,
       })
+    }
+    if (url.pathname.endsWith("/diff") && url.searchParams.has("stat")) {
+      return new Response(stub.stat ?? "", { headers: { "content-type": "text/plain" } })
     }
     if (url.pathname.endsWith("/diff")) {
       return new Response(stub.diffs[path] ?? "", { headers: { "content-type": "text/plain" } })

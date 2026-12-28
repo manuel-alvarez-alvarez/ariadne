@@ -3272,7 +3272,10 @@ content blocks that are not text.
      - The tree folds the flat entries of `GET …/tree` by directory, with the
        directories that hold a changed file open. A changed entry carries its
        change mark, added, modified, deleted or renamed, and a renamed one
-       names the path it had. The toolbar counts the changed files. A filter
+       names the path it had. It also carries its own counts of added and
+       removed lines, or says it is binary, read once for the whole change
+       from `GET …/diff?stat=true`; a Skeleton stands in for them until they
+       arrive. The toolbar counts the changed files. A filter
        narrows the tree by name, and Previous and Next step through the files
        in the order the tree draws them, wrapping at each end.
      - A toggle shows the changed files alone, which is the default, or the
@@ -4291,6 +4294,14 @@ content blocks that are not text.
   scrollbar, independent of `scrollbar-gutter` support
   (`ui/src/components/form-dialog.test.tsx::keeps room on the right for a Linux scrollbar, whatever the engine supports`,
   `ui/src/features/tasks/task-diff.test.tsx::keeps room on the right of the expanded diff for a Linux scrollbar`).
+- The tree shows each changed file's added and removed lines, read once from
+  `--stat` of the whole change, says a binary file is binary, and keys a
+  renamed file by its new path
+  (`ui/src/features/tasks/worktree-browser.test.tsx::shows each changed file's added and removed lines, read once for the whole change`,
+  `::says a binary file is binary in the tree, and counts a renamed file under its new path`,
+  `ui/src/features/tasks/worktree-tree.test.ts::reads the counts of each file, one line to each + and -`,
+  `::keys a renamed file by its new path, in both forms git prints`,
+  `::marks a binary file`).
 - The worktree browser folds the tree by directory, marks each change, counts
   the changed files, filters by name and steps through the files, wrapping
   (`ui/src/features/tasks/worktree-browser.test.tsx::folds the entries by directory, marks each changed file and counts them`,
@@ -4335,11 +4346,11 @@ content blocks that are not text.
   `::refetches the diff when the task lands, because it then diffs the merge commit`,
   `::reads every request again on pull_requests_changed, which carries none`,
   `::refetches the request a session watches when that session starts or moves, for its session_id`).
-- The expanded diff carries the tree beside the file, with the filter and
-  the Previous and Next buttons, keeps the file picked, offers no tree in the
+- The expanded diff carries the tree beside the file, with the filter, each
+  file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
   raw view, and one that becomes empty while expanded stays in the dialog
   with its empty state and no tree; nothing is marked as viewed
-  (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's tree by name`,
+  (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's tree by name and shows each file's counts`,
   `::keeps the picked file when the diff moves into the expanded view`,
   `::steps to the next file, wrapping to the first from the last`,
   `::steps to the previous file, wrapping to the last from the start`,
