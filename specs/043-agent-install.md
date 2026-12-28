@@ -1,7 +1,7 @@
 ---
 id: 043
 status: draft
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
 tests:
@@ -201,7 +201,8 @@ Out:
     what the user commanded on the source.
 30. One agent has one operation at a time. Operations of different agents run
     at the same time. A daemon that stops ends its operations, and the next
-    start does not continue them.
+    start does not continue them. The stop waits for them, and no operation
+    that starts during the stop can hold it.
 31. An install ends with a probe that has 60 seconds
     (`Timeouts::agent_install_probe`). Reason: the first start of a program
     can unpack files, which takes more than the five seconds of 007 rule 3.
@@ -392,6 +393,8 @@ Out:
     - `pending` keeps the host `pending`.
     - `failed` makes the host `failed`, with a problem of kind `failure` and
       the item `agent <id>`. The set is pushed again as 037 rule 25 states.
+      `HostSyncDto.error` names each failed agent. An agent that fails while
+      the set waits for that push is in both at the next read.
     - `blocked` is a problem of kind `warning` with the item `agent <id>` and
       the `error` as its message. The host stays `in_sync`. Reason: a retry
       does not help.
@@ -527,6 +530,8 @@ In `ui/src/features/agents/agent-install.test.tsx`:
 
 In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
+- Rule 30: `a_stop_ends_while_a_command_starts` and
+  `a_stop_ends_while_the_host_applies_a_set`.
 - Rule 53: `the_source_sends_its_set_without_replaced_agents`.
 - Rule 54: `a_bad_set_changes_nothing_and_a_good_one_answers_at_once`,
   `two_agents_of_a_set_can_share_a_version` and
@@ -541,7 +546,8 @@ In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
   `a_late_result_of_an_old_set_writes_no_record` and
   `a_new_set_ends_a_removal_that_waits`.
 - Rule 58: `each_change_and_a_drifted_digest_push_the_set`.
-- Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host` and
+- Rule 59: `a_blocked_agent_warns_and_a_failed_one_fails_the_host`,
+  `an_agent_that_fails_after_another_one_is_a_problem_at_once` and
   `an_older_host_is_told_to_update_and_takes_its_other_settings`.
 - Rule 60: `a_managed_host_refuses_and_a_host_without_a_source_accepts`.
 - Rule 60a: `a_local_change_survives_a_restart_until_the_source_connects` and

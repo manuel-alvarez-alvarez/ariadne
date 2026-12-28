@@ -17,6 +17,7 @@ use tokio::sync::Semaphore;
 use ariadne_api::agents::{AcpAgentDto, AgentSetRowDto, AgentSetState, AgentSetStatusDto};
 use ariadne_api::hosts::{HostDto, HostSyncDto, SyncDigestDto, SyncProblemKind, SyncState};
 use ariadne_api::skills::SkillDto;
+use ariadne_api::stream::DomainEvent;
 use ariadne_daemon::acp_discovery::{AgentRegistry, IndexFetch};
 use ariadne_daemon::agent_install::ArchiveLimits;
 use ariadne_daemon::timeouts::Timeouts;
@@ -457,6 +458,37 @@ impl IndexFetch for Held {
     }
 }
 
+/// A refresh of `h` that holds the records until `gate` has a permit.
+async fn held_refresh(h: &Harness, asked: &AtomicBool) -> tokio::task::JoinHandle<StatusCode> {
+    let refresh = sent(h, post("/v1/acp-agents/refresh"));
+    eventually(TIMEOUT, "the refresh to hold the records", || async {
+        asked.load(Ordering::SeqCst)
+    })
+    .await;
+    refresh
+}
+
+/// The status of the answer to `request`, which a task of its own waits for.
+fn sent(
+    h: &Harness,
+    request: axum::http::Request<axum::body::Body>,
+) -> tokio::task::JoinHandle<StatusCode> {
+    let router = h.router.clone();
+    tokio::spawn(async move {
+        let answer = tower::ServiceExt::oneshot(router, request).await;
+        answer.unwrap().status()
+    })
+}
+
+/// The files of `id` are in place. Only its record is missing, and that waits
+/// for the refresh that runs.
+async fn until_placed(h: &Harness, id: &str) {
+    eventually(TIMEOUT, &format!("the files of {id}"), || async {
+        files(h, id) == ["1.0.0"]
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_late_result_of_an_old_set_writes_no_record() {
     let (_dir, stub) = stub(script());
@@ -468,32 +500,102 @@ async fn a_late_result_of_an_old_set_writes_no_record() {
     let h = host(&archives)
         .index_fetch(Arc::new(Held(gate.clone(), asked.clone())))
         .await;
-    let refreshing = tokio::spawn({
-        let router = h.router.clone();
-        async move {
-            let request = post("/v1/acp-agents/refresh");
-            tower::ServiceExt::oneshot(router, request).await.unwrap()
-        }
-    });
-    eventually(TIMEOUT, "the refresh to hold the records", || async {
-        asked.load(Ordering::SeqCst)
-    })
-    .await;
+    let refresh = held_refresh(&h, &asked).await;
     send(&h, &[binary("goose", "1.0.0", ONE)]).await;
-    // Every file is in place: only the record is missing.
-    eventually(TIMEOUT, "the files of the old set", || async {
-        files(&h, "goose") == ["1.0.0"]
-    })
-    .await;
+    until_placed(&h, "goose").await;
     send(&h, &[]).await;
     gate.add_permits(1);
-    assert_eq!(refreshing.await.unwrap().status(), StatusCode::OK);
+    assert_eq!(refresh.await.unwrap(), StatusCode::OK);
     eventually(TIMEOUT, "the files of the old set to go", || async {
         assert_eq!(version(&h, "goose").await, None);
         files(&h, "goose").is_empty()
     })
     .await;
     assert_eq!(status(&h).await, []);
+}
+
+/// A stop waits for the work that runs, and the end of that work waits for
+/// the set. So a command that starts meanwhile must not hold the set.
+#[tokio::test]
+async fn a_stop_ends_while_a_command_starts() {
+    let (_dir, stub) = stub(script());
+    let (gate, asked) = (
+        Arc::new(Semaphore::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let h = harness()
+        .acp_index(index(&[
+            binary("first", "1.0.0", ONE),
+            binary("second", "1.0.0", TWO),
+        ]))
+        .archives(both(&stub))
+        .index_fetch(Arc::new(Held(gate.clone(), asked.clone())))
+        .timeouts(quick())
+        .await;
+    let refresh = held_refresh(&h, &asked).await;
+    let first = sent(&h, post(&uri("first", "install"))).await;
+    assert_eq!(first.unwrap(), StatusCode::ACCEPTED);
+    until_placed(&h, "first").await;
+
+    let mut stop = std::pin::pin!(h.state.agent_registry.shutdown());
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    let second = sent(&h, post(&uri("second", "install")));
+    eventually(TIMEOUT, "the second operation", || async {
+        agent(&h, "second").await.operation.is_some() || second.is_finished()
+    })
+    .await;
+    gate.add_permits(1);
+    let ended = tokio::time::timeout(TIMEOUT, stop).await;
+    ended.expect("the stop ends");
+    assert_eq!(second.await.unwrap(), StatusCode::ACCEPTED);
+    assert_eq!(refresh.await.unwrap(), StatusCode::OK);
+    assert_eq!(version(&h, "first").await, None);
+    assert_eq!(version(&h, "second").await, None);
+}
+
+/// The same while the host starts the agents of a set.
+#[tokio::test]
+async fn a_stop_ends_while_the_host_applies_a_set() {
+    let (_dir, stub) = stub(script());
+    let (gate, asked) = (
+        Arc::new(Semaphore::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let archives = both(&stub);
+    let mut h = host(&archives)
+        .index_fetch(Arc::new(Held(gate.clone(), asked.clone())))
+        .await;
+    let refresh = held_refresh(&h, &asked).await;
+    let mut agents = vec![binary("first", "1.0.0", ONE)];
+    send(&h, &agents).await;
+    until_placed(&h, "first").await;
+
+    let later = ["a", "b", "c", "d", "e", "f"];
+    agents.extend(later.map(|id| binary(id, "1.0.0", TWO)));
+    let mut events = h.bus.subscribe();
+    send(&h, &agents).await;
+    // The host has started one agent and is not done with the others.
+    loop {
+        if let DomainEvent::AcpAgentUpdated(agent) = events.recv().await.unwrap().event
+            && agent.id == "a"
+        {
+            break;
+        }
+    }
+    let registry = h.state.agent_registry.clone();
+    let mut stop = std::pin::pin!(registry.shutdown());
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    gate.add_permits(1);
+    let ended = tokio::time::timeout(TIMEOUT, stop).await;
+    ended.expect("the stop ends");
+    assert_eq!(refresh.await.unwrap(), StatusCode::OK);
+    assert_eq!(version(&h, "first").await, None);
+
+    // The next start continues the set.
+    restarted(&mut h, &archives, quick()).await;
+    for id in ["first"].into_iter().chain(later) {
+        until(&h, id, AgentSetState::Installed).await;
+    }
 }
 
 #[tokio::test]
@@ -620,6 +722,16 @@ struct Front {
 
 /// A source whose host `far` is the daemon `far` behind `front`.
 async fn source(far: &Harness, front: &Front, make: HarnessBuilder, config: &str) -> Harness {
+    source_with(far, front, make, config, quick()).await
+}
+
+async fn source_with(
+    far: &Harness,
+    front: &Front,
+    make: HarnessBuilder,
+    config: &str,
+    timeouts: Timeouts,
+) -> Harness {
     let router = far.router.clone().layer(axum::middleware::from_fn({
         let front = front.clone();
         move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -646,7 +758,7 @@ async fn source(far: &Harness, front: &Front, make: HarnessBuilder, config: &str
         format!("[hosts.far]\nendpoint = \"http://{address}\"\n"),
     )
     .unwrap();
-    let h = make.home(home).timeouts(quick()).await;
+    let h = make.home(home).timeouts(timeouts).await;
     h.state.hosts.start();
     h
 }
@@ -766,6 +878,48 @@ async fn a_blocked_agent_warns_and_a_failed_one_fails_the_host() {
     assert_eq!(sync.problems[0].item, "agent py");
     assert_eq!(sync.problems[0].message, cause);
     assert_eq!(sync.error, Some(format!("agent py: {cause}")));
+    local.state.hosts.shutdown().await;
+}
+
+/// The first failure waits for its retry when the second one comes.
+#[tokio::test]
+async fn an_agent_that_fails_after_another_one_is_a_problem_at_once() {
+    let (_dir, stub) = stub(script());
+    let gate = Arc::new(Semaphore::new(0));
+    let bad = || Answer::bytes(b"no archive".to_vec());
+    let archives = Archives::of(ONE, bad());
+    archives.put(TWO, bad().gated(&gate));
+    let far = host(&archives).await;
+    let make = harness()
+        .acp_index(index(&[
+            binary("early", "1.0.0", ONE),
+            binary("late", "1.0.0", TWO),
+        ]))
+        .installed(&stub, &["early", "late"]);
+    // No retry comes in this test.
+    let timeouts = Timeouts {
+        host_sync_retry: 10 * TIMEOUT,
+        ..quick()
+    };
+    let local = source_with(&far, &Front::default(), make, "", timeouts).await;
+    let failed = |items: &'static [&'static str]| {
+        let local = &local;
+        async move {
+            eventually(TIMEOUT, &format!("{items:?} to fail"), || async {
+                let sync = sync_of(local).await;
+                let error = sync.error.unwrap_or_default();
+                let problems = sync.problems.iter();
+                problems.map(|p| p.item.as_str()).eq(items.iter().copied())
+                    && items.iter().all(|item| error.contains(item))
+            })
+            .await;
+        }
+    };
+    failed(&["agent early"]).await;
+    gate.add_permits(1);
+    failed(&["agent early", "agent late"]).await;
+    let problems = sync_of(&local).await.problems;
+    assert!(problems.iter().all(|p| p.attempts == 1), "{problems:?}");
     local.state.hosts.shutdown().await;
 }
 

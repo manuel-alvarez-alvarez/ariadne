@@ -8,6 +8,8 @@ use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use ariadne_api::agents::{
     AcpAgentDto, AcpAgentStatus, AgentOperationAction, AgentOperationDto, AgentOperationPhase,
@@ -26,8 +28,8 @@ pub(crate) struct Operations {
     state: Arc<Mutex<State>>,
     /// Cancelled when the daemon stops.
     stop: CancellationToken,
-    /// Read by each operation until its end, so a stop can wait for them.
-    running: Arc<tokio::sync::RwLock<()>>,
+    /// Counts the work that runs, so a stop can wait for it.
+    running: TaskTracker,
     /// Told when an agent has no operation any more, or its last live
     /// session ended: the set of a source may have work for it.
     pub(super) wake: Arc<tokio::sync::Notify>,
@@ -90,9 +92,10 @@ impl Operations {
         }
     }
 
-    /// Held by each operation until its end.
-    pub(super) async fn track(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
-        self.running.clone().read_owned().await
+    /// Held by each operation until its end. It never waits, also not for a
+    /// stop: its caller can hold the set, which the work that ends needs.
+    pub(super) fn track(&self) -> TaskTrackerToken {
+        self.running.token()
     }
 
     pub(super) fn is_stopped(&self) -> bool {
@@ -331,7 +334,8 @@ impl AgentRegistry {
     /// End every operation, and wait until each one removed its files.
     pub async fn shutdown(&self) {
         self.operations.stop.cancel();
-        let _ended = self.operations.running.write().await;
+        self.operations.running.close();
+        self.operations.running.wait().await;
     }
 
     async fn refuse_unmanaged(&self, id: &str, indexed: bool) -> Result<(), Refusal> {
@@ -397,7 +401,7 @@ impl AgentRegistry {
             .await?;
         self.announce(started.clone());
         let registry = self.clone();
-        let running = self.operations.track().await;
+        let running = self.operations.track();
         tokio::spawn(async move {
             let _running = running;
             registry.run(action, agent, claim, &stop).await;

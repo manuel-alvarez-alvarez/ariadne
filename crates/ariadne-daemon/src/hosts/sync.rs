@@ -10,7 +10,7 @@
 //! as the host stays `ready`, and holds back no other push. Nothing is ever read back from the host into this
 //! daemon: writes go to the local daemon, and flow one way.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -540,6 +540,9 @@ struct Pushes {
     /// The set went to the host again after an agent failed, and the host is
     /// not done with it. The wait of the retries keeps growing meanwhile.
     agents_tried_again: bool,
+    /// The agents that failed since the set went to the host last. Each read
+    /// of the host names them again, and that is no new attempt.
+    agents_failed: HashSet<String>,
 }
 
 impl Pushes {
@@ -598,17 +601,24 @@ impl Pushes {
             return;
         }
         self.agents_tried_again = true;
-        // The set waits for its retry already.
+        // Where the set waits for its retry already, an agent that fails later
+        // joins that wait.
         let waits = |(push, _): &(Push, String)| push.item() == Item::Agents;
-        if self.failed.iter().any(waits) {
-            return;
+        if !self.failed.iter().any(waits) {
+            self.agents_failed.clear();
         }
         let mut reasons = Vec::new();
+        let mut later = false;
         for (id, reason) in failed {
-            self.record_problem(&Push::Agent(id), &reason);
+            if self.agents_failed.insert(id.clone()) {
+                self.record_problem(&Push::Agent(id), &reason);
+                later = true;
+            }
             reasons.push(reason);
         }
-        self.retry_failed(pusher, Push::Agents, reasons.join("; "));
+        if later {
+            self.retry_failed(pusher, Push::Agents, reasons.join("; "));
+        }
     }
 
     /// Read how far the host is with its set.

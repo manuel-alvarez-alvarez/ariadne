@@ -134,11 +134,14 @@ impl AgentRegistry {
             }
         }
         let registry = self.clone();
+        let running = self.operations.track();
         tokio::spawn(async move {
+            let _running = running;
             let mut tick = tokio::time::interval(registry.timeouts.host_check);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
+                    biased;
                     () = registry.operations.stopped() => return,
                     _ = tick.tick() => {}
                     () = registry.operations.wake.notified() => {}
@@ -300,7 +303,7 @@ impl AgentRegistry {
             }
             // Not awaited: it waits for a discovery that runs.
             let (registry, id) = (self.clone(), record.id.clone());
-            let running = self.operations.track().await;
+            let running = self.operations.track();
             tokio::spawn(async move {
                 let _running = running;
                 if let Err(error) = registry.remove_outside(&id).await {
