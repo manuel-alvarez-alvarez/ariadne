@@ -12,7 +12,7 @@ use crate::common::forge::{
     StubForgeCli, answer, request_harness, settle_request_fetches, stub_forge_cli,
 };
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, next_event, post_json, sh,
+    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, get, next_event, post_json, sh,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::stream::DomainEvent;
@@ -878,6 +878,75 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
         StatusCode::FORBIDDEN,
     )
     .await;
+    let (status, body) = h.send(get(&format!("/v1/pull-requests/{id}/diff"))).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let user = String::from_utf8(body).unwrap();
+    assert!(
+        user.contains("+++ b/a.txt") && user.contains("+++ b/b.txt"),
+        "{user}"
+    );
+}
+
+/// The tree and one file are read at the head of the reviewer worktree, with
+/// no session, and against the base the diff picks. A session of another
+/// request is refused, and a request with no worktree left answers 409.
+#[tokio::test]
+async fn the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, first) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+
+    let tree: Value = h.get(&format!("/v1/pull-requests/{id}/tree")).await;
+    assert_eq!(tree["head_sha"], second);
+    assert_eq!(tree["base_sha"], sh(&path, "git merge-base main fix"));
+    let entries = tree["entries"].as_array().unwrap();
+    let change = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e["path"] == name)
+            .unwrap_or_else(|| panic!("{name} is not in {tree}"))["change"]
+            .clone()
+    };
+    assert_eq!(change("a.txt"), "added");
+    assert_eq!(change("b.txt"), "added");
+
+    let file: Value = h
+        .get(&format!("/v1/pull-requests/{id}/files?path=b.txt"))
+        .await;
+    assert_eq!(file["head_sha"], second);
+    assert_eq!(file["text"], sh(&path, "git show fix:b.txt") + "\n");
+    assert_ne!(first, second);
+    h.error(
+        get(&format!("/v1/pull-requests/{id}/files")),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let stranger = h.lone_session("stranger").await;
+    for rest in ["tree", "files?path=b.txt"] {
+        h.error(
+            get_as(&format!("/v1/pull-requests/{id}/{rest}"), &stranger.id),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+
+    std::fs::remove_dir_all(session.worktree_path.as_deref().unwrap()).unwrap();
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        let (status, body) = h.send(get(&format!("/v1/pull-requests/{id}/{rest}"))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{rest}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(
+            body.contains("no live reviewer or keeper worktree"),
+            "{body}"
+        );
+    }
 }
 
 /// `stat` gives the changed files, and `path` narrows the diff to one file,

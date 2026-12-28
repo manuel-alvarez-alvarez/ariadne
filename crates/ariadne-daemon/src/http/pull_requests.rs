@@ -21,7 +21,7 @@ use ariadne_core::models::ModelRank;
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
     AgentSession, ForgeIntegration, PrOperationEnd, PullRequest, PullRequestComment,
-    PullRequestFilter, PullRequestRow, StartPrOperation,
+    PullRequestFilter, PullRequestRow, SessionFilter, StartPrOperation,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -984,9 +984,7 @@ pub(super) async fn diff(
     headers: HeaderMap,
 ) -> ApiResult<String> {
     let row = state.store.get_pull_request(&id).await?;
-    let session = own_session(&state, &headers, &row).await?;
-    let worktree = session_worktree(&session)
-        .ok_or_else(|| ApiError::conflict("the session has no worktree"))?;
+    let worktree = read_worktree(&state, &headers, &row).await?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
@@ -1013,6 +1011,40 @@ pub(super) async fn diff(
     }
     let pull = read_held(&state, row).await?;
     change_diff(&state, &worktree, &pull, view).await
+}
+
+/// The worktree a read of the request's change takes. A session that names
+/// the request reads its own worktree, and a call with no session reads the
+/// worktree of the request's live reviewer, else its keeper. A session of
+/// another request is refused. With no such worktree the read answers 409.
+pub(super) async fn read_worktree(
+    state: &AppState,
+    headers: &HeaderMap,
+    row: &PullRequestRow,
+) -> ApiResult<std::path::PathBuf> {
+    refuse_other_sessions(state, headers, row).await?;
+    let own = match call_ctx(&state.store, headers).await?.session {
+        Some(session) => Some(session),
+        None => {
+            let mut sessions = state
+                .store
+                .list_sessions(SessionFilter {
+                    pull_request_id: Some(row.id.clone()),
+                    live_only: true,
+                    ..Default::default()
+                })
+                .await?;
+            sessions.retain(|session| session_worktree(session).is_some());
+            sessions.sort_by_key(|session| session.seat() != Some(ariadne_core::Seat::Reviewer));
+            sessions.into_iter().next()
+        }
+    };
+    own.as_ref().and_then(session_worktree).ok_or_else(|| {
+        ApiError::conflict(format!(
+            "pull request {} has no live reviewer or keeper worktree to read",
+            row.id
+        ))
+    })
 }
 
 /// The `path` of a diff query, where it is a path inside the repository:
@@ -1049,6 +1081,24 @@ async fn change_diff(
     pull: &PullRequest,
     view: DiffView<'_>,
 ) -> ApiResult<String> {
+    let base = change_base(state, worktree, pull).await?;
+    let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
+    state
+        .launcher
+        .git
+        .diff_view(worktree, &base, "HEAD", view)
+        .await
+        .map_err(failed)
+}
+
+/// The ref the change of `pull` is read against in `worktree`: the remote's
+/// copy of the base branch where the checkout holds one, else the local
+/// branch.
+pub(super) async fn change_base(
+    state: &AppState,
+    worktree: &std::path::Path,
+    pull: &PullRequest,
+) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let repo = state.store.get_repository(&pull.repository_id).await?;
@@ -1058,23 +1108,22 @@ async fn change_diff(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    let base = match git
-        .fetch_remote_base(worktree, &remote, &pull.base_branch)
-        .await
-    {
-        Ok(Some(_)) => tracking,
-        Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-            true => tracking,
-            false => pull.base_branch.clone(),
+    Ok(
+        match git
+            .fetch_remote_base(worktree, &remote, &pull.base_branch)
+            .await
+        {
+            Ok(Some(_)) => tracking,
+            Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+                true => tracking,
+                false => pull.base_branch.clone(),
+            },
+            Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+                true => tracking,
+                false => return Err(failed(e)),
+            },
         },
-        Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-            true => tracking,
-            false => return Err(failed(e)),
-        },
-    };
-    git.diff_view(worktree, &base, "HEAD", view)
-        .await
-        .map_err(failed)
+    )
 }
 
 /// Post one round of a review of a request, in the user's name (029): only

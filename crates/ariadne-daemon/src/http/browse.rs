@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 
 use ariadne_api::browse::{
     DiffQuery, FileContentsDto, FileQuery, TreeEntryChange, TreeEntryDto, TreeEntryKind,
@@ -16,7 +16,7 @@ use ariadne_api::browse::{
 use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
-use super::pull_requests::diff_path;
+use super::pull_requests::{change_base, diff_path, read_held, read_worktree};
 use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
 /// The largest file whose text is served.
@@ -69,6 +69,22 @@ async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
             (task_base(state, &repo, &task).await?, head)
         }
     };
+    Ok(Subject { dir, base, head })
+}
+
+/// The change of a request: the head of its live reviewer or keeper
+/// worktree against the base its diff reads (029).
+async fn pull_subject(state: &AppState, headers: &HeaderMap, id: &str) -> ApiResult<Subject> {
+    let row = state.store.get_pull_request(id).await?;
+    let dir = read_worktree(state, headers, &row).await?;
+    let head = state
+        .launcher
+        .git
+        .checkout_head(&dir)
+        .await
+        .map_err(unresolved)?;
+    let pull = read_held(state, row).await?;
+    let base = change_base(state, &dir, &pull).await?;
     Ok(Subject { dir, base, head })
 }
 
@@ -244,5 +260,32 @@ pub(super) async fn file(
     Query(query): Query<FileQuery>,
 ) -> ApiResult<Json<FileContentsDto>> {
     let subject = task_subject(&state, &id).await?;
+    Ok(Json(subject.file(&state, query.path.as_deref()).await?))
+}
+
+/// The files at the head of a request's change, and the ones it deleted.
+#[utoipa::path(get, path = "/v1/pull-requests/{id}/tree", tag = "pull-requests",
+    params(("id" = String, Path, description = "pull request id")),
+    responses((status = 200, body = WorktreeTreeDto), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn pull_request_tree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<WorktreeTreeDto>> {
+    let subject = pull_subject(&state, &headers, &id).await?;
+    Ok(Json(subject.tree(&state).await?))
+}
+
+/// One file at the head of a request's change.
+#[utoipa::path(get, path = "/v1/pull-requests/{id}/files", tag = "pull-requests",
+    params(("id" = String, Path, description = "pull request id"), FileQuery),
+    responses((status = 200, body = FileContentsDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn pull_request_file(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<FileContentsDto>> {
+    let subject = pull_subject(&state, &headers, &id).await?;
     Ok(Json(subject.file(&state, query.path.as_deref()).await?))
 }
