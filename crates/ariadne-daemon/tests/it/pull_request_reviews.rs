@@ -3020,13 +3020,15 @@ async fn an_ended_session_with_its_worktree_left_is_not_read() {
     }
 }
 
-/// The agent of the task that opened a request keeps it with no request of
-/// its own (030): its worktree is the one read, with no session.
+/// The current column's agent of the task that opened a request keeps it
+/// with no request of its own (030): its worktree is the one read, with no
+/// session, and not that of a live session of an earlier column. A task with
+/// no current agent has none to read.
 #[tokio::test]
 async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
     let stub = stub_forge_cli(json!([]));
     let h = request_harness().forge_cli(&stub).await;
-    let (path, _) = checkout(&h);
+    let (path, first) = checkout(&h);
     let second = push(&path);
     stub.reprogram(script(&Shown::open(&second)));
     let repo = repository(&h, &path).await;
@@ -3035,6 +3037,11 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
     let task = h
         .task_on(&goal, &record, "Keep", crate::common::test_pin())
         .await;
+    h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
+    let task = h.store.get_task(&task.id).await.unwrap();
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let current = h.store.current_column_agent(&task).await.unwrap().unwrap();
+    let earlier = agents.iter().find(|a| a.id != current.id).unwrap();
     let (pull, _) = h
         .store
         .upsert_pull_request(ariadne_store::NewPullRequest {
@@ -3059,24 +3066,29 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
             comments: Vec::new(),
         },
     );
-    let worktree = h.at("task-worktree");
-    sh(
-        &path,
-        &format!("git worktree add -q --detach {} fix", worktree.display()),
-    );
-    h.store
-        .create_session(ariadne_store::NewSession {
-            goal_id: Some(goal.id.clone()),
-            task_id: Some(task.id.clone()),
-            seat: Some(ariadne_core::Seat::Agent),
-            task_agent_id: None,
-            model: PIN.into(),
-            effort: None,
-            worktree_path: Some(worktree.display().to_string()),
-            pull_request_id: None,
-        })
-        .await
-        .unwrap();
+    let session_at = async |name: &str, agent: &str, rev: &str| {
+        let worktree = h.at(name);
+        sh(
+            &path,
+            &format!("git worktree add -q --detach {} {rev}", worktree.display()),
+        );
+        h.store
+            .create_session(ariadne_store::NewSession {
+                goal_id: Some(goal.id.clone()),
+                task_id: Some(task.id.clone()),
+                seat: Some(ariadne_core::Seat::Agent),
+                task_agent_id: Some(agent.to_string()),
+                model: PIN.into(),
+                effort: None,
+                worktree_path: Some(worktree.display().to_string()),
+                pull_request_id: None,
+            })
+            .await
+            .unwrap()
+    };
+    // The earlier column's session sorts first and sits on another head.
+    session_at("earlier-worktree", &earlier.id, &first).await;
+    session_at("current-worktree", &current.id, &second).await;
 
     let tree: Value = h.get(&format!("/v1/pull-requests/{}/tree", pull.id)).await;
     assert_eq!(tree["head_sha"], second);
@@ -3088,4 +3100,13 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
         .send(get(&format!("/v1/pull-requests/{}/diff", pull.id)))
         .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    h.unstaff_column(&task, task.step.as_deref().unwrap()).await;
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        h.error(
+            get(&format!("/v1/pull-requests/{}/{rest}", pull.id)),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
 }

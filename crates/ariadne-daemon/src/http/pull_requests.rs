@@ -1046,16 +1046,24 @@ pub(super) async fn read_worktree(
             if row.role == "author"
                 && let Some(task_id) = row.origin_task_id.clone()
             {
-                sessions.extend(
-                    state
-                        .store
-                        .list_sessions(SessionFilter {
-                            task_id: Some(task_id),
-                            live_only: true,
-                            ..Default::default()
-                        })
-                        .await?,
-                );
+                let task = state.store.get_task(&task_id).await?;
+                let current = state.store.current_column_agent(&task).await?;
+                let task_sessions = state
+                    .store
+                    .list_sessions(SessionFilter {
+                        task_id: Some(task_id),
+                        live_only: true,
+                        ..Default::default()
+                    })
+                    .await?;
+                // Only the agent of the current column keeps it (030), not a
+                // live session of an earlier column.
+                sessions.extend(task_sessions.into_iter().filter(|session| {
+                    session.seat() == Some(ariadne_core::Seat::Agent)
+                        && session.task_agent_id.is_some()
+                        && session.task_agent_id.as_deref()
+                            == current.as_ref().map(|a| a.id.as_str())
+                }));
             }
             sessions.sort_by_key(|session| session.seat() != Some(ariadne_core::Seat::Reviewer));
             sessions.iter().find_map(live_worktree)
