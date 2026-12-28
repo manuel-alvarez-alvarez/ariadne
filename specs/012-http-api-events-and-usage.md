@@ -502,7 +502,7 @@ Each route reads a head commit against a base.
    A file with a NUL in its first 8000 bytes answers `binary: true` and no text.
    The text of a symlink is its target.
    A path that names no file at the head answers 404. A directory and a submodule are no file.
-5. A `path` that is blank, absolute or holds a `..` part answers 400. A files read with no `path` answers 400.
+5. A `path` that is blank, absolute, or holds a `..` part or a NUL answers 400. A files read with no `path` answers 400.
 6. The tree and file routes run Git plumbing on commits. They read no working file.
 7. A path is served as it is. A path that is not UTF-8, or starts with `"`, is quoted as Git quotes it.
    The quoted form is between `"` marks. It escapes `"`, `\` and each byte outside printable ASCII.

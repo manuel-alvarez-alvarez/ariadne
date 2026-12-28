@@ -10,7 +10,7 @@ use super::{
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
-use crate::gitwt::{DiffView, path_bytes};
+use crate::gitwt::DiffView;
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
     PullRequestCommentDto, PullRequestCommentQuery, PullRequestDiffQuery, PullRequestDto,
@@ -991,7 +991,8 @@ pub(super) async fn diff(
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
         stat: q.stat.unwrap_or(false),
-        path: diff_path(q.path.as_deref())?,
+        path: diff_path(q.path.as_deref())?.map(str::as_bytes),
+        quoted: false,
     };
     if let Some(since) = q.since.as_deref() {
         if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
@@ -1018,13 +1019,10 @@ pub(super) async fn diff(
 /// not blank, not absolute, and with no `..` part.
 pub(super) fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
     let Some(path) = path else { return Ok(None) };
-    // A quoted name is checked as the path it stands for.
-    let bytes = path_bytes(path);
-    let named = String::from_utf8_lossy(&bytes);
-    let bad = named.trim().is_empty()
-        || std::path::Path::new(named.as_ref()).is_absolute()
-        || named.starts_with(['/', '\\'])
-        || named.split(['/', '\\']).any(|part| part == "..");
+    let bad = path.trim().is_empty()
+        || std::path::Path::new(path).is_absolute()
+        || path.starts_with(['/', '\\'])
+        || path.split(['/', '\\']).any(|part| part == "..");
     if bad {
         return Err(ApiError::bad_request(format!(
             "{path:?} is not a path inside the repository"

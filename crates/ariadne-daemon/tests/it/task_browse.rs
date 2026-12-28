@@ -342,7 +342,13 @@ async fn a_name_that_is_not_utf8_is_listed_quoted_and_reads_back() {
         assert!(diff.contains(format!("+{text}").trim_end()), "{diff}");
     }
     // A quoted name is checked as the path it stands for.
-    for bad in [r#""../x""#, r#""/etc/passwd""#, r#""""#] {
+    for bad in [
+        r#""../x""#,
+        r#""/etc/passwd""#,
+        r#""""#,
+        "a\0b",
+        r#""a\000b""#,
+    ] {
         for read in ["files", "diff"] {
             let uri = t.uri(&format!("{read}?path={}", percent(bad)));
             t.h.error(get(&uri), StatusCode::BAD_REQUEST).await;

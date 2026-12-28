@@ -17,7 +17,7 @@ use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
 use super::pull_requests::diff_path;
-use crate::gitwt::{DiffView, EMPTY_TREE, TreeFile, normal_path};
+use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
 /// The largest file whose text is served.
 const MAX_TEXT: u64 = 1024 * 1024;
@@ -75,9 +75,11 @@ async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
 impl Subject {
     /// `git diff base...head`, narrowed by `query`.
     async fn diff(&self, state: &AppState, query: &DiffQuery) -> ApiResult<String> {
+        let path = task_path(query.path.as_deref())?;
         let view = DiffView {
             stat: query.stat.unwrap_or(false),
-            path: diff_path(query.path.as_deref())?,
+            path: path.as_deref(),
+            quoted: true,
         };
         state
             .launcher
@@ -141,24 +143,24 @@ impl Subject {
     }
 
     async fn file(self, state: &AppState, path: Option<&str>) -> ApiResult<FileContentsDto> {
-        let Some(path) = diff_path(path)? else {
+        let Some(wanted) = task_path(path)? else {
             return Err(ApiError::bad_request("path is required"));
         };
-        let path = normal_path(path);
         let git = &state.launcher.git;
-        let file: Option<TreeFile> = match path.is_empty() {
-            true => None,
-            false => git
-                .tree_entry(&self.dir, &self.head, &path)
-                .await
-                .map_err(unresolved)?,
-        };
+        let file = git
+            .tree_entry(&self.dir, &self.head, &wanted)
+            .await
+            .map_err(unresolved)?;
         // A directory or a submodule has no contents of its own.
         let Some(file) = file.filter(|file| file.is_blob()) else {
             return Err(ApiError::new(
                 StatusCode::NOT_FOUND,
                 "not_found",
-                format!("{path:?} names no file at {}", self.head),
+                format!(
+                    "{:?} names no file at {}",
+                    path.unwrap_or_default(),
+                    self.head
+                ),
             ));
         };
         let size = git
@@ -173,7 +175,7 @@ impl Subject {
         let binary = bytes.iter().take(SNIFFED as usize).any(|byte| *byte == 0);
         let text = (!binary && !truncated).then(|| String::from_utf8_lossy(&bytes).into_owned());
         Ok(FileContentsDto {
-            path,
+            path: file.path,
             head_sha: self.head,
             size,
             binary,
@@ -181,6 +183,21 @@ impl Subject {
             text,
         })
     }
+}
+
+/// The file name a task's `path` query stands for: a name is quoted as the
+/// tree lists it (012), and is checked as the path it stands for.
+fn task_path(path: Option<&str>) -> ApiResult<Option<Vec<u8>>> {
+    let Some(path) = path else { return Ok(None) };
+    let bytes = path_bytes(path);
+    // No file name holds a NUL, and no argument to Git can.
+    if bytes.contains(&0) {
+        return Err(ApiError::bad_request(format!(
+            "{path:?} is not a path inside the repository"
+        )));
+    }
+    diff_path(Some(&String::from_utf8_lossy(&bytes)))?;
+    Ok(Some(bytes))
 }
 
 /// What a tree entry's file mode says it is.

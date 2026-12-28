@@ -30,7 +30,10 @@ pub struct GitManager;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DiffView<'a> {
     pub stat: bool,
-    pub path: Option<&'a str>,
+    /// The file name, byte for byte.
+    pub path: Option<&'a [u8]>,
+    /// Name renamed files as [`path_name`] does, not as they are.
+    pub quoted: bool,
 }
 
 /// One path a change touches, as [`GitManager::changed_paths`] lists it.
@@ -117,15 +120,13 @@ fn unquoted(name: &str) -> Option<Vec<u8>> {
     Some(path)
 }
 
-/// The name of the file `name` asks for, as Git lists it: `./a//b` and `a/b`
-/// name one file.
-pub(crate) fn normal_path(name: &str) -> String {
-    let path = path_bytes(name);
+/// The file `path` names, as Git holds it: `./a//b` and `a/b` name one file.
+fn normal_path(path: &[u8]) -> Vec<u8> {
     let parts: Vec<&[u8]> = path
         .split(|byte| *byte == b'/')
         .filter(|part| !part.is_empty() && *part != b".")
         .collect();
-    path_name(&parts.join(&b'/'))
+    parts.join(&b'/')
 }
 
 impl DiffView<'_> {
@@ -156,8 +157,11 @@ impl GitManager {
     /// rename carries its other name too, so Git still sees the rename, and
     /// a `--stat` lists each rename's names, since its own label is no path.
     async fn view_diff(&self, dir: &Path, revs: &[&str], view: DiffView<'_>) -> Result<String> {
-        let normal = view.path.map(normal_path);
-        let path = normal.as_deref().filter(|path| !path.is_empty());
+        let wanted = view.path.map(normal_path);
+        let wanted = wanted
+            .filter(|path| !path.is_empty())
+            .map(|path| path_name(&path));
+        let path = wanted.as_deref();
         if path.is_none() && !view.stat {
             return self.git_text(dir, &view.args(revs, &[])).await;
         }
@@ -174,7 +178,11 @@ impl GitManager {
                 paths.extend(files.filter(|file| *file != path));
             }
             if let Some(from) = from {
-                renames.push(format!("{from} => {}", change.path));
+                let shown = |name: &str| match view.quoted {
+                    true => name.to_string(),
+                    false => String::from_utf8_lossy(&path_bytes(name)).into_owned(),
+                };
+                renames.push(format!("{} => {}", shown(from), shown(&change.path)));
             }
         }
         let mut diff = self.git_text(dir, &view.args(revs, &paths)).await?;
@@ -276,23 +284,27 @@ impl GitManager {
         Ok(parse_tree(&listing))
     }
 
-    /// What stands at `path` in `commit`'s tree, `path` being a
-    /// [`normal_path`] that is not empty.
+    /// What stands at `path` in `commit`'s tree. `path` is a file name as
+    /// Git holds it.
     pub(crate) async fn tree_entry(
         &self,
         repo: &Path,
         commit: &str,
-        path: &str,
+        path: &[u8],
     ) -> Result<Option<TreeFile>> {
+        let path = normal_path(path);
+        if path.is_empty() {
+            return Ok(None);
+        }
         let mut args: Vec<OsString> = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree"]
             .map(OsString::from)
             .to_vec();
         args.extend([commit.into(), "--".into()]);
-        args.push(OsString::from_vec(path_bytes(path)));
+        args.push(OsString::from_vec(path.clone()));
         let listing = self.git_bytes(repo, &args).await?;
         Ok(parse_tree(&listing)
             .into_iter()
-            .find(|file| file.path == path))
+            .find(|file| file.path == path_name(&path)))
     }
 
     /// The size in bytes of the blob `oid`.
@@ -1397,7 +1409,11 @@ mod tests {
         git_in(dir, &["add", "."]);
         git_in(dir, &["commit", "-q", "-m", "two"]);
         let git = GitManager;
-        let view = |stat, path| DiffView { stat, path };
+        let view = |stat, path: Option<&'static str>| DiffView {
+            stat,
+            path: path.map(str::as_bytes),
+            quoted: false,
+        };
 
         let literal = git
             .diff_since(dir, "HEAD~1", view(true, Some("a[1].txt")))
