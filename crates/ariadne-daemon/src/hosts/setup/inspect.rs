@@ -370,6 +370,14 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                 match find(&agents, id).and_then(SourceAgent::kind) {
                     Some(AgentInstallKind::Npx) => required.extend(["node", "npm"]),
                     Some(AgentInstallKind::Uvx) => required.push("uv"),
+                    // Only a provider CLI that is not there needs npm.
+                    Some(AgentInstallKind::Binary)
+                        if !inspection.agents.iter().any(|agent| {
+                            agent.id == *id && agent.group == SetupGroup::AlreadyPresent
+                        }) =>
+                    {
+                        required.extend(["node", "npm"])
+                    }
                     Some(AgentInstallKind::Binary) | None => {}
                 }
             }

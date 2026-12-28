@@ -365,6 +365,9 @@ impl Hosts {
         update: bool,
         needs: &[(String, &str)],
     ) -> Result<String, String> {
+        if needs.is_empty() {
+            return Ok(String::new());
+        }
         let limit = self.0.timeouts.worker_runtime_install;
         let mut script = format!(
             "{PREREQUISITE}\n{LOCAL_RUNTIMES}\nupdate={}\nlimit={}\n",

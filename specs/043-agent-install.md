@@ -560,7 +560,9 @@ In `crates/ariadne-daemon/tests/it/agent_set_sync.rs`:
 
 In `crates/ariadne-daemon/tests/it/hosts.rs`:
 
-- Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package`.
+- Rules 61 and 62: `setup_prepares_an_agent_and_installs_no_agent_package`,
+  `an_agent_with_nothing_to_prepare_needs_no_bash` and
+  `a_review_names_the_node_that_a_missing_provider_cli_needs`.
 - Rule 63: `inspection_lists_the_installed_agents_of_the_source`.
 - Rule 64: `an_update_leaves_the_agent_packages_of_an_earlier_setup`.
 

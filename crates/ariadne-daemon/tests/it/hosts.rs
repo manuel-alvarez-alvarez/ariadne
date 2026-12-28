@@ -2796,6 +2796,56 @@ esac"#;
 }
 
 #[tokio::test]
+async fn an_agent_with_nothing_to_prepare_needs_no_bash() {
+    use serde_json::json;
+    let remote = tempfile::tempdir().unwrap();
+    let bin = worker_bin(remote.path(), "bin", &[]);
+    let ssh = common::ssh::stub_ssh(json!({
+        "setup":{"home":remote.path(),"path":bin,"runtime_bash":"/missing/bash"},"exit":0
+    }));
+    let h = harness().ssh(&ssh).await;
+    install_here(&h, &["goose"]).await;
+    let request = json!({
+        "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
+        "tools":{"agents":["goose"]}
+    });
+    let state = setup_to_the_end(&h, "nobash", request).await;
+    let goose = step(&state, "tool:goose");
+    assert_eq!(goose["complete"], true, "{goose}");
+    assert_eq!(goose["group"], "already_present", "{goose}");
+}
+
+#[tokio::test]
+async fn a_review_names_the_node_that_a_missing_provider_cli_needs() {
+    use serde_json::{Value, json};
+    // Claude Agent is a binary here, and only its CLI comes from npm.
+    for (claude, needed) in [("exit 1", true), ("exit 0", false)] {
+        let remote = tempfile::tempdir().unwrap();
+        let tools = [("claude", claude), ("node", "exit 1"), ("npm", "exit 1")];
+        let bin = worker_bin(remote.path(), "bin", &tools);
+        let ssh =
+            common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
+        let h = harness().ssh(&ssh).await;
+        install_here(&h, &["claude-acp"]).await;
+        let request = json!({
+            "ssh":"ssh://worker@box", "source":{"kind":"local","cli":"/missing","daemon":"/missing"},
+            "tools":{"agents":["claude-acp"]}
+        });
+        let review: Value = h
+            .json(
+                common::post_json("/v1/hosts/box/setup/review", request),
+                axum::http::StatusCode::OK,
+            )
+            .await;
+        let listed = review["prerequisites"].as_array().unwrap();
+        for id in ["node", "npm"] {
+            let named = listed.iter().any(|check| check["id"] == id);
+            assert_eq!(named, needed, "{id} with claude `{claude}`: {listed:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn inspection_lists_the_installed_agents_of_the_source() {
     use serde_json::{Value, json};
     let remote = tempfile::tempdir().unwrap();
