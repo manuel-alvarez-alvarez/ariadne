@@ -3329,7 +3329,7 @@
         "tags": [
           "permissions"
         ],
-        "summary": "The AI permission settings, the interpreter probed afresh, and where the install\nhas got to.",
+        "summary": "The AI permission settings, and whether the gateway lists the model now.",
         "operationId": "get",
         "responses": {
           "200": {
@@ -3347,8 +3347,8 @@
         "tags": [
           "permissions"
         ],
-        "summary": "Change the AI permission settings. An absent field stays as it was.",
-        "description": "Turning the model on is refused while the daemon has no Python 3.12 or 3.13 to\ninstall into: the download is minutes and gigabytes, and it would fail at\nthe end of them. Turning it off keeps every file on disk, so turning it\nback on repairs its pinned package and weights.",
+        "summary": "Change the AI permission settings. An absent field stays as it was, and a\n`null` gateway or model is cleared.",
+        "description": "`enabled: true` is refused, and writes nothing, unless the gateway lists\nthe model as a decision model now.",
         "operationId": "update",
         "requestBody": {
           "content": {
@@ -3370,34 +3370,15 @@
               }
             }
           },
-          "409": {
-            "description": "no Python 3.12 or 3.13 to install into"
-          },
           "422": {
-            "description": "invalid thresholds, or a flavour and device combination that cannot run"
-          }
-        }
-      }
-    },
-    "/v1/permissions/ai/refresh": {
-      "post": {
-        "tags": [
-          "permissions"
-        ],
-        "summary": "Run the install again: the pinned package, adapter and base.",
-        "operationId": "refresh",
-        "responses": {
-          "202": {
+            "description": "invalid thresholds, or a model that cannot be turned on; the message says why",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AiPermissionsStatusDto"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
-          },
-          "409": {
-            "description": "the AI permission model is off, or an install is already running"
           }
         }
       }
@@ -7214,29 +7195,24 @@
       },
       "AiPermissionsState": {
         "type": "string",
-        "description": "Where the install has got to.",
+        "description": "Whether the AI permission model can answer a request.",
         "enum": [
           "disabled",
-          "installing",
           "ready",
-          "failed"
+          "unavailable"
         ]
       },
       "AiPermissionsStatusDto": {
         "type": "object",
-        "description": "The AI permission settings and the state of the install behind them.",
+        "description": "The AI permission settings, and whether the model can answer now.",
         "required": [
           "enabled",
           "allow_threshold",
           "deny_threshold",
-          "thresholds_default",
-          "flavour",
-          "device",
-          "hardware",
-          "flavours",
-          "python",
+          "gateway",
+          "model",
           "state",
-          "weights_present"
+          "unavailable_reason"
         ],
         "properties": {
           "allow_threshold": {
@@ -7251,78 +7227,33 @@
             "description": "Danger at or above this value is denied, 0 to 1.",
             "example": 0.6321
           },
-          "device": {
-            "$ref": "#/components/schemas/Device",
-            "description": "The device the flavour runs on: the best one the machine could run it\non, unless another was chosen."
-          },
           "enabled": {
             "type": "boolean",
             "description": "Whether the model answers permission requests at all."
           },
-          "endpoint": {
+          "gateway": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Where the model server answers, once one is running (022, Server)."
+            "description": "The name of the AI gateway to ask; null where none is selected."
           },
-          "flavour": {
-            "$ref": "#/components/schemas/Flavour",
-            "description": "The Kev flavour chosen, `4b` by default where the machine can run it."
-          },
-          "flavours": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FlavourOptionsDto"
-            },
-            "description": "Every flavour with every device it might run on, in wire order."
-          },
-          "hardware": {
-            "$ref": "#/components/schemas/HardwareDto",
-            "description": "The machine the daemon runs on, probed afresh."
-          },
-          "installed_release": {
+          "model": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The pinned model package and run on disk.",
-            "example": "kev@f1535963 jaredpalmer/kev-4b@139fdd94f1b6a6ad80cc15e08fcb99cac885a101"
-          },
-          "last_error": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why the last install failed."
-          },
-          "last_refresh_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When the last install ended well, RFC 3339 in UTC."
-          },
-          "latest_release": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The pinned model package and run the last install used."
-          },
-          "python": {
-            "$ref": "#/components/schemas/PythonDto"
+            "description": "The id of the model to ask on that gateway; null where none is selected."
           },
           "state": {
             "$ref": "#/components/schemas/AiPermissionsState"
           },
-          "thresholds_default": {
-            "type": "boolean",
-            "description": "Whether the pair above is the default of the chosen flavour. `false`\nwhere the user set it by hand; a flavour change then keeps it."
-          },
-          "weights_present": {
-            "type": "boolean",
-            "description": "Whether the checkpoints of the last good install are on disk."
+          "unavailable_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the model cannot answer; null unless `state` is `unavailable`."
           }
         }
       },
@@ -8740,7 +8671,6 @@
           "home",
           "socket_path",
           "tools",
-          "python",
           "db",
           "worktree_root"
         ],
@@ -8776,10 +8706,6 @@
                 "type": "null"
               }
             ]
-          },
-          "python": {
-            "$ref": "#/components/schemas/PythonDto",
-            "description": "The Python interpreter the model's install runs on (022). It is reported\napart from `tools` because it answers a question of its own: not\nwhether it is there, but whether it is new enough."
           },
           "socket_path": {
             "type": "string"
@@ -8855,43 +8781,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "Device": {
-        "type": "string",
-        "description": "Where a Kev flavour runs.",
-        "enum": [
-          "mlx",
-          "cuda",
-          "cpu"
-        ]
-      },
-      "DeviceOptionDto": {
-        "type": "object",
-        "description": "Whether one device can run one flavour, and why not.",
-        "required": [
-          "device",
-          "can_run",
-          "slow"
-        ],
-        "properties": {
-          "can_run": {
-            "type": "boolean"
-          },
-          "device": {
-            "$ref": "#/components/schemas/Device"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it cannot, e.g. `needs 24 GB VRAM, found 8 GB`."
-          },
-          "slow": {
-            "type": "boolean",
-            "description": "A note only: the flavour can still be chosen on this device."
-          }
-        }
       },
       "DiffDetailDto": {
         "type": "object",
@@ -9850,35 +9739,6 @@
         "description": "Body of `POST /v1/goals/{id}/finalize`: the orchestrator ends planning and\nexecution starts. The orchestrator's call, not the user's, and it carries\nnothing — the plan is the tasks it wrote.",
         "additionalProperties": false
       },
-      "Flavour": {
-        "type": "string",
-        "description": "A Kev flavour: how large a model to run.",
-        "enum": [
-          "0.8b",
-          "4b",
-          "9b",
-          "27b"
-        ]
-      },
-      "FlavourOptionsDto": {
-        "type": "object",
-        "description": "One flavour with every device it might run on.",
-        "required": [
-          "flavour",
-          "devices"
-        ],
-        "properties": {
-          "devices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DeviceOptionDto"
-            }
-          },
-          "flavour": {
-            "$ref": "#/components/schemas/Flavour"
-          }
-        }
-      },
       "FleetGoalDto": {
         "type": "object",
         "description": "One open goal of the source.",
@@ -10379,58 +10239,6 @@
           "total": {
             "$ref": "#/components/schemas/TokenUsageDto",
             "description": "Every session of the goal summed, the orchestrator's included."
-          }
-        }
-      },
-      "GpuDto": {
-        "type": "object",
-        "description": "The GPU with the largest VRAM the daemon's probe found.",
-        "required": [
-          "name",
-          "vram_bytes"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "vram_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          }
-        }
-      },
-      "HardwareDto": {
-        "type": "object",
-        "description": "The machine the daemon runs on, as far as choosing a Kev flavour and\ndevice cares.",
-        "required": [
-          "os",
-          "arch",
-          "memory_bytes"
-        ],
-        "properties": {
-          "arch": {
-            "type": "string",
-            "example": "aarch64"
-          },
-          "gpu": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/GpuDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "memory_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "os": {
-            "type": "string",
-            "example": "macos"
           }
         }
       },
@@ -12754,35 +12562,6 @@
         "properties": {
           "repository_id": {
             "type": "string"
-          }
-        }
-      },
-      "PythonDto": {
-        "type": "object",
-        "description": "The Python interpreter the daemon found, as it answered `--version`.",
-        "required": [
-          "ok"
-        ],
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "description": "Whether it is Python 3.12 or 3.13, which the model needs."
-          },
-          "path": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absolute path, when one was found.",
-            "example": "/usr/bin/python3"
-          },
-          "version": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The version it printed, without the `Python ` in front of it.",
-            "example": "3.12.1"
           }
         }
       },
@@ -15725,7 +15504,7 @@
             "description": "The derived operation hint, when one is known."
           },
           "probabilities": {
-            "description": "Kev's probabilities for the decision question."
+            "description": "The model's probabilities for the decision question."
           },
           "risk_tags": {
             "type": [
@@ -16659,10 +16438,6 @@
             "format": "double",
             "description": "Danger at or below this value is allowed. Values outside 0 to 1 are refused."
           },
-          "default_thresholds": {
-            "type": "boolean",
-            "description": "`true` drops a pair set by hand and goes back to the default pair of\nthe chosen flavour. Refused alongside either threshold."
-          },
           "deny_threshold": {
             "type": [
               "number",
@@ -16671,34 +16446,26 @@
             "format": "double",
             "description": "Danger at or above this value is denied. Values outside 0 to 1 are refused."
           },
-          "device": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Device",
-                "description": "A device with no flavour keeps the stored flavour."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "enabled": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Turning it on starts an install; turning it off keeps the files."
+            "description": "`true` is refused unless the gateway lists the model as a decision model."
           },
-          "flavour": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Flavour",
-                "description": "A flavour with no device picks the best device that runs it."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of an AI gateway; `null` clears it. Absent = unchanged."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of a model of that gateway; `null` clears it. Absent = unchanged."
           }
         },
         "additionalProperties": false

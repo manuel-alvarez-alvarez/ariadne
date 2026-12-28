@@ -154,10 +154,13 @@ impl Reach {
     }
 }
 
+/// A gibibyte, the unit of the swap and disk limits.
+const GIB: u64 = 1024 * 1024 * 1024;
+
 /// Each metric of `stats` with its limits and which values reach them, in
 /// the order of the fields of [`HostPressureDto`] after `level`.
 fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto, Reach); 5] {
-    let gb = |bytes: u64| bytes as f64 / crate::ai_permissions::hardware::GIB as f64;
+    let gb = |bytes: u64| bytes as f64 / GIB as f64;
     [
         (stats.cpu_percent, limits.cpu_percent, Reach::AtOrOver),
         (stats.load_per_core, limits.load_per_core, Reach::AtOrOver),
@@ -331,8 +334,6 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GIB: u64 = crate::ai_permissions::hardware::GIB;
 
     /// A sample whose load per core is 5.0: the default levels do not check
     /// the load, so it never moves a level.

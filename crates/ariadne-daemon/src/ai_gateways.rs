@@ -5,8 +5,9 @@ use std::time::Duration;
 use ariadne_api::ai_gateways::AiGatewayModelDto;
 use ariadne_store::StoredAiGateway;
 use axum::http::HeaderValue;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// The `model_type` of a model that answers decisions.
 const DECISION: &str = "decision";
@@ -82,19 +83,37 @@ async fn read_models(gateway: &StoredAiGateway) -> Result<Vec<AiGatewayModelDto>
         .collect())
 }
 
+/// Ask a decision model of `gateway`: `POST <base_url>/systemone` with
+/// `body`, which names the model. The caller bounds the time it takes.
+pub(crate) async fn systemone(gateway: &StoredAiGateway, body: &Value) -> anyhow::Result<Value> {
+    // A redirect is not followed: it would send the request elsewhere.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut request = client
+        .post(format!("{}/systemone", gateway.base_url))
+        .header(CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(body)?);
+    if let Some(value) = bearer(gateway) {
+        request = request.header(AUTHORIZATION, value);
+    }
+    let response = request.send().await?.error_for_status()?;
+    Ok(serde_json::from_slice(&response.bytes().await?)?)
+}
+
 /// `text` with the gateway's key replaced, as it is and as JSON writes it.
 fn redact(gateway: &StoredAiGateway, text: String) -> String {
     let Some(key) = gateway.api_key.as_deref() else {
         return text;
     };
-    let quoted = serde_json::Value::from(key).to_string();
+    let quoted = Value::from(key).to_string();
     text.replace(&quoted[1..quoted.len() - 1], "[key]")
         .replace(key, "[key]")
 }
 
 /// What a refusal says: the message of an OpenAI error body, else its text.
 fn words(body: &[u8]) -> String {
-    let message = serde_json::from_slice::<serde_json::Value>(body)
+    let message = serde_json::from_slice::<Value>(body)
         .ok()
         .and_then(|body| body["error"]["message"].as_str().map(str::to_owned));
     message.unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_owned())

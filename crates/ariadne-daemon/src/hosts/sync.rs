@@ -23,7 +23,7 @@ use ariadne_api::hosts::{
 };
 use ariadne_api::models::{SyncModelEntry, SyncModelsRequest};
 use ariadne_api::permissions::{
-    AiPermissionsStatusDto, Flavour, LearnedPermissionDto, LearnedPermissionLevel,
+    AiPermissionsStatusDto, LearnedPermissionDto, LearnedPermissionLevel,
     LearnedPermissionsResponse, RecordLearnedPermissionRequest, UpdateAiPermissionsRequest,
 };
 use ariadne_api::repositories::{
@@ -35,6 +35,7 @@ use ariadne_api::stream::DomainEvent;
 use ariadne_api::workflows::{CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto};
 use ariadne_client::{Client, ClientError};
 use ariadne_core::models::ModelRank;
+use ariadne_store::AiPermissionSettings;
 use axum::http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
@@ -228,23 +229,36 @@ impl Push {
     }
 }
 
-/// What the user chose for the AI permission model. The device is not among
-/// them: it is the machine's, and the host picks its own best one.
+/// What the user chose for the AI permission model.
 #[derive(Debug, Clone, PartialEq)]
 struct AiChoice {
     enabled: bool,
-    /// The pair set by hand; `None` where the flavour's default is in force.
-    thresholds: Option<(f64, f64)>,
-    flavour: Flavour,
+    allow_threshold: f64,
+    deny_threshold: f64,
+    gateway: Option<String>,
+    model: Option<String>,
 }
 
 impl From<&AiPermissionsStatusDto> for AiChoice {
     fn from(status: &AiPermissionsStatusDto) -> Self {
         Self {
             enabled: status.enabled,
-            thresholds: (!status.thresholds_default)
-                .then_some((status.allow_threshold, status.deny_threshold)),
-            flavour: status.flavour,
+            allow_threshold: status.allow_threshold,
+            deny_threshold: status.deny_threshold,
+            gateway: status.gateway.clone(),
+            model: status.model.clone(),
+        }
+    }
+}
+
+impl From<AiPermissionSettings> for AiChoice {
+    fn from(settings: AiPermissionSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            allow_threshold: settings.allow_threshold,
+            deny_threshold: settings.deny_threshold,
+            gateway: settings.gateway,
+            model: settings.model,
         }
     }
 }
@@ -855,8 +869,7 @@ struct Pusher<'a> {
     /// The local ids of the repositories the last push of the repositories
     /// registered on the host: their learned permissions go next.
     registered: Vec<String>,
-    /// The AI choice the host last took: the status event also moves with
-    /// every step of an install, which changes no choice.
+    /// The AI choice the host last took.
     last_ai: Option<AiChoice>,
     last_config: Option<PortableConfigDto>,
     /// Whether this connection has received a configuration status.
@@ -1113,16 +1126,8 @@ impl Pusher<'_> {
             pushes.push(Push::AiGateway(gateway.name));
         }
         let settings = store.ai_permission_settings().await.map_err(local)?;
-        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
-            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
         self.last_ai = None;
-        pushes.push(Push::Ai(AiChoice {
-            enabled: settings.enabled,
-            thresholds: settings
-                .thresholds_hand_set
-                .then_some((settings.allow_threshold, settings.deny_threshold)),
-            flavour,
-        }));
+        pushes.push(Push::Ai(settings.into()));
         pushes.push(Push::Config);
         Ok(pushes)
     }
@@ -1164,7 +1169,7 @@ impl Pusher<'_> {
             Push::Tunnel(_) => {
                 Push::Tunnel(store.forge_settings().await.map_err(read)?.tunnel_enabled)
             }
-            Push::Ai(_) => Push::Ai(self.ai_choice().await?),
+            Push::Ai(_) => Push::Ai(store.ai_permission_settings().await.map_err(read)?.into()),
             // A deletion holds only while the item is still gone. An item
             // made again supersedes it (037 rule 25): its current value goes.
             Push::SkillDeleted(name) => match gone(store.get_skill(&name).await).map_err(read)? {
@@ -1208,24 +1213,6 @@ impl Pusher<'_> {
             }
             other => other,
         }))
-    }
-
-    async fn ai_choice(&self) -> Result<AiChoice, String> {
-        let settings = self
-            .inner
-            .store
-            .ai_permission_settings()
-            .await
-            .map_err(|error| format!("reading the local store: {error}"))?;
-        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
-            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
-        Ok(AiChoice {
-            enabled: settings.enabled,
-            thresholds: settings
-                .thresholds_hand_set
-                .then_some((settings.allow_threshold, settings.deny_threshold)),
-            flavour,
-        })
     }
 
     /// Read the digest of the host and answer the pushes of the items whose
@@ -1376,21 +1363,9 @@ impl Pusher<'_> {
             }
         }
         let settings = store.ai_permission_settings().await.map_err(local)?;
-        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
-            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
-        let choice = AiChoice {
-            enabled: settings.enabled,
-            thresholds: settings
-                .thresholds_hand_set
-                .then_some((settings.allow_threshold, settings.deny_threshold)),
-            flavour,
-        };
-        if differs(
-            "ai",
-            &digest::ai(choice.enabled, choice.thresholds, &choice.flavour),
-        ) {
+        if differs("ai", &digest::ai(&settings)) {
             self.last_ai = None;
-            pushes.push(Push::Ai(choice));
+            pushes.push(Push::Ai(settings.into()));
         }
         // A configuration that cannot be read is pushed, so its failure shows.
         let read_status = !self.config_status_received;
@@ -2195,11 +2170,10 @@ impl Pusher<'_> {
         }
         let request = UpdateAiPermissionsRequest {
             enabled: Some(choice.enabled),
-            allow_threshold: choice.thresholds.map(|(allow, _)| allow),
-            deny_threshold: choice.thresholds.map(|(_, deny)| deny),
-            default_thresholds: choice.thresholds.is_none(),
-            flavour: Some(choice.flavour),
-            device: None,
+            allow_threshold: Some(choice.allow_threshold),
+            deny_threshold: Some(choice.deny_threshold),
+            gateway: Some(choice.gateway.clone()),
+            model: Some(choice.model.clone()),
         };
         self.client
             .put_json::<AiPermissionsStatusDto, _>("/v1/permissions/ai", &request)

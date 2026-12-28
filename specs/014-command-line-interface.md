@@ -273,25 +273,19 @@ same binary also serves (013).
     the usual confirmation.
 32. `ariadne permissions ai` manages the AI permission model behind the `ai`
     permission mode (022); `ariadne permissions` prints the group help and
-    accepts no flat command. `show` is a key-value block of the whole status,
-    and `--format json` prints the DTO unchanged. `enable` and `disable` turn
-    it on and off, `refresh` reinstalls
-    it, and each of the two that starts an install takes `--wait`: it blocks
-    until `state` leaves `installing` by following `ai_permissions_updated` on
-    `/v1/events/stream`, and exits 1 with `last_error` where it settles on
-    `failed`. `set` changes `--threshold`, `--flavour` or `--device` (022,
-    flavours and devices); at least one setting is required, and only the
-    flags actually given reach the daemon. A bad `--threshold`, `--flavour`
-    or `--device` is
-    refused locally, in the same words the daemon would use, before anything
-    is sent; the daemon's own `flavour_unsupported` refusal survives whole. An `ai_disabled` refusal — here and on `repo add|update
-    --permission-mode ai` alike — carries the hint `run ariadne permissions ai
-    enable`; a `python_unavailable` one carries `install Python 3.12 or 3.13,
-    or set python_bin in config.toml`.
-    With `--host NAME`, `set --device` alone is written to that host's
-    `PUT /v1/permissions/ai`. The device stays on that host until `local`
-    changes the flavour (spec 037, rule 28). Any other `set` flag on a named
-    host other than `local` is refused locally (rule 48).
+    accepts no flat command. `show` is a key-value block of the whole status:
+    the gateway, the model, the thresholds, the state and the reason of an
+    `unavailable` one. `--format json` prints the DTO unchanged. `enable` and
+    `disable` turn the model on and off. `set` changes `--gateway`, `--model`,
+    `--allow-threshold` or `--deny-threshold`; at least one is required, and
+    only the flags given reach the daemon. Each of the three ends at once on
+    the state that the daemon answers. A bad threshold is refused locally, in
+    the words the daemon would use, before anything is sent. The daemon's
+    refusal of a model that cannot answer survives whole. An `ai_disabled`
+    refusal — here and on `repo add|update --permission-mode ai` alike —
+    carries the hint `run ariadne permissions ai enable`.
+    `enable`, `disable` and `set` are written on `local`, which syncs them to
+    every host (037, rule 28).
     `permissions ai show --host all` prints one block per ready host, in
     registry order, headed by its name, with a warning for each host that
     fails, as every read that each host answers does (rule 46b).
@@ -302,13 +296,10 @@ same binary also serves (013).
     name. It refuses invalid input JSON locally,
     prints one score line for people and the response unchanged with
     `--format json`.
-34. `ariadne doctor` reports the Python interpreter the AI permission model's install would run
-    on, next to the daemon's own environment (rule 19), and where the install
-    itself stands. Neither ever fails the report, since `ai` is one
-    permission mode among four: `python` is `ok` with the version found, or a
-    warning naming the version that is too old or that none was found;
-    `ai permissions` is `ok` for `disabled`, `installing` and `ready <release>`, and a
-    warning for `failed: <last_error>`.
+34. `ariadne doctor` reports the AI permission model next to the daemon's own
+    environment (rule 19), and it never fails the report, since `ai` is one
+    permission mode among four: `ai permissions` is `ok` for `disabled` and
+    `ready`, and a warning with the reason for `unavailable`.
 34b. Every command exports one command count and duration to the daemon's OTLP
     endpoints. The count has its command path and outcome. Warnings and
     errors export as OTLP logs. `ARIADNE_TELEMETRY=off` disables this pipeline.
@@ -428,8 +419,7 @@ same binary also serves (013).
     `permissions ai test`, `permissions ai show`, `daemon status`,
     `models show`, `ai-gateway models`, `skill get`, `skill inspect`, `workflow show`); a stream
     (`events`, `session logs`, `task logs`, `daemon logs`); a write; a
-    host-owned write (`repo add`, `repo update`, `repo rm`,
-    `permissions ai set`); and local only. `forge tunnel on|off`,
+    host-owned write (`repo add`, `repo update`, `repo rm`); and local only. `forge tunnel on|off`,
     `models rank|enable|disable`, `dashboard set|rm|reset` and
     `ai-gateway add|edit|rm` (042) are local only:
     `local` writes them and syncs them to every host (037, rule 126).
@@ -499,9 +489,7 @@ same binary also serves (013).
     `repo update ID --path` and `repo rm ID` are the host's own. A flag of a
     synced setting (`--description`, `--permission-mode`, `--workflow`,
     `--forge`, and `--branch` of `repo update`) stays refused on a named
-    host, and the refusal names the flag. `permissions ai set --device` alone
-    is the host's own (rule 32); any other flag is refused, and the refusal
-    says that only `--device` is per host.
+    host, and the refusal names the flag.
 48a. `daemon status --host NAME` shows that host's health and version only: no
     service manager, pid or TCP setting of this machine. `daemon logs --host
     NAME` prints that host's log, and fails with the reason when the host does
@@ -709,43 +697,35 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   (`commands/doctor/agents.rs::acp_probe_results_show_rejections_and_gaps`),
   and fails only where no agent is ready
   (`::no_ready_agent_fails_the_report_and_one_is_enough`).
-- `doctor` reports the Python interpreter the AI permission model needs without ever failing on
-  it, and reports the four states of the model install
-  (`commands/doctor/agents.rs::python_never_fails_and_names_what_it_found`,
-  `::ai_permissions_reports_its_four_states_and_never_fails`).
+- `doctor` reports the three states of the AI permission model without ever
+  failing on it
+  (`commands/doctor/agents.rs::ai_permissions_reports_its_three_states_and_never_fails`).
 - Every `permissions ai` verb parses, the group prints help, the former flat
   commands are refused, `set` with no flag is a usage error, and a bad
-  threshold, flavour or device is
-  refused locally in the daemon's own words
+  threshold is refused locally in the daemon's own words
   (`cli/tests.rs::every_permissions_verb_parses`,
   `::permissions_group_prints_help_and_refuses_the_old_flat_commands`,
   `::permissions_set_with_no_flag_is_a_usage_error`,
-  `::permissions_set_refuses_a_bad_threshold_flavour_or_device_locally`).
-- `set --device` on a named host reaches only that host, a `set` with any other
-  flag on a named host is refused, and `show --host all` prints a block per host
-  (`tests/hosts.rs::permissions_device_is_written_on_the_named_host_only`).
+  `::permissions_set_refuses_a_bad_threshold_locally`).
+- `set` on a named host is refused, and `show --host all` prints a block per
+  host (`tests/hosts.rs::ai_permissions_are_written_on_local_and_shown_on_every_host`).
 - `permissions ai test` parses its request, rejects invalid JSON locally, and
   prints its score line and JSON response
   (`cli/tests.rs::every_permissions_verb_parses`,
   `::permissions_test_refuses_bad_json_locally`,
   `commands/permissions.rs::tests::test_prints_the_score_line_and_names_no_answer`).
-- `show` renders every status field except built-in configuration, and the
-  flavour and device table; `enable` sends only `{"enabled": true}`, and
-  `set --flavour` sends only the flavour
-  (`commands/permissions.rs::show_renders_every_field`,
-  `::show_omits_the_built_in_configuration`,
-  `::flavour_rows_lists_every_flavour_and_device`,
+- `show` renders the gateway, the model, the state and the reason; each change
+  sends only its own fields and ends on the state, and a refusal prints whole
+  (`commands/permissions.rs::show_prints_the_gateway_the_model_the_state_and_the_reason`,
   `::enable_sends_enabled_true_and_nothing_else`,
-  `::set_flavour_sends_the_flavour_alone`).
-- `enable --wait` and `refresh --wait` block on the event stream until the
-  install leaves `installing`, and a failed install exits with its
-  `last_error`
-  (`commands/permissions.rs::enable_wait_returns_once_the_stream_answers_ready`,
-  `::enable_wait_fails_with_the_last_error_on_a_failed_install`).
+  `::set_gateway_and_model_sends_both_fields_and_nothing_else`,
+  `::set_thresholds_sends_both_fields_and_nothing_else`,
+  `::a_change_ends_on_the_state_and_its_reason`,
+  `::enable_prints_why_the_daemon_refuses_the_model`).
 - An `ai_disabled` refusal keeps the daemon's message and adds the command
   that answers it, on `permissions` and on `repo add|update
   --permission-mode ai` alike
-  (`commands/permissions.rs::refresh_keeps_the_daemons_message_and_adds_the_hint_on_ai_disabled`,
+  (`commands/permissions.rs::test_keeps_the_daemons_message_and_adds_the_hint_on_ai_disabled`,
   `ariadne-client/src/lib.rs::an_ai_refusal_carries_the_command_that_answers_it`).
 - A bodyless route's `204`, and a `200` with an empty body alike, read as
   success with nothing decoded; a JSON route's malformed body still reads as
@@ -1001,7 +981,7 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   (`::all_attach_refuses_a_prefix_on_two_hosts`); `local` alone keeps the
   host (`::all_reads_with_local_alone_keep_the_host`); `permissions ai show`
   keeps its blocks
-  (`::permissions_device_is_written_on_the_named_host_only`).
+  (`::ai_permissions_are_written_on_local_and_shown_on_every_host`).
 - Concurrent streams carry both host names before either closes, rule 46
   (`tests/hosts.rs::all_forwards_a_stream_before_it_ends`).
 - Watched attention merges snapshots and redraws after an event, rule 46

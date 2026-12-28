@@ -3809,7 +3809,7 @@ impl RuntimeIncoming {
                 Some(&self.workspace),
             );
             match self.sink.runtime.inner.ai_permissions.as_ref() {
-                Some(ai_permissions) => match ai_permissions.live_once_started().await {
+                Some(ai_permissions) => match ai_permissions.live().await {
                     Some(live) => {
                         // A permission decision blocks the agent's turn; an
                         // advisory diagnosis blocks nothing. Abort one

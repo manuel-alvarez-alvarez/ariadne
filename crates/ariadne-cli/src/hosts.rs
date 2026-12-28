@@ -10,7 +10,6 @@ use serde_json::Value;
 use crate::cli::{Cli, Command, DaemonCommand};
 use crate::commands;
 use crate::commands::forge::ForgeCommand;
-use crate::commands::permissions::{AiPermissionsCommand, PermissionsCommand};
 use crate::commands::repo;
 use crate::commands::session::SessionCommand;
 use crate::error::{self, Exit, Failure};
@@ -271,8 +270,6 @@ pub(crate) enum Kind {
 }
 
 const SYNCED: &str = "these settings are written on local and synced to every host";
-const SYNCED_PERMISSIONS: &str = "these settings are written on local and synced to every host; \
-     only `permissions ai set --device` is per host";
 const LIFECYCLE: &str = "daemon lifecycle commands run on the local daemon";
 const REGISTRY_WRITE: &str = "hosts are stored in the database of the local daemon";
 const REGISTRY: &str = "`host ls` reads the registry of the local daemon";
@@ -371,15 +368,14 @@ const KINDS: &[(&str, Kind)] = &[
     ("models ls", Kind::List),
     ("models rank", Kind::Local(SYNCED)),
     ("models show", Kind::ReadEach),
-    ("permissions ai disable", Kind::Local(SYNCED_PERMISSIONS)),
-    ("permissions ai enable", Kind::Local(SYNCED_PERMISSIONS)),
-    ("permissions ai refresh", Kind::Local(SYNCED_PERMISSIONS)),
-    ("permissions ai set", Kind::HostOwned),
+    ("permissions ai disable", Kind::Local(SYNCED)),
+    ("permissions ai enable", Kind::Local(SYNCED)),
+    ("permissions ai set", Kind::Local(SYNCED)),
     ("permissions ai show", Kind::ReadEach),
     ("permissions ai test", Kind::ReadEach),
     ("permissions learned list", Kind::List),
-    ("permissions learned rm", Kind::Local(SYNCED_PERMISSIONS)),
-    ("permissions learned scope", Kind::Local(SYNCED_PERMISSIONS)),
+    ("permissions learned rm", Kind::Local(SYNCED)),
+    ("permissions learned scope", Kind::Local(SYNCED)),
     ("permissions learned show", Kind::ReadOne),
     ("pr babysit", Kind::Write),
     ("pr inspect", Kind::ReadOne),
@@ -446,10 +442,9 @@ pub(crate) fn kind(path: &str, command: &Command) -> Kind {
 }
 
 /// Why a named host refuses this host-owned write: a flag of a setting that
-/// `local` writes and syncs (spec 037, rules 26 and 28).
+/// `local` writes and syncs (spec 037, rule 26).
 fn synced_flag(command: &Command) -> Option<String> {
     match command {
-        Command::Permissions { .. } if !device_only(command) => Some(SYNCED_PERMISSIONS.into()),
         Command::Repo { command } => {
             let (flag, takes) = repo::synced_flag(command)?;
             Some(format!(
@@ -618,23 +613,6 @@ fn client(host: &HostDto, local: &Arc<Client>) -> Result<Arc<Client>> {
         .as_deref()
         .ok_or_else(|| Failure::usage(format!("host {} has no endpoint", host.name)).err())?;
     Ok(Arc::new(Client::resolve(Some(endpoint), None)))
-}
-
-/// `permissions ai set` that names only `--device`: the one AI setting a host
-/// keeps for itself. Every other `set` is written on local and synced.
-fn device_only(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Permissions {
-            command: PermissionsCommand::Ai(AiPermissionsCommand::Set {
-                allow_threshold: None,
-                deny_threshold: None,
-                default_thresholds: false,
-                flavour: None,
-                device: Some(_),
-            }),
-        }
-    )
 }
 
 /// The command line as typed, without `--host` and `--endpoint`, so each host

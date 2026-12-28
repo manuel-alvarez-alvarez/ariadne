@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-11
+updated: 2026-12-28
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -777,19 +777,21 @@ Out: the daemon endpoints themselves (012).
     row from the daemon's answer through the same `models` query key a switch
     write uses, and a refusal is toasted rather than swallowed, springing the
     picker back to what the daemon still says.
-34. The Permissions screen's AI tab holds one card, "AI", with an alert at the
-    top of the card for the last error, then a header that is one row: the
-    title, a state badge — `disabled`, `installing`, `ready` or `failed` —
-    the enabled switch, and a joined button group holding "Test a request"
-    and "Refresh" as icon-only buttons, both `variant="outline"` and
-    `size="icon"`, each with a tooltip and an `aria-label` carrying its full
-    text, Refresh disabled while the model is off or already installing and
-    showing a pending state while it runs, the group wrapping below the
-    title row on a narrow window. The card's old description line is gone.
-    Below the header, a Python reason line sits directly under it where the
-    daemon has no Python new enough to install into; the switch itself,
+34. The Permissions screen's AI tab holds one card, "AI". Its header is one
+    row: the title, a state badge — `disabled`, `ready` or `unavailable` —
+    the enabled switch, and "Test a request" as an icon-only button,
+    `variant="outline"` and `size="icon"`, with a tooltip and an `aria-label`
+    carrying its full text. One line below the header says what the state
+    means: the model is off, the model and the gateway that answer, or that
+    requests go to the console, with the daemon's reason. The switch is
     labelled "Enable the AI permission model" by its own `aria-label` rather
-    than by visible text, is disabled the same way. A Thresholds section
+    than by visible text. A Model section holds the Gateway and Model selects
+    side by side across the card's width. The Gateway select offers each AI
+    gateway (042), and a pick sends the gateway with a null model. The Model
+    select offers only the decision models of that gateway, and a pick sends
+    the model alone. Each select shows a Skeleton until its list arrives
+    (rule 113), keeps a selection that its list does not have, and says below
+    it why it offers nothing. A Thresholds section
     holds the allow and deny thresholds as one range control, a two-handle
     slider from 0 to 1 in steps of 0.01 whose track is cut into a green Allow
     zone, an amber Ask zone and a red Deny zone the handles cannot cross,
@@ -800,42 +802,28 @@ Out: the daemon endpoints themselves (012).
     start and "Deny threshold" ("Deny from") with a red dot at its end, each shown to four fixed decimals,
     step 0.0001 — that stay in step with the handles while either is dragged
     or typed into, the digits settling to four decimals on mount, after a
-    drag and after a commit, and left alone while typed into. A Model
-    section holds the Flavour and Device selects side by side across the
-    card's width; each option names the flavour or device, a line on what it
-    is, and a line on where it runs or why it cannot, the way the rank
-    picker's options carry their meaning. A Status and hardware section
-    lays its facts out in the card as a grid, with no "Details" popover:
-    what runs (flavour on device), the memory, the GPU, the machine, the
-    Python version, the weights, the last refresh's age, the endpoint, and
-    the installed and latest release. The Thresholds, Model, and Status and
-    hardware headings use sentence case, medium small text, and a rule below;
-    the status facts use four columns at `lg`. Every control sends its own change the
+    drag and after a commit, and left alone while typed into. The
+    Model and Thresholds headings use sentence case, medium small text, and a
+    rule below. Every control sends its own change the
     moment it is made, there is no Save button, and a handle sends once, on
     release, never on every drag step — and a refusal is toasted with the
     daemon's own message and puts the control back to the row the daemon
     still holds, the same as the agents screen's flag editor and rank
     picker. The `ai_permissions_updated` event (012, 022) patches the same
-    query key any of those writes does, since the row has no list beside it
+    query key any of those writes does, since the row has no list beside it. An
+    AI gateway event reads the status again, since its state is what the
+    gateway answers
     (`ui/src/features/permissions/permissions-page.test.tsx::puts the title,
-    the badge, the switch and both icon buttons in one header row`, `::drops
-    the old description line under the title`, `::shows the last error as an
-    alert at the top of the card`, `::shows the Thresholds, Model and Status
-    and hardware section headings`, `::joins Test a request and Refresh in
-    one button group in the card header`, `::opens the test dialog from the
-    header's Test a request button`, `::the model pickers > puts Flavour and
-    Device in one inline row`, `::shows what runs, the memory and the GPU as
-    facts`, `::shows every fact the daemon answered with, with no Details
-    button`, `::the state badge > shows Disabled for the
-    disabled state`, `::the state badge > shows Installing for the
-    installing state`, `::the state badge > shows Ready for the ready
-    state`, `::the state badge > shows Failed for the failed state`,
-    `ui/src/features/permissions/ai-card.test.tsx::puts Test a request and
-    Refresh in one button group in the header`, `::renders the header
-    buttons icon-only, with a tooltip naming each`, `::shows the status and
-    hardware facts in the card, with no Details popover`,
+    the badge, the switch and the test button in one header row`, `::drops
+    the old description line under the title`, `::shows the Model and
+    Thresholds section headings`, `::opens the test dialog from the header's
+    Test a request button`, `::the state > says the model is off`, `::the
+    state > names the model and the gateway that answer`, `::the state > gives
+    the daemon's reason for a model that cannot answer`,
+    `ui/src/features/permissions/ai-card.test.tsx::renders the test button
+    icon-only, with a tooltip naming it`,
     `ui/src/events/dispatch.test.ts::replaces the cached status whole, so a
-    card that read installing reads ready`). The repository dialog's
+    card that read unavailable reads ready`). The repository dialog's
     `PERMISSION_MODES` gains `ai`, and an `ai_disabled` refusal on it lands on
     the permission-mode field, naming the Permissions screen rather than the
     daemon's own CLI-flavoured words.
@@ -1648,12 +1636,16 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     (`ui/src/components/local-note.test.tsx::says it shows and writes local, and shows no sync of the named hosts`,
     `::shows no note with only local listed`,
     `ui/src/hooks/hosts-loading.test.tsx::keeps the %s screen unresolved while hosts load`).
-66. The AI permission model's `device` is not synced. The AI tab shows a card
-    per host, read from that host's `GET /v1/permissions/ai`, with its install
-    state, hardware, Refresh and Device. A host the app cannot reach shows its
-    reason in place of the card, with no skeleton. A device change sends
-    `PUT /v1/permissions/ai` with `device` alone to that host. The switch,
-    thresholds, flavour and test panel are `local`'s card only.
+66. The AI tab shows a card per host, read from that host's
+    `GET /v1/permissions/ai`. A named host's card shows its own state line,
+    gateway and model, because each host asks the gateway itself. The switch,
+    the selects, the thresholds and the test panel are `local`'s card only,
+    and `local` syncs them (037, rule 28). A host the app cannot reach shows
+    its reason in place of the card, with no skeleton
+    (`ui/src/features/permissions/permissions-hosts.test.tsx::shows each
+    host's own state and choice, with the settings on local's card alone`,
+    `ui/src/features/unreachable-hosts.test.tsx::shows the reason of an
+    unreachable host on the AI tab, with no skeleton`).
 67. The repositories table has a Hosts column. For each named host it shows one
     host pill, in a row that wraps, with one of three marks: checkout, no
     checkout or not known. A host whose `sync.last_in_sync_at` is null never
@@ -4010,52 +4002,34 @@ content blocks that are not text.
   `::does nothing on ⌘K while a dialog is up`).
 - The cheat sheet lists ⌘Escape
   (`ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every chord, screen by screen`).
-- The Permissions screen's card renders the enabled switch, the model
-  pickers, the two thresholds, Refresh and the status facts, and nothing about
-  checkpoints or prompts
+- The Permissions screen's card renders the enabled switch, the gateway and
+  model selects and the two thresholds, and nothing of an install
   (`ui/src/features/permissions/permissions-page.test.tsx::renders the
-  switch, model pickers, thresholds, Refresh and facts without a refresh
-  time`).
-- The Permissions screen's card shows every fact of the settings row in the
-  card, with no Details button, and the alert holds the last error once there
-  is one
-  (`ui/src/features/permissions/permissions-page.test.tsx::shows every fact
-  the daemon answered with, with no Details button`,
-  `::shows the last error as an alert at the top of the card`).
+  switch, the gateway and model pickers and the thresholds, and nothing of an
+  install`).
 - The card's header is one row with the title, the state badge, the enabled
-  switch and both icon buttons, and carries no description line any more
+  switch and the test button, and carries no description line any more
   (`ui/src/features/permissions/permissions-page.test.tsx::puts the title,
-  the badge, the switch and both icon buttons in one header row`, `::drops
+  the badge, the switch and the test button in one header row`, `::drops
   the old description line under the title`).
-- "Test a request" and "Refresh" render icon-only, each naming itself through
-  a tooltip and an `aria-label` rather than visible text
-  (`ui/src/features/permissions/ai-card.test.tsx::renders the header buttons
-  icon-only, with a tooltip naming each`).
-- The Flavour and Device selects share one inline row
-  (`ui/src/features/permissions/permissions-page.test.tsx::the model pickers
-  > puts Flavour and Device in one inline row`).
-- The Status and hardware facts name what runs, the memory, the GPU and the
-  machine, and every other fact is in the card with no "Details" popover
-  (`ui/src/features/permissions/permissions-page.test.tsx::shows what runs,
-  the memory and the GPU as facts`,
-  `::shows no GPU where the hardware probe found none`,
-  `ui/src/features/permissions/ai-card.test.tsx::shows the status and
-  hardware facts in the card, with no Details popover`).
-- Each Flavour option names what the flavour is and the devices it runs on,
-  or why it runs on none, and each Device option names what the device is
-  and notes a slow or unavailable one
-  (`ui/src/features/permissions/permissions-page.test.tsx::the model pickers
-  > disables an unsupported flavour and shows its reason`,
-  `::the model pickers > disables an unavailable device and notes a slow
-  one`).
-- The switch sends `enabled` alone, and is disabled with the Python version
-  found or that none was, where the daemon has none new enough
+- The gateway select sends the gateway and clears the model, the model select
+  offers decision models alone, and each says why it offers nothing
+  (`ui/src/features/permissions/permissions-page.test.tsx::the gateway and
+  model pickers > sends the gateway picked, and clears the model of the one
+  before`,
+  `::the gateway and model pickers > offers the decision models of the gateway
+  alone, and sends the one picked`,
+  `::the gateway and model pickers > asks for a gateway first, and says where
+  none is registered`,
+  `::the gateway and model pickers > keeps the selected model on screen and
+  says why the gateway lists none`,
+  `::the gateway and model pickers > says that a gateway lists no decision
+  model`).
+- The switch sends `enabled` alone, and a refusal leaves it off
   (`ui/src/features/permissions/permissions-page.test.tsx::the enabled
   switch > sends enabled: true the moment it is turned on`,
-  `::the enabled switch > is disabled with the version found, where Python is
-  too old`,
-  `::the enabled switch > is disabled and says not found, where no
-  interpreter was found at all`).
+  `::the enabled switch > toasts the daemon's own message on a refusal, and
+  stays off`).
 - The allow and deny thresholds render as one range control: a two-handle
   slider over the three coloured zones with labels Allow, Ask and Deny in a
   row above the track, positioned at each zone's center and hidden where its
@@ -4108,24 +4082,21 @@ content blocks that are not text.
   (`ui/src/features/permissions/threshold-range.test.tsx::draws no danger
   marker where none is set, and one labelled with its value to four decimals
   where it is`).
-- Refresh posts once, and is disabled while the model is off or already
-  installing
-  (`ui/src/features/permissions/permissions-page.test.tsx::Refresh > posts to
-  the refresh endpoint`,
-  `::Refresh > is disabled while the model is off`,
-  `::Refresh > is disabled while an install is already running`).
 - A refusal of any of the above is toasted with the daemon's own message, and
   a threshold's refusal puts the value back to the row the daemon still holds
-  (`ui/src/features/permissions/permissions-page.test.tsx::toasts the
-  daemon's own message on a refusal`,
+  (`ui/src/features/permissions/permissions-page.test.tsx::the enabled
+  switch > toasts the daemon's own message on a refusal, and stays off`,
   `::toasts the daemon's own message on a refused threshold, and puts the
   value back`,
   `ui/src/features/permissions/threshold-range.test.tsx::toasts the daemon's
   own message on a refusal, and puts the value back`).
 - `ai_permissions_updated` replaces the cached settings row whole, so a card
-  that read `installing` reads `ready`
+  that read `unavailable` reads `ready`, and an AI gateway event reads the row
+  again
   (`ui/src/events/dispatch.test.ts::ai permissions events > replaces the
-  cached status whole, so a card that read installing reads ready`).
+  cached status whole, so a card that read unavailable reads ready`,
+  `::AI gateway events > patches an updated gateway and rereads its models,
+  then drops a deleted one`).
 - Editing a test request sends the typed values, trims and drops empty option
   and location lines, and sends `null` for an empty Kind or Workspace;
   invalid JSON shows a field error and disables Test

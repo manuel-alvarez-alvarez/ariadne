@@ -13,8 +13,6 @@ use url::Url;
 
 use ariadne_client::endpoint::{self, AcpAgentConfig, HostConfig};
 
-use crate::ai_permissions::hardware::HardwareOverride;
-
 /// Fully resolved daemon configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -62,7 +60,7 @@ pub struct Config {
     /// The warn and hold levels of each host metric (037).
     pub host_limits: ariadne_api::hosts::HostLimitsDto,
     /// Classify a failed ACP session's error with the AI permission model's
-    /// local Kev service, as an advisory `session.diagnosis` event (024).
+    /// gateway model, as an advisory `session.diagnosis` event (024).
     pub ai_failure_diagnosis: bool,
     /// User-defined ACP agent commands appended to the built-in registry.
     pub acp_agents: Vec<AcpAgentConfig>,
@@ -70,33 +68,12 @@ pub struct Config {
     pub hosts: Vec<(String, HostConfig)>,
     /// ACP registry index URL, fetched only on an explicit refresh.
     pub acp_registry_url: String,
-    /// The Python interpreter the model's install runs on (022). `None` finds
-    /// Python 3.13, Python 3.12, then `python3` on the daemon's PATH.
-    pub python_bin: Option<String>,
-    /// The `nvidia-smi` the hardware probe runs (022, flavours and devices).
-    /// `None` looks up `nvidia-smi` on the daemon's PATH.
-    pub nvidia_smi_bin: Option<String>,
     /// The `gh` the GitHub integration runs (025). `None` looks up `gh` on
     /// the daemon's PATH.
     pub gh_bin: Option<String>,
     /// The `ssh` every `ssh://` host's forward runs (037). `None` looks up
     /// `ssh` on the daemon's PATH.
     pub ssh_bin: Option<String>,
-    /// A command that stands in for the whole model install — the venv, pip
-    /// and the weights — so the suite proves the install's states without
-    /// downloading two gigabytes. Set by the test harness alone: it is not a
-    /// key of `config.toml`.
-    pub ai_permissions_installer: Option<Vec<String>>,
-    /// A command that stands in for the model server's Python in the suite:
-    /// the daemon adds the entry point and the arguments. Like the installer
-    /// seam, it is not a `config.toml` key.
-    pub ai_permissions_serve_command: Option<Vec<String>>,
-    /// Where the model server answers, in place of one the daemon started.
-    /// Set by the test harness alone, for the same reason.
-    pub ai_permissions_endpoint: Option<String>,
-    /// The whole hardware probe, in place of the real machine. Set by the
-    /// test harness alone, for the same reason.
-    pub ai_permissions_hardware: Option<HardwareOverride>,
     /// How this daemon was built, as Cargo recorded it. Worker setup installs
     /// this daemon's version from it (037, rule 46). The test harness alone
     /// replaces it: it is not a key of `config.toml`.
@@ -182,14 +159,8 @@ impl Config {
             acp_registry_url: file.acp_registry_url.unwrap_or_else(|| {
                 "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json".into()
             }),
-            python_bin: file.python_bin,
-            nvidia_smi_bin: file.nvidia_smi_bin,
             gh_bin: file.gh_bin,
             ssh_bin: file.ssh_bin,
-            ai_permissions_installer: None,
-            ai_permissions_serve_command: None,
-            ai_permissions_endpoint: None,
-            ai_permissions_hardware: None,
             build: crate::build::Build::recorded(),
             root,
         };
@@ -450,8 +421,6 @@ mod tests {
             config.acp_registry_url,
             "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
         );
-        assert_eq!(config.python_bin, None);
-        assert_eq!(config.nvidia_smi_bin, None);
         assert_eq!(config.gh_bin, None);
         assert_eq!(config.skills_dir, dir.path().join("home/skills"));
     }
@@ -513,38 +482,21 @@ mod tests {
         assert_eq!(config.exhausted_patterns, default_exhausted_patterns());
     }
 
-    /// The AI permission model's Python and `nvidia-smi` keys are read; the
-    /// test seams beside them are not keys at all, and a file naming one is
-    /// refused like any other unknown key.
+    /// A key of the retired model install stops the daemon and its check, with
+    /// the one message that names what takes its place (022).
     #[test]
-    fn the_ai_permissions_keys_a_user_may_set_are_read_and_the_test_seams_are_not() {
-        let dir = home_with(
-            "python_bin = \"/opt/python3.12/bin/python3\"\n\
-             nvidia_smi_bin = \"/opt/bin/nvidia-smi\"\n",
-        );
-        let config = Config::load(Some(dir.path().join("home"))).unwrap();
-        assert_eq!(
-            config.python_bin.as_deref(),
-            Some("/opt/python3.12/bin/python3")
-        );
-        assert_eq!(
-            config.nvidia_smi_bin.as_deref(),
-            Some("/opt/bin/nvidia-smi")
-        );
-        assert_eq!(config.ai_permissions_installer, None);
-        assert_eq!(config.ai_permissions_endpoint, None);
-        assert_eq!(config.ai_permissions_hardware, None);
-
-        for seam in [
-            "ai_permissions_installer = [\"/bin/true\"]\n",
-            "ai_permissions_endpoint = \"http://x\"\n",
-            "ai_permissions_release_url = \"http://x\"\n",
-            "ai_permissions_hardware = { os = \"linux\", arch = \"x86_64\", memory_gb = 16 }\n",
+    fn a_key_of_the_retired_model_install_stops_the_daemon_and_names_the_change() {
+        for line in [
+            "python_bin = \"/opt/python3.12/bin/python3\"\n",
+            "nvidia_smi_bin = \"/opt/bin/nvidia-smi\"\n",
         ] {
-            let dir = home_with(seam);
+            let dir = home_with(line);
+            let start = Config::load(Some(dir.path().join("home"))).unwrap_err();
+            let check = Config::check(Some(dir.path().join("home"))).unwrap_err();
+            assert_eq!(start.to_string(), check.to_string());
             assert!(
-                Config::load(Some(dir.path().join("home"))).is_err(),
-                "a test seam is no key of the user's config: {seam}"
+                start.to_string().contains("ariadne ai-gateway add"),
+                "{start}"
             );
         }
     }

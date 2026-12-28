@@ -42,14 +42,6 @@ prevent_sleep = true               # hold a system sleep inhibition while any ag
                                    # out from under a working agent (default)
 acp_registry_url = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
                                    # download the index only on an explicit refresh
-python_bin = "/opt/python3.12/bin/python3"
-                                   # the Python that the AI permission model
-                                   # installs into; it has to be Python 3.12 or 3.13
-                                   # (default: python3.13, python3.12, then python3 on PATH).
-                                   # See Permission modes.
-nvidia_smi_bin = "/opt/bin/nvidia-smi"
-                                   # the nvidia-smi the AI permission model's hardware
-                                   # probe runs to find a GPU (default: nvidia-smi on PATH).
 auto_switch = true                 # automatically switch to a different agent
                                    # or model when the current one is exhausted
                                    # (default); false keeps waiting for input
@@ -61,8 +53,8 @@ exhausted_patterns = [             # case-insensitive text that marks a model
                                    # limit", "usage limit reached", "usage
                                    # limit", "session limit", "weekly limit",
                                    # "rate limit", "quota", "try again at")
-ai_failure_diagnosis = true        # ask the AI permission model's local Kev
-                                    # service for an advisory opinion on a
+ai_failure_diagnosis = true        # ask the AI permission model, on its
+                                    # AI gateway, for an advisory opinion on a
                                     # failed session's error (default false).
                                     # Never changes auto_switch or
                                     # exhausted_patterns; see Failure diagnosis.
@@ -253,9 +245,9 @@ host's own API:
 - every learned permission, on the host's checkout of its repository. A row
   whose repository has no checkout there is not pushed, and
   `sync.skipped_permissions` counts it.
-- the AI permission settings: on or off, the thresholds and the flavour. A
-  device set on the host stays until `local` changes the flavour; then the
-  host picks its best device.
+- the AI permission settings: on or off, the thresholds, the gateway and the
+  model. They go after the AI gateways. A host that cannot reach the model
+  refuses them and shows the reason, and the daemon tries again.
 - the settings of each repository the host has a checkout of: the default
   workflow, the base branch, the description, the permission mode and
   whether the forge integration is on.
@@ -415,15 +407,11 @@ Startup downloads nothing. It uses the kept index only when its fetch time
 is after the snapshot date at midnight UTC. Otherwise, it uses the shipped
 snapshot. Changing the URL does not discard the last good copy.
 
-`python_bin` names the interpreter the AI permission model's install runs
-on — set it where the first supported Python on the daemon's own `PATH` is
-not 3.12 or 3.13, or where you want the model on a different interpreter.
-`nvidia_smi_bin` is the `nvidia-smi` its hardware probe runs to find a GPU
-and its VRAM, when one is not on the daemon's own `PATH` under that name.
-Neither key turns the model on, or says what the install puts where — see
-[Permission modes](permissions.md) for both.
+The daemon refuses to start on `python_bin` or `nvidia_smi_bin`. The AI
+permission model now runs on an AI gateway, so remove both keys and [choose
+the gateway and the model](permissions.md#choose-the-gateway-and-the-model).
 
-`ai_failure_diagnosis` reuses that same model, once it is on and ready, to
+`ai_failure_diagnosis` asks the AI permission model, once it is on, to
 read a failed session's error and suggest which of five categories it falls
 into — quota exhaustion, a temporary failure, an authentication or
 configuration problem, a task failure, or insufficient evidence. It is
@@ -433,7 +421,7 @@ switches models, or needs you, which stays exactly what `auto_switch` and
 for where the result shows up.
 
 `gh_bin` is a path taken as it stands, or a bare name
-looked up on the daemon's own `PATH`, as `python_bin` is above — the `gh`
+looked up on the daemon's own `PATH` — the `gh`
 the daemon itself runs for a repository's forge integration; no agent
 ever runs it. `webhook_listen` is the address the signed webhook listener
 binds; left unset, the daemon binds a random free loopback port. With no

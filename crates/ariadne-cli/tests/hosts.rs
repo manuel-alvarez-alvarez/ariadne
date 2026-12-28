@@ -163,20 +163,16 @@ async fn query_host_all_reads_the_merged_answer_and_prints_a_host_column() {
     server.abort();
 }
 
-/// The AI permission status a stub daemon answers with, on `device`.
-fn ai_status(device: &str) -> serde_json::Value {
+/// The AI permission status a stub daemon answers with, asking `gateway`.
+fn ai_status(gateway: &str) -> serde_json::Value {
     json!({
         "enabled": true, "allow_threshold": 0.2, "deny_threshold": 0.8,
-        "thresholds_default": false, "flavour": "4b", "device": device,
-        "hardware": {"os": "linux", "arch": "x86_64", "memory_bytes": 1u64 << 34, "gpu": null},
-        "flavours": [], "python": {"path": null, "version": null, "ok": false},
-        "state": "ready", "installed_release": null, "latest_release": null,
-        "weights_present": true, "endpoint": null, "last_refresh_at": null, "last_error": null
+        "gateway": gateway, "model": "d3-ultra", "state": "ready", "unavailable_reason": null
     })
 }
 
 #[tokio::test]
-async fn permissions_device_is_written_on_the_named_host_only() {
+async fn ai_permissions_are_written_on_local_and_shown_on_every_host() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -200,23 +196,23 @@ async fn permissions_device_is_written_on_the_named_host_only() {
         )
         .route(
             "/v1/permissions/ai",
-            get(|| async { Json(ai_status("mlx")) }).put(
+            get(|| async { Json(ai_status("omlx")) }).put(
                 move |Json(body): Json<serde_json::Value>| {
                     let sink = Arc::clone(&local_sink);
                     async move {
                         sink.lock().unwrap().push(body);
-                        Json(ai_status("mlx"))
+                        Json(ai_status("omlx"))
                     }
                 },
             ),
         );
     let remote_app = Router::new().route(
         "/v1/permissions/ai",
-        get(|| async { Json(ai_status("cpu")) }).put(move |Json(body): Json<serde_json::Value>| {
+        get(|| async { Json(ai_status("far")) }).put(move |Json(body): Json<serde_json::Value>| {
             let sink = Arc::clone(&remote_sink);
             async move {
                 sink.lock().unwrap().push(body);
-                Json(ai_status("cpu"))
+                Json(ai_status("far"))
             }
         }),
     );
@@ -237,46 +233,23 @@ async fn permissions_device_is_written_on_the_named_host_only() {
         }
     };
 
-    // The device alone reaches the named host, and no other host.
-    let output = run("build", &["permissions", "ai", "set", "--device", "cpu"]).await;
-    assert_eq!(output.status.code(), Some(0), "{:?}", output);
-    assert_eq!(*remote_puts.lock().unwrap(), vec![json!({"device": "cpu"})]);
+    // A setting on a named host is refused before anything is sent.
+    for args in [
+        ["permissions", "ai", "set", "--gateway", "omlx"],
+        ["permissions", "ai", "set", "--model", "d3-ultra"],
+        ["permissions", "ai", "set", "--allow-threshold", "0.2"],
+    ] {
+        for host in ["build", "all"] {
+            let output = run(host, &args).await;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains("written on local and synced"), "{stderr}");
+        }
+    }
+    assert!(remote_puts.lock().unwrap().is_empty());
     assert!(local_puts.lock().unwrap().is_empty());
 
-    // Any other setting on a named host is refused before anything is sent.
-    for args in [
-        vec![
-            "permissions",
-            "ai",
-            "set",
-            "--flavour",
-            "9b",
-            "--device",
-            "cpu",
-        ],
-        vec![
-            "permissions",
-            "ai",
-            "set",
-            "--allow-threshold",
-            "0.2",
-            "--device",
-            "cpu",
-        ],
-        vec!["permissions", "ai", "set", "--default-thresholds"],
-    ] {
-        let output = run("build", &args).await;
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(2), "{stderr}");
-        assert!(stderr.contains("written on local and synced"), "{stderr}");
-        assert!(
-            stderr.contains("only `permissions ai set --device` is per host"),
-            "{stderr}"
-        );
-    }
-    assert_eq!(remote_puts.lock().unwrap().len(), 1);
-
-    // `show` on every host prints each host's device in registry order, and warns on the one that is down.
+    // `show` on every host prints each host's gateway in registry order, and warns on the one that is down.
     let output = run("all", &["permissions", "ai", "show", "--format", "json"]).await;
     assert_eq!(output.status.code(), Some(0));
     let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -287,15 +260,15 @@ async fn permissions_device_is_written_on_the_named_host_only() {
         .map(|row| {
             (
                 row["host"].as_str().unwrap().to_string(),
-                row["device"].as_str().unwrap().to_string(),
+                row["gateway"].as_str().unwrap().to_string(),
             )
         })
         .collect();
     assert_eq!(
         rows,
         [
-            ("local".into(), "mlx".into()),
-            ("build".into(), "cpu".into())
+            ("local".into(), "omlx".into()),
+            ("build".into(), "far".into())
         ]
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

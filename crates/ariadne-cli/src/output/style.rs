@@ -141,7 +141,7 @@ pub(crate) fn status(word: &str) -> (Style, Option<char>) {
         "finished" | "completed" => (green(), Some(DONE)),
         // A session that exited did its work and stopped: done, not failed.
         "exited" => (grey(), Some(DONE)),
-        "failed" | "cancelled" => (red(), Some(FAILED)),
+        "failed" | "cancelled" | "unavailable" => (red(), Some(FAILED)),
         _ => (Style::new(), None),
     }
 }

@@ -531,41 +531,6 @@ async fn a_repository_row_wins_over_an_all_row_of_another_repository() {
     );
 }
 
-/// A fresh database seeds the AI permission settings with the winner's
-/// threshold pair, the `4b` flavour and a `NULL` device for the daemon to fill
-/// at startup, and has no schedule columns.
-#[tokio::test]
-async fn a_fresh_database_seeds_the_ai_permission_defaults() {
-    use sqlx::Connection;
-    let (store, dir) = test_store().await;
-    drop(store);
-    let mut connection = sqlx::SqliteConnection::connect(&format!(
-        "sqlite://{}",
-        dir.path().join("test.db").display()
-    ))
-    .await
-    .unwrap();
-
-    let (allow, deny, flavour, device): (f64, f64, String, Option<String>) = sqlx::query_as(
-        "SELECT allow_threshold, deny_threshold, flavour, device
-         FROM ai_permission_settings WHERE id = 1",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .unwrap();
-    assert_eq!((allow, deny), (0.0201, 0.6321));
-    assert_eq!(flavour, "4b");
-    assert_eq!(device, None, "the daemon fills it at startup");
-
-    let columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('ai_permission_settings')")
-            .fetch_all(&mut connection)
-            .await
-            .unwrap();
-    assert!(!columns.contains(&"schedule".to_string()));
-    assert!(!columns.contains(&"last_scheduled_refresh".to_string()));
-}
-
 #[tokio::test]
 async fn a_loose_session_round_trips_without_a_goal_task_or_seat() {
     let (store, dir) = test_store().await;
@@ -5460,155 +5425,58 @@ async fn a_checkpoint_folds_the_write_ahead_log_back_in() {
     );
 }
 
-/// The AI permission settings are one row, seeded with the defaults a fresh daemon
-/// answers with. A write moves the columns it names and leaves the rest, and
-/// the row survives a reopen: an install that ran for minutes must not be
-/// forgotten because the daemon restarted.
+/// A fresh database seeds the switch off, the benchmark's threshold pair, and
+/// no gateway and no model.
 #[tokio::test]
-async fn the_ai_permission_settings_are_one_row_that_takes_partial_writes() {
-    let (store, dir) = test_store().await;
-
+async fn a_fresh_database_seeds_the_ai_permission_defaults() {
+    let (store, _dir) = test_store().await;
     let defaults = store.ai_permission_settings().await.unwrap();
     assert!(!defaults.enabled);
     assert_eq!(defaults.allow_threshold, 0.0201);
     assert_eq!(defaults.deny_threshold, 0.6321);
-    assert!(
-        !defaults.thresholds_hand_set,
-        "a fresh pair follows the flavour"
-    );
-    assert_eq!(defaults.flavour, "4b");
-    assert_eq!(defaults.device, None);
-    assert_eq!(defaults.state, "disabled");
-    assert_eq!(defaults.installed_release, None);
-    assert_eq!(defaults.latest_release, None);
-    assert!(!defaults.weights_present);
-    assert_eq!(defaults.last_refresh_at, None);
-    assert_eq!(defaults.last_error, None);
+    assert_eq!(defaults.gateway, None);
+    assert_eq!(defaults.model, None);
+}
 
-    // What the user chose.
-    let partly_chosen = store
+/// The AI permission settings are one row. A write moves the columns it names
+/// and leaves the rest, `Some(None)` clears a selection, and the row survives
+/// a reopen.
+#[tokio::test]
+async fn the_ai_permission_settings_are_one_row_that_takes_partial_writes() {
+    let (store, dir) = test_store().await;
+    let chosen = store
         .update_ai_permission_settings(AiPermissionSettingsUpdate {
             enabled: Some(true),
             allow_threshold: Some(0.2),
-            flavour: Some("9b".into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(partly_chosen.allow_threshold, 0.2);
-    assert_eq!(partly_chosen.deny_threshold, 0.6321);
-    let chosen = store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            deny_threshold: Some(0.8),
+            gateway: Some(Some("omlx".into())),
             ..Default::default()
         })
         .await
         .unwrap();
     assert!(chosen.enabled);
     assert_eq!(chosen.allow_threshold, 0.2);
-    assert_eq!(chosen.deny_threshold, 0.8);
-    assert!(
-        !chosen.thresholds_hand_set,
-        "the flag moves only when written"
-    );
-    assert_eq!(chosen.flavour, "9b");
-    let hand_set = store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            thresholds_hand_set: Some(true),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert!(hand_set.thresholds_hand_set);
-    assert_eq!(hand_set.allow_threshold, 0.2);
-    assert_eq!(chosen.state, "disabled", "a choice is not an install");
+    assert_eq!(chosen.deny_threshold, 0.6321, "a field not named stays");
+    assert_eq!(chosen.gateway.as_deref(), Some("omlx"));
+    assert_eq!(chosen.model, None);
 
-    // What the installer found, written without touching what the user chose.
-    let installed = store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            state: Some("ready".into()),
-            installed_release: Some(Some("v0.1.4".into())),
-            latest_release: Some(Some("v0.1.4".into())),
-            weights_present: Some(true),
-            last_refresh_at: Some(Some("2026-09-26T10:00:00.000Z".into())),
-            last_error: Some(None),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(installed.state, "ready");
-    assert_eq!(installed.installed_release.as_deref(), Some("v0.1.4"));
-    assert!(installed.weights_present);
-    assert_eq!(installed.allow_threshold, 0.2, "the user's choice stayed");
-    assert_eq!(installed.deny_threshold, 0.8, "the user's choice stayed");
-
-    // The device the daemon fills in at startup, written without touching
-    // the flavour the user chose.
-    let with_device = store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            device: Some("mlx".into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(with_device.device.as_deref(), Some("mlx"));
-    assert_eq!(with_device.flavour, "9b");
-    assert_eq!(with_device.installed_release.as_deref(), Some("v0.1.4"));
-
-    // A state written only while enabled lands on an enabled row, and leaves
-    // a row turned off at `disabled`: what an install that ends after the model
-    // was turned off writes.
     let moved = store
         .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            state: Some("installing".into()),
-            state_while_enabled: true,
+            deny_threshold: Some(0.8),
+            gateway: Some(None),
+            model: Some(Some("d3".into())),
             ..Default::default()
         })
         .await
         .unwrap();
-    assert_eq!(moved.state, "installing");
-    store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            enabled: Some(false),
-            state: Some("disabled".into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let kept_off = store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            state: Some("ready".into()),
-            state_while_enabled: true,
-            installed_release: Some(Some("v0.1.5".into())),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(kept_off.state, "disabled", "a row turned off stays off");
-    assert_eq!(
-        kept_off.installed_release.as_deref(),
-        Some("v0.1.5"),
-        "and the rest of the write still lands"
-    );
-    store
-        .update_ai_permission_settings(AiPermissionSettingsUpdate {
-            enabled: Some(true),
-            state: Some("ready".into()),
-            installed_release: Some(Some("v0.1.4".into())),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    assert!(moved.enabled);
+    assert_eq!(moved.allow_threshold, 0.2);
+    assert_eq!(moved.deny_threshold, 0.8);
+    assert_eq!(moved.gateway, None);
+    assert_eq!(moved.model.as_deref(), Some("d3"));
 
     store.close().await;
     let reopened = Store::open(dir.path().join("test.db")).await.unwrap();
-    let kept = reopened.ai_permission_settings().await.unwrap();
-    assert!(kept.enabled);
-    assert_eq!(kept.state, "ready");
-    assert_eq!(kept.allow_threshold, 0.2);
-    assert_eq!(kept.deny_threshold, 0.8);
-    assert!(kept.thresholds_hand_set);
-    assert_eq!(kept.installed_release.as_deref(), Some("v0.1.4"));
+    assert_eq!(reopened.ai_permission_settings().await.unwrap(), moved);
 }
 
 /// The `ai` mode is one a repository can be registered and edited into: the

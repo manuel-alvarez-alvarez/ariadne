@@ -222,7 +222,6 @@ const LEAVES: &[(&str, bool)] = &[
     ("models show", true),
     ("permissions ai disable", true),
     ("permissions ai enable", true),
-    ("permissions ai refresh", true),
     ("permissions ai set", true),
     ("permissions ai show", true),
     ("permissions learned list", true),
@@ -1848,12 +1847,11 @@ fn every_permissions_verb_parses() {
     };
 
     let Command::Permissions {
-        command: PermissionsCommand::Ai(AiPermissionsCommand::Enable { wait }),
-    } = parse(&["ariadne", "permissions", "ai", "enable", "--wait"]).command
+        command: PermissionsCommand::Ai(AiPermissionsCommand::Enable),
+    } = parse(&["ariadne", "permissions", "ai", "enable"]).command
     else {
         panic!("permissions ai enable");
     };
-    assert!(wait);
 
     let Command::Permissions {
         command: PermissionsCommand::Ai(AiPermissionsCommand::Disable),
@@ -1863,71 +1861,35 @@ fn every_permissions_verb_parses() {
     };
 
     let Command::Permissions {
-        command: PermissionsCommand::Ai(AiPermissionsCommand::Refresh { wait }),
-    } = parse(&["ariadne", "permissions", "ai", "refresh"]).command
-    else {
-        panic!("permissions ai refresh");
-    };
-    assert!(!wait);
-
-    let Command::Permissions {
         command:
             PermissionsCommand::Ai(AiPermissionsCommand::Set {
+                gateway,
+                model,
                 allow_threshold,
                 deny_threshold,
-                default_thresholds,
-                flavour,
-                device,
             }),
     } = parse(&[
         "ariadne",
         "permissions",
         "ai",
         "set",
+        "--gateway",
+        "omlx",
+        "--model",
+        "d3-ultra",
         "--allow-threshold",
         "0.2",
         "--deny-threshold",
         "0.8",
-        "--flavour",
-        "9b",
-        "--device",
-        "cuda",
     ])
     .command
     else {
-        panic!("permissions set");
+        panic!("permissions ai set");
     };
+    assert_eq!(gateway.as_deref(), Some("omlx"));
+    assert_eq!(model.as_deref(), Some("d3-ultra"));
     assert_eq!(allow_threshold, Some(0.2));
     assert_eq!(deny_threshold, Some(0.8));
-    assert_eq!(flavour, Some(ariadne_api::permissions::Flavour::Kev9B));
-    assert_eq!(device, Some(ariadne_api::permissions::Device::Cuda));
-    assert!(!default_thresholds);
-
-    let Command::Permissions {
-        command:
-            PermissionsCommand::Ai(AiPermissionsCommand::Set {
-                default_thresholds, ..
-            }),
-    } = parse(&[
-        "ariadne",
-        "permissions",
-        "ai",
-        "set",
-        "--default-thresholds",
-    ])
-    .command
-    else {
-        panic!("permissions ai set --default-thresholds");
-    };
-    assert!(default_thresholds);
-
-    let Command::Permissions {
-        command: PermissionsCommand::Ai(AiPermissionsCommand::Set { flavour, .. }),
-    } = parse(&["ariadne", "permissions", "ai", "set", "--flavour", "0.8b"]).command
-    else {
-        panic!("permissions ai set --flavour");
-    };
-    assert_eq!(flavour, Some(ariadne_api::permissions::Flavour::Kev08B));
 
     let Command::Permissions {
         command:
@@ -2096,50 +2058,32 @@ fn permissions_group_prints_help_and_refuses_the_old_flat_commands() {
     assert!(try_parse(&["ariadne", "permissions", "show"]).is_err());
 }
 
-/// Thresholds outside 0 to 1 and a flavour or device that is not one of the
-/// four or three are refused before anything is sent, in the same words the
-/// daemon would refuse them in — a round trip is not needed to know 0 to 1
-/// from a typo.
+/// Thresholds outside 0 to 1 are refused before anything is sent, in the same
+/// words the daemon would refuse them in — a round trip is not needed to know
+/// 0 to 1 from a typo.
 #[test]
-fn permissions_set_refuses_a_bad_threshold_flavour_or_device_locally() {
-    let Err(help) = try_parse(&["ariadne", "permissions", "ai", "set", "--help"]) else {
-        panic!("help ends parsing");
-    };
-    let help = help.to_string();
-    assert!(help.contains("default: the flavour's pair"), "{help}");
-    assert!(help.contains("--default-thresholds"), "{help}");
-
-    for flag in ["--allow-threshold", "--deny-threshold"] {
-        let Err(err) = try_parse(&[
-            "ariadne",
-            "permissions",
-            "ai",
-            "set",
-            "--default-thresholds",
-            flag,
-            "0.2",
-        ]) else {
-            panic!("--default-thresholds goes alone with {flag}");
-        };
-        assert!(err.to_string().contains("cannot be used with"), "{err}");
-    }
-
+fn permissions_set_refuses_a_bad_threshold_locally() {
     for flag in ["--allow-threshold", "--deny-threshold"] {
         let Err(err) = try_parse(&["ariadne", "permissions", "ai", "set", flag, "1.5"]) else {
             panic!("1.5 is out of range");
         };
         assert!(err.to_string().contains("between 0 and 1"), "{err}");
     }
+}
 
-    let Err(err) = try_parse(&["ariadne", "permissions", "ai", "set", "--flavour", "40b"]) else {
-        panic!("40b is not a flavour");
-    };
-    assert!(err.to_string().contains("0.8b, 4b, 9b or 27b"), "{err}");
-
-    let Err(err) = try_parse(&["ariadne", "permissions", "ai", "set", "--device", "tpu"]) else {
-        panic!("tpu is not a device");
-    };
-    assert!(err.to_string().contains("mlx, cuda or cpu"), "{err}");
+/// The verbs and flags of the retired model install are gone, not ignored.
+#[test]
+fn the_verbs_and_flags_of_the_model_install_are_gone() {
+    for args in [
+        &["refresh"][..],
+        &["enable", "--wait"],
+        &["set", "--flavour", "9b"],
+        &["set", "--device", "cpu"],
+        &["set", "--default-thresholds"],
+    ] {
+        let line = [&["ariadne", "permissions", "ai"], args].concat();
+        assert!(try_parse(&line).is_err(), "{line:?}");
+    }
 }
 
 #[test]

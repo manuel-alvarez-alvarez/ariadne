@@ -8,21 +8,23 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::common::gateway::{self, Listing};
 use crate::common::{
     Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, delete, eventually, eventually_some, get,
-    harness, next_event, post, post_json, put_json, roomy_hardware, sh,
+    harness, next_event, post, post_json, put_json, sh,
 };
 use ariadne_api::hosts::{
     HostDto, HostStatus, HostSyncDto, MissingRepositoryDto, SyncProblemDto, SyncProblemKind,
     SyncState,
 };
-use ariadne_api::permissions::{AiPermissionsStatusDto, LearnedPermissionsResponse};
+use ariadne_api::permissions::{
+    AiPermissionsState, AiPermissionsStatusDto, LearnedPermissionsResponse,
+};
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillDto;
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::workflows::WorkflowDto;
 use ariadne_core::PermissionMode;
-use ariadne_daemon::ai_permissions::hardware::HardwareOverride;
 use ariadne_daemon::bus::BusEvent;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::NewLearnedPermission;
@@ -43,31 +45,21 @@ fn skill(name: &str, summary: &str) -> String {
 /// A local daemon whose one host `far` is `endpoint`, with a failed push
 /// tried again after `RUNS_OUT`.
 async fn local_with_host(endpoint: &str) -> (Harness, tempfile::TempDir) {
-    local_with_host_on(endpoint, roomy_hardware()).await
+    local_with_host_reading(endpoint, RUNS_OUT / 10).await
 }
 
-/// [`local_with_host`] on the given hardware.
-async fn local_with_host_on(
-    endpoint: &str,
-    hardware: HardwareOverride,
-) -> (Harness, tempfile::TempDir) {
-    local_with_host_reading(endpoint, hardware, RUNS_OUT / 10).await
-}
-
-/// [`local_with_host_on`], reading the digest of the host every `interval`.
+/// [`local_with_host`], reading the digest of the host every `interval`.
 async fn local_with_host_reading(
     endpoint: &str,
-    hardware: HardwareOverride,
     interval: std::time::Duration,
 ) -> (Harness, tempfile::TempDir) {
-    local_with_agents(endpoint, hardware, interval, None, RUNS_OUT / 3).await
+    local_with_agents(endpoint, interval, None, RUNS_OUT / 3).await
 }
 
 /// [`local_with_host_reading`] with `path` as the `PATH` that holds the
 /// agents, and a failed push tried again after `retry`.
 async fn local_with_agents(
     endpoint: &str,
-    hardware: HardwareOverride,
     interval: std::time::Duration,
     path: Option<std::ffi::OsString>,
     retry: std::time::Duration,
@@ -81,17 +73,14 @@ async fn local_with_agents(
     )
     .unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
-    let mut builder = harness()
-        .ai_permissions_hardware(hardware)
-        .home(home)
-        .timeouts(Timeouts {
-            host_sync_retry: retry,
-            // These cases test synchronization, not a health deadline.
-            host_unanswered: TIMEOUT,
-            host_check: RUNS_OUT / 10,
-            sync_digest_interval: interval,
-            ..Timeouts::default()
-        });
+    let mut builder = harness().home(home).timeouts(Timeouts {
+        host_sync_retry: retry,
+        // These cases test synchronization, not a health deadline.
+        host_unanswered: TIMEOUT,
+        host_check: RUNS_OUT / 10,
+        sync_digest_interval: interval,
+        ..Timeouts::default()
+    });
     if let Some(path) = path {
         builder = builder.agents_on_path(path);
     }
@@ -210,7 +199,7 @@ fn serve_gated(far: &Harness, listener: tokio::net::TcpListener, gate: &Gate) {
 /// The far daemon on a loopback port, and a local daemon whose host `far`
 /// points at it. No sync runs until the test starts the local hosts.
 async fn far_and_local() -> (Harness, Harness, tempfile::TempDir) {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     serve(&far, listener);
@@ -360,7 +349,6 @@ async fn a_ready_host_takes_every_item_and_keeps_its_own() {
     assert_eq!(flow.document, WORKFLOW);
     let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
     assert_eq!((ai.allow_threshold, ai.deny_threshold), (0.125, 0.875));
-    assert!(!ai.thresholds_default);
     let learned = learned_on(&far, &theirs.id).await.items;
     assert_eq!(learned.len(), 1);
     assert_eq!(learned[0].key, r#"{"command":"cargo test"}"#);
@@ -368,34 +356,14 @@ async fn a_ready_host_takes_every_item_and_keeps_its_own() {
     assert_eq!(settled(sync_of(&local).await), HostSyncDto::in_sync());
 }
 
-/// The sync sends the flavour and never the device. A device set on the host
-/// by `PUT` with `device` alone stays through a push with the same flavour:
-/// a local change of a threshold (a host that becomes `ready` again is
-/// `ssh_forward.rs`'s). A local change of the flavour makes the
-/// host pick its best device. Local's own best device is `cuda` and the
-/// host's is `mlx`, so a device sent by the sync would show as `cuda`.
+/// The switch, both thresholds, the gateway and the model reach the host. The
+/// gateway goes first, so the host can turn the model on in the same sync.
 #[tokio::test]
-async fn a_device_set_on_the_host_stays_until_local_changes_the_flavour() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    serve(&far, listener);
-    let endpoint = format!("http://{address}");
-    let linux_cuda = HardwareOverride {
-        os: "linux".into(),
-        arch: "x86_64".into(),
-        memory_gb: 64,
-        gpu_name: Some("NVIDIA".into()),
-        vram_gb: Some(24),
-    };
-    let (local, _dir) = local_with_host_on(&endpoint, linux_cuda).await;
-    let _: AiPermissionsStatusDto = far
-        .json(
-            put_json("/v1/permissions/ai", json!({"device": "cpu"})),
-            StatusCode::OK,
-        )
-        .await;
-    let _: AiPermissionsStatusDto = local
+async fn the_whole_ai_choice_reaches_the_host_after_its_gateway() {
+    let stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    let mine: AiPermissionsStatusDto = local
         .json(
             put_json(
                 "/v1/permissions/ai",
@@ -404,42 +372,50 @@ async fn a_device_set_on_the_host_stays_until_local_changes_the_flavour() {
             StatusCode::OK,
         )
         .await;
-    let before: AiPermissionsStatusDto = local.get("/v1/permissions/ai").await;
-    assert_eq!(before.device.as_str(), "cuda");
+    assert_eq!(mine.state, AiPermissionsState::Ready);
 
     local.state.hosts.start();
     until_in_sync(&local).await;
     let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-    assert_eq!((ai.allow_threshold, ai.deny_threshold), (0.125, 0.875));
-    assert_eq!(ai.device.as_str(), "cpu", "the first push keeps the device");
+    assert_eq!(ai, mine);
 
+    // A cleared model is a change like any other.
     let _: AiPermissionsStatusDto = local
         .json(
-            put_json("/v1/permissions/ai", json!({"deny_threshold": 0.75})),
+            put_json(
+                "/v1/permissions/ai",
+                json!({"enabled": false, "model": null}),
+            ),
             StatusCode::OK,
         )
         .await;
-    eventually(TIMEOUT, "the new threshold on the host", || async {
+    eventually(TIMEOUT, "the cleared model on the host", || async {
         let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-        ai.deny_threshold == 0.75
+        !ai.enabled && ai.model.is_none() && ai.gateway.as_deref() == Some("stub")
     })
     .await;
-    let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-    assert_eq!(ai.device.as_str(), "cpu", "a threshold change keeps it");
+}
 
-    let _: AiPermissionsStatusDto = local
-        .json(
-            put_json("/v1/permissions/ai", json!({"flavour": "0.8b"})),
-            StatusCode::OK,
-        )
-        .await;
-    eventually(TIMEOUT, "the new flavour on the host", || async {
-        let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-        ai.flavour.as_str() == "0.8b"
+/// A host that cannot turn the model on says why in its sync, keeps its own
+/// settings, and takes the choice at a later try, once it can.
+#[tokio::test]
+async fn a_host_that_refuses_the_ai_choice_reports_it_and_is_tried_again() {
+    let mut stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    stub.stop().await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the refusal in the sync", || async {
+        format!("{:?}", sync_of(&local).await).contains("cannot be turned on: AI gateway stub: ")
     })
     .await;
+    assert!(!far.store.ai_permission_settings().await.unwrap().enabled);
+
+    let back = Listing::start().await;
+    gateway::register(&local, &back.base_url).await;
+    until_in_sync(&local).await;
     let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-    assert_eq!(ai.device.as_str(), "mlx", "the host's best device");
+    assert_eq!(ai.state, AiPermissionsState::Ready);
 }
 
 #[tokio::test]
@@ -585,7 +561,6 @@ async fn a_restarted_source_reads_the_existing_skip_without_pushing() {
     drop(local);
     spy.forget();
     let restarted = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_sync_retry: RUNS_OUT,
@@ -642,7 +617,6 @@ async fn restarted_with_a_changed_skip(
     spy.forget();
     std::fs::write(home.join("config.toml"), agent(command)).unwrap();
     let restarted = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_sync_retry: RUNS_OUT,
@@ -714,7 +688,6 @@ async fn a_failed_first_digest_read_still_reports_skips_after_retry() {
     drop(local);
     spy.forget();
     let restarted = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_sync_retry: RUNS_OUT / 10,
@@ -788,7 +761,6 @@ flaky_test! {
         .await;
         let (source, _source_dir) = local_with_host_reading(
             &format!("http://{address}"),
-            roomy_hardware(),
             RUNS_OUT / 10,
         )
         .await;
@@ -848,12 +820,8 @@ async fn a_worker_mapping_clears_a_skip_after_restart() {
         client.health().await.is_ok()
     })
     .await;
-    let (source, _source_dir) = local_with_host_reading(
-        &format!("http://{address}"),
-        roomy_hardware(),
-        RUNS_OUT / 10,
-    )
-    .await;
+    let (source, _source_dir) =
+        local_with_host_reading(&format!("http://{address}"), RUNS_OUT / 10).await;
     let source_home = source.launcher.cfg.root.clone();
     std::fs::write(
         source_home.join("config.toml"),
@@ -890,7 +858,6 @@ async fn a_worker_mapping_clears_a_skip_after_restart() {
     );
     let before: serde_json::Value = client.get_json("/v1/sync/digest").await.unwrap();
     let restarted = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(source_home)
         .timeouts(Timeouts {
             host_sync_retry: RUNS_OUT,
@@ -1123,7 +1090,7 @@ async fn a_refused_push_holds_back_no_later_change() {
 /// the older version over the newer one.
 #[tokio::test]
 async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1254,7 +1221,7 @@ async fn each_change_of_the_sync_publishes_one_host_updated() {
 
 #[tokio::test]
 async fn sync_stops_blocked_and_queued_pushes_until_the_host_recovers() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1325,7 +1292,7 @@ async fn sync_stops_blocked_and_queued_pushes_until_the_host_recovers() {
 }
 
 async fn skill_deletion_after_recovery(interrupted: bool, recreate: bool) {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1592,7 +1559,7 @@ async fn failed_staging_preserves_the_previous_worker_files() {
 
 #[tokio::test]
 async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (attempts, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -1619,7 +1586,6 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
     .unwrap();
     let local = harness()
         .home(dir.path().to_path_buf())
-        .ai_permissions_hardware(roomy_hardware())
         .timeouts(Timeouts {
             host_check: RUNS_OUT / 100,
             // Each wait of the backoff still outlasts a `QUIET` listen.
@@ -2206,7 +2172,7 @@ async fn the_tunnel_switch_reaches_the_host_without_a_channel() {
 #[tokio::test]
 async fn a_refused_model_push_fails_the_host_and_is_tried_again() {
     use ariadne_core::models::ModelRank;
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let refuse = Arc::new(AtomicBool::new(true));
     let router = far.router.clone().layer(axum::middleware::from_fn({
         let refuse = refuse.clone();
@@ -2253,7 +2219,7 @@ async fn a_refused_model_push_fails_the_host_and_is_tried_again() {
 #[tokio::test]
 async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
     use ariadne_core::models::ModelRank;
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -2307,7 +2273,7 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
     use ariadne_core::models::ModelRank;
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let router = far.router.clone().layer(axum::middleware::from_fn({
         let seen = seen.clone();
@@ -2708,7 +2674,6 @@ async fn the_keys_of_a_clone_are_trusted_by_its_checkout_and_not_by_the_user() {
 #[tokio::test]
 async fn a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again() {
     let far = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .timeouts(Timeouts {
             // The hook must start inside the bound, also on a loaded machine.
             repository_clone: RUNS_OUT * 6,
@@ -2905,7 +2870,7 @@ async fn the_ssh_of_a_clone_refuses_unknown_keys_and_writes_no_known_hosts() {
 /// A far daemon whose Git, while `hold` exists, holds each clone in the
 /// hook that packs what it sends, and writes `started` once it does.
 async fn far_with_held_clones() -> (Harness, PathBuf, PathBuf) {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     far.forge_origin("acme/gadgets");
     let hold = far.at("hold");
     let started = far.at("started");
@@ -3194,10 +3159,7 @@ async fn spied_retrying(
         "/bin".into(),
     ])
     .unwrap();
-    let far = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .agents_on_path(path.clone())
-        .await;
+    let far = harness().agents_on_path(path.clone()).await;
     let spy = Spy {
         seen: Arc::new(Mutex::new(Vec::new())),
         digest: Arc::new(Mutex::new(digest)),
@@ -3259,14 +3221,8 @@ async fn spied_retrying(
         connections: spy.connections.clone(),
     };
     tokio::spawn(async move { axum::serve(counting, router).await.unwrap() });
-    let (local, dir) = local_with_agents(
-        &format!("http://{address}"),
-        roomy_hardware(),
-        interval,
-        Some(path),
-        retry,
-    )
-    .await;
+    let (local, dir) =
+        local_with_agents(&format!("http://{address}"), interval, Some(path), retry).await;
     (far, spy, local, dir)
 }
 
@@ -3760,7 +3716,7 @@ async fn a_changed_base_branch_pairs_again_before_its_push() {
 /// small one is not, and an event stream never is.
 #[tokio::test]
 async fn a_large_json_answer_is_gzip_and_a_stream_is_not() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let (status, headers, body) = raw(
         &far,
         "/api-docs/openapi.json",
@@ -3790,7 +3746,7 @@ async fn a_large_json_answer_is_gzip_and_a_stream_is_not() {
 #[tokio::test]
 async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
     use ariadne_core::models::ModelRank;
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let repository = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
     far.store
         .record_learned_permission(approval(&repository.id, "cargo test"))
@@ -4046,7 +4002,7 @@ async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
 /// (037 rule 25).
 #[tokio::test]
 async fn a_workflow_made_again_supersedes_its_queued_deletion() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -4109,7 +4065,7 @@ async fn one_scan_for_each_daemon_not_for_each_host() {
     let mut endpoints = Vec::new();
     let mut fars = Vec::new();
     for _ in 0..3 {
-        let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+        let far = harness().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         endpoints.push(format!("http://{}", listener.local_addr().unwrap()));
         serve(&far, listener);
@@ -4126,7 +4082,6 @@ async fn one_scan_for_each_daemon_not_for_each_host() {
     std::fs::write(home.join("host-fixture.toml"), hosts).unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
     let local = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_unanswered: TIMEOUT,
@@ -4496,7 +4451,7 @@ async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
 /// the meantime goes to the host, and is never deleted there (037 rule 25).
 #[tokio::test]
 async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -4609,7 +4564,6 @@ async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDi
     }]);
     let stub = crate::common::acp::stub_acp_agent(stub_dir.path(), offer);
     let far = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(crate::common::acp::registry_home_as(&stub, "remote-only"))
         .discover_agents()
         .await;
@@ -4627,7 +4581,6 @@ async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDi
     .unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
     let local = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_unanswered: TIMEOUT,
@@ -4866,7 +4819,7 @@ async fn every_failed_push_is_a_problem_until_a_push_repairs_it() {
 
 #[tokio::test]
 async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -4905,14 +4858,13 @@ async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them
 
 #[tokio::test]
 async fn a_sync_request_pushes_everything_at_once() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     serve(&far, listener);
     // No retry of its own comes within the test.
     let (local, _dir) = local_with_agents(
         &format!("http://{address}"),
-        roomy_hardware(),
         RUNS_OUT / 10,
         None,
         TIMEOUT * 4,
@@ -5119,7 +5071,7 @@ async fn openapi_carries_the_sync_route_and_the_problems() {
 
 #[tokio::test]
 async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let gate = Gate::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

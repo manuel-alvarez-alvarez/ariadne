@@ -154,12 +154,14 @@ pub(crate) fn learned(row: &LearnedPermissionDto) -> String {
     }))
 }
 
-pub(crate) fn ai(
-    enabled: bool,
-    thresholds: Option<(f64, f64)>,
-    flavour: &impl Serialize,
-) -> String {
-    of(&json!({"enabled": enabled, "thresholds": thresholds, "flavour": to_value(flavour)}))
+pub(crate) fn ai(settings: &ariadne_store::AiPermissionSettings) -> String {
+    of(&json!({
+        "enabled": settings.enabled,
+        "allow_threshold": settings.allow_threshold,
+        "deny_threshold": settings.deny_threshold,
+        "gateway": settings.gateway,
+        "model": settings.model,
+    }))
 }
 
 /// The portable fields of `config` that the source manages: each field but
@@ -293,16 +295,7 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
         items.insert(format!("ai_gateway:{}", row.name), ai_gateway(&row));
     }
     let settings = store.ai_permission_settings().await.map_err(local)?;
-    items.insert(
-        "ai".into(),
-        ai(
-            settings.enabled,
-            settings
-                .thresholds_hand_set
-                .then_some((settings.allow_threshold, settings.deny_threshold)),
-            &settings.flavour,
-        ),
-    );
+    items.insert("ai".into(), ai(&settings));
     if let Some(managed) = Managed::load(&cfg.root) {
         let mut applied = cfg.live_settings();
         let icons: BTreeMap<String, Option<String>> = applied

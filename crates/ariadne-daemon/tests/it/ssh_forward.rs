@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::common::acp::pid_is_alive;
 use crate::common::ssh::{StubSsh, stub_ssh};
-use crate::common::{Harness, RUNS_OUT, TIMEOUT, eventually, harness, next_event, roomy_hardware};
+use crate::common::{Harness, RUNS_OUT, TIMEOUT, eventually, harness, next_event};
 use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
 use ariadne_api::stream::{DeletedDto, DomainEvent};
 use ariadne_daemon::bus::BusEvent;
@@ -49,7 +49,6 @@ async fn local_with(
         "[hosts.box]\nendpoint = \"ssh://me@box:2222\"\n{remote}"
     ));
     let h = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .ssh(stub)
         .timeouts(Timeouts {
@@ -509,14 +508,14 @@ async fn a_forward_comes_up_and_goes_down(remote: &str) {
 
 #[tokio::test]
 async fn a_forward_to_a_socket_path_comes_up_and_goes_down() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let (socket, _dir) = serve_on_socket(&far).await;
     a_forward_comes_up_and_goes_down(&socket).await;
 }
 
 #[tokio::test]
 async fn a_forward_to_a_tcp_port_comes_up_and_goes_down() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let address = serve_on_tcp(&far).await;
     a_forward_comes_up_and_goes_down(&address).await;
 }
@@ -541,7 +540,7 @@ async fn read_until(stream: &mut reqwest::Response, needle: &str) {
 
 #[tokio::test]
 async fn an_event_stream_and_a_post_both_cross_a_ready_forward() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let (socket, _dir) = serve_on_socket(&far).await;
     let stub = stub_ssh(json!({"forward": true}));
     let (h, _home) = local(&stub, Some(&socket)).await;
@@ -592,11 +591,7 @@ async fn shutdown_ends_every_ssh_child() {
         "[hosts.one]\nendpoint = \"ssh://one\"\nremote = \"/run/one.sock\"\n\
          [hosts.two]\nendpoint = \"ssh://two\"\nremote = \"/run/two.sock\"\n",
     );
-    let h = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .home(home)
-        .ssh(&stub)
-        .await;
+    let h = harness().home(home).ssh(&stub).await;
     h.state.hosts.start();
     eventually(TIMEOUT, "both forwards running", || async {
         stub.runs().len() == 2
@@ -635,56 +630,6 @@ fn help_and_check_config_list_ssh_bin() {
     );
 }
 
-/// A device set on the far daemon stays when its host leaves `ready` and
-/// becomes `ready` again, and the full push that follows sends the flavour
-/// without it. Local's own best device is `mlx`, the far daemon's is set
-/// to `cpu`.
-#[tokio::test]
-async fn a_device_set_on_the_host_stays_when_the_host_becomes_ready_again() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
-    let (socket, _socket_dir) = serve_on_socket(&far).await;
-    let until = tempfile::tempdir().unwrap();
-    let gone = until.path().join("gone");
-    let script = |until: &std::path::Path| json!({"forward": true, "until": until.display().to_string(), "exit": 255});
-    let stub = stub_ssh(script(&gone));
-    let (local, _dir) = local(&stub, Some(&socket)).await;
-    let _: ariadne_api::permissions::AiPermissionsStatusDto = far
-        .json(
-            crate::common::put_json("/v1/permissions/ai", json!({"device": "cpu"})),
-            axum::http::StatusCode::OK,
-        )
-        .await;
-    local.state.hosts.start();
-    let host = &local;
-    let box_is = |status: HostStatus, sync: SyncState| async move {
-        let hosts: Vec<HostDto> = host.get("/v1/hosts").await;
-        hosts[1].status == status && hosts[1].sync.state == sync
-    };
-    eventually(TIMEOUT, "the host ready and in sync", || {
-        box_is(HostStatus::Ready, SyncState::InSync)
-    })
-    .await;
-    let ai: ariadne_api::permissions::AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-    assert_eq!(ai.device.as_str(), "cpu", "the first push keeps the device");
-
-    // The next run of the stub ends only on a file nobody writes.
-    let never = until.path().join("never");
-    let dir = std::path::Path::new(&stub.ssh).parent().unwrap();
-    std::fs::write(dir.join("ssh-script.json"), script(&never).to_string()).unwrap();
-    std::fs::write(&gone, "").unwrap();
-    eventually(TIMEOUT, "the host left ready", || async {
-        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
-        hosts[1].status != HostStatus::Ready && hosts[1].sync.state == SyncState::Pending
-    })
-    .await;
-    eventually(TIMEOUT, "the host ready again and in sync", || async {
-        stub.runs().len() == 2 && box_is(HostStatus::Ready, SyncState::InSync).await
-    })
-    .await;
-    let ai: ariadne_api::permissions::AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
-    assert_eq!(ai.device.as_str(), "cpu", "the full push keeps the device");
-}
-
 #[tokio::test]
 async fn deleting_a_host_ends_its_forward() {
     let stub = stub_ssh(json!({"forward": true}));
@@ -708,7 +653,7 @@ async fn deleting_a_host_ends_its_forward() {
 
 #[tokio::test]
 async fn changing_a_remote_replaces_the_forward_and_keeps_its_colour() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let (first, _first_dir) = serve_on_socket(&far).await;
     let (second, _second_dir) = serve_on_socket(&far).await;
     let stub = stub_ssh(json!({"forward":true}));
@@ -753,7 +698,7 @@ async fn changing_a_remote_replaces_the_forward_and_keeps_its_colour() {
 /// forward: the far daemon clones into the workspace of its own home.
 #[tokio::test]
 async fn an_ssh_host_clones_a_missing_forge_repository_through_the_forward() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     far.forge_origin("acme/gadgets");
     let (socket, _dir) = serve_on_socket(&far).await;
     let stub = stub_ssh(json!({"forward": true}));

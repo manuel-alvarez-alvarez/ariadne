@@ -4,8 +4,7 @@
  * `AiCard`'s own wiring between the test panel and the range control: the
  * marker a test's danger draws on the track, and how a threshold moved
  * afterwards relabels that same danger with no second call to
- * `/v1/permissions/ai/test` — plus the header's own button group, since that
- * markup is `AiCard`'s. Everything else about the card is covered by
+ * `/v1/permissions/ai/test`. Everything else about the card is covered by
  * `permissions-page.test.tsx` (the AI tab), and each control has its own file
  * (`threshold-range.test.tsx`, `ai-test-panel.test.tsx`).
  */
@@ -31,6 +30,7 @@ function stubDaemon() {
     const { pathname } = new URL(request.url)
     requests.push({ method: request.method, path: pathname })
     if (pathname === "/v1/permissions/ai/test") return jsonResponse(testResponse)
+    if (pathname === "/v1/ai-gateways") return jsonResponse([])
     throw new Error(`unhandled request ${request.method} ${pathname}`)
   })
 }
@@ -108,60 +108,22 @@ it("relabels the same danger once a threshold moves, with no second call", async
   )
 })
 
-it("puts Test a request and Refresh in one button group in the header", () => {
-  const status = anAiPermissionsStatus({ enabled: true, state: "ready" })
-  renderCard(status)
-
-  const testButton = screen.getByRole("button", { name: "Test a request" })
-  const refreshButton = screen.getByRole("button", { name: "Refresh" })
-  const group = testButton.closest('[data-slot="button-group"]')
-
-  expect(group).not.toBeNull()
-  expect(group?.contains(refreshButton)).toBe(true)
-  expect(testButton.closest("header")?.contains(group)).toBe(true)
-})
-
-it("renders the header buttons icon-only, with a tooltip naming each", async () => {
-  const status = anAiPermissionsStatus({ enabled: true, state: "ready" })
+it("renders the test button icon-only, with a tooltip naming it", async () => {
   const user = userEvent.setup({ delay: null })
-  renderCard(status)
+  renderCard(anAiPermissionsStatus())
 
   const testButton = screen.getByRole("button", { name: "Test a request" })
-  const refreshButton = screen.getByRole("button", { name: "Refresh" })
   expect(testButton.textContent).toBe("")
-  expect(refreshButton.textContent).toBe("")
-
   await user.tab() // the Enable switch, first in the header row
   await user.tab()
   expect(document.activeElement).toBe(testButton)
   expect(await screen.findByText("Test a request")).toBeDefined()
-
-  await user.tab()
-  expect(document.activeElement).toBe(refreshButton)
-  expect(await screen.findByText("Refresh")).toBeDefined()
 })
 
-it("shows the status and hardware facts in the card, with no Details popover", () => {
-  const status = anAiPermissionsStatus({
-    state: "ready",
-    installed_release: "kev@f1535963 jaredpalmer/kev-4b@139fdd94f1b6a6ad80cc15e08fcb99cac885a101",
-    weights_present: true,
-    endpoint: "http://127.0.0.1:8901",
-  })
-  renderCard(status)
-
-  expect(screen.queryByRole("button", { name: "Details" })).toBeNull()
-  expect(screen.getByText("http://127.0.0.1:8901")).toBeDefined()
-  expect(screen.getByText("On disk")).toBeDefined()
-  expect(
-    screen.getByText("kev@f1535963 jaredpalmer/kev-4b@139fdd94f1b6a6ad80cc15e08fcb99cac885a101"),
-  ).toBeDefined()
-})
-
-it("uses sentence-case section labels and four status columns on large screens", () => {
+it("uses sentence-case section labels", () => {
   renderCard(anAiPermissionsStatus())
 
-  for (const heading of ["Thresholds", "Model", "Status and hardware"]) {
+  for (const heading of ["Model", "Thresholds"]) {
     const label = screen.getByRole("heading", { level: 3, name: heading })
     expect(label.className).toContain("border-b")
     expect(label.className).toContain("text-sm")
@@ -169,8 +131,6 @@ it("uses sentence-case section labels and four status columns on large screens",
     expect(label.className).not.toContain("uppercase")
     expect(label.className).not.toContain("tracking-wide")
   }
-
-  expect(screen.getByText("Running").closest("dl")?.className).toContain("lg:grid-cols-4")
 })
 
 it("draws no marker for an ai_error answer", async () => {

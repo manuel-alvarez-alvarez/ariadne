@@ -1,5 +1,5 @@
 //! The optional advisory diagnosis of a failed ACP session (024): a stub
-//! Kev answers beside a stub ACP failure, and the original error, the
+//! gateway model answers beside a stub ACP failure, and the original error, the
 //! session's end, and the daemon's switching behavior never wait on it or
 //! change because of it.
 
@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::HeaderMap;
 use axum::routing::post as route_post;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
@@ -17,9 +17,8 @@ use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{AgentPin, AgentSession, EventFilter, Store, Task};
 
 use crate::common::acp::{discovery_accepted, script, stub_acp_agent};
-use crate::common::{
-    Harness, HarnessBuilder, QUIET, TIMEOUT, eventually, harness, put_json, test_pin,
-};
+use crate::common::gateway;
+use crate::common::{Harness, HarnessBuilder, QUIET, TIMEOUT, eventually, harness, test_pin};
 
 /// Start the agent of the task's first column and hand it a first prompt, the
 /// way the scheduler briefs a column's agent once it is up: the launch itself
@@ -53,7 +52,8 @@ enum Answer {
 struct ServerState {
     answer: Answer,
     requests: Arc<Mutex<Vec<Value>>>,
-    /// One real Kev serves one request at a time. Held for the whole of a
+    keys: Arc<Mutex<Vec<Option<String>>>>,
+    /// The stub serves one request at a time. Held for the whole of a
     /// handler's work, so a second request genuinely waits behind a first
     /// that hangs — and is freed the moment that first one's connection is
     /// aborted, which is the one thing a preempting permission decision does
@@ -61,11 +61,13 @@ struct ServerState {
     worker: Arc<Semaphore>,
 }
 
-/// A stub Kev, answering `/v1/systemone` the way the real service does for a
-/// `choice` question (`kev.api.to_answers`).
+/// A stub gateway, answering `/v1/systemone` the way a real one does for a
+/// `choice` question.
 struct ModelServer {
-    endpoint: String,
+    base_url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    /// The `Authorization` of each request, or `None` without one.
+    keys: Arc<Mutex<Vec<Option<String>>>>,
     /// The worker returns to the semaphore when the hanging handler drops.
     worker: Arc<Semaphore>,
     task: tokio::task::JoinHandle<()>,
@@ -73,11 +75,11 @@ struct ModelServer {
 
 impl ModelServer {
     async fn answer(choice: &str, probabilities: Value) -> Self {
-        Self::answer_from("kev-latest", choice, probabilities).await
+        Self::answer_from(gateway::MODEL, choice, probabilities).await
     }
 
-    /// An answer served from `model` — distinct from the request's own
-    /// `kev-latest`, to prove the stored diagnosis names the model the
+    /// An answer served from `model` — distinct from the one the request
+    /// names, to prove the stored diagnosis names the model the
     /// response actually carries rather than a hardcoded one.
     async fn answer_from(model: &str, choice: &str, probabilities: Value) -> Self {
         Self::start(Answer::Value(diagnosis_answer(
@@ -94,7 +96,7 @@ impl ModelServer {
     async fn gated(gate: Arc<tokio::sync::Notify>, choice: &str, probabilities: Value) -> Self {
         Self::start(Answer::Gated(
             gate,
-            diagnosis_answer("kev-latest", choice, probabilities),
+            diagnosis_answer(gateway::MODEL, choice, probabilities),
         ))
         .await
     }
@@ -116,21 +118,25 @@ impl ModelServer {
 
     async fn start(answer: Answer) -> Self {
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let keys = Arc::new(Mutex::new(Vec::new()));
         let worker = Arc::new(Semaphore::new(1));
         let state = ServerState {
             answer,
             requests: requests.clone(),
+            keys: keys.clone(),
             worker: worker.clone(),
         };
         let app = axum::Router::new()
             .route("/v1/systemone", route_post(respond))
+            .route("/v1/models", gateway::listing())
             .with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
-            endpoint,
+            base_url,
             requests,
+            keys,
             worker,
             task,
         }
@@ -143,8 +149,8 @@ impl Drop for ModelServer {
     }
 }
 
-/// An answer to a `diagnosis` question, shaped as `kev.api.to_answers`
-/// shapes a `choice` question's.
+/// An answer to a `diagnosis` question, shaped as a gateway answers a
+/// `choice` question.
 fn diagnosis_answer(model: &str, choice: &str, probabilities: Value) -> Value {
     json!({
         "model": model,
@@ -157,12 +163,18 @@ fn diagnosis_answer(model: &str, choice: &str, probabilities: Value) -> Value {
 
 async fn respond(
     State(state): State<ServerState>,
+    headers: HeaderMap,
     axum::Json(request): axum::Json<Value>,
 ) -> axum::Json<Value> {
     // Acquired for the whole of this handler, including a hang: dropped
     // only when this future ends, whichever way — its own answer, or the
     // client aborting the connection this request came in on.
     let _worker = state.worker.clone().acquire_owned().await.unwrap();
+    state.keys.lock().unwrap().push(
+        headers
+            .get("authorization")
+            .map(|value| value.to_str().unwrap().to_owned()),
+    );
     state.requests.lock().unwrap().push(request.clone());
     match state.answer {
         Answer::Value(answer) => axum::Json(answer),
@@ -176,19 +188,13 @@ async fn respond(
         }
         Answer::DiagnosisHangsDecisionAnswers(score) => {
             if request["questions"].get("decision").is_some() {
-                axum::Json(json!({"model": "kev-latest", "answers": {"decision": score}}))
+                axum::Json(json!({"model": gateway::MODEL, "answers": {"decision": score}}))
             } else {
                 std::future::pending::<()>().await;
                 unreachable!()
             }
         }
     }
-}
-
-fn python() -> String {
-    crate::common::shared_script("#!/bin/sh\necho 'Python 3.12.1'\n")
-        .display()
-        .to_string()
 }
 
 /// A daemon with the AI permission model enabled against `server`, and one
@@ -210,10 +216,8 @@ async fn world(
     .await
 }
 
-/// [`world`], with a configurable harness and AI permission model. When the
-/// model is off, diagnosis treats it as absent, just as it would while
-/// loading, since [`FailureDiagnosis::consider`] reads
-/// [`AiPermissions::live`] rather than waiting on either.
+/// [`world`], with a configurable harness and AI permission model. Without
+/// the model, [`AiPermissions::live`] finds nothing to ask.
 async fn world_with(
     error: Value,
     ai_failure_diagnosis: bool,
@@ -236,21 +240,11 @@ async fn world_with(
     );
     std::fs::write(home.join("config.toml"), config).unwrap();
 
-    let h = builder
-        .home(home)
-        .discover_agents()
-        .ai_permissions_endpoint(server.endpoint.clone())
-        .python_bin(python())
-        .await;
+    let h = builder.home(home).discover_agents().await;
     discovery_accepted(&h, &agent, "stub").await;
 
     if ai_permissions_enabled {
-        let _: Value = h
-            .json(
-                put_json("/v1/permissions/ai", json!({"enabled": true})),
-                StatusCode::OK,
-            )
-            .await;
+        gateway::select(&h, &server.base_url).await;
     }
 
     h.git_repo("repo");
@@ -289,15 +283,15 @@ fn quota_error() -> Value {
 
 /// The whole path: a session's own `session.error` is recorded before the
 /// diagnosis is even asked for, and the diagnosis that follows carries the
-/// category Kev answered, its probabilities, the serving model, and the
+/// category the model answered, its probabilities, the serving model, and the
 /// id of the error it is about.
 #[tokio::test]
 async fn a_failed_sessions_diagnosis_is_correlated_with_its_own_error() {
-    // Served from a model distinct from the request's own `kev-latest`, so
+    // Served from a model distinct from the one the request names, so
     // the assertion below proves the stored identity is read off the
     // response rather than the constant the daemon asked with.
     let server = ModelServer::answer_from(
-        "kev-8b@deadbeef",
+        "d3-27b@deadbeef",
         "exhausted",
         json!({"exhausted": 0.81, "temporary": 0.05, "auth_config": 0.05, "task_error": 0.05, "insufficient": 0.04}),
     )
@@ -332,8 +326,13 @@ async fn a_failed_sessions_diagnosis_is_correlated_with_its_own_error() {
 
     assert_eq!(diagnosis["error_event_id"], json!(error_event_id));
     assert_eq!(diagnosis["category"], json!("exhausted"));
-    assert_eq!(diagnosis["model"], json!("kev-8b@deadbeef"));
+    assert_eq!(diagnosis["model"], json!("d3-27b@deadbeef"));
     assert_eq!(diagnosis["probabilities"]["exhausted"], json!(0.81));
+    assert_eq!(server.requests.lock().unwrap()[0]["model"], gateway::MODEL);
+    assert_eq!(
+        *server.keys.lock().unwrap(),
+        [Some(format!("Bearer {}", gateway::KEY))]
+    );
 
     // The original error is still there, untouched by the advisory.
     assert_eq!(errors[0]["error"]["message"], quota_error()["message"]);
@@ -380,9 +379,9 @@ async fn a_malformed_answer_produces_no_diagnosis() {
     );
 }
 
-/// Kev's own opinion never starts or prevents what the protocol fields and
+/// The model's own opinion never starts or prevents what the protocol fields and
 /// the configured patterns already decided: an error that matches a
-/// configured pattern is still exhausted on the record, whatever Kev makes
+/// configured pattern is still exhausted on the record, whatever the model makes
 /// of it.
 #[tokio::test]
 async fn model_disagreement_never_moves_the_recorded_exhaustion() {
@@ -427,11 +426,10 @@ async fn shutdown_cancels_a_diagnosis_in_flight() {
         .expect("shutdown cancels the hanging request rather than waiting on it");
 }
 
-/// The model absent — never turned on — leaves no advisory behind, the same
-/// as a model still loading its weights: both read as `AiPermissions::live`
-/// finding nothing, which this never waits out.
+/// With no model selected and turned on, a failure leaves no advisory
+/// behind, and the error stands alone.
 #[tokio::test]
-async fn an_absent_model_produces_no_diagnosis_the_same_as_one_still_loading() {
+async fn no_selected_model_produces_no_diagnosis() {
     let server = ModelServer::answer("exhausted", json!({})).await;
     let (h, agent) = world_with(
         quota_error(),
@@ -486,21 +484,11 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
     )
     .unwrap();
 
-    let h = harness()
-        .home(home)
-        .discover_agents()
-        .ai_permissions_endpoint(server.endpoint.clone())
-        .python_bin(python())
-        .await;
+    let h = harness().home(home).discover_agents().await;
     discovery_accepted(&h, &first_agent, "first").await;
     discovery_accepted(&h, &second_agent, "second").await;
 
-    let _: Value = h
-        .json(
-            put_json("/v1/permissions/ai", json!({"enabled": true})),
-            StatusCode::OK,
-        )
-        .await;
+    gateway::select(&h, &server.base_url).await;
 
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;
@@ -574,7 +562,7 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
 }
 
 /// A diagnosis that takes longer than the daemon's own bound times out, and
-/// leaves no advisory behind — the same as one Kev never answers at all.
+/// leaves no advisory behind — the same as one the model never answers at all.
 #[tokio::test]
 async fn a_diagnosis_that_runs_past_its_bound_times_out_and_produces_none() {
     let server = ModelServer::hanging().await;
@@ -757,8 +745,6 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
     let h = harness()
         .home(home)
         .discover_agents()
-        .ai_permissions_endpoint(server.endpoint.clone())
-        .python_bin(python())
         .timeouts(Timeouts {
             ai_permissions_decision: Duration::from_millis(600),
             failure_diagnosis_decision: Duration::from_secs(30),
@@ -768,12 +754,7 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
     discovery_accepted(&h, &failing_agent, "failing").await;
     discovery_accepted(&h, &asking_agent, "asking").await;
 
-    let _: Value = h
-        .json(
-            put_json("/v1/permissions/ai", json!({"enabled": true})),
-            StatusCode::OK,
-        )
-        .await;
+    gateway::select(&h, &server.base_url).await;
 
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;

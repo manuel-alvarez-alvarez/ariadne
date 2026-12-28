@@ -697,33 +697,27 @@ output as formatted JSON. Only a permission decision writes a row, so there is n
 `edit`. Add `--format json` to any verb for JSON output.
 
 `ariadne permissions ai` manages the AI permission model behind the `ai` permission
-mode: see [Permission modes](permissions.md#the-ai-permission-model) for what it installs and
-what each setting does.
+mode: see [Permission modes](permissions.md#the-ai-permission-model) for how to
+choose it and what each setting does.
 
 ```sh
-ariadne permissions ai show                    # settings, hardware, flavours and devices
-ariadne permissions ai enable --wait            # turn it on and wait for the install
+ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne permissions ai enable                  # refused when the model cannot answer
+ariadne permissions ai show                    # gateway, model, thresholds, state and reason
 ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
-ariadne permissions ai set --default-thresholds # back to the flavour's pair
-ariadne permissions ai set --flavour 9b --device cuda  # only a combination the machine can run
-ariadne permissions ai refresh --wait           # install again, on the settings as they stand
-ariadne permissions ai disable                  # keeps the files
+ariadne permissions ai disable                 # keeps the settings
 ```
 
-Each flavour has a default threshold pair, and a pair you never set follows
-the flavour ([Permission modes](permissions.md#the-ai-permission-model) lists
-them). Each threshold must be from 0 to 1, and the allow threshold must be
-lower than the deny threshold. The daemon refuses an invalid pair without
-changing either setting. A threshold you set keeps the pair across a flavour
-change; `--default-thresholds` goes back to the flavour's pair and cannot be
-given with a threshold.
+`set` takes one or more of `--gateway`, `--model`, `--allow-threshold` and
+`--deny-threshold`, and changes only what you name. Each threshold must be
+from 0 to 1, and the allow threshold must be lower than the deny threshold.
+The daemon refuses an invalid pair without changing either setting.
 
-`enable` and `refresh` answer at once with `installing`; `--wait` blocks
-until the install leaves that state and exits 1 with the reason on a
-`failed` one. A repository refused `ai` before the AI permission model is on, and an `ai_disabled`
-error anywhere names the fix: `run ariadne permissions ai enable`. `ariadne
-doctor` reports the Python interpreter the AI permission model needs and where its install
-stands, next to the rest of the daemon's environment.
+`enable`, `disable` and `set` print the state at once: `disabled`, `ready`, or
+`unavailable` with the reason. A repository refused `ai` before the AI permission
+model is on, and an `ai_disabled` error anywhere names the fix: `run ariadne
+permissions ai enable`. `ariadne doctor` shows the same state, next to the rest
+of the daemon's environment.
 
 ## Pull requests, issues and the forge
 
@@ -1330,7 +1324,6 @@ On a named host, these commands write the host's own settings:
 
 - `repo add PATH [--branch BRANCH]`, `repo update ID --path PATH` and `repo rm ID`.
   A synced flag, such as `--description` or `--workflow`, is refused on a named host.
-- `permissions ai set --device` alone. It stays until `local` changes the flavour; see [Choosing a flavour and device](permissions.md#choosing-a-flavour-and-device).
 
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
@@ -1376,7 +1369,7 @@ the built-in help screen.
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |
 | `pr`, `issue`, `forge` | `pr ls [--repo] [--mine\|--review-requests] [--watch]`, `inspect REPO NUMBER`, `search --repo REPO QUERY`, `refresh [--repo]`, `review REPO NUMBER [--model] [--effort] [--skill]... [--attach\|--stop\|--again]`, `babysit REPO NUMBER [--model] [--effort] [--skill]... [--attach\|--stop]`; `issue ls --repo REPO [--all]`; `forge tunnel [on\|off]`. |
-| `permissions` | `ai show`, `enable [--wait]`, `disable`, `refresh [--wait]`, `set` with `--allow-threshold`, `--deny-threshold`, `--default-thresholds`, `--flavour`, or `--device`, and `test --tool TEXT --input JSON [--kind] [--option]... [--location]... [--workspace]`; `learned list [--repo]`, `show ID`, `rm ID`, and `scope ID all\|repository`. |
+| `permissions` | `ai show`, `enable`, `disable`, `set` with `--gateway`, `--model`, `--allow-threshold`, or `--deny-threshold`, and `test --tool TEXT --input JSON [--kind] [--option]... [--location]... [--workspace]`; `learned list [--repo]`, `show ID`, `rm ID`, and `scope ID all\|repository`. |
 | `completions`, `mcp` | `completions SHELL [--static]` for bash, elvish, fish, PowerShell, or zsh; `completions install [--shell bash\|zsh\|fish]`; `mcp serve`. |
 
 `ariadne task move TASK [--to HOST]` moves a task that has no running agent to another host.

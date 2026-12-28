@@ -47,8 +47,6 @@ pub(super) async fn report(State(state): State<AppState>) -> Json<DaemonReportDt
     )
     .await;
 
-    let python = crate::ai_permissions::python::probe_python(cfg.python_bin.as_deref(), path).await;
-
     Json(DaemonReportDto {
         place: Some(state.launcher.acp.place_report()),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -57,7 +55,6 @@ pub(super) async fn report(State(state): State<AppState>) -> Json<DaemonReportDt
         socket_path: cfg.socket_path.display().to_string(),
         acp_agents: state.agent_registry.agents().await,
         tools,
-        python,
         db: path_state(&cfg.db_path),
         worktree_root: path_state(&cfg.worktree_root),
     })

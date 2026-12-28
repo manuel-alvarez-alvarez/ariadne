@@ -90,12 +90,11 @@ Examples:
 
 const PERMISSIONS_EXAMPLES: &str = "\
 Examples:
-  ariadne permissions ai enable --wait         # turn the AI permission model on and wait for the install
-  ariadne permissions ai show                  # settings, install state, python
+  ariadne permissions ai set --gateway omlx --model d3-ultra
+  ariadne permissions ai enable                # turn the AI permission model on
+  ariadne permissions ai show                  # settings, and whether the model can answer
   ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
-  ariadne permissions ai set --flavour 9b --device cuda
   ariadne permissions ai test --tool 'Read /etc/hosts' --kind read --input '{\"file_path\":\"/etc/hosts\"}' --location /etc/hosts --workspace .
-  ariadne permissions ai refresh
   ariadne permissions ai disable
 ";
 
@@ -439,10 +438,9 @@ pub(crate) enum Command {
     /// Manage the AI permission model behind the `ai` permission mode (022)
     ///
     /// The model answers an ACP agent's permission requests on its own, for every
-    /// repository set to `ai`. It is a Python package Ariadne installs for
-    /// you, so `permissions ai enable` starts a background install rather than
-    /// answering at once — `permissions ai show` says where it has got to, and
-    /// `ariadne doctor` reports the Python interpreter it needs.
+    /// repository set to `ai`. It is a decision model of an AI gateway (`ariadne
+    /// ai-gateway`): choose both with `permissions ai set`, then turn it on.
+    /// `permissions ai show` says whether it can answer.
     #[command(arg_required_else_help = true, after_help = PERMISSIONS_EXAMPLES)]
     Permissions {
         #[command(subcommand)]

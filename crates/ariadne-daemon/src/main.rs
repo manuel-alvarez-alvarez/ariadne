@@ -66,10 +66,6 @@ unknown key stops the daemon rather than being ignored):
   exhausted_patterns       message fragments that identify exhausted models
   acp_registry_url         index URL fetched on refresh (default:
                            https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
-  python_bin               the Python 3.12 or 3.13 the AI permission model
-                           installs into (default: python3.13, python3.12, then python3 on this daemon's PATH)
-  nvidia_smi_bin           the `nvidia-smi` the AI permission model's hardware
-                           probe runs to find a GPU (default: nvidia-smi on this daemon's PATH)
   gh_bin                   the `gh` the GitHub integration runs (default: gh on
                            this daemon's PATH)
   ssh_bin                  the `ssh` each ssh:// host's forward runs (default: ssh
@@ -195,10 +191,8 @@ async fn main() -> Result<()> {
     let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
         store.clone(),
         events.clone(),
-        &config,
         ariadne_daemon::timeouts::Timeouts::default(),
     );
-    ai_permissions.ensure_device().await;
     let failure_diagnosis = ariadne_daemon::failure_diagnosis::FailureDiagnosis::new(
         config.clone(),
         ai_permissions.clone(),
@@ -324,7 +318,6 @@ async fn main() -> Result<()> {
     let acp_shutdown = state.launcher.acp.clone();
     let closing = state.closing.clone();
     let drain = ariadne_daemon::timeouts::Timeouts::default().shutdown_drain;
-    let ai_permissions_shutdown = state.ai_permissions.clone();
     let unix_app = http::socket_router(state.clone(), &config.tcp_allowed_origins);
 
     // The public ingress stops when shutdown starts: an open event stream
@@ -356,7 +349,6 @@ async fn main() -> Result<()> {
     // Best-effort cleanup of runtime files.
     acp_shutdown.detach_relays().await;
     failure_diagnosis.shutdown().await;
-    ai_permissions_shutdown.shutdown().await;
     // Flushes the last batch of logs and metrics; blocking (each provider
     // joins its own background thread), so off the async worker thread.
     tokio::task::spawn_blocking(move || telemetry.shutdown())

@@ -591,8 +591,7 @@ impl ForgeClient {
     }
 }
 
-/// One forge CLI: the program the config names, found the way `python_bin`
-/// is found — a path as it stands, a bare name on the daemon's PATH.
+/// One forge CLI: the program the config names — a path as it stands, a bare name on the daemon's PATH.
 #[derive(Debug, Clone)]
 pub struct Cli {
     configured: Option<String>,

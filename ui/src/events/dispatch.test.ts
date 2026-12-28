@@ -400,20 +400,20 @@ describe("session events", () => {
 })
 
 describe("ai permissions events", () => {
-  it("replaces the cached status whole, so a card that read installing reads ready", () => {
+  it("replaces the cached status whole, so a card that read unavailable reads ready", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(
       qk.permissions.ai("local"),
-      anAiPermissionsStatus({ state: "installing" }),
+      anAiPermissionsStatus({ state: "unavailable" }),
     )
 
     dispatch(queryClient, {
       event: "ai_permissions_updated",
-      data: anAiPermissionsStatus({ state: "ready", installed_release: "v0.1.4" }),
+      data: anAiPermissionsStatus({ state: "ready", model: "d3" }),
     })
 
     expect(queryClient.getQueryData(qk.permissions.ai("local"))).toEqual(
-      anAiPermissionsStatus({ state: "ready", installed_release: "v0.1.4" }),
+      anAiPermissionsStatus({ state: "ready", model: "d3" }),
     )
   })
 })
@@ -619,13 +619,18 @@ describe("AI gateway events", () => {
     queryClient.setQueryData(qk.aiGateways.list("local"), [])
     queryClient.setQueryData(qk.aiGateways.models("local", "omlx"), [])
 
+    queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+
     dispatch(queryClient, { event: "ai_gateway_updated", data: gateway })
+    expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toEqual(gateway)
     expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
     expect(stale(queryClient, qk.aiGateways.models("local", "omlx"))).toBe(true)
 
     queryClient.setQueryData(qk.aiGateways.list("local"), [gateway])
+    queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
     dispatch(queryClient, { event: "ai_gateway_deleted", data: gateway })
+    expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toBeUndefined()
     expect(queryClient.getQueryData(qk.aiGateways.models("local", "omlx"))).toBeUndefined()
     expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)

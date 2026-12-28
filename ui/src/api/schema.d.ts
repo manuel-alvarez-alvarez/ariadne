@@ -2026,37 +2026,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The AI permission settings, the interpreter probed afresh, and where the install
-         *     has got to.
-         */
+        /** The AI permission settings, and whether the gateway lists the model now. */
         get: operations["permissions_get"];
         /**
-         * Change the AI permission settings. An absent field stays as it was.
-         * @description Turning the model on is refused while the daemon has no Python 3.12 or 3.13 to
-         *     install into: the download is minutes and gigabytes, and it would fail at
-         *     the end of them. Turning it off keeps every file on disk, so turning it
-         *     back on repairs its pinned package and weights.
+         * Change the AI permission settings. An absent field stays as it was, and a
+         *     `null` gateway or model is cleared.
+         * @description `enabled: true` is refused, and writes nothing, unless the gateway lists
+         *     the model as a decision model now.
          */
         put: operations["permissions_update"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/permissions/ai/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run the install again: the pinned package, adapter and base. */
-        post: operations["permissions_refresh"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3653,11 +3632,11 @@ export interface components {
             items: components["schemas"]["AiGatewayModelDto"][];
         };
         /**
-         * @description Where the install has got to.
+         * @description Whether the AI permission model can answer a request.
          * @enum {string}
          */
-        AiPermissionsState: "disabled" | "installing" | "ready" | "failed";
-        /** @description The AI permission settings and the state of the install behind them. */
+        AiPermissionsState: "disabled" | "ready" | "unavailable";
+        /** @description The AI permission settings, and whether the model can answer now. */
         AiPermissionsStatusDto: {
             /**
              * Format: double
@@ -3671,41 +3650,15 @@ export interface components {
              * @example 0.6321
              */
             deny_threshold: number;
-            /**
-             * @description The device the flavour runs on: the best one the machine could run it
-             *     on, unless another was chosen.
-             */
-            device: components["schemas"]["Device"];
             /** @description Whether the model answers permission requests at all. */
             enabled: boolean;
-            /** @description Where the model server answers, once one is running (022, Server). */
-            endpoint?: string | null;
-            /** @description The Kev flavour chosen, `4b` by default where the machine can run it. */
-            flavour: components["schemas"]["Flavour"];
-            /** @description Every flavour with every device it might run on, in wire order. */
-            flavours: components["schemas"]["FlavourOptionsDto"][];
-            /** @description The machine the daemon runs on, probed afresh. */
-            hardware: components["schemas"]["HardwareDto"];
-            /**
-             * @description The pinned model package and run on disk.
-             * @example kev@f1535963 jaredpalmer/kev-4b@139fdd94f1b6a6ad80cc15e08fcb99cac885a101
-             */
-            installed_release?: string | null;
-            /** @description Why the last install failed. */
-            last_error?: string | null;
-            /** @description When the last install ended well, RFC 3339 in UTC. */
-            last_refresh_at?: string | null;
-            /** @description The pinned model package and run the last install used. */
-            latest_release?: string | null;
-            python: components["schemas"]["PythonDto"];
+            /** @description The name of the AI gateway to ask; null where none is selected. */
+            gateway: string | null;
+            /** @description The id of the model to ask on that gateway; null where none is selected. */
+            model: string | null;
             state: components["schemas"]["AiPermissionsState"];
-            /**
-             * @description Whether the pair above is the default of the chosen flavour. `false`
-             *     where the user set it by hand; a flavour change then keeps it.
-             */
-            thresholds_default: boolean;
-            /** @description Whether the checkpoints of the last good install are on disk. */
-            weights_present: boolean;
+            /** @description Why the model cannot answer; null unless `state` is `unavailable`. */
+            unavailable_reason: string | null;
         };
         /**
          * @description Body of `POST /v1/sessions/{id}/questions/{question_id}/answer`.
@@ -4284,12 +4237,6 @@ export interface components {
             /** @description The daemon's `PATH`, the one every agent and git lookup uses. */
             path?: string | null;
             place?: components["schemas"]["PlaceDto"] | null;
-            /**
-             * @description The Python interpreter the model's install runs on (022). It is reported
-             *     apart from `tools` because it answers a question of its own: not
-             *     whether it is there, but whether it is new enough.
-             */
-            python: components["schemas"]["PythonDto"];
             socket_path: string;
             /**
              * @description The other binaries the daemon runs: git, without which no worktree can
@@ -4320,20 +4267,6 @@ export interface components {
              * @example /home/me/dev/ariadne
              */
             path: string;
-        };
-        /**
-         * @description Where a Kev flavour runs.
-         * @enum {string}
-         */
-        Device: "mlx" | "cuda" | "cpu";
-        /** @description Whether one device can run one flavour, and why not. */
-        DeviceOptionDto: {
-            can_run: boolean;
-            device: components["schemas"]["Device"];
-            /** @description Why it cannot, e.g. `needs 24 GB VRAM, found 8 GB`. */
-            reason?: string | null;
-            /** @description A note only: the flavour can still be chosen on this device. */
-            slow: boolean;
         };
         DiffDetailDto: {
             files: components["schemas"]["DiffFileDto"][];
@@ -4642,16 +4575,6 @@ export interface components {
          *     nothing — the plan is the tasks it wrote.
          */
         FinalizePlanRequest: Record<string, never>;
-        /**
-         * @description A Kev flavour: how large a model to run.
-         * @enum {string}
-         */
-        Flavour: "0.8b" | "4b" | "9b" | "27b";
-        /** @description One flavour with every device it might run on. */
-        FlavourOptionsDto: {
-            devices: components["schemas"]["DeviceOptionDto"][];
-            flavour: components["schemas"]["Flavour"];
-        };
         /** @description One open goal of the source. */
         FleetGoalDto: {
             id: string;
@@ -4856,25 +4779,6 @@ export interface components {
             orchestrator: components["schemas"]["TokenUsageDto"];
             /** @description Every session of the goal summed, the orchestrator's included. */
             total: components["schemas"]["TokenUsageDto"];
-        };
-        /** @description The GPU with the largest VRAM the daemon's probe found. */
-        GpuDto: {
-            name: string;
-            /** Format: int64 */
-            vram_bytes: number;
-        };
-        /**
-         * @description The machine the daemon runs on, as far as choosing a Kev flavour and
-         *     device cares.
-         */
-        HardwareDto: {
-            /** @example aarch64 */
-            arch: string;
-            gpu?: components["schemas"]["GpuDto"] | null;
-            /** Format: int64 */
-            memory_bytes: number;
-            /** @example macos */
-            os: string;
         };
         /** @description Response of `GET /v1/health`. */
         HealthResponse: {
@@ -5807,21 +5711,6 @@ export interface components {
         /** @description Payload of `pull_requests_changed`: the repository whose requests moved. */
         PullRequestsChangedDto: {
             repository_id: string;
-        };
-        /** @description The Python interpreter the daemon found, as it answered `--version`. */
-        PythonDto: {
-            /** @description Whether it is Python 3.12 or 3.13, which the model needs. */
-            ok: boolean;
-            /**
-             * @description Absolute path, when one was found.
-             * @example /usr/bin/python3
-             */
-            path?: string | null;
-            /**
-             * @description The version it printed, without the `Python ` in front of it.
-             * @example 3.12.1
-             */
-            version?: string | null;
         };
         /**
          * @description What the person did with a question, as ACP names it.
@@ -6943,7 +6832,7 @@ export interface components {
             label?: string | null;
             /** @description The derived operation hint, when one is known. */
             operation?: string | null;
-            /** @description Kev's probabilities for the decision question. */
+            /** @description The model's probabilities for the decision question. */
             probabilities?: unknown;
             /** @description The ordered risk tags derived from the complete request. */
             risk_tags?: string[] | null;
@@ -7247,19 +7136,16 @@ export interface components {
              */
             allow_threshold?: number | null;
             /**
-             * @description `true` drops a pair set by hand and goes back to the default pair of
-             *     the chosen flavour. Refused alongside either threshold.
-             */
-            default_thresholds?: boolean;
-            /**
              * Format: double
              * @description Danger at or above this value is denied. Values outside 0 to 1 are refused.
              */
             deny_threshold?: number | null;
-            device?: components["schemas"]["Device"] | null;
-            /** @description Turning it on starts an install; turning it off keeps the files. */
+            /** @description `true` is refused unless the gateway lists the model as a decision model. */
             enabled?: boolean | null;
-            flavour?: components["schemas"]["Flavour"] | null;
+            /** @description The name of an AI gateway; `null` clears it. Absent = unchanged. */
+            gateway?: string | null;
+            /** @description The id of a model of that gateway; `null` clears it. Absent = unchanged. */
+            model?: string | null;
         };
         UpdateDashboardRequest: {
             document: unknown;
@@ -9411,45 +9297,14 @@ export interface operations {
                     "application/json": components["schemas"]["AiPermissionsStatusDto"];
                 };
             };
-            /** @description no Python 3.12 or 3.13 to install into */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description invalid thresholds, or a flavour and device combination that cannot run */
+            /** @description invalid thresholds, or a model that cannot be turned on; the message says why */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
-            };
-        };
-    };
-    permissions_refresh: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
-                    "application/json": components["schemas"]["AiPermissionsStatusDto"];
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
-            };
-            /** @description the AI permission model is off, or an install is already running */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

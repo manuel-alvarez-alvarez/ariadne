@@ -7,15 +7,10 @@
 
 use ariadne_api::agents::{AcpAgentDto, AcpAgentStatus};
 use ariadne_api::doctor::DaemonReportDto;
-use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto, PythonDto};
+use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
 
 use super::Check;
 use super::checks::{THERE, forge_check, required_tool};
-
-/// What to do about a Python the daemon cannot install the model into, whether it
-/// is unsupported or was not found at all — the one hint both `python_check` and
-/// `ClientError::hint`'s `python_unavailable` case give, in the same words.
-const PYTHON_HINT: &str = "install Python 3.12 or 3.13, or set python_bin in config.toml";
 
 /// The daemon's cached discovery result for each ACP registry entry — and,
 /// where none of them is ready, the failure that says no session can be
@@ -157,48 +152,33 @@ pub(super) fn daemon_environment(
              its mode, and whether the filesystem is read-only",
         ),
     });
-    checks.push(python_check(&daemon.python));
     if let Some(ai_permissions) = ai_permissions {
         checks.push(ai_permissions_check(ai_permissions));
     }
     checks
 }
 
-/// The Python interpreter the model's install runs on (022): reported apart from
-/// [`required_tool`]'s pass/fail, because the question is not whether it is
-/// there but whether it is new enough — and it never fails the report, since
-/// The model is optional.
-fn python_check(python: &PythonDto) -> Check {
-    match (python.ok, &python.path, &python.version) {
-        (true, _, Some(version)) => Check::ok("python", format!("Python {version}")),
-        (false, Some(path), Some(version)) => Check::warn(
-            "python",
-            format!("python {version} found, the AI permission model needs 3.12 or 3.13"),
-        )
-        .hint(format!("{path} is unsupported — {PYTHON_HINT}")),
-        _ => Check::warn("python", "not found").hint(PYTHON_HINT),
-    }
-}
-
-/// Where the model install stands — never a failure, since `ai` is one
+/// Whether the AI permission model can answer — never a failure, since `ai` is one
 /// permission mode among four and nothing else depends on it.
 fn ai_permissions_check(status: &AiPermissionsStatusDto) -> Check {
     match status.state {
         AiPermissionsState::Disabled => Check::ok("ai permissions", "disabled"),
-        AiPermissionsState::Installing => Check::ok("ai permissions", "installing"),
         AiPermissionsState::Ready => Check::ok(
             "ai permissions",
             format!(
-                "ready kev-{} on {}",
-                status.flavour.as_str(),
-                status.device.as_str()
+                "ready, {} on {}",
+                status.model.as_deref().unwrap_or("no model"),
+                status.gateway.as_deref().unwrap_or("no gateway")
             ),
         ),
-        AiPermissionsState::Failed => Check::warn(
+        AiPermissionsState::Unavailable => Check::warn(
             "ai permissions",
             format!(
-                "failed: {}",
-                status.last_error.as_deref().unwrap_or("unknown reason")
+                "unavailable: {}",
+                status
+                    .unavailable_reason
+                    .as_deref()
+                    .unwrap_or("unknown reason")
             ),
         ),
     }
@@ -307,11 +287,6 @@ mod tests {
             socket_path: "/home/me/.ariadne/ariadned.sock".into(),
             acp_agents: Vec::new(),
             tools: vec![binary("git", false, None), binary("gh", true, Some(false))],
-            python: ariadne_api::permissions::PythonDto {
-                path: Some("/usr/bin/python3".into()),
-                version: Some("3.12.1".into()),
-                ok: true,
-            },
             db: there("/home/me/.ariadne/ariadne.db"),
             worktree_root: there("/home/me/.ariadne/worktrees"),
         };
@@ -322,7 +297,6 @@ mod tests {
         assert_eq!(by_name(&checks, "git").status, Status::Fail);
         assert_eq!(by_name(&checks, "gh").status, Status::Warn);
         assert!(by_name(&checks, "gh").detail.contains("not signed in"));
-        assert_eq!(by_name(&checks, "python").status, Status::Ok);
         assert_eq!(by_name(&checks, "ai permissions").status, Status::Ok);
         assert_eq!(
             by_name(&checks, "session place").detail,
@@ -340,108 +314,30 @@ mod tests {
             enabled: true,
             allow_threshold: 0.2,
             deny_threshold: 0.8,
-            thresholds_default: false,
-            flavour: ariadne_api::permissions::Flavour::Kev4B,
-            device: ariadne_api::permissions::Device::Mlx,
-            hardware: ariadne_api::permissions::HardwareDto {
-                os: "macos".into(),
-                arch: "aarch64".into(),
-                memory_bytes: 64 * 1024 * 1024 * 1024,
-                gpu: None,
-            },
-            flavours: Vec::new(),
-            python: PythonDto {
-                path: Some("/usr/bin/python3".into()),
-                version: Some("3.12.1".into()),
-                ok: true,
-            },
+            gateway: Some("omlx".into()),
+            model: Some("d3-ultra".into()),
             state,
-            installed_release: Some("v0.1.4".into()),
-            latest_release: Some("v0.1.4".into()),
-            weights_present: true,
-            endpoint: None,
-            last_refresh_at: None,
-            last_error: None,
+            unavailable_reason: None,
         }
     }
 
-    /// Never fails: a Python the daemon cannot install the model into is a thing
-    /// to look at, not a broken install, since `ai` is one permission mode
-    /// among four.
+    /// The three states of the model, none of them a failure: `ai` is one
+    /// permission mode among four.
     #[test]
-    fn python_never_fails_and_names_what_it_found() {
-        let ready = PythonDto {
-            path: Some("/usr/bin/python3".into()),
-            version: Some("3.12.1".into()),
-            ok: true,
-        };
-        let check = python_check(&ready);
-        assert_eq!(check.status, Status::Ok);
-        assert!(check.detail.contains("3.12.1"), "{}", check.detail);
-
-        let too_old = PythonDto {
-            path: Some("/usr/bin/python3".into()),
-            version: Some("3.9.2".into()),
-            ok: false,
-        };
-        let check = python_check(&too_old);
-        assert_eq!(check.status, Status::Warn);
-        assert!(check.detail.contains("3.9.2"), "{}", check.detail);
-        assert!(check.detail.contains("3.12 or 3.13"), "{}", check.detail);
-        assert!(check.hint.as_deref().unwrap().contains("unsupported"));
-
-        let too_new = PythonDto {
-            path: Some("/usr/bin/python3".into()),
-            version: Some("3.14.0".into()),
-            ok: false,
-        };
-        let check = python_check(&too_new);
-        assert_eq!(check.status, Status::Warn);
-        assert!(check.detail.contains("3.14.0"), "{}", check.detail);
-        assert!(check.hint.as_deref().unwrap().contains("unsupported"));
-
-        let missing = PythonDto {
-            path: None,
-            version: None,
-            ok: false,
-        };
-        let check = python_check(&missing);
-        assert_eq!(check.status, Status::Warn);
-        assert_eq!(check.detail, "not found");
-        assert!(
-            check
-                .hint
-                .as_deref()
-                .unwrap()
-                .contains("Python 3.12 or 3.13")
-        );
-    }
-
-    /// The four states the model's install reports, none of them a failure.
-    #[test]
-    fn ai_permissions_reports_its_four_states_and_never_fails() {
+    fn ai_permissions_reports_its_three_states_and_never_fails() {
         assert_eq!(
             ai_permissions_check(&ai_permissions_status(AiPermissionsState::Disabled)).detail,
             "disabled"
         );
-        assert_eq!(
-            ai_permissions_check(&ai_permissions_status(AiPermissionsState::Installing)).detail,
-            "installing"
-        );
         let ready = ai_permissions_check(&ai_permissions_status(AiPermissionsState::Ready));
         assert_eq!(ready.status, Status::Ok);
-        assert_eq!(ready.detail, "ready kev-4b on mlx");
+        assert_eq!(ready.detail, "ready, d3-ultra on omlx");
 
-        let failed = AiPermissionsStatusDto {
-            last_error: Some("pip install failed".into()),
-            ..ai_permissions_status(AiPermissionsState::Failed)
-        };
-        let check = ai_permissions_check(&failed);
+        let check = ai_permissions_check(&AiPermissionsStatusDto {
+            unavailable_reason: Some("AI gateway omlx does not exist".into()),
+            ..ai_permissions_status(AiPermissionsState::Unavailable)
+        });
         assert_eq!(check.status, Status::Warn);
-        assert!(
-            check.detail.contains("pip install failed"),
-            "{}",
-            check.detail
-        );
+        assert_eq!(check.detail, "unavailable: AI gateway omlx does not exist");
     }
 }

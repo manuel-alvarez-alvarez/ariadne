@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::common::{
     Harness, RUNS_OUT, TIMEOUT, as_session, eventually, eventually_some, harness, next_event,
-    put_json, roomy_hardware, sh, store_copy, test_pin,
+    put_json, sh, store_copy, test_pin,
 };
 use crate::host_health::{Health, listed, serve_on_tcp};
 use ariadne_api::HealthResponse;
@@ -516,11 +516,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
 /// it so: a host over its limits is never ready and clear.
 #[tokio::test]
 async fn the_first_ready_row_carries_the_hold_of_the_answer() {
-    let far = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .timeouts(timeouts())
-        .host_load(FULL)
-        .await;
+    let far = harness().timeouts(timeouts()).host_load(FULL).await;
     let endpoint = format!("http://{}", serve_on_tcp(&far, &Health::default()).await);
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
@@ -530,11 +526,7 @@ async fn the_first_ready_row_carries_the_hold_of_the_answer() {
         format!("[hosts.far]\nendpoint = \"{endpoint}\"\n"),
     )
     .unwrap();
-    let source = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .home(home)
-        .timeouts(timeouts())
-        .await;
+    let source = harness().home(home).timeouts(timeouts()).await;
     source.state.hosts.start();
     let ready = eventually_some(TIMEOUT, "the far host ready", || async {
         let host = listed(&source).await;
@@ -551,14 +543,10 @@ async fn the_first_ready_row_carries_the_hold_of_the_answer() {
 /// down, or that sends no stats, has null stats and pressure.
 #[tokio::test]
 async fn a_host_reports_its_stats_and_holds_on_the_pushed_limits() {
-    let far = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .timeouts(timeouts())
-        .host_load(CALM)
-        .await;
+    let far = harness().timeouts(timeouts()).host_load(CALM).await;
     let health = Health::default();
     let endpoint = format!("http://{}", serve_on_tcp(&far, &health).await);
-    let old = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let old = harness().await;
     let old_endpoint = format!("http://{}", serve_on_tcp(&old, &Health::default()).await);
 
     let dir = tempfile::tempdir().unwrap();
@@ -573,7 +561,6 @@ async fn a_host_reports_its_stats_and_holds_on_the_pushed_limits() {
     .unwrap();
     std::fs::write(home.join("config.toml"), format!("[host_limits]\n{FULL}")).unwrap();
     let source = harness()
-        .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
             host_unanswered: RUNS_OUT,

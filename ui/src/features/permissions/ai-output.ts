@@ -20,7 +20,7 @@ export const AI_LABEL_TONE: Record<AiLabel, string> = {
 const LABELS: readonly AiLabel[] = ["allow", "ask", "deny"]
 
 /**
- * The allow and deny probabilities out of Kev's `probabilities` object (022,
+ * The allow and deny probabilities out of the model's `probabilities` object (022,
  * rule 27): key `"0"` is the allow probability, and the highest key is the
  * deny probability — the same pair `ai_permission_metrics` formats on the
  * daemon (`crates/ariadne-api/src/permissions.rs`).

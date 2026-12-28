@@ -441,8 +441,8 @@ Which host a screen reads follows who owns what it shows:
   host's `HostDto.sync` state or problems: the header's hosts drop down
   (`components/host-picker.tsx`) is the one place for sync problems. The
   repositories table reads `sync.missing_repositories` for its checkout marks
-  alone. The AI `device` is the one setting not pushed: the AI tab has a card per
-  host, and a device change goes to that host with `device` alone.
+  alone. The AI tab has a card per host: `local`'s holds the settings, and
+  another host's shows only its own state and choice.
 - The Forge tabs read the selected hosts. A repository id is a host's own, so
   a repository filter and the hosts a request can be reviewed on go through
   the forge name (`features/forge/forge-hosts.ts`). `usePullRequestLists`
@@ -530,8 +530,8 @@ event's row into each cached list it belongs in, newest activity first.
 | `learned_permission_deleted` | remove `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
 | `dashboard_created`, `dashboard_updated` | patch `dashboards.detail`, invalidate `dashboards.lists` |
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
-| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists` and `aiGateways.models` |
-| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` |
+| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models` and `permissions.ai()`, whose state is what the gateway answers |
+| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` and `permissions.ai()` |
 | `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
 | `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
