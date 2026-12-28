@@ -191,7 +191,7 @@ impl AppState {
         pull_requests::keeper_turn,
         pull_requests::diff, pull_requests::submit_review, pull_requests::ask_review, pull_requests::review_round,
         pull_requests::ask_babysit,
-        permissions::get, permissions::update, permissions::refresh,
+        permissions::get, permissions::update,
         permissions::list_learned, permissions::get_learned, permissions::delete_learned,
         permissions::update_learned, permissions::record_learned,
         permissions::test,
@@ -458,7 +458,6 @@ pub fn router(state: AppState) -> Router {
             "/v1/permissions/ai",
             get(permissions::get).put(permissions::update),
         )
-        .route("/v1/permissions/ai/refresh", post(permissions::refresh))
         .route(
             "/v1/permissions/learned",
             get(permissions::list_learned).post(permissions::record_learned),

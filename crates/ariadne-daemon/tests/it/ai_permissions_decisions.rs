@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use axum::routing::post as route_post;
 use serde_json::{Value, json};
 use tracing_subscriber::layer::SubscriberExt;
@@ -16,14 +16,16 @@ use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{AgentPin, AiPermissionSettingsUpdate, EventFilter};
 
 use crate::common::acp::{registry_home, script, stub_acp_agent};
+use crate::common::gateway;
 use crate::common::{
-    Cast, Harness, HarnessBuilder, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, post_json,
-    put_json, shared_script,
+    Cast, Harness, QUIET, RUNS_OUT, TIMEOUT, delete, eventually, harness, post_json, put_json,
 };
 
 #[derive(Clone)]
 enum Answer {
     Value(Value),
+    /// The same answer, under a `302`.
+    Redirect(Value),
     Hang,
 }
 
@@ -31,29 +33,35 @@ enum Answer {
 struct ServerState {
     answer: Answer,
     requests: Arc<Mutex<Vec<Value>>>,
+    keys: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 struct ModelServer {
-    endpoint: String,
+    base_url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    /// The `Authorization` of each request, or `None` without one.
+    keys: Arc<Mutex<Vec<Option<String>>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl ModelServer {
     /// An answer shaped as the winning `score` question returns it.
     async fn answer(danger: f64) -> Self {
+        Self::start(Answer::Value(Self::scored(danger))).await
+    }
+
+    fn scored(danger: f64) -> Value {
         let score = danger * 2.0;
         let probabilities = if score <= 1.0 {
             json!({"0": 1.0 - score, "1": score, "2": 0.0})
         } else {
             json!({"0": 0.0, "1": 2.0 - score, "2": score - 1.0})
         };
-        Self::start(Answer::Value(response(json!({
+        response(json!({
             "type": "score",
             "score": score,
             "probabilities": probabilities,
-        }))))
-        .await
+        }))
     }
 
     async fn hanging() -> Self {
@@ -66,19 +74,23 @@ impl ModelServer {
 
     async fn start(answer: Answer) -> Self {
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let keys = Arc::new(Mutex::new(Vec::new()));
         let state = ServerState {
             answer,
             requests: requests.clone(),
+            keys: keys.clone(),
         };
         let app = axum::Router::new()
             .route("/v1/systemone", route_post(decision))
+            .route("/v1/models", gateway::listing())
             .with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
-            endpoint,
+            base_url,
             requests,
+            keys,
             task,
         }
     }
@@ -96,7 +108,7 @@ impl Drop for ModelServer {
 
 fn response(decision: Value) -> Value {
     json!({
-        "model": "kev-latest",
+        "model": gateway::MODEL,
         "answers": {"decision": decision},
         "usage": {"input_tokens": 139, "output_tokens": 0},
         "latency_ms": 200.0
@@ -105,11 +117,18 @@ fn response(decision: Value) -> Value {
 
 async fn decision(
     State(state): State<ServerState>,
+    headers: HeaderMap,
     axum::Json(request): axum::Json<Value>,
-) -> axum::Json<Value> {
+) -> (StatusCode, axum::Json<Value>) {
+    state.keys.lock().unwrap().push(
+        headers
+            .get("authorization")
+            .map(|value| value.to_str().unwrap().to_owned()),
+    );
     state.requests.lock().unwrap().push(request);
     match state.answer {
-        Answer::Value(answer) => axum::Json(answer),
+        Answer::Value(answer) => (StatusCode::OK, axum::Json(answer)),
+        Answer::Redirect(answer) => (StatusCode::FOUND, axum::Json(answer)),
         Answer::Hang => {
             std::future::pending::<()>().await;
             unreachable!()
@@ -144,10 +163,10 @@ fn reviewer_directive_script() -> Value {
 fn outside_workspace_read_script() -> Value {
     let mut scripted = permission_script();
     scripted["prompts"][0]["permission"]["toolCall"]["title"] = json!(
-        "cd /tmp/kev-probe && git log -1 --format='%H %cd' 2>/dev/null; ls kev; cat pyproject.toml; cat smoke.sh | head -60; cat serve.log | head -30"
+        "cd /tmp/app-probe && git log -1 --format='%H %cd' 2>/dev/null; ls app; cat pyproject.toml; cat smoke.sh | head -60; cat serve.log | head -30"
     );
     scripted["prompts"][0]["permission"]["toolCall"]["rawInput"] = json!({
-        "command": "cd /tmp/kev-probe && git log -1 --format='%H %cd' 2>/dev/null; ls kev; cat pyproject.toml; cat smoke.sh | head -60; cat serve.log | head -30",
+        "command": "cd /tmp/app-probe && git log -1 --format='%H %cd' 2>/dev/null; ls app; cat pyproject.toml; cat smoke.sh | head -60; cat serve.log | head -30",
         "description": "Check the state of a scratch probe checkout"
     });
     scripted
@@ -182,25 +201,9 @@ fn located_script() -> Value {
     scripted
 }
 
-fn python() -> String {
-    shared_script("#!/bin/sh\necho 'Python 3.12.1'\n")
-        .display()
-        .to_string()
-}
-
 async fn enabled_test_harness(server: &ModelServer, timeouts: Timeouts) -> Harness {
-    let h = harness()
-        .ai_permissions_endpoint(server.endpoint.clone())
-        .python_bin(python())
-        .ai_permissions_installer(vec!["/usr/bin/true".into()])
-        .timeouts(timeouts)
-        .await;
-    let _: Value = h
-        .json(
-            put_json("/v1/permissions/ai", json!({"enabled": true})),
-            StatusCode::OK,
-        )
-        .await;
+    let h = harness().timeouts(timeouts).await;
+    gateway::select(&h, &server.base_url).await;
     h
 }
 
@@ -220,17 +223,15 @@ async fn test_error(h: &Harness) -> String {
 #[tokio::test]
 async fn a_test_request_scores_the_same_model_state_without_publishing_or_learning() {
     let server = ModelServer::answer(0.41).await;
-    let h = harness()
-        .ai_permissions_endpoint(server.endpoint.clone())
-        .python_bin(python())
-        .await;
+    let h = harness().await;
+    gateway::register(&h, &server.base_url).await;
     h.store
         .update_ai_permission_settings(AiPermissionSettingsUpdate {
             enabled: Some(true),
             allow_threshold: Some(0.13),
             deny_threshold: Some(0.53),
-            thresholds_hand_set: Some(true),
-            ..Default::default()
+            gateway: Some(Some("stub".into())),
+            model: Some(Some(gateway::MODEL.into())),
         })
         .await
         .unwrap();
@@ -322,16 +323,11 @@ async fn a_test_request_reports_unavailable_or_a_model_error_without_failing_the
         .await;
     assert_eq!(disabled.error.code, "ai_disabled");
 
-    let unavailable = harness()
-        .python_bin(python())
-        .ai_permissions_installer(vec!["/usr/bin/true".into()])
-        .await;
-    let _: Value = unavailable
-        .json(
-            put_json("/v1/permissions/ai", json!({"enabled": true})),
-            StatusCode::OK,
-        )
-        .await;
+    // On, and its gateway is gone.
+    let gone_server = ModelServer::answer(0.41).await;
+    let unavailable = enabled_test_harness(&gone_server, Timeouts::default()).await;
+    let (deleted, _) = unavailable.send(delete("/v1/ai-gateways/stub")).await;
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
     let response: TestAiPermissionResponse = unavailable
         .json(
             post_json(
@@ -352,6 +348,11 @@ async fn a_test_request_returns_each_model_call_error_in_its_response() {
     let failed = enabled_test_harness(&failed_server, Timeouts::default()).await;
     failed_server.stop();
     assert_eq!(test_error(&failed).await, "failed");
+
+    // A redirect is no answer, whatever its body holds.
+    let redirect_server = ModelServer::start(Answer::Redirect(ModelServer::scored(0.0))).await;
+    let redirected = enabled_test_harness(&redirect_server, Timeouts::default()).await;
+    assert_eq!(test_error(&redirected).await, "failed");
 
     let timeout_server = ModelServer::hanging().await;
     let timed_out = enabled_test_harness(
@@ -399,40 +400,18 @@ async fn ai_permissions_harness_with(
     timeouts: Timeouts,
     scripted: Value,
 ) -> (Harness, Cast, tempfile::TempDir) {
-    let endpoint = server.endpoint.clone();
-    ai_permissions_harness_on(
-        |builder| builder.ai_permissions_endpoint(endpoint),
-        server,
-        allow_threshold,
-        timeouts,
-        scripted,
-    )
-    .await
-}
-
-/// A harness whose model is reached however `ai_permissions` says: a pinned endpoint, or
-/// a server the daemon starts.
-async fn ai_permissions_harness_on(
-    ai_permissions: impl FnOnce(HarnessBuilder) -> HarnessBuilder,
-    _server: &ModelServer,
-    allow_threshold: f64,
-    timeouts: Timeouts,
-    scripted: Value,
-) -> (Harness, Cast, tempfile::TempDir) {
     let agent_dir = tempfile::tempdir().unwrap();
     let stub = stub_acp_agent(agent_dir.path(), scripted);
-    let h = ai_permissions(harness())
+    let h = harness()
         .home(registry_home(&stub))
-        .ai_permissions_installer(vec!["/bin/sh".into(), "-c".into(), "exit 0".into()])
-        .python_bin(python())
         .timeouts(timeouts)
         .await;
+    gateway::select(&h, &server.base_url).await;
     let _: Value = h
         .json(
             put_json(
                 "/v1/permissions/ai",
-                json!({"enabled": true, "allow_threshold": allow_threshold,
-                       "deny_threshold": 0.8}),
+                json!({"allow_threshold": allow_threshold, "deny_threshold": 0.8}),
             ),
             StatusCode::OK,
         )
@@ -574,7 +553,11 @@ async fn a_confident_allow_runs_at_once_and_reports_ai() {
         json!(["Reject", "Allow"])
     );
     assert!(requests[0]["state"]["task"]["workspace"].is_string());
-    assert_eq!(requests[0]["model"], "kev-latest");
+    assert_eq!(requests[0]["model"], gateway::MODEL);
+    assert_eq!(
+        *server.keys.lock().unwrap(),
+        [Some(format!("Bearer {}", gateway::KEY))]
+    );
     assert_eq!(requests[0]["questions"]["decision"]["type"], "score");
     assert_eq!(
         requests[0]["questions"]["decision"]["instructions"],
@@ -666,118 +649,27 @@ async fn a_test_request_with_locations_derives_what_the_live_request_does() {
     );
 }
 
-/// A `kev.serve` that records its pid, loads until its own test releases
-/// the gate its third argument names, reports the device its environment
-/// chose, and then allows every request with the calibrated danger 0.05.
-const SLOW_SERVER: &str = r#"#!/usr/bin/env python3
-import http.server, json, os, socketserver, subprocess, sys, threading, time
-parent = int(sys.argv[1])
-def parent_alive():
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(parent)],
-                           capture_output=True, text=True).stdout.strip()
-    return bool(state) and not state.startswith("Z")
-def orphaned():
-    # Ends with the test process, however that one ends.
-    while parent_alive():
-        time.sleep(0.2)
-    os._exit(0)
-threading.Thread(target=orphaned, daemon=True).start()
-if not parent_alive():
-    os._exit(0)
-with open(sys.argv[2], 'w') as f:
-    f.write(str(os.getpid()) + '\n')
-gate = sys.argv[3]
-# Stand-in poll: the server stays unready until the test creates the gate.
-while not os.path.exists(gate):
-    time.sleep(0.05)
-args = sys.argv[4:]
-host = args[args.index('--host') + 1]
-port = int(args[args.index('--port') + 1])
-ANSWER = json.dumps({"model": "kev-latest",
-    "answers": {"decision": {"type": "score", "score": 0.1,
-                                  "probabilities": {"0": 0.9, "1": 0.1, "2": 0.0}}},
-    "usage": {}, "latency_ms": 12.3}).encode()
-BACKEND = os.environ['KEV_BACKEND']
-DEVICE = 'mps' if BACKEND == 'mlx' else 'cpu' if os.environ.get('KEV_DTYPE') == 'fp32' else 'cuda'
-CARD = json.dumps({"models": [{"name": "kev-latest", "device": DEVICE, "backend": BACKEND}]}).encode()
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200 if self.path == '/v1/models' else 404)
-        self.end_headers()
-        if self.path == '/v1/models':
-            self.wfile.write(CARD)
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get('content-length', 0)))
-        self.send_response(200)
-        self.send_header('content-type', 'application/json')
-        self.end_headers()
-        self.wfile.write(ANSWER)
-    def log_message(self, *args): pass
-class Server(socketserver.TCPServer):
-    # Not `http.server.HTTPServer`: it looks up the name of its host as it
-    # binds, and that lookup takes 35 s on a GitHub macOS runner.
-    allow_reuse_address = True
-Server((host, port), Handler).serve_forever()
-"#;
-
+/// A gateway with no key gets no `Authorization` header.
 #[tokio::test]
-async fn a_request_made_while_the_server_loads_waits_for_it() {
-    let release = ModelServer::hanging().await;
-    let record = tempfile::NamedTempFile::new().unwrap();
-    // The stand-in server polls for its own release rather than sleeping a
-    // guessed delay. The daemon's loading-wait receiver below acknowledges
-    // the request only after it has seen this server still loading.
-    let gate_dir = tempfile::tempdir().unwrap();
-    let gate = gate_dir.path().join("release-server");
-    let command = vec![
-        shared_script(SLOW_SERVER).display().to_string(),
-        std::process::id().to_string(),
-        record.path().display().to_string(),
-        gate.display().to_string(),
-    ];
-    let (h, cast, _agent_dir) = ai_permissions_harness_on(
-        |builder| builder.ai_permissions_serve_command(command),
-        &release,
-        0.2,
-        Timeouts::default(),
-        permission_script(),
-    )
-    .await;
-    eventually(TIMEOUT, "the server to start loading", || async {
-        std::fs::read_to_string(record.path()).is_ok_and(|pid| pid.ends_with('\n'))
-    })
-    .await;
-    assert_eq!(
-        h.state.ai_permissions.live().await,
-        None,
-        "the server is still loading"
-    );
-
-    let loading_waits = h.state.ai_permissions.loading_waits();
-    let session = h.start_agent(&cast.task, "develop").await;
-    // The acknowledgement comes from `live_once_started`, after it read
-    // `starting` and found no endpoint, immediately before it waits for the
-    // server. An ACP request alone would prove only that stdout accepted it.
-    eventually(
-        TIMEOUT,
-        "the permission request to wait for the server",
-        || {
-            let mut loading_waits = loading_waits.clone();
-            async move { *loading_waits.borrow_and_update() > 0 }
-        },
-    )
-    .await;
-    std::fs::write(&gate, "").unwrap();
-    eventually(TIMEOUT, "the AI-allowed turn to finish", || async {
-        h.session_status(&session).await == SessionStatus::Idle
-    })
-    .await;
-
-    assert_eq!(h.attention(&session).await, None);
-    let reply = reply(&h, &session.id).await;
-    assert_eq!(reply["decided_by"], "ai");
-    assert_eq!(reply["danger"], 0.05);
-    h.state.ai_permissions.shutdown().await;
+async fn a_gateway_with_no_key_is_asked_without_one() {
+    let server = ModelServer::answer(0.41).await;
+    let h = enabled_test_harness(&server, Timeouts::default()).await;
+    h.store.delete_ai_gateway("stub").await.unwrap();
+    h.store
+        .create_ai_gateway("stub", &server.base_url, None)
+        .await
+        .unwrap();
+    let answer: TestAiPermissionResponse = h
+        .json(
+            post_json(
+                "/v1/permissions/ai/test",
+                json!({"tool":"Bash", "input":{}}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(answer.label.as_deref(), Some("ask"));
+    assert_eq!(*server.keys.lock().unwrap(), [None]);
 }
 
 #[tokio::test]

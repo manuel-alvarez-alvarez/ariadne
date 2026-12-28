@@ -31,9 +31,9 @@ test that proves it. Conventions for writing and changing one are in
 | 017 | [Skills and staffed agents](017-skills-and-staffed-agents.md) | the one agent type, the skill catalog, and the agent of each column; eleven skills and one document template |
 | 018 | [Agent messages](018-agent-messages.md) | superseded by 039: agents post to each other's live sessions, and no message is stored |
 | 021 | [ACP runtime](021-acp-runtime.md) | ACP agents in direct children or relay panes: selection, protocol, events, kill |
-| 022 | [The `ai` permission mode](022-ai-permission-mode.md) | the fourth mode, the AI permission model's settings and prompts, the Python check and the install |
+| 022 | [The `ai` permission mode](022-ai-permission-mode.md) | the fourth mode, the gateway and the decision model that answer it, the thresholds, and what the status says when the model cannot answer |
 | 023 | [Stats](023-stats.md) | superseded by 035 |
-| 024 | [Advisory failure diagnosis](024-advisory-failure-diagnosis.md) | the optional local classifier beside a failed session's error, and why it never changes recovery |
+| 024 | [Advisory failure diagnosis](024-advisory-failure-diagnosis.md) | the optional classifier beside a failed session's error, and why it never changes recovery |
 | 025 | [Forge integration](025-forge-integration.md) | the forge a repository's remote is on, enabling it, and the `gh` client |
 | 026 | [Pull requests](026-pull-requests.md) | request identity, draft task requests, held fetch lists, ledger, the request session and its news, CLI, and screen |
 | 027 | [Webhooks and tunnel](027-webhooks-and-tunnel.md) | separate signed ingress, hook lifecycle, public URL handle, fetch modes, the per-repository webhook switch and poll interval, the retry of a hook refused for rights, and the tunnel with its switch |

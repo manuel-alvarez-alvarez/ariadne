@@ -132,16 +132,12 @@ pub struct Timeouts {
     pub probe: Duration,
     /// How long a registry download may take, including its response body.
     pub registry_download: Duration,
-    /// How long the model's HTTP server may take to load its weights and answer.
-    pub ai_permissions_serve_start: Duration,
-    /// How long the server supervisor waits before its first restart.
-    pub ai_permissions_serve_restart: Duration,
-    /// How long one permission decision may take at the model's local HTTP seam.
+    /// How long one permission decision may take at the gateway model.
     pub ai_permissions_decision: Duration,
     /// How long an AI gateway may take to list its models (042).
     pub ai_gateway_models: Duration,
-    /// How long one advisory failure-diagnosis request may take at the AI
-    /// permission model's local HTTP seam (024). The request is bounded by
+    /// How long one advisory failure-diagnosis request may take at the
+    /// gateway model (024). The request is bounded by
     /// this alone: nothing an ACP driver or the scheduler waits for ever
     /// waits on it.
     pub failure_diagnosis_decision: Duration,
@@ -230,8 +226,6 @@ impl Default for Timeouts {
             turn_end_grace: Duration::from_secs(30),
             probe: Duration::from_secs(5),
             registry_download: Duration::from_secs(30),
-            ai_permissions_serve_start: Duration::from_secs(120),
-            ai_permissions_serve_restart: Duration::from_secs(1),
             ai_permissions_decision: Duration::from_secs(5),
             ai_gateway_models: Duration::from_secs(3),
             failure_diagnosis_decision: Duration::from_secs(5),

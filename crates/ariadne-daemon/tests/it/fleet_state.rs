@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::{
     Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, eventually, eventually_some, get, harness,
-    next_event, put_json, roomy_hardware, test_pin,
+    next_event, put_json, test_pin,
 };
 use ariadne_api::fleet::{FleetStateDto, FleetStatesResponse, ReceivedFleetStateDto};
 use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
@@ -135,9 +135,7 @@ async fn source_on_bus(
     )
     .unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
-    let builder = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .home(home);
+    let builder = harness().home(home);
     let builder = match capacity {
         Some(capacity) => builder.bus_capacity(capacity),
         None => builder,
@@ -156,7 +154,7 @@ async fn source_on_bus(
 
 /// The host behind a wire, and a source that points at it.
 async fn pair() -> (Harness, Harness, Wire, tempfile::TempDir) {
-    let host = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let host = harness().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let wire = Wire::default();
@@ -968,7 +966,7 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
 async fn lagging_pair(host_check: Duration) -> (Harness, Harness, Wire, tempfile::TempDir) {
     // A settle far inside the quiet listen: a push that a lag causes would
     // come within it.
-    let host = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let host = harness().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let wire = Wire::default();

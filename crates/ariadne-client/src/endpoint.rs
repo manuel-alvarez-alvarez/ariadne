@@ -174,18 +174,12 @@ pub struct FileConfig {
     /// Case-insensitive message fragments that identify exhausted prompts.
     pub exhausted_patterns: Option<Vec<String>>,
     /// Classify a failed ACP session's error with the AI permission model's
-    /// local Kev service, as an advisory `session.diagnosis` event beside
+    /// gateway model, as an advisory `session.diagnosis` event beside
     /// it (024). Off by default, and never changes what `auto_switch` and
     /// `exhausted_patterns` decide.
     pub ai_failure_diagnosis: Option<bool>,
     /// ACP registry index URL, fetched only on an explicit refresh.
     pub acp_registry_url: Option<String>,
-    /// The Python 3.12 or 3.13 interpreter the model's install runs on
-    /// (default: `python3.13`, `python3.12`, then `python3` on the daemon's PATH).
-    pub python_bin: Option<String>,
-    /// The `nvidia-smi` the hardware probe runs to find a GPU (022, flavours
-    /// and devices; default: `nvidia-smi` on the daemon's PATH).
-    pub nvidia_smi_bin: Option<String>,
     /// The `gh` the GitHub integration runs (025; default: `gh` on the
     /// daemon's PATH).
     pub gh_bin: Option<String>,
@@ -214,6 +208,10 @@ pub enum ConfigError {
         "[hosts] is no longer accepted in config.toml; add each host again on the Hosts screen of the app or with ariadne host add"
     )]
     HostsRetired,
+    #[error(
+        "python_bin and nvidia_smi_bin are no longer accepted in config.toml; the AI permission model now runs on an AI gateway: remove both keys, add the gateway with ariadne ai-gateway add, and select it with ariadne permissions ai set"
+    )]
+    ModelInstallRetired,
     #[error("reading {path}: {source}")]
     Read {
         path: PathBuf,
@@ -233,8 +231,13 @@ pub fn config_file(home: &Path) -> PathBuf {
     home.join("config.toml")
 }
 
+/// The keys of the model install that Ariadne no longer has (022).
+const MODEL_INSTALL_KEYS: [&str; 2] = ["python_bin", "nvidia_smi_bin"];
+
 /// Read `<home>/config.toml` the way the daemon reads it. `Ok(None)` means
-/// there is no config file at all, which is the ordinary case.
+/// there is no config file at all, which is the ordinary case. A key of the
+/// retired model install is refused by its own message, before the strict
+/// reading refuses it as an unknown one.
 pub fn parse_config(home: &Path) -> Result<Option<FileConfig>, ConfigError> {
     let path = config_file(home);
     if !path.exists() {
@@ -244,6 +247,14 @@ pub fn parse_config(home: &Path) -> Result<Option<FileConfig>, ConfigError> {
         path: path.clone(),
         source,
     })?;
+    let retired = toml::from_str::<toml::Table>(&raw).is_ok_and(|table| {
+        MODEL_INSTALL_KEYS
+            .iter()
+            .any(|key| table.contains_key(*key))
+    });
+    if retired {
+        return Err(ConfigError::ModelInstallRetired);
+    }
     toml::from_str(&raw)
         .map(Some)
         .map_err(|source| ConfigError::Parse { path, source })
@@ -429,6 +440,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_config(dir.path(), "glab_bin = \"/opt/bin/glab\"\n");
         assert!(parse_config(dir.path()).unwrap().is_some());
+    }
+
+    /// Either key of the retired model install stops the reading with one
+    /// message that names both, and what takes their place.
+    #[test]
+    fn a_key_of_the_retired_model_install_is_refused_by_name() {
+        for line in [
+            "python_bin = \"/opt/bin/python3\"\n",
+            "nvidia_smi_bin = \"/opt/bin/nvidia-smi\"\n",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_config(dir.path(), line);
+            for read in [parse_config(dir.path()), parse_daemon_config(dir.path())] {
+                let err = read.expect_err("a retired key").to_string();
+                for part in ["python_bin", "nvidia_smi_bin", "AI gateway"] {
+                    assert!(err.contains(part), "{err}");
+                }
+            }
+        }
     }
 
     /// A misspelled key is the whole point of parsing strictly: it would

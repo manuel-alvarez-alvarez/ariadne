@@ -1,7 +1,7 @@
 ---
 id: advisory-failure-diagnosis
 status: current
-updated: 2026-11-27
+updated: 2026-12-28
 areas: [daemon, api, core, store, ui]
 commits: []
 tests:
@@ -18,22 +18,21 @@ tests:
 
 # Advisory failure diagnosis
 
-An optional, local, second opinion on why an ACP session's turn failed,
+An optional second opinion on why an ACP session's turn failed,
 shown beside the daemon's own error — never in place of it, and never as a
 reason to retry, switch models, or raise attention on its own.
 
 ## Scope
 
 In: `ai_failure_diagnosis`, the classifier that reads a failed turn's error
-through the AI permission model's already-running local Kev service (022),
+through the AI permission model, on the gateway selected for it (022),
 the `session.diagnosis` event it may produce, and showing that event's
 category beside the `session.error` it is about, in the console, the CLI
 and the desktop app.
 
 Out: what makes a prompt exhausted (021, rule 14), the switch a scheduler
-starts from it (009), the AI permission model's install, its server, and its
-settings (022) — this reads the model's existing live handle and nothing
-else about it — and progress detection or any other automatic recovery
+starts from it (009), and which gateway and model answer (022, 042) — this reads
+the stored selection and nothing else about it — and progress detection or any other automatic recovery
 policy, none of which this changes or informs.
 
 ## Behavior
@@ -46,11 +45,11 @@ policy, none of which this changes or informs.
    them — and that event is recorded and published, the daemon considers it
    for a diagnosis. The error is never held back for this: nothing about the
    session's own end, or about `exhausted_reason`'s decision, waits on it.
-3. A diagnosis is considered only when the model already has a live
-   endpoint (022) at that moment. It is never installed, never started, and
-   never waited for because an error just happened — a model that is off,
-   loading, or absent simply leaves the error to stand alone, as it does
-   with the feature off.
+3. A diagnosis is considered only when the AI permission model is on and its
+   selected gateway exists (022). The `choice` question goes to the same
+   `<base_url>/systemone`, with the same key and the same model ID, as a
+   permission decision. A model that is off, has no selection, or does not
+   answer leaves the error to stand alone, as it does with the feature off.
 4. At most one diagnosis request runs at a time, daemon-wide, claimed with a
    compare-and-swap; a failure considered while one is already running is
    left undiagnosed rather than queued. The request itself is bounded by
@@ -95,10 +94,12 @@ policy, none of which this changes or informs.
 
 ## Acceptance criteria
 
+- The question goes to the selected gateway with its key and its model
+  (`failure_diagnosis.rs::a_failed_sessions_diagnosis_is_correlated_with_its_own_error`).
 - Disabled, absent, and malformed outcomes all leave the original error
   exactly as 021 alone would
   (`failure_diagnosis.rs::disabled_by_default_produces_no_diagnosis`,
-  `::an_absent_model_produces_no_diagnosis_the_same_as_one_still_loading`,
+  `::no_selected_model_produces_no_diagnosis`,
   `::a_malformed_answer_produces_no_diagnosis`).
 - When the test expires the deadline after the model receives the request,
   the connection closes and the store contains no diagnosis
@@ -110,7 +111,7 @@ policy, none of which this changes or informs.
 - A permission decision preempts a diagnosis reaching the same model and is
   not delayed by it
   (`failure_diagnosis.rs::a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_by_it`).
-- Kev's own opinion never starts or prevents what `exhausted_reason` and the
+- The model's own opinion never starts or prevents what `exhausted_reason` and the
   scheduler already decided
   (`failure_diagnosis.rs::model_disagreement_never_moves_the_recorded_exhaustion`).
 - The stored model identity is the response's own, not the request's, and an

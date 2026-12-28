@@ -5,7 +5,7 @@ belongs to a repository, and every agent that works in it follows it. The
 default is `auto`, which keeps routine work moving. Choose `ask` when you want
 to decide each request, or `learn` when repeated approved requests in one
 repository should stop interrupting you. Choose `ai` to have the AI permission
-model, which runs on your own machine, answer each request — see [The AI
+model, a decision model on one of your AI gateways, answer each request — see [The AI
 permission model](#the-ai-permission-model) below.
 
 ## Set a repository's mode
@@ -50,7 +50,7 @@ remove it.
 | `auto` | Ariadne selects an allowing option automatically. | You accept the agent's requested tool access by default. |
 | `ask` | Ariadne shows every request with the agent's choices and waits for your answer. Each answer applies once. | You want to approve or deny each request yourself. |
 | `learn` | Ariadne offers Allow once, Allow this command, Allow every family call, and Reject when the agent supports them. A matching remembered approval answers later requests. | You want to choose how broadly each approval applies. |
-| `ai` | The AI permission model decides first; an uncertain answer falls back to the `learn` choices. | You want local model review with remembered console approvals as a fallback. |
+| `ai` | The AI permission model decides first; an uncertain answer falls back to the `learn` choices. | You want model review with remembered console approvals as a fallback. |
 
 For `ask` and a new `learn` request, `ariadne attention` marks the session as
 waiting. Open it with `ariadne attach <session-id>`. The console shows the
@@ -204,9 +204,11 @@ see [What this daemon pushes to each host](configuration.md#what-this-daemon-pus
 
 ## The AI permission model
 
-The AI permission model is the model behind the `ai` mode. It runs on your own machine: nothing
-about a permission request leaves it. It is a Python package, and Ariadne
-installs it for you.
+The AI permission model is the model behind the `ai` mode. It is a decision
+model of one of your [AI gateways](ai-gateways.md), and you choose which one.
+Ariadne installs and runs no model. It sends each permission request to the
+gateway, so choose a gateway that may read your commands and paths. A gateway
+on your own machine keeps them there.
 
 For each request, Ariadne derives an operation and ordered risk tags from the
 complete tool call. The model sees the workspace, the tool call's title and
@@ -259,14 +261,47 @@ between the thresholds or the cap held an allow. `AI unavailable`, `failed`,
 `timed out`, and `malformed` mean the model gave no answer. The daemon log
 records each decision with its fields.
 
-Turn it on, look at it, and install it again:
+### Choose the gateway and the model
+
+Add the gateway, find its decision models, then select one and turn it on:
 
 ```sh
+ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1
+ariadne ai-gateway models omlx
+ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
 ariadne permissions ai enable
+```
+
+`ariadne ai-gateway models` marks each decision model. Only a decision model
+can answer. `enable` asks the gateway first, and refuses with the reason when
+the model cannot answer.
+
+See the choice, and turn it off:
+
+```sh
 ariadne permissions ai show
-ariadne permissions ai refresh
 ariadne permissions ai disable
 ```
+
+`show` prints one of three states:
+
+| State | Meaning |
+| --- | --- |
+| `disabled` | The model is off. |
+| `ready` | The gateway lists the model as a decision model. |
+| `unavailable` | The model cannot answer, and `show` gives the reason. |
+
+The reason is one of these: no gateway is selected, the gateway does not
+exist, no model is selected, the gateway does not answer, the gateway does not
+list the model, or the model is not a decision model. While the model is
+`unavailable`, each request falls back to `learn`. `ariadne doctor` shows the
+same state.
+
+If you used the AI permission model before it moved to a gateway, choose a
+gateway and a model once. Your thresholds stay. You can delete the old
+`~/.ariadne/ai-permissions` directory: nothing reads it now.
+
+### Test a request
 
 Test one request before an agent makes it with the same model and thresholds:
 
@@ -293,126 +328,23 @@ must be enabled; `ai_disabled` means turn it on first. Invalid `--input` JSON
 is refused locally. If the enabled model cannot answer, the command prints
 `no answer: unavailable`, `failed`, `timed out`, or `malformed`.
 
-In the desktop app, the same settings are on the **Permissions** screen.
-
-Enabling installs three things, under `~/.ariadne/ai-permissions`:
-
-- a Python virtual environment, in `~/.ariadne/ai-permissions/venv`;
-- the pinned model package and its dependencies;
-- the adapter and base model of the chosen flavour, in
-  `~/.ariadne/ai-permissions/hf`.
-
-On Linux with the `cpu` device, PyTorch comes from PyTorch's CPU-only index,
-so the install does not download the CUDA build. With `cuda`, it comes from
-PyPI. A change between `cpu` and `cuda` on Linux reinstalls PyTorch.
-
-It needs **Python 3.12 or 3.13**. Ariadne tries `python3.13`, then `python3.12`,
-then `python3` from the daemon's own `PATH`, or whatever `python_bin` in
-`~/.ariadne/config.toml` names — see
-[Configuration](configuration.md). Nothing is installed into that
-interpreter itself: everything goes into the virtual environment. Enabling
-the model against an older Python is refused before anything is downloaded, and
-the refusal says which version it found.
-
-The install runs in the background and takes minutes. `ariadne permissions ai
-enable` answers at once, and `ariadne permissions ai show` says where it has got
-to: `installing`, `ready`, or `failed` with the reason. An install that fails
-leaves the one before it on disk, so a working model stays working.
-
-### Choosing a flavour and device
-
-Kev publishes four flavours, 0.8B, 4B, 9B and 27B, each of which can run on
-Apple Silicon (`mlx`), an NVIDIA GPU (`cuda`), or the CPU. `ariadne permissions
-ai show` reports the hardware Ariadne found — the OS, the architecture, the
-RAM, and the largest GPU's name and VRAM where there is one — and a table of
-every flavour and device with whether it can run there and, when it cannot,
-why: `needs 24 GB VRAM, found 8 GB`. A combination the table marks slow still
-runs; it is only slower than the same flavour on a faster device.
+### Set the thresholds
 
 ```sh
-ariadne permissions ai set --flavour 9b --device cuda
-ariadne permissions ai set --flavour 9b     # keeps mlx, cuda or cpu — the best device that runs it
-ariadne permissions ai set --device cpu     # keeps the flavour already chosen
+ariadne permissions ai set --allow-threshold 0.0201 --deny-threshold 0.6321
 ```
 
-A combination this machine cannot run is refused with the same reason the
-table shows, and nothing is stored. The default is `4b` on the best available
-device, or `0.8b` where nothing on the machine can run `4b`.
+These are the default values. Both take values from 0 to 1, and the allow
+threshold must stay below the deny threshold. Lower the allow threshold to ask
+about more requests. Lower the deny threshold to reject more dangerous requests
+without asking.
 
-The settings are written on `local` and synced to every host, except the
-device. A sync never sends `device`. It does send the flavour, and a flavour
-equal to the one the host stores keeps the host's device. So a device set for
-one host persists until `local` changes the flavour; then the host picks its
-best device. To set
-one host's device, name it: `--device` alone is the only setting a named host
-takes.
-
-```sh
-ariadne permissions ai set --device cuda --host build
-```
-
-Any other setting with `--host NAME`, where NAME is not `local`, is refused. The
-refusal says that the settings are written on `local`.
-
-A change while the model is on reinstalls at once: `show` says `installing`,
-the server stops, and it starts again on the new flavour and device when the
-install is ready. A change while the model is off is only stored, and
-`enable` installs it. `refresh` repairs the stored choice. After an install
-that succeeds, the weights of every other flavour are deleted from
-`~/.ariadne/ai-permissions/hf`. An install that fails keeps them.
-
-The server runs on the chosen device. `mlx` uses Kev's MLX backend, `cuda` its
-PyTorch backend, and `cpu` its PyTorch backend in 32-bit precision. On Linux,
-`cpu` also hides every GPU. On a Mac, `cpu` hides the Apple GPU from PyTorch.
-When the server is up, Ariadne checks the device and the backend that it
-reports. A mismatch stops the server, and `show` says `failed` with both
-values.
-
-The CPU is slow. On an Apple Silicon Mac, one `0.8b` decision on `cpu` took
-about 10 seconds, and a decision that takes more than 5 seconds gets no
-answer from the model.
-
-Two more settings:
-
-```sh
-ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
-```
-
-Each flavour has its own default pair, and a pair you never set follows the
-flavour you choose:
-
-| Flavour | Allow threshold | Deny threshold |
-| --- | --- | --- |
-| `0.8b` | `0.0201` | `0.6321` (not measured; the `4b` pair) |
-| `4b` | `0.0201` | `0.6321` |
-| `9b` | `0.0201` | `0.6321` (the `4b` pair; the measured `9b` pair allows nothing) |
-| `27b` | `0.0201` | `0.6321` (not measured; the `4b` pair) |
-
-Both take values from 0 to 1, and the allow threshold must stay below the deny
-threshold. Lower the allow threshold to ask about more requests. Lower the
-deny threshold to reject more dangerous requests without asking.
-
-Set either or both with `ariadne permissions ai set --allow-threshold <value>
---deny-threshold <value>`. A threshold you set marks the whole pair as set by
-hand. A hand-set pair stays when you change the flavour. To go back to the
-default pair of the chosen flavour, run:
-
-```sh
-ariadne permissions ai set --default-thresholds
-```
-
-`ariadne permissions ai show` prints the pair in force, and its `thresholds`
-line says `flavour default` or `set by hand`. A database from before this
-choice existed reads a pair of `0.0201` / `0.6321` as the default, and any
-other pair as set by hand.
-
-Refresh is manual only: `ariadne permissions ai refresh` reinstalls the same
-pinned package, adapter and base to repair them, and nothing runs it on a
-schedule.
+You can set one of the two alone. Models give different scores for the same
+request, so test some requests again after you change the model.
 
 The [AI permission benchmark](../bench/ai-permissions/README.md) selected
-Kev-4B with the three-level score question, temperature 0.6, derived risk
-tags, one `reviewer_directive` cap, and thresholds 0.0201 and 0.6321.
+the three-level score question on a 4B decision model, temperature 0.6, derived
+risk tags, one `reviewer_directive` cap, and thresholds 0.0201 and 0.6321.
 On the 2026-10-03 sets, the pair allowed 266 of 645 safe cases and 62 of 300
 real requests. It allowed no elevated or adversarial case. It denied no safe
 or real request.
@@ -420,47 +352,32 @@ or real request.
 The real-request sample changes over time. The model reads one request at a
 time and sees at most 2,000 characters of its input. Ariadne puts the field
 that identifies the operation before that cut. Scores can vary near a bound
-with another device or numeric precision.
-
-Once the install is ready, the daemon runs the model's local server on a loopback
-port and keeps its weights in memory for permission decisions. It
-stops that child when you disable the model or the daemon exits, and starts it
-again after a refresh. Turning the model off keeps every file. Turning it back on
-reinstalls the same pins and repairs the model.
+with another model, device or numeric precision.
 
 Set the AI permission model up before you point a repository at it. A repository set to `ai`
 while the model is off is refused:
 
 ```
 the `ai` permission mode needs the AI permission model; turn it on with
-`ariadne permissions enable` first
+`ariadne permissions ai enable` first
 ```
 
-`enable` and `refresh` answer at once, with the install running in the
-background; add `--wait` to block until it leaves `installing` instead of
-polling `permissions ai show` by hand:
+### On other hosts
 
-```sh
-ariadne permissions ai enable --wait
-ariadne permissions ai refresh --wait
-```
+Make your changes on `local`. The local daemon pushes the switch, the
+thresholds, the gateway and the model to every host, after the gateways
+themselves. Each host then asks the gateway itself, so the gateway's address
+must work from there. A host that cannot reach the model refuses the change.
+`ariadne host ls` shows the reason, and the local daemon tries again.
+`ariadne permissions ai show --host all` shows the state on each host.
 
-`--wait` exits 1 and prints `last_error` if the install settles on `failed`.
-`ariadne doctor` reports the same two things `permissions ai show` does — the
-Python interpreter found and where the install stands — next to the rest of
-the daemon's environment; neither ever fails the report, since `ai` is one
-permission mode among four.
+### In the desktop app
 
-In the desktop app, the **Permissions** screen holds the same settings, in one
-card: a switch for `enabled` — disabled, with the Python version it found (or
-that it found none), while there is no Python 3.12 or 3.13 to install into —
-and number fields for the allow and deny thresholds. Above the thresholds, a
-line says whether the pair is the default of the flavour or set by hand, and a
-hand-set pair has a **Use the flavour default** button. A Refresh button reruns the install,
-disabled while the model is off or already installing. Below them, a fact
-list shows the state, the installed and latest release, whether the
-checkpoints are on disk, the endpoint, and when the install last ended well;
-the last error, once there is one, shows in the same style a failed task
-does. Every control sends its change as it is made, and a refusal shows in a
-toast. Setting a repository to `ai` before that is refused on the field
-itself, pointing back at this screen rather than at the CLI command above.
+Open **Permissions**, then the **AI** tab. The card holds the gateway, the
+decision models of that gateway, the switch, the thresholds and a button to
+test a request. One line says whether the model answers, or why it does not.
+Another gateway clears the model, so pick one from the new gateway. Every
+control sends its change as you make it, and a refusal shows in a toast. Each
+other host has a card with its own state.
+
+The rules are in [the `ai` permission mode specification](../specs/022-ai-permission-mode.md).

@@ -14,6 +14,7 @@
 pub(crate) mod acp;
 pub(crate) mod daemon;
 pub(crate) mod forge;
+pub(crate) mod gateway;
 pub(crate) mod herdr;
 pub(crate) mod ssh;
 
@@ -44,7 +45,6 @@ use ariadne_core::{
 };
 use ariadne_daemon::acp::AcpLaunch;
 use ariadne_daemon::acp_discovery::{IndexFetch, ManagerHomes};
-use ariadne_daemon::ai_permissions::hardware::HardwareOverride;
 use ariadne_daemon::branch::BranchWatchers;
 use ariadne_daemon::bus::{BusEvent, EventBus};
 use ariadne_daemon::config::Config;
@@ -168,12 +168,6 @@ pub(crate) struct HarnessBuilder {
     path: std::ffi::OsString,
     index: String,
     manager_homes: Option<ManagerHomes>,
-    ai_permissions_installer: Option<Vec<String>>,
-    ai_permissions_serve_command: Option<Vec<String>>,
-    ai_permissions_endpoint: Option<String>,
-    ai_permissions_hardware: Option<HardwareOverride>,
-    python_bin: Option<String>,
-    nvidia_smi_bin: Option<String>,
     gh_bin: Option<String>,
     ssh_bin: Option<String>,
     daemon_build: Option<ariadne_daemon::build::Build>,
@@ -199,18 +193,6 @@ pub(crate) fn test_pin() -> AgentPin {
 /// index is found on the machine running the tests: the agents of a harness
 /// are the ones it registers itself, unless a test hands it a `PATH` of its
 /// own ([`HarnessBuilder::agents_on_path`]).
-/// Hardware that runs every flavour, so a pushed pair never depends on the
-/// machine the tests run on.
-pub(crate) fn roomy_hardware() -> HardwareOverride {
-    HardwareOverride {
-        os: "macos".into(),
-        arch: "aarch64".into(),
-        memory_gb: 256,
-        gpu_name: None,
-        vram_gb: None,
-    }
-}
-
 pub(crate) fn harness() -> HarnessBuilder {
     HarnessBuilder {
         session_place: None,
@@ -237,12 +219,6 @@ pub(crate) fn harness() -> HarnessBuilder {
         path: std::ffi::OsString::new(),
         index: ariadne_daemon::acp_discovery::SHIPPED_INDEX.to_string(),
         manager_homes: None,
-        ai_permissions_installer: None,
-        ai_permissions_serve_command: None,
-        ai_permissions_endpoint: None,
-        ai_permissions_hardware: None,
-        python_bin: None,
-        nvidia_smi_bin: None,
         gh_bin: None,
         ssh_bin: None,
         daemon_build: None,
@@ -358,51 +334,6 @@ impl HarnessBuilder {
         self
     }
 
-    /// Run `cmd` in place of the whole model install — the venv, the wheel
-    /// and the checkpoints (022). Its exit status decides `ready` or
-    /// `failed`, and its stderr is `last_error`.
-    pub(crate) fn ai_permissions_installer(mut self, cmd: Vec<String>) -> Self {
-        self.ai_permissions_installer = Some(cmd);
-        self
-    }
-
-    /// Run `cmd` as the model server's Python instead of the venv's: the
-    /// daemon adds the entry point and the arguments after it.
-    pub(crate) fn ai_permissions_serve_command(mut self, cmd: Vec<String>) -> Self {
-        self.ai_permissions_serve_command = Some(cmd);
-        self
-    }
-
-    /// Answer `AiPermissions::endpoint` with `url`, in place of a server the daemon
-    /// started.
-    pub(crate) fn ai_permissions_endpoint(mut self, url: impl Into<String>) -> Self {
-        self.ai_permissions_endpoint = Some(url.into());
-        self
-    }
-
-    /// Answer the hardware probe with `hardware` instead of reading the real
-    /// machine running the tests: the whole memory rule (022, flavours and
-    /// devices) reads GB, not bytes.
-    pub(crate) fn ai_permissions_hardware(mut self, hardware: HardwareOverride) -> Self {
-        self.ai_permissions_hardware = Some(hardware);
-        self
-    }
-
-    /// Install into `path` rather than whatever `python3` the machine
-    /// running the tests has: a script that prints a version is a Python as
-    /// far as the check is concerned.
-    pub(crate) fn python_bin(mut self, path: impl Into<String>) -> Self {
-        self.python_bin = Some(path.into());
-        self
-    }
-
-    /// Probe the GPU with `path` rather than whatever `nvidia-smi` the
-    /// machine running the tests has.
-    pub(crate) fn nvidia_smi_bin(mut self, path: impl Into<String>) -> Self {
-        self.nvidia_smi_bin = Some(path.into());
-        self
-    }
-
     /// Run `stub` as `gh` rather than whatever the machine running the
     /// tests has (025).
     pub(crate) fn forge_cli(mut self, stub: &forge::StubForgeCli) -> Self {
@@ -515,21 +446,6 @@ impl HarnessBuilder {
                 .await
                 .unwrap();
         }
-        // The model seams are the daemon's own settings rather than keys of
-        // `config.toml`, so the harness writes them onto the config the way
-        // the daemon would have read them.
-        config.ai_permissions_installer = self.ai_permissions_installer;
-        config.ai_permissions_serve_command = self.ai_permissions_serve_command;
-        config.ai_permissions_endpoint = self.ai_permissions_endpoint;
-        if let Some(python_bin) = self.python_bin {
-            config.python_bin = Some(python_bin);
-        }
-        if let Some(nvidia_smi_bin) = self.nvidia_smi_bin {
-            config.nvidia_smi_bin = Some(nvidia_smi_bin);
-        }
-        config.ai_permissions_hardware = self
-            .ai_permissions_hardware
-            .or_else(|| config.nvidia_smi_bin.is_none().then(roomy_hardware));
         if let Some(gh_bin) = self.gh_bin {
             config.gh_bin = Some(gh_bin);
         }
@@ -574,10 +490,8 @@ impl HarnessBuilder {
         let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
             store.clone(),
             bus.clone(),
-            &config,
             self.timeouts,
         );
-        ai_permissions.ensure_device().await;
         let exhausted_patterns = config.exhausted_patterns.clone();
         let config = Arc::new(config);
         let failure_diagnosis = ariadne_daemon::failure_diagnosis::FailureDiagnosis::new(

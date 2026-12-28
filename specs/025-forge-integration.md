@@ -1,7 +1,7 @@
 ---
 id: forge-integration
 status: current
-updated: 2026-12-01
+updated: 2026-12-28
 areas: [core, api, store, daemon, cli, ui]
 commits: []
 tests:
@@ -111,8 +111,7 @@ the desktop app as a whole (015).
    repository field, and no row on a registration.
 10. `gh_bin` is a key of `<home>/config.toml`, listed by
     `ariadned --help`. It is a path taken as it stands, or a bare name
-    looked up on the daemon's own `PATH`, as `python_bin` is (022). `None` is
-    `gh` on that `PATH`. The client runs the CLI as a child process
+    looked up on the daemon's own `PATH`. `None` is `gh` on that `PATH`. The client runs the CLI as a child process
     with no stdin, and gives it 30 seconds.
 11. The forge client is `crates/ariadne-daemon/src/forge/`: `mod.rs` holds
     `ForgeKind`, the `Remote` parser, the detection and

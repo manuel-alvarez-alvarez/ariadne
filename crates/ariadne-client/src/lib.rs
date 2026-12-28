@@ -130,13 +130,10 @@ impl ClientError {
             Self::Unreachable { .. } => Some("is it running? try: ariadne daemon start".into()),
             // The model (022): the daemon's message already says what is wrong,
             // and this is the one thing to do about it — on `permissions
-            // ai enable|refresh|set` and on `repo add|update --permission-mode
-            // ai` alike, since both refuse the same way.
+            // ai test` and on `repo add|update --permission-mode ai` alike,
+            // since both refuse the same way.
             Self::Api { code, .. } if code == "ai_disabled" => {
                 Some("run ariadne permissions ai enable".into())
-            }
-            Self::Api { code, .. } if code == "python_unavailable" => {
-                Some("install Python 3.12 or 3.13, or set python_bin in config.toml".into())
             }
             _ => None,
         }
@@ -340,28 +337,18 @@ impl Client {
             .await
     }
 
-    /// The AI permission settings, the interpreter probed afresh, and where the
-    /// install has got to (022).
+    /// The AI permission settings, and whether the model can answer now (022).
     pub async fn ai_permissions_status(&self) -> Result<AiPermissionsStatusDto, ClientError> {
         self.get_json("/v1/permissions/ai").await
     }
 
-    /// Change the AI permission settings. Only the fields `req` names are sent — an
-    /// absent field leaves the daemon's own value alone, which is the whole
-    /// point of a partial update: `UpdateAiPermissionsRequest`'s own `Serialize`
-    /// writes every field as `null` where it is absent, so it is built by
-    /// hand here rather than serialized whole.
+    /// Change the AI permission settings. An absent field of `req` leaves the
+    /// daemon's own value alone.
     pub async fn update_ai_permissions(
         &self,
         req: &UpdateAiPermissionsRequest,
     ) -> Result<AiPermissionsStatusDto, ClientError> {
-        self.put_json("/v1/permissions/ai", &ai_permissions_update_body(req))
-            .await
-    }
-
-    /// Run the model install again, on the settings as they stand.
-    pub async fn refresh_ai_permissions(&self) -> Result<AiPermissionsStatusDto, ClientError> {
-        self.post_empty("/v1/permissions/ai/refresh").await
+        self.put_json("/v1/permissions/ai", req).await
     }
 
     pub async fn list_learned_permissions(
@@ -842,38 +829,6 @@ impl SseStream {
     }
 }
 
-/// [`Client::update_ai_permissions`]'s body: only the fields `req` names, so an absent
-/// one reaches the daemon absent rather than as an explicit `null` — which
-/// `UpdateAiPermissionsRequest`'s own `Serialize` cannot do for any of them.
-fn ai_permissions_update_body(req: &UpdateAiPermissionsRequest) -> serde_json::Value {
-    let mut body = serde_json::Map::new();
-    if let Some(enabled) = req.enabled {
-        body.insert("enabled".into(), enabled.into());
-    }
-    if let Some(threshold) = req.allow_threshold {
-        body.insert("allow_threshold".into(), threshold.into());
-    }
-    if let Some(threshold) = req.deny_threshold {
-        body.insert("deny_threshold".into(), threshold.into());
-    }
-    if req.default_thresholds {
-        body.insert("default_thresholds".into(), true.into());
-    }
-    if let Some(flavour) = req.flavour {
-        body.insert(
-            "flavour".into(),
-            serde_json::to_value(flavour).expect("Flavour serializes"),
-        );
-    }
-    if let Some(device) = req.device {
-        body.insert(
-            "device".into(),
-            serde_json::to_value(device).expect("Device serializes"),
-        );
-    }
-    serde_json::Value::Object(body)
-}
-
 /// The same request either transport sends, at the uri that transport spells.
 fn request(
     builder: http::request::Builder,
@@ -1166,32 +1121,22 @@ mod tests {
             disabled.hint().as_deref(),
             Some("run ariadne permissions ai enable")
         );
-
-        let unavailable = ClientError::Api {
-            status: StatusCode::CONFLICT,
-            code: "python_unavailable".into(),
-            message: "the AI permission model needs Python 3.12 or 3.13".into(),
-            details: None,
-        };
-        assert_eq!(
-            unavailable.hint().as_deref(),
-            Some("install Python 3.12 or 3.13, or set python_bin in config.toml")
-        );
     }
 
-    /// Only the fields a caller actually set reach the wire: `enabled` alone
-    /// stays `{"enabled": true}`, without null threshold fields.
+    /// Only the fields a caller actually set reach the wire, and a cleared
+    /// selection reaches it as `null`.
     #[test]
     fn an_ai_permissions_update_sends_only_the_fields_that_were_set() {
+        let sent = |req| serde_json::to_value::<UpdateAiPermissionsRequest>(req).unwrap();
         assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest {
+            sent(UpdateAiPermissionsRequest {
                 enabled: Some(true),
                 ..Default::default()
             }),
             serde_json::json!({"enabled": true})
         );
         assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest {
+            sent(UpdateAiPermissionsRequest {
                 allow_threshold: Some(0.2),
                 deny_threshold: Some(0.8),
                 ..Default::default()
@@ -1199,28 +1144,15 @@ mod tests {
             serde_json::json!({"allow_threshold": 0.2, "deny_threshold": 0.8})
         );
         assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest {
-                default_thresholds: true,
+            sent(UpdateAiPermissionsRequest {
+                gateway: Some(Some("omlx".into())),
+                model: Some(None),
                 ..Default::default()
             }),
-            serde_json::json!({"default_thresholds": true})
+            serde_json::json!({"gateway": "omlx", "model": null})
         );
         assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest {
-                flavour: Some(ariadne_api::permissions::Flavour::Kev9B),
-                ..Default::default()
-            }),
-            serde_json::json!({"flavour": "9b"})
-        );
-        assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest {
-                device: Some(ariadne_api::permissions::Device::Cuda),
-                ..Default::default()
-            }),
-            serde_json::json!({"device": "cuda"})
-        );
-        assert_eq!(
-            ai_permissions_update_body(&UpdateAiPermissionsRequest::default()),
+            sent(UpdateAiPermissionsRequest::default()),
             serde_json::json!({})
         );
     }

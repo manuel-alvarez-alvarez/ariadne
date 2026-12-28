@@ -4,10 +4,8 @@
  *
  * `GET /v1/permissions/ai` answers with the whole settings row — there is
  * no per-field endpoint and nothing here is paginated — so there is a single
- * detail key and no list beside it. `PUT` and the refresh `POST` both answer
- * with that same row, so both write it into the one key rather than only
- * invalidating: the install they start is `installing` before the
- * `ai_permissions_updated` event on the stream has a chance to say so.
+ * detail key and no list beside it. `PUT` answers with that same row, so it
+ * writes it into the one key rather than only invalidating.
  *
  * The learned rows follow the app-wide list/detail convention instead:
  * `GET /v1/permissions/learned` answers `{ items }`, unwrapped here so every
@@ -31,7 +29,7 @@ import {
   unwrap,
 } from "@/api"
 
-/** `GET /v1/permissions/ai` — the settings, the Python check, and the install's state. */
+/** `GET /v1/permissions/ai` — the settings, and whether the model can answer. */
 export function aiPermissionsStatusQueryOptions(host: Host = LOCAL_HOST) {
   return queryOptions({
     queryKey: qk.permissions.ai(host),
@@ -45,15 +43,6 @@ export function useUpdateAiPermissions(host: Host = LOCAL_HOST) {
   return useMutation({
     mutationFn: (body: UpdateAiPermissionsRequest) =>
       unwrap(api(host).PUT("/v1/permissions/ai", { body })),
-    onSuccess: (status) => queryClient.setQueryData(qk.permissions.ai(host), status),
-  })
-}
-
-/** `POST /v1/permissions/ai/refresh` — run the install again on the settings as they stand. */
-export function useRefreshAiPermissions(host: Host = LOCAL_HOST) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: () => unwrap(api(host).POST("/v1/permissions/ai/refresh")),
     onSuccess: (status) => queryClient.setQueryData(qk.permissions.ai(host), status),
   })
 }

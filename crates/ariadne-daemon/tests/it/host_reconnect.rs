@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::common::acp::pid_is_alive;
 use crate::common::ssh::stub_ssh;
-use crate::common::{RUNS_OUT, TIMEOUT, eventually, harness, post, roomy_hardware};
+use crate::common::{RUNS_OUT, TIMEOUT, eventually, harness, post};
 use crate::host_health::{Health, Updates, listed, local_with, serve_on_socket, serve_on_tcp};
 use ariadne_api::hosts::{HostDto, HostStatus};
 use ariadne_api::stream::{DeletedDto, DomainEvent};
@@ -138,7 +138,7 @@ async fn each_reconnect_reaps_the_previous_forward_before_answering() {
 
 #[tokio::test]
 async fn a_ready_forward_takes_one_check_and_a_good_answer_cuts_no_stream() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let (socket, _socket_dir) = serve_on_socket(&far, &health).await;
     let stub = stub_ssh(json!({"forward": true}));
@@ -181,7 +181,7 @@ async fn a_ready_forward_takes_one_check_and_a_good_answer_cuts_no_stream() {
 
 #[tokio::test]
 async fn a_ready_forward_whose_check_fails_is_down_and_starts_again_at_once() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let (socket, _socket_dir) = serve_on_socket(&far, &health).await;
     let stub = stub_ssh(json!({"forward": true}));
@@ -217,7 +217,7 @@ async fn a_ready_forward_whose_check_fails_is_down_and_starts_again_at_once() {
 
 #[tokio::test]
 async fn a_direct_host_takes_one_check_and_its_status_follows_the_answer() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let address = serve_on_tcp(&far, &health).await;
     let endpoint = format!("http://{address}");

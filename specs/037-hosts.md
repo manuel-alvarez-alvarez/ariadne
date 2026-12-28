@@ -280,14 +280,13 @@ picker, the Hosts screen and one stream per host — is spec
     `skipped_permissions`, recounted on each push of a repository or a
     learned permission, and leaves `state` as it is.
 28. The AI permission settings are pushed with `PUT /v1/permissions/ai`:
-    `enabled`, the thresholds where they are set by hand (else
-    `default_thresholds`), and `flavour`. A sync never sends `device`. A
-    status event that changes none of these pushes nothing. A flavour equal
-    to the one the host stores keeps the host's device (spec 022, rule 19), so
-    a device set on one host with `permissions ai set --device --host NAME`
-    (spec 014, rule 32) persists through every push, including the full push
-    when the host becomes `ready` again. It lasts until `local` changes the
-    flavour: a different flavour makes the host pick its best device.
+    `enabled`, `allow_threshold`, `deny_threshold`, `gateway` and `model`,
+    with a `null` for a gateway or a model that is not selected. They go after
+    the AI gateways (rule 145), so the host has the gateway that they name. A
+    status event that changes none of the five pushes nothing. A host that
+    cannot reach the model refuses `enabled: true` with a 422 (spec 022, rule
+    9). That is a failed push: its reason is a problem of the host, the host
+    keeps the settings it had, and the push is tried again as rule 25 states.
 29. Writes go to the local daemon. Nothing is read back from a host into
     this daemon.
 120. The model ranks and the disabled models are pushed with
@@ -1631,10 +1630,10 @@ picker, the Hosts screen and one stream per host — is spec
 - Rules 6 and 22
   (`host_sync.rs::each_change_of_the_sync_publishes_one_host_updated`,
   `host_sync.rs::sync_stops_blocked_and_queued_pushes_until_the_host_recovers`).
-- Rule 28, device: no sync sends `device`; a device set on the host stays
-  until `local` changes the flavour, then the host picks its best device
-  (`host_sync.rs::a_device_set_on_the_host_stays_until_local_changes_the_flavour`,
-  `ssh_forward.rs::a_device_set_on_the_host_stays_when_the_host_becomes_ready_again`).
+- Rule 28: the five values reach the host after the gateway, a cleared model
+  too (`host_sync.rs::the_whole_ai_choice_reaches_the_host_after_its_gateway`),
+  and a refused choice is reported and tried again
+  (`host_sync.rs::a_host_that_refuses_the_ai_choice_reports_it_and_is_tried_again`).
 
 - Rule 17
   (`host_queries.rs::a_named_host_answers_from_its_own_daemon_and_local_from_this_one`,

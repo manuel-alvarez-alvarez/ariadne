@@ -548,7 +548,7 @@ fn domain_line(event: &DomainEvent) -> Line {
             at: now(),
             kind,
             subject: "ai permissions".to_string(),
-            detail: l.last_error.clone().unwrap_or_default(),
+            detail: l.unavailable_reason.clone().unwrap_or_default(),
             session: None,
             status: Some(l.state.as_str().to_string()),
         },
@@ -722,7 +722,7 @@ mod tests {
     use super::*;
 
     use ariadne_api::goals::GoalDto;
-    use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto, PythonDto};
+    use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
     use ariadne_api::tasks::TaskTransitionDto;
     use ariadne_core::{AttentionReason, SessionStatus, TaskStatus};
 
@@ -775,28 +775,10 @@ mod tests {
             enabled: true,
             allow_threshold: 0.2,
             deny_threshold: 0.8,
-            thresholds_default: false,
-            flavour: ariadne_api::permissions::Flavour::Kev4B,
-            device: ariadne_api::permissions::Device::Mlx,
-            hardware: ariadne_api::permissions::HardwareDto {
-                os: "macos".into(),
-                arch: "aarch64".into(),
-                memory_bytes: 64 * 1024 * 1024 * 1024,
-                gpu: None,
-            },
-            flavours: Vec::new(),
-            python: PythonDto {
-                path: None,
-                version: None,
-                ok: false,
-            },
+            gateway: Some("omlx".into()),
+            model: Some("d3-ultra".into()),
             state: AiPermissionsState::Ready,
-            installed_release: None,
-            latest_release: None,
-            weights_present: true,
-            endpoint: None,
-            last_refresh_at: None,
-            last_error: None,
+            unavailable_reason: None,
         }
     }
 

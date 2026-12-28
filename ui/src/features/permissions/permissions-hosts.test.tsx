@@ -2,42 +2,45 @@
 
 /** The permissions screens over a settings daemon and a named host. */
 
-import { screen, waitFor } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { screen } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
 
 import { anAiPermissionsStatus } from "@/test/fixtures"
-import { jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, forgetHosts, stubHosts } from "@/test/hosts"
+import { renderScreen } from "@/test/harness"
+import { forgetHosts, stubHosts } from "@/test/hosts"
 import { PermissionsPage } from "./permissions-page"
 
 afterEach(() => forgetHosts())
 
-it("shows each host's own device and writes a device change to that host alone", async () => {
-  const seen = stubHosts({
-    local: { "/v1/permissions/ai": anAiPermissionsStatus({ device: "mlx" }) },
+it("shows each host's own state and choice, with the settings on local's card alone", async () => {
+  stubHosts({
+    local: {
+      "/v1/permissions/ai": anAiPermissionsStatus({
+        enabled: true,
+        state: "ready",
+        gateway: "omlx",
+        model: "d3-27b",
+      }),
+      "/v1/ai-gateways": [],
+      "/v1/ai-gateways/omlx/models": { items: [] },
+    },
     box: {
-      "/v1/permissions/ai": (_url: URL, request: Request) =>
-        request.method === "PUT"
-          ? jsonResponse(anAiPermissionsStatus({ device: "cpu" }))
-          : jsonResponse(anAiPermissionsStatus({ device: "cuda" })),
+      "/v1/permissions/ai": anAiPermissionsStatus({
+        enabled: true,
+        state: "unavailable",
+        gateway: "omlx",
+        model: "d3-27b",
+        unavailable_reason: "AI gateway omlx: connection refused",
+      }),
     },
   })
   renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   await screen.findByRole("heading", { name: "AI on box" })
-  const devices = screen.getAllByRole("combobox", { name: "Device" })
-  expect(devices.map((device) => device.textContent?.replace(/\W/g, ""))).toEqual(["mlx", "cuda"])
-  // Settings stay local's: one flavour select, one switch.
-  expect(screen.getAllByRole("combobox", { name: "Flavour" })).toHaveLength(1)
-
-  await userEvent.setup({ delay: null }).click(devices[1] as HTMLElement)
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("option", { name: /^mlx/ }))
-
-  await waitFor(() => {
-    const write = seen.find((request) => request.method === "PUT")
-    expect(write?.origin).toBe(new URL(BOX.endpoint ?? "").origin)
-    expect(JSON.parse(write?.body ?? "{}")).toEqual({ device: "mlx" })
-  })
-  expect(seen.filter((request) => request.method === "PUT")).toHaveLength(1)
+  expect(screen.getByText("d3-27b on omlx answers permission requests.")).toBeDefined()
+  expect(
+    screen.getByText("Requests go to the console: AI gateway omlx: connection refused."),
+  ).toBeDefined()
+  expect(await screen.findAllByRole("combobox", { name: "Gateway" })).toHaveLength(1)
+  expect(screen.getAllByRole("switch")).toHaveLength(1)
 })

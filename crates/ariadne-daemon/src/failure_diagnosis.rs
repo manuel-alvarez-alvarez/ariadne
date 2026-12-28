@@ -4,15 +4,14 @@
 //! protocol's own fields and the configured text patterns
 //! (`acp.rs::exhausted_reason`) — that decision, and the switch it may
 //! start, is never touched here. What this adds is a second, finer opinion,
-//! read from the AI permission model's own local Kev service once the
+//! read from the gateway model of the `ai` permission mode (022) once the
 //! session's error is already recorded and published, run as its own
 //! bounded task so that nothing waiting on the ACP driver or the scheduler
 //! ever waits on it.
 //!
-//! It never installs a model, never waits for one to load, and never
-//! queues more than the one request already in flight: a diagnosis that
-//! cannot run now — the model is off, busy, or silent — simply does not
-//! run, and the original error stands on its own, exactly as it does today.
+//! It never asks whether the model is there, and never queues more than
+//! the one request already in flight: a diagnosis that cannot run now — the
+//! model is off, not selected, busy, or silent — simply does not run, and the original error stands on its own, exactly as it does today.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,16 +25,12 @@ use tokio::task::JoinHandle;
 use ariadne_api::events::IngestEventRequest;
 use ariadne_store::Store;
 
-use crate::ai_permissions::AiPermissions;
-
-/// The label Kev accepts and echoes, the same one a permission decision
-/// uses (022, Decisions).
-const MODEL: &str = "kev-latest";
+use crate::ai_permissions::{AiPermissions, AiPermissionsLive};
 
 const INSTRUCTIONS: &str = "Classify this coding agent error from its explicit evidence. Do not treat a quoted example, a negated claim, or token accounting as resource exhaustion.";
 
 /// The five diagnoses a failed session can be classified as, each with the
-/// criterion Kev is asked to tell it apart by. This is the stable category
+/// criterion the model is asked to tell it apart by. This is the stable category
 /// vocabulary the event payload's `category` field is drawn from.
 const CATEGORIES: [(&str, &str); 5] = [
     (
@@ -130,8 +125,7 @@ impl FailureDiagnosis {
     }
 
     /// Consider a failed session for an advisory diagnosis: a no-op unless
-    /// the feature is enabled, the model is already live — this never
-    /// starts or waits for one — and no other diagnosis is running. Returns
+    /// the feature is enabled, the model is on and selected, and no other diagnosis is running. Returns
     /// at once either way. The classification itself, where it runs at all,
     /// is its own task: it never holds up the caller, which is expected to
     /// have already recorded and published the session's own error.
@@ -149,8 +143,8 @@ impl FailureDiagnosis {
         let Some(error_event_id) = error_event_id else {
             return;
         };
-        // Reads whether a server is already up; never waits on one loading
-        // because an error just happened.
+        // Reads the selection alone: no request goes to the gateway to see
+        // whether it can answer.
         let Some(live) = self.inner.ai_permissions.live().await else {
             return;
         };
@@ -162,7 +156,7 @@ impl FailureDiagnosis {
         let handle = tokio::spawn(async move {
             let _busy = BusyGuard(inner.clone());
             if let Some((category, probabilities, model)) = classify(
-                &live.endpoint,
+                &live,
                 &message,
                 data.as_ref(),
                 inner.timeout,
@@ -215,30 +209,19 @@ impl FailureDiagnosis {
     }
 }
 
-/// Ask Kev once, bounded by `timeout`, and validate its answer. `None` for
+/// Ask the model once, bounded by `timeout`, and validate its answer. `None` for
 /// every outcome that is not a usable diagnosis: unavailable, failed, timed
 /// out, or malformed — the same "unanswered" shape a permission decision
 /// fails open with (`ai_permissions::decide::Decision::Unanswered`).
 async fn classify(
-    endpoint: &str,
+    live: &AiPermissionsLive,
     message: &str,
     data: Option<&Value>,
     timeout: Duration,
     manual_deadline: Option<&Notify>,
 ) -> Option<(String, Option<Value>, String)> {
-    let body = request_body(message, data);
-    let request = async {
-        let bytes = serde_json::to_vec(&body)?;
-        let response = reqwest::Client::new()
-            .post(format!("{}/v1/systemone", endpoint.trim_end_matches('/')))
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(bytes)
-            .send()
-            .await?
-            .error_for_status()?;
-        let bytes = response.bytes().await?;
-        Ok::<Value, anyhow::Error>(serde_json::from_slice(&bytes)?)
-    };
+    let body = request_body(&live.model, message, data);
+    let request = crate::ai_gateways::systemone(&live.gateway, &body);
     let deadline = match manual_deadline {
         Some(signal) => Either::Left(signal.notified()),
         None => Either::Right(tokio::time::sleep(timeout)),
@@ -262,15 +245,15 @@ async fn classify(
     validate(&answer)
 }
 
-/// The request body Kev answers: a bounded snapshot of the error under a
+/// The request body the model answers: a bounded snapshot of the error under a
 /// `diagnosis` choice question, one criterion per category.
-fn request_body(message: &str, data: Option<&Value>) -> Value {
+fn request_body(model: &str, message: &str, data: Option<&Value>) -> Value {
     let mut criteria = Map::new();
     for (label, description) in CATEGORIES {
         criteria.insert(label.into(), json!(description));
     }
     json!({
-        "model": MODEL,
+        "model": model,
         "state": {
             "error_message": cut(message, SNAPSHOT_CUT),
             "error_data": cut_json(data, SNAPSHOT_CUT),
@@ -285,7 +268,7 @@ fn request_body(message: &str, data: Option<&Value>) -> Value {
     })
 }
 
-/// Validate Kev's answer: the model identity it served from, a category
+/// Validate the model's answer: the model identity it served from, a category
 /// this module knows, and, only where every one of them validates too, the
 /// probability of each category as a finite value between 0 and 1. A
 /// missing or empty model identity, or an unknown category, is not a
@@ -350,7 +333,7 @@ mod tests {
     use super::*;
 
     fn answer(choice: &str, probabilities: Value) -> Value {
-        answer_from("kev-latest", choice, probabilities)
+        answer_from("d3", choice, probabilities)
     }
 
     fn answer_from(model: &str, choice: &str, probabilities: Value) -> Value {
@@ -371,7 +354,7 @@ mod tests {
             Some((
                 "exhausted".to_string(),
                 Some(probabilities),
-                "kev-latest".to_string()
+                "d3".to_string()
             ))
         );
     }
@@ -386,8 +369,8 @@ mod tests {
             "task_error": 0.6, "insufficient": 0.1,
         });
         let (_, _, model) =
-            validate(&answer_from("kev-8b@deadbeef", "task_error", probabilities)).unwrap();
-        assert_eq!(model, "kev-8b@deadbeef");
+            validate(&answer_from("d3-27b@deadbeef", "task_error", probabilities)).unwrap();
+        assert_eq!(model, "d3-27b@deadbeef");
     }
 
     /// A category outside the five this module knows is not a diagnosis:
@@ -426,7 +409,7 @@ mod tests {
         ] {
             assert_eq!(
                 validate(&answer("exhausted", probabilities.clone())),
-                Some(("exhausted".to_string(), None, "kev-latest".to_string())),
+                Some(("exhausted".to_string(), None, "d3".to_string())),
                 "{probabilities}"
             );
         }
@@ -436,13 +419,10 @@ mod tests {
     #[test]
     fn an_answer_with_no_readable_choice_is_not_a_diagnosis() {
         assert_eq!(validate(&json!({})), None);
-        assert_eq!(
-            validate(&json!({"model": "kev-latest", "answers": {}})),
-            None
-        );
+        assert_eq!(validate(&json!({"model": "d3", "answers": {}})), None);
         assert_eq!(
             validate(&json!({
-                "model": "kev-latest",
+                "model": "d3",
                 "answers": {"diagnosis": {"probabilities": {}}},
             })),
             None
@@ -453,8 +433,8 @@ mod tests {
     /// question, never a repository file or a whole transcript.
     #[test]
     fn the_request_carries_a_bounded_snapshot_and_the_five_categories() {
-        let body = request_body("rate limited", Some(&json!({"code": -32000})));
-        assert_eq!(body["model"], json!(MODEL));
+        let body = request_body("d3", "rate limited", Some(&json!({"code": -32000})));
+        assert_eq!(body["model"], json!("d3"));
         assert_eq!(body["state"]["error_message"], json!("rate limited"));
         assert_eq!(body["state"]["error_data"], json!({"code": -32000}));
         let criteria = body["questions"]["diagnosis"]["criteria"]

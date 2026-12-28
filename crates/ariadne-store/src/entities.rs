@@ -274,9 +274,7 @@ pub struct ForgeSettings {
     pub updated_at: String,
 }
 
-/// The one AI permission settings row, and the state of the install behind it (022).
-///
-/// The spelling of `state` is the wire's own (`ariadne_api::permissions`).
+/// The one AI permission settings row (022).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct AiPermissionSettings {
     pub enabled: bool,
@@ -284,20 +282,10 @@ pub struct AiPermissionSettings {
     pub allow_threshold: f64,
     /// Danger at or above this value is denied, 0 to 1.
     pub deny_threshold: f64,
-    /// Whether the user set the pair above by hand. Where not, the pair in
-    /// force is the default of the chosen flavour, and the stored one is unread.
-    pub thresholds_hand_set: bool,
-    /// `0.8b`, `4b`, `9b` or `27b`.
-    pub flavour: String,
-    /// `mlx`, `cuda` or `cpu`. `None` until the daemon fills it at startup.
-    pub device: Option<String>,
-    /// `disabled`, `installing`, `ready` or `failed`.
-    pub state: String,
-    pub installed_release: Option<String>,
-    pub latest_release: Option<String>,
-    pub weights_present: bool,
-    pub last_refresh_at: Option<String>,
-    pub last_error: Option<String>,
+    /// The name of the AI gateway to ask (042). It can name one that is gone.
+    pub gateway: Option<String>,
+    /// The id of the decision model on that gateway.
+    pub model: Option<String>,
     pub updated_at: String,
 }
 

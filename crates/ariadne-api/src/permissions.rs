@@ -1,11 +1,8 @@
-//! The AI permission model, the local model that answers permission requests
-//! in the `ai` permission mode (022).
+//! The AI permission model, the decision model of an AI gateway that answers
+//! permission requests in the `ai` permission mode (022).
 //!
-//! One settings row behind `/v1/permissions/ai`, the Python interpreter the
-//! daemon found, and where the install has got to. The install is a Python
-//! package and its weights, so it runs in the background: a
-//! write answers with `installing` and the `ai_permissions_updated` event
-//! says how it ended.
+//! One settings row behind `/v1/permissions/ai`: the switch, the two danger
+//! thresholds, and the gateway (042) and model to ask.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -154,157 +151,30 @@ pub struct LearnedPermissionQuery {
     pub repository: Option<String>,
 }
 
-/// Where the install has got to.
+/// Whether the AI permission model can answer a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AiPermissionsState {
-    /// The model is off. The files of an earlier install are kept.
+    /// The model is off.
     Disabled,
-    /// An install is running now.
-    Installing,
-    /// The package and the weights are on disk.
+    /// The gateway lists the model as a decision model.
     Ready,
-    /// The last install failed; `last_error` says why.
-    Failed,
+    /// The model is on and cannot answer; `unavailable_reason` says why.
+    Unavailable,
 }
 
 impl AiPermissionsState {
-    /// The spelling the settings row carries.
+    /// The spelling of the wire.
     pub fn as_str(&self) -> &'static str {
         match self {
             AiPermissionsState::Disabled => "disabled",
-            AiPermissionsState::Installing => "installing",
             AiPermissionsState::Ready => "ready",
-            AiPermissionsState::Failed => "failed",
+            AiPermissionsState::Unavailable => "unavailable",
         }
     }
 }
 
-/// A Kev flavour: how large a model to run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub enum Flavour {
-    #[serde(rename = "0.8b")]
-    Kev08B,
-    #[serde(rename = "4b")]
-    Kev4B,
-    #[serde(rename = "9b")]
-    Kev9B,
-    #[serde(rename = "27b")]
-    Kev27B,
-}
-
-impl Flavour {
-    /// Every flavour, in the order the wire always lists them.
-    pub const ALL: [Flavour; 4] = [
-        Flavour::Kev08B,
-        Flavour::Kev4B,
-        Flavour::Kev9B,
-        Flavour::Kev27B,
-    ];
-
-    /// The spelling the store and the wire carry.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Flavour::Kev08B => "0.8b",
-            Flavour::Kev4B => "4b",
-            Flavour::Kev9B => "9b",
-            Flavour::Kev27B => "27b",
-        }
-    }
-
-    pub fn parse(wire: &str) -> Option<Self> {
-        Some(match wire {
-            "0.8b" => Flavour::Kev08B,
-            "4b" => Flavour::Kev4B,
-            "9b" => Flavour::Kev9B,
-            "27b" => Flavour::Kev27B,
-            _ => return None,
-        })
-    }
-}
-
-/// Where a Kev flavour runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Device {
-    Mlx,
-    Cuda,
-    Cpu,
-}
-
-impl Device {
-    /// Every device, in the order the wire always lists them.
-    pub const ALL: [Device; 3] = [Device::Mlx, Device::Cuda, Device::Cpu];
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Device::Mlx => "mlx",
-            Device::Cuda => "cuda",
-            Device::Cpu => "cpu",
-        }
-    }
-
-    pub fn parse(wire: &str) -> Option<Self> {
-        Some(match wire {
-            "mlx" => Device::Mlx,
-            "cuda" => Device::Cuda,
-            "cpu" => Device::Cpu,
-            _ => return None,
-        })
-    }
-}
-
-/// The GPU with the largest VRAM the daemon's probe found.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct GpuDto {
-    pub name: String,
-    pub vram_bytes: u64,
-}
-
-/// The machine the daemon runs on, as far as choosing a Kev flavour and
-/// device cares.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct HardwareDto {
-    #[schema(example = "macos")]
-    pub os: String,
-    #[schema(example = "aarch64")]
-    pub arch: String,
-    pub memory_bytes: u64,
-    pub gpu: Option<GpuDto>,
-}
-
-/// Whether one device can run one flavour, and why not.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct DeviceOptionDto {
-    pub device: Device,
-    pub can_run: bool,
-    /// Why it cannot, e.g. `needs 24 GB VRAM, found 8 GB`.
-    pub reason: Option<String>,
-    /// A note only: the flavour can still be chosen on this device.
-    pub slow: bool,
-}
-
-/// One flavour with every device it might run on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct FlavourOptionsDto {
-    pub flavour: Flavour,
-    pub devices: Vec<DeviceOptionDto>,
-}
-
-/// The Python interpreter the daemon found, as it answered `--version`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct PythonDto {
-    /// Absolute path, when one was found.
-    #[schema(example = "/usr/bin/python3")]
-    pub path: Option<String>,
-    /// The version it printed, without the `Python ` in front of it.
-    #[schema(example = "3.12.1")]
-    pub version: Option<String>,
-    /// Whether it is Python 3.12 or 3.13, which the model needs.
-    pub ok: bool,
-}
-
-/// The AI permission settings and the state of the install behind them.
+/// The AI permission settings, and whether the model can answer now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct AiPermissionsStatusDto {
     /// Whether the model answers permission requests at all.
@@ -315,53 +185,51 @@ pub struct AiPermissionsStatusDto {
     /// Danger at or above this value is denied, 0 to 1.
     #[schema(example = 0.6321)]
     pub deny_threshold: f64,
-    /// Whether the pair above is the default of the chosen flavour. `false`
-    /// where the user set it by hand; a flavour change then keeps it.
-    pub thresholds_default: bool,
-    /// The Kev flavour chosen, `4b` by default where the machine can run it.
-    pub flavour: Flavour,
-    /// The device the flavour runs on: the best one the machine could run it
-    /// on, unless another was chosen.
-    pub device: Device,
-    /// The machine the daemon runs on, probed afresh.
-    pub hardware: HardwareDto,
-    /// Every flavour with every device it might run on, in wire order.
-    pub flavours: Vec<FlavourOptionsDto>,
-    pub python: PythonDto,
+    /// The name of the AI gateway to ask; null where none is selected.
+    #[schema(required = true)]
+    pub gateway: Option<String>,
+    /// The id of the model to ask on that gateway; null where none is selected.
+    #[schema(required = true)]
+    pub model: Option<String>,
     pub state: AiPermissionsState,
-    /// The pinned model package and run on disk.
-    #[schema(example = "kev@f1535963 jaredpalmer/kev-4b@139fdd94f1b6a6ad80cc15e08fcb99cac885a101")]
-    pub installed_release: Option<String>,
-    /// The pinned model package and run the last install used.
-    pub latest_release: Option<String>,
-    /// Whether the checkpoints of the last good install are on disk.
-    pub weights_present: bool,
-    /// Where the model server answers, once one is running (022, Server).
-    pub endpoint: Option<String>,
-    /// When the last install ended well, RFC 3339 in UTC.
-    pub last_refresh_at: Option<String>,
-    /// Why the last install failed.
-    pub last_error: Option<String>,
+    /// Why the model cannot answer; null unless `state` is `unavailable`.
+    #[schema(required = true)]
+    pub unavailable_reason: Option<String>,
 }
 
 /// Partial update of the AI permission settings; an absent field stays unchanged.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateAiPermissionsRequest {
-    /// Turning it on starts an install; turning it off keeps the files.
+    /// `true` is refused unless the gateway lists the model as a decision model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Danger at or below this value is allowed. Values outside 0 to 1 are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_threshold: Option<f64>,
     /// Danger at or above this value is denied. Values outside 0 to 1 are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_threshold: Option<f64>,
-    /// `true` drops a pair set by hand and goes back to the default pair of
-    /// the chosen flavour. Refused alongside either threshold.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub default_thresholds: bool,
-    /// A flavour with no device picks the best device that runs it.
-    pub flavour: Option<Flavour>,
-    /// A device with no flavour keeps the stored flavour.
-    pub device: Option<Device>,
+    /// The name of an AI gateway; `null` clears it. Absent = unchanged.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable = true)]
+    pub gateway: Option<Option<String>>,
+    /// The id of a model of that gateway; `null` clears it. Absent = unchanged.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable = true)]
+    pub model: Option<Option<String>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 /// One permission request to score with the AI permission model, without
@@ -404,7 +272,7 @@ pub struct TestAiPermissionResponse {
     pub risk_tags: Option<Vec<String>>,
     /// The first cap that changed an allow into an ask.
     pub cap: Option<String>,
-    /// Kev's probabilities for the decision question.
+    /// The model's probabilities for the decision question.
     pub probabilities: Option<serde_json::Value>,
 }
 

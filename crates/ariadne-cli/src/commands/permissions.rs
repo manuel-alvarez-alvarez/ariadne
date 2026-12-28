@@ -4,17 +4,16 @@ use anyhow::Result;
 use clap::Subcommand;
 
 use ariadne_api::permissions::{
-    AiPermissionsState, AiPermissionsStatusDto, Device, Flavour, LearnedPermissionDto,
-    LearnedPermissionScope, PythonDto, TestAiPermissionRequest, TestAiPermissionResponse,
-    UpdateAiPermissionsRequest,
+    AiPermissionsStatusDto, LearnedPermissionDto, LearnedPermissionScope, TestAiPermissionRequest,
+    TestAiPermissionResponse, UpdateAiPermissionsRequest,
 };
 use ariadne_client::Client;
 
 use super::resolve::{self, Kind};
 use crate::output::listing::Listing;
 use crate::output::{
-    Column, Format, Kv, UNCAPPED, age, col, dash, moment, ok_id_line, print, print_kv, print_table,
-    style, view, yes_no,
+    Column, Format, Kv, UNCAPPED, age, col, dash, moment, ok_id_line, print, print_kv, style, view,
+    yes_no,
 };
 
 #[derive(Subcommand)]
@@ -49,43 +48,30 @@ pub(crate) enum LearnedPermissionsCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum AiPermissionsCommand {
-    /// Show the AI permission settings and where the install has got to
+    /// Show the AI permission settings and whether the model can answer
     Show,
-    /// Turn the model on and start the install
-    Enable {
-        /// Wait until the install leaves "installing"
-        #[arg(long)]
-        wait: bool,
-    },
-    /// Turn the model off; the install stays on disk
+    /// Turn the model on; its gateway must list it as a decision model
+    Enable,
+    /// Turn the model off
     Disable,
-    /// Run the install again, on the settings as they stand
-    Refresh {
-        /// Wait until the install leaves "installing"
-        #[arg(long)]
-        wait: bool,
-    },
-    /// Change the decision thresholds, or the flavour and device
+    /// Choose the gateway and the model, or change the decision thresholds
     #[command(group = clap::ArgGroup::new("ai-set")
-        .args(["allow_threshold", "deny_threshold", "default_thresholds", "flavour", "device"])
+        .args(["gateway", "model", "allow_threshold", "deny_threshold"])
         .required(true)
         .multiple(true))]
     Set {
-        /// Allow danger at or below this value, 0 to 1 (default: the flavour's pair)
+        /// The AI gateway to ask, by name (see `ariadne ai-gateway ls`)
+        #[arg(long, value_name = "NAME")]
+        gateway: Option<String>,
+        /// The decision model of that gateway (see `ariadne ai-gateway models`)
+        #[arg(long, value_name = "ID")]
+        model: Option<String>,
+        /// Allow danger at or below this value, 0 to 1
         #[arg(long, value_parser = parse_threshold)]
         allow_threshold: Option<f64>,
-        /// Deny danger at or above this value, 0 to 1 (default: the flavour's pair)
+        /// Deny danger at or above this value, 0 to 1
         #[arg(long, value_parser = parse_threshold)]
         deny_threshold: Option<f64>,
-        /// Go back to the default threshold pair of the chosen flavour
-        #[arg(long, conflicts_with_all = ["allow_threshold", "deny_threshold"])]
-        default_thresholds: bool,
-        /// The Kev flavour to run: 0.8b, 4b, 9b or 27b
-        #[arg(long, value_parser = parse_flavour)]
-        flavour: Option<Flavour>,
-        /// The device to run it on: mlx, cuda or cpu
-        #[arg(long, value_parser = parse_device)]
-        device: Option<Device>,
     },
     /// Score one request with the AI permission model
     Test {
@@ -258,51 +244,50 @@ fn learned_fields(row: &LearnedPermissionDto) -> Vec<(&'static str, Kv)> {
 
 async fn run_ai(client: &Client, cmd: AiPermissionsCommand, format: Format) -> Result<()> {
     match cmd {
-        AiPermissionsCommand::Show => show(client, format).await,
-        AiPermissionsCommand::Enable { wait } => {
-            settle(
+        AiPermissionsCommand::Show => {
+            let status = client.ai_permissions_status().await?;
+            print(format, &status, || print_kv(&fields(&status)))
+        }
+        AiPermissionsCommand::Enable => {
+            update(
                 client,
+                UpdateAiPermissionsRequest {
+                    enabled: Some(true),
+                    ..Default::default()
+                },
                 format,
-                wait,
-                client
-                    .update_ai_permissions(&UpdateAiPermissionsRequest {
-                        enabled: Some(true),
-                        ..Default::default()
-                    })
-                    .await?,
             )
             .await
         }
         AiPermissionsCommand::Disable => {
-            let status = client
-                .update_ai_permissions(&UpdateAiPermissionsRequest {
+            update(
+                client,
+                UpdateAiPermissionsRequest {
                     enabled: Some(false),
                     ..Default::default()
-                })
-                .await?;
-            print_result(format, &status)
-        }
-        AiPermissionsCommand::Refresh { wait } => {
-            settle(client, format, wait, client.refresh_ai_permissions().await?).await
+                },
+                format,
+            )
+            .await
         }
         AiPermissionsCommand::Set {
+            gateway,
+            model,
             allow_threshold,
             deny_threshold,
-            default_thresholds,
-            flavour,
-            device,
         } => {
-            let status = client
-                .update_ai_permissions(&UpdateAiPermissionsRequest {
+            update(
+                client,
+                UpdateAiPermissionsRequest {
                     enabled: None,
                     allow_threshold,
                     deny_threshold,
-                    default_thresholds,
-                    flavour,
-                    device,
-                })
-                .await?;
-            print_result(format, &status)
+                    gateway: gateway.map(Some),
+                    model: model.map(Some),
+                },
+                format,
+            )
+            .await
         }
         AiPermissionsCommand::Test {
             tool,
@@ -349,127 +334,15 @@ fn test_one_line(response: &TestAiPermissionResponse) -> String {
     }
 }
 
-/// `--flavour`, refused locally before anything is sent: the daemon would
-/// refuse the same value with a 422, but a round trip is not needed to know
-/// the four flavours from a typo.
-fn parse_flavour(s: &str) -> Result<Flavour, String> {
-    Flavour::parse(s).ok_or_else(|| format!("flavour must be 0.8b, 4b, 9b or 27b, not `{s}`"))
-}
-
-/// `--device`, refused locally the same way.
-fn parse_device(s: &str) -> Result<Device, String> {
-    Device::parse(s).ok_or_else(|| format!("device must be mlx, cuda or cpu, not `{s}`"))
-}
-
-async fn show(client: &Client, format: Format) -> Result<()> {
-    let status = client.ai_permissions_status().await?;
-    match format {
-        Format::Json => crate::output::print_json(&status),
-        Format::Table => {
-            print_kv(&fields(&status));
-            outln!();
-            print_table(FLAVOURS_TABLE, &flavour_rows(&status))
-        }
-    }
-}
-
-const FLAVOURS_TABLE: &[Column] = &[
-    col("flavour", UNCAPPED),
-    col("device", UNCAPPED),
-    col("can run", UNCAPPED),
-    col("reason", 40),
-    col("slow", UNCAPPED),
-];
-
-/// One row per flavour and device combination, unavailable ones included.
-fn flavour_rows(status: &AiPermissionsStatusDto) -> Vec<Vec<String>> {
-    status
-        .flavours
-        .iter()
-        .flat_map(|flavour_options| {
-            flavour_options.devices.iter().map(move |device| {
-                vec![
-                    flavour_options.flavour.as_str().to_string(),
-                    device.device.as_str().to_string(),
-                    yes_no(device.can_run, "no"),
-                    dash(device.reason.as_deref()),
-                    yes_no(device.slow, "no"),
-                ]
-            })
-        })
-        .collect()
-}
-
-/// `--wait` on `enable` and `refresh`: neither answers with anything but
-/// `installing` once it has actually started an install, so there is nothing
-/// to wait for when the settings did not change.
-async fn settle(
-    client: &Client,
-    format: Format,
-    wait: bool,
-    status: AiPermissionsStatusDto,
-) -> Result<()> {
-    if !wait {
-        return print_result(format, &status);
-    }
-    let status = wait_for_settled(client, status).await?;
-    if status.state == AiPermissionsState::Failed {
-        anyhow::bail!(
-            status
-                .last_error
-                .clone()
-                .unwrap_or_else(|| "the install failed".to_string())
-        );
-    }
-    print_result(format, &status)
-}
-
-/// Block until `state` leaves `installing`, by following `ai_permissions_updated` on
-/// the daemon's domain event stream — the same stream `ariadne events`
-/// already follows, which is what "the CLI has a helper for it" means here.
-///
-/// The stream carries no replay (`Client::stream`), and the install is a
-/// background task that can finish between the `PUT`'s own answer and this
-/// connection opening — instantly, on the stub installer a test uses. A
-/// status read right after subscribing, before any frame is read, catches
-/// that: nothing published from the subscribe onward is missed, so what is
-/// missed can only be older than the status this reads. The same read again
-/// once the connection ends without a settled event covers a dropped
-/// connection the same way.
-async fn wait_for_settled(
-    client: &Client,
-    initial: AiPermissionsStatusDto,
-) -> Result<AiPermissionsStatusDto> {
-    if initial.state != AiPermissionsState::Installing {
-        return Ok(initial);
-    }
-    let mut stream = client.stream("/v1/events/stream").await?;
-    let status = client.ai_permissions_status().await?;
-    if status.state != AiPermissionsState::Installing {
-        return Ok(status);
-    }
-    while let Some(frame) = stream.next().await {
-        let frame = frame?;
-        if frame.event == "ai_permissions_updated" {
-            let status: AiPermissionsStatusDto = serde_json::from_str(&frame.data)?;
-            if status.state != AiPermissionsState::Installing {
-                return Ok(status);
-            }
-        }
-    }
-    let status = client.ai_permissions_status().await?;
-    if status.state == AiPermissionsState::Installing {
-        anyhow::bail!("the connection ended before the install finished");
-    }
-    Ok(status)
-}
-
-fn print_result(format: Format, status: &AiPermissionsStatusDto) -> Result<()> {
-    print(format, status, || outln!("{}", one_line(status)))
+/// Send one change, and print the status it left.
+async fn update(client: &Client, req: UpdateAiPermissionsRequest, format: Format) -> Result<()> {
+    let status = client.update_ai_permissions(&req).await?;
+    print(format, &status, || outln!("{}", one_line(&status)))
 }
 
 /// The one line a mutation ends on: `the AI permission model is now <state>`, coloured and
-/// glyphed exactly as `ariadne events` paints the same word in a stream.
+/// glyphed exactly as `ariadne events` paints the same word in a stream, with
+/// the reason where the model is on and cannot answer.
 fn one_line(status: &AiPermissionsStatusDto) -> String {
     let color = view().color;
     let word = status.state.as_str();
@@ -478,79 +351,27 @@ fn one_line(status: &AiPermissionsStatusDto) -> String {
         (true, Some(glyph)) => format!("{glyph} {word}"),
         _ => word.to_string(),
     };
-    format!(
+    let line = format!(
         "the AI permission model is now {}",
         style::paint(color, sty, &painted)
-    )
+    );
+    match &status.unavailable_reason {
+        Some(reason) => format!("{line}: {reason}"),
+        None => line,
+    }
 }
 
-/// `show`'s key/value block: every field of the status, in the order the
-/// ticket lists them.
+/// `show`'s key/value block: every field of the status.
 fn fields(status: &AiPermissionsStatusDto) -> Vec<(&'static str, Kv)> {
     vec![
         ("enabled", yes_no(status.enabled, "no").into()),
+        ("gateway", dash(status.gateway.as_deref()).into()),
+        ("model", dash(status.model.as_deref()).into()),
         ("state", Kv::status(status.state.as_str())),
-        ("python", python_field(&status.python).into()),
+        ("reason", dash(status.unavailable_reason.as_deref()).into()),
         ("allow threshold", status.allow_threshold.to_string().into()),
         ("deny threshold", status.deny_threshold.to_string().into()),
-        (
-            "thresholds",
-            match status.thresholds_default {
-                true => "flavour default",
-                false => "set by hand",
-            }
-            .into(),
-        ),
-        ("flavour", status.flavour.as_str().into()),
-        ("device", status.device.as_str().into()),
-        ("hardware", hardware_field(&status.hardware).into()),
-        (
-            "installed release",
-            dash(status.installed_release.as_deref()).into(),
-        ),
-        (
-            "latest release",
-            dash(status.latest_release.as_deref()).into(),
-        ),
-        ("weights", yes_no(status.weights_present, "no").into()),
-        ("endpoint", dash(status.endpoint.as_deref()).into()),
-        (
-            "last refresh",
-            last_refresh(status.last_refresh_at.as_deref()),
-        ),
-        ("last error", dash(status.last_error.as_deref()).into()),
     ]
-}
-
-fn python_field(python: &PythonDto) -> String {
-    match (&python.path, &python.version) {
-        (Some(path), Some(version)) => format!("{version} at {path}"),
-        _ => "not found".to_string(),
-    }
-}
-
-fn hardware_field(hardware: &ariadne_api::permissions::HardwareDto) -> String {
-    let memory_gb = hardware.memory_bytes / (1024 * 1024 * 1024);
-    match &hardware.gpu {
-        Some(gpu) => format!(
-            "{} {}, {memory_gb} GB RAM, {} ({} GB VRAM)",
-            hardware.os,
-            hardware.arch,
-            gpu.name,
-            gpu.vram_bytes / (1024 * 1024 * 1024)
-        ),
-        None => format!(
-            "{} {}, {memory_gb} GB RAM, no GPU",
-            hardware.os, hardware.arch
-        ),
-    }
-}
-
-fn last_refresh(at: Option<&str>) -> Kv {
-    match at {
-        Some(rfc3339) => age(rfc3339, chrono::Utc::now()).into(),
-        None => "never".into(),
-    }
 }
 
 /// A threshold flag, refused locally before anything is sent: the daemon would
@@ -568,18 +389,16 @@ fn parse_threshold(s: &str) -> Result<f64, String> {
 mod tests {
     use super::*;
 
-    use std::convert::Infallible;
     use std::sync::{Arc, Mutex};
 
     use axum::extract::State;
     use axum::http::StatusCode;
-    use axum::response::sse::{Event, Sse};
     use axum::routing::{get, post, put};
     use axum::{Json, Router};
-    use futures_util::stream;
     use serde_json::json;
 
     use ariadne_api::error::ErrorBody;
+    use ariadne_api::permissions::AiPermissionsState;
     use ariadne_client::ClientError;
 
     fn status(state: AiPermissionsState) -> AiPermissionsStatusDto {
@@ -587,48 +406,11 @@ mod tests {
             enabled: true,
             allow_threshold: 0.2,
             deny_threshold: 0.8,
-            thresholds_default: false,
-            flavour: Flavour::Kev4B,
-            device: Device::Mlx,
-            hardware: ariadne_api::permissions::HardwareDto {
-                os: "macos".into(),
-                arch: "aarch64".into(),
-                memory_bytes: 64 * 1024 * 1024 * 1024,
-                gpu: None,
-            },
-            flavours: flavour_options(),
-            python: PythonDto {
-                path: Some("/usr/bin/python3".into()),
-                version: Some("3.12.1".into()),
-                ok: true,
-            },
+            gateway: Some("omlx".into()),
+            model: Some("d3-ultra".into()),
             state,
-            installed_release: Some("v0.1.4".into()),
-            latest_release: Some("v0.1.4".into()),
-            weights_present: true,
-            endpoint: Some("http://127.0.0.1:8900".into()),
-            last_refresh_at: Some("2026-09-20T10:00:00Z".into()),
-            last_error: None,
+            unavailable_reason: None,
         }
-    }
-
-    fn flavour_options() -> Vec<ariadne_api::permissions::FlavourOptionsDto> {
-        Flavour::ALL
-            .into_iter()
-            .map(|flavour| ariadne_api::permissions::FlavourOptionsDto {
-                flavour,
-                devices: Device::ALL
-                    .into_iter()
-                    .map(|device| ariadne_api::permissions::DeviceOptionDto {
-                        device,
-                        can_run: flavour == Flavour::Kev4B && device == Device::Mlx,
-                        reason: (flavour != Flavour::Kev4B || device != Device::Mlx)
-                            .then(|| "needs 24 GB RAM, found 8 GB".to_string()),
-                        slow: device == Device::Cpu && flavour != Flavour::Kev08B,
-                    })
-                    .collect(),
-            })
-            .collect()
     }
 
     fn learned() -> LearnedPermissionDto {
@@ -903,77 +685,38 @@ mod tests {
         );
     }
 
-    /// Every field of the status shows up in the block, in words a person
-    /// reads rather than the wire's own spelling: python names its path and
-    /// version together, and the hardware names the OS, the RAM and the GPU.
     #[test]
-    fn show_renders_every_field() {
-        let text = crate::output::kv_block(
-            &fields(&status(AiPermissionsState::Ready)),
-            &crate::output::View::plain(),
-        );
-        for expected in [
-            "yes",
-            "ready",
-            "3.12.1 at /usr/bin/python3",
-            "0.8",
-            "4b",
-            "mlx",
-            "macos aarch64",
-            "64 GB RAM",
-            "v0.1.4",
-            "http://127.0.0.1:8900",
-            "last refresh",
-        ] {
-            assert!(
-                text.contains(expected),
-                "{expected:?} missing from:\n{text}"
-            );
-        }
-
-        let missing_python = AiPermissionsStatusDto {
-            python: PythonDto {
-                path: None,
-                version: None,
-                ok: false,
-            },
-            last_refresh_at: None,
-            ..status(AiPermissionsState::Disabled)
-        };
-        let text = crate::output::kv_block(&fields(&missing_python), &crate::output::View::plain());
-        assert!(text.contains("not found"), "{text}");
-        assert!(text.contains("never"), "{text}");
-    }
-
-    #[test]
-    fn show_omits_the_built_in_configuration() {
-        let status = AiPermissionsStatusDto {
-            last_refresh_at: None,
-            ..status(AiPermissionsState::Ready)
+    fn show_prints_the_gateway_the_model_the_state_and_the_reason() {
+        let shown = |status: &AiPermissionsStatusDto| {
+            crate::output::kv_block(&fields(status), &crate::output::View::plain())
         };
         assert_eq!(
-            crate::output::kv_block(&fields(&status), &crate::output::View::plain()),
-            "enabled            yes\nstate              ● ready\npython             3.12.1 at /usr/bin/python3\nallow threshold    0.2\ndeny threshold     0.8\nthresholds         set by hand\nflavour            4b\ndevice             mlx\nhardware           macos aarch64, 64 GB RAM, no GPU\ninstalled release  v0.1.4\nlatest release     v0.1.4\nweights            yes\nendpoint           http://127.0.0.1:8900\nlast refresh       never\nlast error         -"
+            shown(&AiPermissionsStatusDto {
+                unavailable_reason: Some("AI gateway omlx does not exist".into()),
+                ..status(AiPermissionsState::Unavailable)
+            }),
+            "enabled          yes\ngateway          omlx\nmodel            d3-ultra\nstate            ✗ unavailable\nreason           AI gateway omlx does not exist\nallow threshold  0.2\ndeny threshold   0.8"
         );
+        let unset = shown(&AiPermissionsStatusDto {
+            enabled: false,
+            gateway: None,
+            model: None,
+            ..status(AiPermissionsState::Disabled)
+        });
+        assert!(unset.contains("gateway          -"), "{unset}");
+        assert!(unset.contains("reason           -"), "{unset}");
     }
 
-    /// The flavour and device table lists every combination, unavailable
-    /// ones included, with the reason and the slow note.
+    /// The line a change ends on says why a model that is on cannot answer.
     #[test]
-    fn flavour_rows_lists_every_flavour_and_device() {
-        let rows = flavour_rows(&status(AiPermissionsState::Ready));
-        assert_eq!(rows.len(), 4 * 3);
-        let mlx_4b = rows
-            .iter()
-            .find(|row| row[0] == "4b" && row[1] == "mlx")
-            .unwrap();
-        assert_eq!(mlx_4b[2], "yes", "{mlx_4b:?}");
-        let cuda_4b = rows
-            .iter()
-            .find(|row| row[0] == "4b" && row[1] == "cuda")
-            .unwrap();
-        assert_eq!(cuda_4b[2], "no", "{cuda_4b:?}");
-        assert_eq!(cuda_4b[3], "needs 24 GB RAM, found 8 GB");
+    fn a_change_ends_on_the_state_and_its_reason() {
+        let line = one_line(&AiPermissionsStatusDto {
+            unavailable_reason: Some("no model is selected".into()),
+            ..status(AiPermissionsState::Unavailable)
+        });
+        assert!(line.contains("unavailable"), "{line}");
+        assert!(line.ends_with(": no model is selected"), "{line}");
+        assert!(one_line(&status(AiPermissionsState::Ready)).ends_with("ready"));
     }
 
     /// One route, capturing every body it is sent — what every body-shape
@@ -1055,14 +798,13 @@ mod tests {
     }
 
     /// `enable` sends `{"enabled": true}` and nothing else.
-    /// or threshold key at all, `null` or otherwise.
     #[tokio::test]
     async fn enable_sends_enabled_true_and_nothing_else() {
         let (client, server, seen) = capturing_put().await;
 
         run(
             &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Enable { wait: false }),
+            PermissionsCommand::Ai(AiPermissionsCommand::Enable),
             Format::Json,
         )
         .await
@@ -1072,42 +814,18 @@ mod tests {
         assert_eq!(seen.lock().unwrap()[0], json!({"enabled": true}));
     }
 
-    /// `set --flavour` alone sends `{"flavour": "9b"}` and nothing else.
+    /// `set --gateway --model` sends both fields and nothing else.
     #[tokio::test]
-    async fn set_flavour_sends_the_flavour_alone() {
+    async fn set_gateway_and_model_sends_both_fields_and_nothing_else() {
         let (client, server, seen) = capturing_put().await;
 
         run(
             &client,
             PermissionsCommand::Ai(AiPermissionsCommand::Set {
+                gateway: Some("omlx".into()),
+                model: Some("d3-ultra".into()),
                 allow_threshold: None,
                 deny_threshold: None,
-                default_thresholds: false,
-                flavour: Some(Flavour::Kev9B),
-                device: None,
-            }),
-            Format::Json,
-        )
-        .await
-        .unwrap();
-        server.abort();
-
-        assert_eq!(seen.lock().unwrap()[0], json!({"flavour": "9b"}));
-    }
-
-    /// `set --flavour --device` sends both fields and nothing else.
-    #[tokio::test]
-    async fn set_flavour_and_device_sends_both_fields() {
-        let (client, server, seen) = capturing_put().await;
-
-        run(
-            &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Set {
-                allow_threshold: None,
-                deny_threshold: None,
-                default_thresholds: false,
-                flavour: Some(Flavour::Kev08B),
-                device: Some(Device::Cpu),
             }),
             Format::Json,
         )
@@ -1117,43 +835,7 @@ mod tests {
 
         assert_eq!(
             seen.lock().unwrap()[0],
-            json!({"flavour": "0.8b", "device": "cpu"})
-        );
-    }
-
-    /// The daemon's refusal of an unsupported combination survives whole.
-    #[tokio::test]
-    async fn set_prints_the_daemons_flavour_unsupported_refusal() {
-        async fn refused() -> (StatusCode, Json<ErrorBody>) {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(ErrorBody::new(
-                    "flavour_unsupported",
-                    "needs 24 GB VRAM, found 8 GB",
-                )),
-            )
-        }
-        let app = Router::new().route("/v1/permissions/ai", put(refused));
-        let (client, server) = serve(app).await;
-
-        let err = run(
-            &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Set {
-                allow_threshold: None,
-                deny_threshold: None,
-                default_thresholds: false,
-                flavour: Some(Flavour::Kev9B),
-                device: Some(Device::Cuda),
-            }),
-            Format::Table,
-        )
-        .await
-        .unwrap_err();
-        server.abort();
-
-        assert_eq!(
-            err.downcast_ref::<ClientError>().unwrap().human(),
-            "needs 24 GB VRAM, found 8 GB"
+            json!({"gateway": "omlx", "model": "d3-ultra"})
         );
     }
 
@@ -1167,9 +849,8 @@ mod tests {
             PermissionsCommand::Ai(AiPermissionsCommand::Set {
                 allow_threshold: Some(0.2),
                 deny_threshold: Some(0.8),
-                default_thresholds: false,
-                flavour: None,
-                device: None,
+                gateway: None,
+                model: None,
             }),
             Format::Json,
         )
@@ -1180,44 +861,6 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap()[0],
             json!({"allow_threshold": 0.2, "deny_threshold": 0.8})
-        );
-    }
-
-    /// `set --default-thresholds` sends `{"default_thresholds": true}` and
-    /// nothing else.
-    #[tokio::test]
-    async fn set_default_thresholds_sends_the_flag_alone() {
-        let (client, server, seen) = capturing_put().await;
-
-        run(
-            &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Set {
-                allow_threshold: None,
-                deny_threshold: None,
-                default_thresholds: true,
-                flavour: None,
-                device: None,
-            }),
-            Format::Json,
-        )
-        .await
-        .unwrap();
-        server.abort();
-
-        assert_eq!(seen.lock().unwrap()[0], json!({"default_thresholds": true}));
-    }
-
-    /// `show` names a flavour default as such.
-    #[test]
-    fn show_names_a_default_pair() {
-        let status = AiPermissionsStatusDto {
-            thresholds_default: true,
-            ..status(AiPermissionsState::Ready)
-        };
-        let shown = crate::output::kv_block(&fields(&status), &crate::output::View::plain());
-        assert!(
-            shown.contains("thresholds         flavour default"),
-            "{shown}"
         );
     }
 
@@ -1242,9 +885,8 @@ mod tests {
             PermissionsCommand::Ai(AiPermissionsCommand::Set {
                 allow_threshold: Some(0.8),
                 deny_threshold: Some(0.8),
-                default_thresholds: false,
-                flavour: None,
-                device: None,
+                gateway: None,
+                model: None,
             }),
             Format::Table,
         )
@@ -1258,147 +900,71 @@ mod tests {
         );
     }
 
-    /// The daemon's message survives whole, and `ai_disabled` picks up the
-    /// hint that names the command which fixes it.
+    /// The daemon's refusal of a model it cannot turn on survives whole.
     #[tokio::test]
-    async fn refresh_keeps_the_daemons_message_and_adds_the_hint_on_ai_disabled() {
+    async fn enable_prints_why_the_daemon_refuses_the_model() {
         async fn refused() -> (StatusCode, Json<ErrorBody>) {
             (
-                StatusCode::CONFLICT,
+                StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ErrorBody::new(
-                    "ai_disabled",
-                    "the AI permission model is off; turn it on before refreshing it",
+                    "invalid_request",
+                    "the AI permission model cannot be turned on: no AI gateway is selected",
                 )),
             )
         }
-        let app = Router::new().route("/v1/permissions/ai/refresh", post(refused));
+        let app = Router::new().route("/v1/permissions/ai", put(refused));
         let (client, server) = serve(app).await;
 
         let err = run(
             &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Refresh { wait: false }),
+            PermissionsCommand::Ai(AiPermissionsCommand::Enable),
             Format::Table,
         )
         .await
         .unwrap_err();
         server.abort();
 
-        let client_error = err.downcast_ref::<ClientError>().unwrap();
         assert_eq!(
-            client_error.human(),
-            "the AI permission model is off; turn it on before refreshing it"
-        );
-        assert_eq!(
-            crate::error::human_line(&err),
-            "the AI permission model is off; turn it on before refreshing it (run ariadne permissions ai enable)"
+            err.downcast_ref::<ClientError>().unwrap().human(),
+            "the AI permission model cannot be turned on: no AI gateway is selected"
         );
     }
 
-    /// `enable --wait` blocks on the event stream until `ai_permissions_updated`
-    /// leaves `installing`, and returns the settled status.
+    /// The daemon's message survives whole, and `ai_disabled` picks up the
+    /// hint that names the command which fixes it.
     #[tokio::test]
-    async fn enable_wait_returns_once_the_stream_answers_ready() {
-        async fn put_installing() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Installing))
-        }
-        async fn get_installing() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Installing))
-        }
-        async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
-            let ready = Event::default()
-                .event("ai_permissions_updated")
-                .data(serde_json::to_string(&status(AiPermissionsState::Ready)).unwrap());
-            Sse::new(stream::once(async move { Ok(ready) }))
-        }
-        let app = Router::new()
-            .route(
-                "/v1/permissions/ai",
-                put(put_installing).get(get_installing),
+    async fn test_keeps_the_daemons_message_and_adds_the_hint_on_ai_disabled() {
+        async fn refused() -> (StatusCode, Json<ErrorBody>) {
+            (
+                StatusCode::CONFLICT,
+                Json(ErrorBody::new(
+                    "ai_disabled",
+                    "the AI permission model is off; turn it on before testing a request",
+                )),
             )
-            .route("/v1/events/stream", get(events));
-        let (client, server) = serve(app).await;
-
-        run(
-            &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Enable { wait: true }),
-            Format::Json,
-        )
-        .await
-        .unwrap();
-        server.abort();
-    }
-
-    /// `enable --wait` exits with the daemon's own failure message once the
-    /// stream reports `failed`.
-    #[tokio::test]
-    async fn enable_wait_fails_with_the_last_error_on_a_failed_install() {
-        async fn put_installing() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Installing))
         }
-        async fn get_installing() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Installing))
-        }
-        async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
-            let failed = AiPermissionsStatusDto {
-                last_error: Some("pip install failed: no matching distribution".into()),
-                ..status(AiPermissionsState::Failed)
-            };
-            let frame = Event::default()
-                .event("ai_permissions_updated")
-                .data(serde_json::to_string(&failed).unwrap());
-            Sse::new(stream::once(async move { Ok(frame) }))
-        }
-        let app = Router::new()
-            .route(
-                "/v1/permissions/ai",
-                put(put_installing).get(get_installing),
-            )
-            .route("/v1/events/stream", get(events));
+        let app = Router::new().route("/v1/permissions/ai/test", post(refused));
         let (client, server) = serve(app).await;
 
         let err = run(
             &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Enable { wait: true }),
-            Format::Json,
+            PermissionsCommand::Ai(AiPermissionsCommand::Test {
+                tool: "Bash".into(),
+                kind: None,
+                input: json!({}),
+                options: Vec::new(),
+                locations: Vec::new(),
+                workspace: None,
+            }),
+            Format::Table,
         )
         .await
         .unwrap_err();
         server.abort();
 
         assert_eq!(
-            err.to_string(),
-            "pip install failed: no matching distribution"
+            crate::error::human_line(&err),
+            "the AI permission model is off; turn it on before testing a request (run ariadne permissions ai enable)"
         );
-    }
-
-    /// The install can finish between the `PUT`'s own `installing` answer
-    /// and this connection opening — the daemon's stream carries no replay,
-    /// so an event published before a subscriber connects reaches nobody.
-    /// The status read right after subscribing is what catches it: this
-    /// stream never sends a single frame, and `--wait` still returns.
-    #[tokio::test]
-    async fn enable_wait_refetches_status_for_an_install_that_already_settled() {
-        async fn put_installing() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Installing))
-        }
-        async fn get_ready() -> Json<AiPermissionsStatusDto> {
-            Json(status(AiPermissionsState::Ready))
-        }
-        async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
-            Sse::new(stream::pending())
-        }
-        let app = Router::new()
-            .route("/v1/permissions/ai", put(put_installing).get(get_ready))
-            .route("/v1/events/stream", get(events));
-        let (client, server) = serve(app).await;
-
-        run(
-            &client,
-            PermissionsCommand::Ai(AiPermissionsCommand::Enable { wait: true }),
-            Format::Json,
-        )
-        .await
-        .unwrap();
-        server.abort();
     }
 }

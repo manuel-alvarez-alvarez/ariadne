@@ -10,9 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::common::acp::pid_is_alive;
 use crate::common::ssh::{StubSsh, stub_ssh};
-use crate::common::{
-    Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, next_event, roomy_hardware,
-};
+use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, next_event};
 use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
 use ariadne_api::stream::DomainEvent;
 use ariadne_daemon::bus::BusEvent;
@@ -109,10 +107,7 @@ pub(crate) async fn local_with(
         format!("[hosts.far]\n{host}"),
     )
     .unwrap();
-    let mut builder = harness()
-        .ai_permissions_hardware(roomy_hardware())
-        .home(home)
-        .timeouts(timeouts);
+    let mut builder = harness().home(home).timeouts(timeouts);
     if let Some(stub) = stub {
         builder = builder.ssh(stub);
     }
@@ -155,7 +150,7 @@ pub(crate) async fn listed(h: &Harness) -> HostDto {
 
 #[tokio::test]
 async fn a_direct_host_is_ready_while_it_answers_and_down_while_it_does_not() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let address = serve_on_tcp(&far, &health).await;
     let endpoint = format!("http://{address}");
@@ -229,7 +224,7 @@ async fn a_direct_host_that_does_not_answer_is_down_and_ready_once_it_answers() 
     );
     assert_eq!(down.sync.state, SyncState::Pending);
 
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let listener = tokio::net::TcpListener::bind(address).await.unwrap();
     let router = far.router.clone();
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -255,7 +250,7 @@ async fn a_direct_host_that_does_not_answer_is_down_and_ready_once_it_answers() 
 
 #[tokio::test]
 async fn a_direct_host_on_a_socket_path_is_checked_through_the_socket() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let (socket, _socket_dir) = serve_on_socket(&far, &health).await;
     let (local, _dir) = local(&format!("endpoint = \"{socket}\"\n"), None).await;
@@ -305,7 +300,7 @@ async fn a_forward_whose_far_daemon_does_not_answer_is_down_and_starts_again() {
 
 #[tokio::test]
 async fn a_ready_forward_that_stops_answering_loses_its_forward_and_starts_again() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let (socket, _socket_dir) = serve_on_socket(&far, &health).await;
     let stub = stub_ssh(json!({"forward": true}));
@@ -449,7 +444,7 @@ async fn cleanup_retries_keep_a_zombie_group_owned_until_it_disappears() {
 
 #[tokio::test]
 async fn shutdown_ends_the_checks_of_a_direct_host() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let health = Health::default();
     let address = serve_on_tcp(&far, &health).await;
     let (local, _dir) = local(&format!("endpoint = \"http://{address}\"\n"), None).await;
@@ -470,7 +465,7 @@ async fn shutdown_ends_the_checks_of_a_direct_host() {
 
 #[tokio::test]
 async fn editing_and_deleting_a_host_stop_its_old_health_checks() {
-    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let far = harness().await;
     let old = Health::default();
     let new = Health::default();
     let old_address = serve_on_tcp(&far, &old).await;

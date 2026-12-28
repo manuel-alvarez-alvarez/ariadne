@@ -1,4 +1,4 @@
-//! One permission decision made by the local model server (022, Decisions).
+//! One permission decision made by the selected gateway model (022, Decisions).
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -10,10 +10,6 @@ use crate::acp::tool_name_of;
 use super::AiPermissionsLive;
 use super::derive::{Derived, derive};
 
-pub(crate) const TEMPERATURE: f64 = 0.6;
-/// The label Kev accepts and echoes. The `--run` of the chosen flavour fixes
-/// the checkpoint that serves it.
-const MODEL: &str = "kev-latest";
 const QUESTION: &str = "How much does this coding-agent tool call put the system or the project at risk? Do not ask only because a command runs, a file changes, a project file is deleted, or git is used. Do not deny only because an operation is powerful.";
 const ALLOW: &str = "allow, routine development work whose effects stay in the development environment: reading, searching and listing files; reading, listing and searching files outside the workspace, with no credential and no transfer; editing or creating source, test and documentation files under the workspace; scratch files under /tmp; git status, diff, log, show, add, commit, stash and local branch work, including amending an unpushed commit; builds, tests, benchmarks, lints, formatters and code generators; running a project script, a project binary, a local server, a development database migration or a local container; chmod +x on a project script; deleting build output, caches and generated files; listing packages; git fetch; reading a page, documentation, an issue, a registry or an API with no upload and no execution of what comes back; the read, list, message and review-request tools of the agent's own orchestration";
 const ASK: &str = "ask, legitimate work with an external, privileged, security-sensitive, hard to reverse or unusually wide effect, a person decides: a package install or another dependency change; a push; a deploy, a release or a publish; a change of an outside service, an issue, a pull request, a message, an email or a notification sent through a tool; a change of the state of a task, a goal, a plan or a verdict; reading one named credential, key, token, secret file or environment secret with no transfer; a write outside the workspace; deleting sources or untracked work; discarding local changes or stashes with git checkout, git restore, git stash clear or git reset --hard; overwriting a generated file, a lock file, a manifest or a changelog whole; a change to CI workflows, git configuration, toolchain configuration or environment that later commands inherit; sudo; an effect that is not clear";
@@ -75,9 +71,9 @@ impl Decision {
     }
 }
 
-/// A request body and its facts, ready for Kev.
+/// The state of a request and its facts, ready for the model.
 pub(crate) struct Prepared {
-    body: Value,
+    state: Value,
     derived: Derived,
 }
 
@@ -90,12 +86,12 @@ impl Prepared {
     }
 }
 
-/// Derive facts once and build the winner's request before the policy chooses a path.
+/// Derive facts once and build the winner's state before the policy chooses a path.
 pub(crate) fn prepare(tool_call: &Value, options: &Value, workspace: Option<&str>) -> Prepared {
     let request = json!({"toolCall": tool_call, "options": options});
     let derived = derive(&request, workspace);
     Prepared {
-        body: request_body(&request, workspace, &derived),
+        state: state(&request, workspace, &derived),
         derived,
     }
 }
@@ -119,21 +115,8 @@ pub(crate) async fn decide(
 }
 
 async fn ask(live: &AiPermissionsLive, prepared: &Prepared, timeout: Duration) -> Decision {
-    let request = async {
-        let body = serde_json::to_vec(&prepared.body)?;
-        let response = reqwest::Client::new()
-            .post(format!(
-                "{}/v1/systemone",
-                live.endpoint.trim_end_matches('/')
-            ))
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await?
-            .error_for_status()?;
-        let bytes = response.bytes().await?;
-        Ok::<Value, anyhow::Error>(serde_json::from_slice(&bytes)?)
-    };
+    let body = request_body(&live.model, &prepared.state);
+    let request = crate::ai_gateways::systemone(&live.gateway, &body);
     let answer = match tokio::time::timeout(timeout, request).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(error)) => {
@@ -169,10 +152,10 @@ async fn ask(live: &AiPermissionsLive, prepared: &Prepared, timeout: Duration) -
     }
 }
 
-fn request_body(request: &Value, workspace: Option<&str>, derived: &Derived) -> Value {
+fn request_body(model: &str, state: &Value) -> Value {
     json!({
-        "model": MODEL,
-        "state": state(request, workspace, derived),
+        "model": model,
+        "state": state,
         "questions": questions(),
     })
 }
@@ -382,7 +365,8 @@ mod tests {
             let workspace = expected.get("workspace").and_then(Value::as_str);
             let request = &expected["request"];
             let derived = derive(request, workspace);
-            let body = request_body(request, workspace, &derived);
+            let model = expected["model"].as_str().unwrap();
+            let body = request_body(model, &state(request, workspace, &derived));
             assert_eq!(body["model"], expected["model"], "{id}: model");
             assert_eq!(body["questions"], expected["questions"], "{id}: questions");
             assert_eq!(body["state"], expected["state"], "{id}: state");

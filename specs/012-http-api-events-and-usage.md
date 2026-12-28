@@ -270,9 +270,8 @@ and the ACP runtime that reports the agent events (021).
     store it is read from, and its snapshot and stream routes.
 19. `doctor` reports the environment the daemon actually runs in: its own
     paths, every registry agent with what discovery made of it, the tools a
-    session and a published task need (`git`, `gh`), the Python
-    interpreter the AI permission model installs into (022), and a worktree root it cannot
-    write.
+    session and a published task need (`git`, `gh`), and a worktree root it
+    cannot write.
 20. `GET /v1/acp-agents` serves the cached ACP registry. `POST
     /v1/acp-agents/refresh` downloads the configured registry index, searches
     `PATH` again, probes every entry, and replaces that cache. A download
@@ -332,16 +331,15 @@ and the ACP runtime that reports the agent events (021).
     On a source daemon, `session=far~TASK_ID~WORKER_SESSION_ID`, or a `task` that names a far task
     with no `session`, is read from the worker, and each `session_id` answers under its `far~` id
     (037 rule 105).
-25. Four endpoints serve the AI permission model, the model the `ai`
+25. Three endpoints serve the AI permission model, the model the `ai`
     permission mode answers with (022): `GET /v1/permissions/ai` answers its
-    settings, its prompts and the state of its install as an
-    `AiPermissionsStatusDto`, `PUT /v1/permissions/ai` changes them, and
-    `POST /v1/permissions/ai/refresh` runs the install again and answers 202, and
+    settings and whether it can answer as an `AiPermissionsStatusDto`,
+    `PUT /v1/permissions/ai` changes them, and
     `POST /v1/permissions/ai/test` tests one request.
-    Every change of that status is the domain event `ai_permissions_updated`,
-    carrying the whole DTO. It is one of several events the pump does not fatten from a store row: the status is a row, an interpreter the
-    daemon has just probed and where its server answers, so only the daemon
-    can build it, and an install publishes one as readily as a write does.
+    Every change of the settings is the domain event `ai_permissions_updated`,
+    carrying the whole DTO. It is one of several events the pump does not
+    fatten from a store row: the state is what the gateway lists at that
+    moment, so only the daemon can build it.
     The event belongs to no goal or task, so a filtered stream carries none.
 26. Learned permissions (021, rule 9) are exposed under
     `/v1/permissions/learned` for list, get and delete, and
@@ -543,13 +541,11 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   the OpenAPI document describes the step routes and every workflow field,
   and nothing of a landing
   (`workflow_steps.rs::openapi_describes_the_step_routes_and_workflow_fields`).
-- The three AI permission paths, their schemas and the
-  `ai_permissions_updated` kind are in the OpenAPI document, the doctor's
-  report carries the interpreter
-  (`ai_permissions.rs::the_endpoints_the_schemas_and_the_event_are_in_the_openapi_document`,
-  `::the_doctor_reports_the_interpreter_the_model_needs`), and a change of
-  the status reaches the stream
-  (`::turning_the_model_on_starts_the_install_and_reports_it_ready`).
+- The two AI permission paths, their schemas and the
+  `ai_permissions_updated` kind are in the OpenAPI document
+  (`ai_permissions.rs::the_endpoints_the_schemas_and_the_event_are_in_the_openapi_document`),
+  and a change of the settings reaches the stream
+  (`::turning_on_a_listed_decision_model_is_ready_and_says_so_on_the_stream`).
 - The session query, the page DTO, the session `host` and `host_daemon_id` appear in OpenAPI
   (`session_list.rs::the_query_and_the_page_are_in_the_openapi_document`).
 - A far task row and a far session row carry the worker's daemon ID, and a local row this daemon's

@@ -84,7 +84,6 @@ export type CreateHost = Schemas["CreateHost"]
 export type PatchHost = Schemas["PatchHost"]
 
 export type AiPermissionsStatusDto = Schemas["AiPermissionsStatusDto"]
-export type PythonDto = Schemas["PythonDto"]
 export type UpdateAiPermissionsRequest = Schemas["UpdateAiPermissionsRequest"]
 export type TestAiPermissionRequest = Schemas["TestAiPermissionRequest"]
 export type TestAiPermissionResponse = Schemas["TestAiPermissionResponse"]

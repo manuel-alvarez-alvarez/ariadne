@@ -326,8 +326,8 @@ changes them, toward a host that has the part:
       and `forge.poll_interval_minutes` (037 rules 26 and 122);
     - `learned:<host repository id>:<tool name>:<level>:<key>`: the fields
       that `POST /v1/permissions/learned` writes (037 rule 27);
-    - `ai`: `enabled`, the thresholds or `default_thresholds`, and `flavour`,
-      not `device` (037 rule 28);
+    - `ai`: `enabled`, both thresholds, and the `gateway` and `model` of the
+      AI permission model (037 rule 28);
     - `model_rank:<model id>` and `model_disabled:<model id>`: the rank of a
       model that has one, and a model that is turned off. A key exists only
       where the setting does, so a rank or a flag that only the host has is
