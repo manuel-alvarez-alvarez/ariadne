@@ -674,3 +674,27 @@ async fn the_ranking_ends_at_its_time_limit_while_the_store_stalls() {
         [("stub:silent".into(), None), ("stub:quick".into(), None)]
     );
 }
+
+/// The limit of the rule that no rank changes: `local` cannot keep a rank that
+/// it did not read, and pushes its new one as a user rank.
+#[tokio::test]
+async fn a_new_rank_replaces_a_host_rank_that_local_did_not_read() {
+    let far = harness().await;
+    far.store
+        .set_model_rank("stub:one", Some(ModelRank::Local))
+        .await
+        .unwrap();
+    let far_url = serve(without_models(&far, Default::default())).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = with_host(dir.path(), &[("one", "1")], &far_url, RUNS_OUT * 8).await;
+    let gateway = Gateway::start(|_| Reply::Rank("balanced")).await;
+    gateway.select(&local).await;
+
+    refresh(&local).await;
+
+    eventually(TIMEOUT, "the new rank on the host", || async {
+        far.store.model_ranks().await.unwrap().get("stub:one") == Some(&ModelRank::Balanced)
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}

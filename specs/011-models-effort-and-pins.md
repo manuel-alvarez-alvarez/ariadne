@@ -215,6 +215,9 @@ orchestrator decides (003).
   (`model_ranking.rs::the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_settings`)
   or the store stalls
   (`model_ranking.rs::the_ranking_ends_at_its_time_limit_while_the_store_stalls`).
+- Rule 17a: the push of a new rank replaces a host's rank that `local` did not
+  read
+  (`model_ranking.rs::a_new_rank_replaces_a_host_rank_that_local_did_not_read`).
 - Rule 17a: the models of ready hosts are ranked and pushed, a rank a host has
   stays, and a silent or down host does not fail the refresh
   (`model_ranking.rs::a_refresh_ranks_the_models_of_ready_hosts_and_pushes_the_ranks`).
