@@ -3,7 +3,9 @@
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 
-use ariadne_api::sessions::{SessionDto, SessionPageDto, SessionPageQuery, SwitchSessionRequest};
+use ariadne_api::sessions::{
+    SessionDto, SessionPageDto, SessionPageQuery, SetSessionConfigRequest, SwitchSessionRequest,
+};
 
 use super::AppState;
 use super::caller::call_ctx;
@@ -95,6 +97,39 @@ pub(super) async fn kill(
         .map_err(|e| ApiError::conflict(e.to_string()))?;
     let session = state.store.get_session(&id).await?;
     Ok(Json(session_dto_of(&state.store, session).await?))
+}
+
+/// Change the mode or one config option of a live session.
+///
+/// The choice is pending in the session's trajectory until the agent confirms
+/// it, or refused there with the reason. A choice made during a turn goes to
+/// the agent once the turn ends. Only the user may choose: a mode decides
+/// which calls an agent approves by itself.
+#[utoipa::path(post, path = "/v1/sessions/{id}/config", tag = "sessions",
+    operation_id = "set_session_config",
+    params(("id" = String, Path, description = "session id")),
+    request_body = SetSessionConfigRequest,
+    responses((status = 202, description = "The choice is on its way to the agent"),
+        (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn set_config(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SetSessionConfigRequest>,
+) -> ApiResult<StatusCode> {
+    if call_ctx(&state.store, &headers).await?.actor != ariadne_core::Actor::User {
+        return Err(ApiError::forbidden(
+            "only the user may change a session's mode or config options",
+        ));
+    }
+    state.store.get_session(&id).await?;
+    state
+        .launcher
+        .acp
+        .choose(&id, req.option_id, req.value)
+        .await
+        .map_err(|e| ApiError::conflict(e.to_string()))?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Switch a session to another model or agent. A same-agent switch keeps the

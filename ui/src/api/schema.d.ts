@@ -2902,6 +2902,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the mode or one config option of a live session.
+         * @description The choice is pending in the session's trajectory until the agent confirms
+         *     it, or refused there with the reason. A choice made during a turn goes to
+         *     the agent once the turn ends. Only the user may choose: a mode decides
+         *     which calls an agent approves by itself.
+         */
+        post: operations["sessions_set_session_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/console/cancel": {
         parameters: {
             query?: never;
@@ -2998,7 +3021,9 @@ export interface paths {
          *     bytes that draw the console, plus a text frame carrying the session's
          *     status as the socket opens and as it ends (`TerminalServerMessage`).
          *     Closing the socket ends the console and leaves the session running; the
-         *     session ending, Ctrl-C twice or Ctrl-D close the socket.
+         *     session ending, Ctrl-C twice or Ctrl-D close the socket. Only the user may
+         *     change the mode or a config option here: the console refuses an agent's
+         *     choice.
          */
         get: operations["sessions_console_terminal"];
         put?: never;
@@ -6056,9 +6081,7 @@ export interface components {
             prompt_kind?: string | null;
             /** @description `console` or `daemon`. */
             source?: string | null;
-            /**
-             * @description The text as it was submitted, without the seat brief.
-             */
+            /** @description The text as it was submitted, without the seat brief. */
             text?: string | null;
         };
         /**
@@ -6524,6 +6547,18 @@ export interface components {
          * @enum {string}
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
+        /**
+         * @description A mode or config option a user chose: pending until the agent confirms
+         *     it, or refused with the reason.
+         */
+        SessionChoiceDto: {
+            /** @description Why the agent refused the value; null while the choice is pending. */
+            error?: string | null;
+            id: string;
+            /** @description The id of the config option; null for the mode. */
+            option_id?: string | null;
+            value: string;
+        };
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6670,6 +6705,8 @@ export interface components {
             /** @description The ACP agent id of the session, such as `claude-acp`. */
             agent: string;
             attention_reason?: components["schemas"]["AttentionReason"] | null;
+            /** @description The choices of a user that the agent has not confirmed. */
+            choices: components["schemas"]["SessionChoiceDto"][];
             /** @description The slash commands the agent offers now. */
             commands: components["schemas"]["CommandDto"][];
             config_options: components["schemas"]["ConfigOptionDto"][];
@@ -6726,6 +6763,19 @@ export interface components {
             /** @description The entry, as `GET /v1/models` spells its `id`. */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
+        };
+        /**
+         * @description Change the mode or one config option of a live session. The agent's pin
+         *     and the task's staffing do not change.
+         */
+        SetSessionConfigRequest: {
+            /**
+             * @description The id of the config option (`config_options` of the trajectory);
+             *     omitted or null = the session's mode.
+             */
+            option_id?: string | null;
+            /** @description One of the values the agent offers for it. */
+            value: string;
         };
         /** @description `PUT /v1/forge/tunnel`: turn the tunnel on or off. */
         SetTunnelRequest: {
@@ -11793,6 +11843,49 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_set_session_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSessionConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice is on its way to the agent */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

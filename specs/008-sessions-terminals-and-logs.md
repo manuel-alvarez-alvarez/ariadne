@@ -596,6 +596,17 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `esc` keeps its meaning: in `main` it cancels the running turn, and in a subagent tab it goes back to `main`.
     Proof: `ariadne-console::app::tests::ctrl_x_in_a_subagent_tab_cancels_that_subagent_only`, `::ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel`, `::ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn`, `::ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel`, `::help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel`.
     The daemon terminal console sends the same cancel: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal`.
+71. `Ctrl-G` opens a picker of the mode and the config options of the session
+    (021, rule 27), over the screen.
+    - It lists the mode first, then each option that has values, each with
+      its current value. The mode takes its values from the option of
+      category `mode`, else from the ACP session modes. A boolean option
+      takes the values On and Off.
+    - `↑↓` and `j k` move. Enter opens the values of a setting, and Enter on a
+      value chooses it and closes the picker. Escape goes back, then closes.
+    - A row above the input shows each pending choice, and each refused one
+      with its reason and the value that stays. Escape puts a refused one away.
+    - A value shows as current when the agent confirms it.
 
 ## Acceptance criteria
 
@@ -702,6 +713,9 @@ Number selection and question navigation use
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
+56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
+    `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
+    `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
 
 ## Sources
 

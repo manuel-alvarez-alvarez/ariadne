@@ -212,6 +212,7 @@ impl AppState {
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
+        sessions::set_config,
         console::input, console::cancel, console::login,
         questions::list, questions::answer,
         trajectory::snapshot, trajectory::stream, trajectory::steps,
@@ -563,6 +564,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sessions/{id}/kill", post(sessions::kill))
         .route("/v1/sessions/{id}/resume", post(sessions::resume))
         .route("/v1/sessions/{id}/switch", post(sessions::switch))
+        .route("/v1/sessions/{id}/config", post(sessions::set_config))
         .route("/v1/sessions/{id}/console/input", post(console::input))
         .route("/v1/sessions/{id}/console/login", post(console::login))
         .route("/v1/sessions/{id}/questions", get(questions::list))

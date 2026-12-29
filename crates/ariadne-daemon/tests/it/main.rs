@@ -69,6 +69,7 @@ mod resume;
 mod scheduler_attention;
 mod scheduler_dependencies;
 mod seat_brief;
+mod session_choices;
 mod session_list;
 mod shutdown;
 mod skill_documents;

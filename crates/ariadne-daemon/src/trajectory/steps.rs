@@ -537,6 +537,9 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
             .filter_map(config_option_of)
             .collect();
     }
+    if let Some(choices) = display.get("choices") {
+        session.choices = serde_json::from_value(choices.clone()).unwrap_or_default();
+    }
     if let Some(title) = display.get("title") {
         session.title = title.as_str().map(str::to_string);
     }
@@ -556,8 +559,8 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
     commands.is_some_and(Value::is_array)
 }
 
-/// One ACP config option. A grouped select lists the values of every group,
-/// and a boolean option has no values and its value as text.
+/// One ACP config option. A grouped select lists the values of every group.
+/// A boolean option lists `true` and `false`, and has its value as text.
 fn config_option_of(option: &Value) -> Option<ConfigOptionDto> {
     let value = |value: &Value| {
         Some(ConfigValueDto {
@@ -566,7 +569,7 @@ fn config_option_of(option: &Value) -> Option<ConfigOptionDto> {
             description: string_at(value, "/description"),
         })
     };
-    let values = option
+    let mut values: Vec<ConfigValueDto> = option
         .get("options")
         .and_then(Value::as_array)
         .into_iter()
@@ -578,6 +581,15 @@ fn config_option_of(option: &Value) -> Option<ConfigOptionDto> {
             },
         )
         .collect();
+    if values.is_empty() && string_at(option, "/type").as_deref() == Some("boolean") {
+        values = [("true", "On"), ("false", "Off")]
+            .map(|(value, name)| ConfigValueDto {
+                value: value.into(),
+                name: name.into(),
+                description: None,
+            })
+            .into();
+    }
     Some(ConfigOptionDto {
         id: string_at(option, "/id")?,
         name: string_at(option, "/name").unwrap_or_default(),

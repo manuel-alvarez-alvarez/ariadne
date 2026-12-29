@@ -27,8 +27,23 @@ pub struct SessionDisplayState {
     pub cost: Option<SessionCost>,
     /// Each command the agent offers, as the JSON the agent sent.
     pub commands: Vec<Value>,
+    /// Each mode or option a user chose that the agent has not confirmed:
+    /// the pending ones, and the refused ones with their reason (021 rule 27).
+    pub choices: Vec<SessionChoice>,
     /// Login methods in the console's JSON shape while an action is blocked.
     pub login: Option<Value>,
+}
+
+/// One mode or config option a user chose.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionChoice {
+    pub id: String,
+    /// The id of the config option; none for the mode.
+    pub option_id: Option<String>,
+    pub value: String,
+    /// Why the agent did not take the value; none while the choice is pending.
+    pub error: Option<String>,
 }
 
 /// The mode a session runs in, and every mode the agent offers.

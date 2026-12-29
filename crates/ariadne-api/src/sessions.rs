@@ -64,6 +64,19 @@ pub struct SessionDto {
     pub host_daemon_id: String,
 }
 
+/// Change the mode or one config option of a live session. The agent's pin
+/// and the task's staffing do not change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetSessionConfigRequest {
+    /// The id of the config option (`config_options` of the trajectory);
+    /// omitted or null = the session's mode.
+    #[serde(default)]
+    pub option_id: Option<String>,
+    /// One of the values the agent offers for it.
+    pub value: String,
+}
+
 /// Switch a session to another model or agent: the old session ends, and a
 /// new one starts on the same seat, on this pin, in a new conversation.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

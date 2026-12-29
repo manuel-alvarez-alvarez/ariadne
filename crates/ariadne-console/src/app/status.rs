@@ -550,7 +550,24 @@ fn cost_of(session: &SessionStateDto) -> Option<String> {
 
 /// The name of the current mode of the session, else its id.
 fn mode_of(session: &SessionStateDto) -> Option<String> {
-    let mode = session.mode.as_ref()?;
+    let Some(mode) = session
+        .mode
+        .as_ref()
+        .filter(|mode| mode.current_id.is_some())
+    else {
+        let option = session
+            .config_options
+            .iter()
+            .find(|option| option.category.as_deref() == Some("mode"))?;
+        let current = option.current_value.as_deref()?;
+        return Some(
+            option
+                .values
+                .iter()
+                .find(|held| held.value == current)
+                .map_or(current.to_string(), |held| held.name.clone()),
+        );
+    };
     let current = mode.current_id.as_deref()?;
     Some(
         mode.available
