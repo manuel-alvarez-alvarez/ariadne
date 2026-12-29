@@ -75,12 +75,18 @@ export const qk = {
     lists: (host: Host) => [host, "pull-requests", "list"] as const,
     list: (
       host: Host,
-      filters?: { repo?: string; role?: string; requested?: boolean; q?: string },
+      filters?: { repo?: string; role?: string; requested?: boolean; q?: string; task?: string },
     ) => [host, "pull-requests", "list", filters ?? {}] as const,
     /** By Ariadne's id of a request it works on, or by `repository:number`. */
     detail: (host: Host, id: string) => [host, "pull-requests", "detail", id] as const,
     search: (host: Host, repo: string, q: string) =>
       [host, "pull-requests", "search", { repo, q }] as const,
+    /**
+     * The forge comments of a request (`GET /v1/pull-requests/{id}/comments`).
+     * Not under its detail: each read asks the forge, and a session's every
+     * move invalidates the detail. `pull_requests_changed` still reaches it.
+     */
+    comments: (host: Host, id: string) => [host, "pull-requests", "comments", id] as const,
     /** The change under review: the diff whole, or narrowed to one `path`. */
     diff: (host: Host, id: string, path?: string) =>
       path === undefined

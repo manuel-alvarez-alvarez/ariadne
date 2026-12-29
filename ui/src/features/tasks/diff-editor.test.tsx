@@ -15,7 +15,7 @@
 import { render } from "@testing-library/react"
 import { expect, it } from "vitest"
 
-import { DiffEditor } from "./diff-editor"
+import { DiffEditor, type InlineBlock } from "./diff-editor"
 import { type DiffFile, parseUnifiedDiff } from "./diff-parse"
 
 /** A hunk far enough down the file that its numbers cannot be an accident. */
@@ -111,4 +111,74 @@ it("lets the editor measure its text in a frame, which jsdom has no text rectang
   const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
   await frame()
   await frame()
+})
+
+/** What the editor draws, top to bottom: a hunk header as `@@`, a block by its text. */
+function drawn(container: HTMLElement): string[] {
+  const rows = container.querySelectorAll(
+    ".cm-hunkHeader, .cm-inlineBlock, .cm-deletedLine, .cm-line",
+  )
+  return [...rows].map((row) =>
+    row.matches(".cm-hunkHeader") ? "@@" : (row.textContent ?? "").trim(),
+  )
+}
+
+function block(
+  side: InlineBlock["side"],
+  line: number,
+  place: InlineBlock["place"] = "above",
+): InlineBlock {
+  const name = `[${place} ${side} ${line}]`
+  return { key: name, side, line, place, content: name }
+}
+
+it("draws a block above or below its line, on either side, and under the header of its hunk", () => {
+  const blocks = [block("new", 10), block("new", 11), block("old", 10, "below"), block("old", 12)]
+  const { container } = render(<DiffEditor file={fileOf(DIFF)} wrap={false} blocks={blocks} />)
+
+  // The merge view draws the lines deleted together as one widget: a block of one is above both.
+  expect(drawn(container)).toEqual([
+    "@@",
+    "[above new 10]",
+    "keep",
+    "[below old 10]",
+    "[above old 12]",
+    "gone",
+    "also gone",
+    "[above new 11]",
+    "added",
+    "more",
+  ])
+  // A block takes no number, and leaves the ones of the deleted lines as they are.
+  expect(column(container, "old").join("")).toBe("101112")
+})
+
+it("draws a block between two lines of a deleted file", () => {
+  const deleted = `diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1,3 +0,0 @@
+-one
+-two
+-three
+`
+  const { container } = render(
+    <DiffEditor file={fileOf(deleted)} wrap={false} blocks={[block("old", 2, "below")]} />,
+  )
+
+  expect(drawn(container)).toEqual(["@@", "one", "two", "[below old 2]", "three"])
+  expect(column(container, "old").join("")).toBe("123")
+  expect(container.querySelectorAll(".cm-removedLine")).toHaveLength(3)
+})
+
+it("takes new blocks in the editor it has, which keeps the reader's place", () => {
+  const file = fileOf(DIFF)
+  const { container, rerender } = render(<DiffEditor file={file} wrap={false} />)
+  const editor = container.querySelector(".cm-editor")
+
+  rerender(<DiffEditor file={file} wrap={false} blocks={[block("new", 12, "below")]} />)
+
+  expect(drawn(container).slice(-2)).toEqual(["more", "[below new 12]"])
+  expect(container.querySelector(".cm-editor")).toBe(editor)
 })

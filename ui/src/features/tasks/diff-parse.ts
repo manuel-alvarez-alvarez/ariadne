@@ -285,6 +285,8 @@ export interface DiffDocuments {
    * `original` range the chunk it is drawing covers.
    */
   originalLineNumbers: number[]
+  /** For each line of `original`, the line of `doc` it stands at, or stood above. */
+  originalDocLines: number[]
   /** Where each hunk's header goes: the `doc` line index it sits above. */
   hunkStarts: { line: number; header: string; heading: string }[]
   /** Total lines of `doc`, so callers can bail out on very large files. */
@@ -297,6 +299,7 @@ export function buildDiffDocuments(file: DiffFile): DiffDocuments {
   const lineNumbers: number[] = []
   const oldLineNumbers: (number | null)[] = []
   const originalLineNumbers: number[] = []
+  const originalDocLines: number[] = []
   const hunkStarts: DiffDocuments["hunkStarts"] = []
 
   for (const hunk of file.hunks) {
@@ -307,6 +310,7 @@ export function buildDiffDocuments(file: DiffFile): DiffDocuments {
       if (line.kind !== "add") {
         oldLines.push(line.text)
         originalLineNumbers.push(oldLine)
+        originalDocLines.push(newLines.length)
       }
       if (line.kind !== "del") {
         newLines.push(line.text)
@@ -326,7 +330,18 @@ export function buildDiffDocuments(file: DiffFile): DiffDocuments {
     lineNumbers,
     oldLineNumbers,
     originalLineNumbers,
+    originalDocLines,
     hunkStarts,
     lineCount: newLines.length,
   }
+}
+
+/** Whether a hunk of the file holds line `line` of its old or its new side. */
+export function showsLine(file: DiffFile, side: "old" | "new", line: number): boolean {
+  const other: DiffLineKind = side === "old" ? "add" : "del"
+  return file.hunks.some((hunk) => {
+    const start = side === "old" ? hunk.oldStart : hunk.newStart
+    const count = hunk.lines.filter((each) => each.kind !== other).length
+    return line >= start && line < start + count
+  })
 }

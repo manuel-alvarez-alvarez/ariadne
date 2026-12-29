@@ -244,8 +244,10 @@ src/
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
-                   file's diff or contents beside it, and the walkthrough of an
-                   explanation (`walkthrough.tsx`)
+                   file's diff or contents beside it. The steps of an
+                   explanation (`walkthrough.tsx`) and the forge's review
+                   threads (`review-threads.tsx`) are inline blocks of the diff
+                   (`InlineBlock` in `diff-editor.tsx`)
     dashboard/     the Dashboards screen's data layer: the dashboard picker's list,
                    and the reset mutation — the iframe itself is `ui/dashboard/`
                    (see "The dashboard package")
@@ -398,6 +400,7 @@ the host first; below, the host is left out of each key for brevity:
 ["issues",       "list", repository, { assigned }]
 ["pull-requests", "list", filters]  ["pull-requests", "detail", id | "repository:number"]
 ["pull-requests", "search", { repo, q }]
+["pull-requests", "comments", id]
 ["pull-requests", "detail", id, "diff" | "tree" | "file" | "explanation"]  ["pull-requests", "detail", id, "diff" | "file", { path }]
 ["learned-permissions", "list", filters] ["learned-permissions", "detail", id]
 ["dashboards",   "list", {}]       ["dashboards", "detail", name]
@@ -414,9 +417,12 @@ cache. Ids are a daemon's own, so two hosts never share an entry.
 daemon's. `qk.hosts.list(host)` is what a named host's daemon lists
 (`useDaemonHosts`), for a request that names one of its hosts.
 
-`workflows.parse` and `pullRequests.search` are the two keys outside the
-`list`/`detail` convention: each caches one derived read — a parsed document,
-a repository's matching requests — that is neither a list nor a detail.
+`workflows.parse`, `pullRequests.search` and `pullRequests.comments` are the
+keys outside the `list`/`detail` convention. The first two each cache one
+derived read — a parsed document, a repository's matching requests — that is
+neither a list nor a detail. The comments stay out of the request's detail
+because each read asks the forge, and each move of a session invalidates the
+detail.
 
 `dashboards` is keyed by name rather than id, the same as `skills` and
 `workflows`: `DashboardDto` carries no id of its own.

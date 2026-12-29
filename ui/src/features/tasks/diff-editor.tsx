@@ -22,7 +22,7 @@ import { markdown } from "@codemirror/lang-markdown"
 import { rust } from "@codemirror/lang-rust"
 import { syntaxHighlighting } from "@codemirror/language"
 import { getChunks, getOriginalDoc, unifiedMergeView } from "@codemirror/merge"
-import { EditorState, type Extension, RangeSetBuilder } from "@codemirror/state"
+import { Compartment, EditorState, type Extension, RangeSetBuilder } from "@codemirror/state"
 import {
   type BlockInfo,
   Decoration,
@@ -30,16 +30,19 @@ import {
   EditorView,
   GutterMarker,
   gutter,
+  ViewPlugin,
+  type ViewUpdate,
   WidgetType,
 } from "@codemirror/view"
 import { useTheme } from "next-themes"
-import { useEffect, useMemo, useRef } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 
 import { HIGHLIGHT_STYLES } from "@/lib/highlight-style"
 
 import { buildDiffDocuments, type DiffDocuments, type DiffFile } from "./diff-parse"
 
-/** Beyond this many lines a single file is left to the raw view. */
+/** Beyond this many lines a single file is left to plain text. */
 export const LARGE_FILE_LINES = 3000
 
 const LANGUAGES: Record<string, () => Extension> = {
@@ -63,6 +66,12 @@ function languageFor(path: string): Extension[] {
   const language = LANGUAGES[extension]
   return language ? [language()] : []
 }
+
+/**
+ * The order of the block widgets around one line, top to bottom. The merge
+ * view draws its deleted lines at side -1, which is not ours to choose.
+ */
+const WIDGET_SIDE = { hunkHeader: -3, aboveDeleted: -2, aboveLine: 0, belowLine: 1 }
 
 /** The `@@ -1,4 +1,5 @@` line, kept out of the document and shown above its hunk. */
 class HunkHeaderWidget extends WidgetType {
@@ -119,26 +128,154 @@ function hunkHeaderDecorations(docs: DiffDocuments): DecorationSet {
       Decoration.widget({
         widget: new HunkHeaderWidget(hunk.header, hunk.heading),
         block: true,
-        side: -1,
+        side: WIDGET_SIDE.hunkHeader,
       }),
     )
   }
   return builder.finish()
 }
 
+/** A block of the app's own between the lines of the diff: a step's card, a review thread. */
+export interface InlineBlock {
+  /** Names the block, and keeps what it holds as the diff is drawn again. */
+  key: string
+  /** The line it belongs to, by its number on `side`. The diff must show it (`showsLine`). */
+  side: "old" | "new"
+  line: number
+  place: "above" | "below"
+  content: ReactNode
+}
+
 /**
- * A file with nothing on the old side is every line added. Saying that with a
+ * The place of an inline block in the document. The block is React's: its
+ * content is drawn through a portal into `host`, an element that outlives the
+ * widget, so the editor can drop the widget out of view and draw it again.
+ */
+class InlineBlockWidget extends WidgetType {
+  readonly host: HTMLElement
+
+  constructor(host: HTMLElement) {
+    super()
+    this.host = host
+  }
+
+  override eq(other: InlineBlockWidget): boolean {
+    return other.host === this.host
+  }
+
+  override toDOM(): HTMLElement {
+    return this.host
+  }
+}
+
+/**
+ * The document line a block's line is drawn at, and whether the line is a
+ * deleted one, which the merge view draws in a widget above that line.
+ */
+function lineOf(
+  docs: DiffDocuments,
+  { side, line }: Pick<InlineBlock, "side" | "line">,
+): { index: number; deleted: boolean } | undefined {
+  const index = (side === "new" ? docs.lineNumbers : docs.oldLineNumbers).indexOf(line)
+  if (index >= 0) return { index, deleted: false }
+  if (side === "new") return undefined
+  const deleted = docs.originalDocLines[docs.originalLineNumbers.indexOf(line)]
+  return deleted === undefined ? undefined : { index: deleted, deleted: true }
+}
+
+function inlineDecorations(
+  docs: DiffDocuments,
+  blocks: readonly InlineBlock[],
+  hostOf: (key: string) => HTMLElement,
+): DecorationSet {
+  const starts: number[] = []
+  let offset = 0
+  for (const line of docs.doc.split("\n")) {
+    starts.push(offset)
+    offset += line.length + 1
+  }
+  const widgets = blocks.flatMap((block) => {
+    const at = lineOf(docs, block)
+    if (!at) return []
+    const start = starts[at.index]
+    const next = starts[at.index + 1]
+    const end = next === undefined ? docs.doc.length : next - 1
+    // The lines deleted together are one widget of the merge view, so a block
+    // of one of them stands above or below them all.
+    const [position, side] = at.deleted
+      ? start === undefined
+        ? [docs.doc.length, WIDGET_SIDE.belowLine]
+        : [start, block.place === "above" ? WIDGET_SIDE.aboveDeleted : WIDGET_SIDE.aboveLine]
+      : block.place === "above"
+        ? [start ?? 0, WIDGET_SIDE.aboveLine]
+        : [end, WIDGET_SIDE.belowLine]
+    const widget = new InlineBlockWidget(hostOf(block.key))
+    return [Decoration.widget({ widget, block: true, side }).range(position)]
+  })
+  return Decoration.set(widgets, true)
+}
+
+/**
+ * Keeps an inline block as wide as the part of the editor that shows, beside
+ * the gutters: an unwrapped line makes the content wider than that.
+ */
+const inlineWidth = ViewPlugin.fromClass(
+  class {
+    constructor(view: EditorView) {
+      this.measure(view)
+    }
+
+    update(update: ViewUpdate) {
+      if (update.geometryChanged) this.measure(update.view)
+    }
+
+    measure(view: EditorView) {
+      view.requestMeasure({
+        key: this,
+        read: () => {
+          const gutters = view.scrollDOM.querySelector<HTMLElement>(".cm-gutters")?.offsetWidth ?? 0
+          return { gutters, width: view.scrollDOM.clientWidth - gutters }
+        },
+        write: ({ gutters, width }) => {
+          view.dom.style.setProperty("--inline-left", `${gutters}px`)
+          view.dom.style.setProperty("--inline-width", `${width}px`)
+        },
+      })
+    }
+  },
+)
+
+/**
+ * A file with one side alone is every line added, or every line deleted. Saying that with a
  * line decoration rather than a merge view avoids the empty deleted chunk the
  * merge view would otherwise draw above the first line.
  */
-function addedLineDecorations(docs: DiffDocuments): DecorationSet {
+function wholeSideDecorations(
+  docs: DiffDocuments,
+  tint: "cm-addedLine" | "cm-removedLine",
+): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   let offset = 0
   for (const line of docs.doc.split("\n")) {
-    builder.add(offset, offset, Decoration.line({ class: "cm-addedLine" }))
+    builder.add(offset, offset, Decoration.line({ class: tint }))
     offset += line.length + 1
   }
   return builder.finish()
+}
+
+/**
+ * A deleted file has no new side to show, so its old lines are the document.
+ * The merge view would draw them as one widget, with no place between two.
+ */
+function oldSideAlone(docs: DiffDocuments): DiffDocuments {
+  return {
+    ...docs,
+    doc: docs.original,
+    original: "",
+    lineNumbers: [],
+    oldLineNumbers: docs.originalLineNumbers,
+    lineCount: docs.originalLineNumbers.length,
+  }
 }
 
 /** A range of lines of a file, on the old or the new side of its diff. */
@@ -146,6 +283,8 @@ export interface DiffFocus {
   side: "old" | "new"
   start: number
   end: number
+  /** The key of an inline block to bring into view, in place of the first line. */
+  block?: string
 }
 
 /**
@@ -236,7 +375,7 @@ class DeletedNumbersMarker extends GutterMarker {
 
 /**
  * The old numbers a deletion widget stands for, or `null` for any other block
- * widget — the hunk headers above, and the empty deletion the merge view draws
+ * widget — the hunk headers and the inline blocks above, and the empty deletion the merge view draws
  * for a chunk that deleted nothing.
  *
  * The widget itself carries no chunk, so the chunk is the one that starts where
@@ -250,7 +389,7 @@ function deletedNumbers(
   widget: WidgetType,
   block: BlockInfo,
 ): GutterMarker | null {
-  if (widget instanceof HunkHeaderWidget) return null
+  if (widget instanceof HunkHeaderWidget || widget instanceof InlineBlockWidget) return null
   const chunk = getChunks(view.state)?.chunks.find((one) => one.fromB === block.from)
   if (!chunk || chunk.fromA >= chunk.toA) return null
 
@@ -356,31 +495,72 @@ const diffTheme = EditorView.theme({
   ".cm-deletedChunk": { backgroundColor: "var(--diff-remove-soft)", paddingLeft: "0" },
   ".cm-deletedChunk .cm-deletedLine": { padding: "0 0.75rem" },
   ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-remove-strong)" },
+  ".cm-removedLine": { backgroundColor: "var(--diff-remove-soft)" },
   ".cm-changeGutter": { display: "none" },
+  // Prose between the lines of code: in view whatever the sideways scroll.
+  ".cm-inlineBlock": {
+    position: "sticky",
+    left: "var(--inline-left, 0)",
+    width: "var(--inline-width, auto)",
+    boxSizing: "border-box",
+    padding: "0.375rem 0.75rem",
+    fontFamily: "var(--font-sans)",
+    whiteSpace: "normal",
+    overflowWrap: "break-word",
+    cursor: "auto",
+  },
   ".cm-focusLine": {
     boxShadow: "inset 3px 0 0 var(--ring)",
     backgroundColor: "color-mix(in oklab, var(--ring) 18%, transparent)",
   },
 })
 
+const NO_BLOCKS: readonly InlineBlock[] = []
+
 export function DiffEditor({
   file,
   wrap,
   focus,
+  blocks = NO_BLOCKS,
 }: {
   file: DiffFile
   wrap: boolean
   /** A range to mark and scroll into view once the file is drawn; a new object asks again. */
   focus?: DiffFocus
+  /** What to draw between the lines; one whose line the diff does not show is left out. */
+  blocks?: readonly InlineBlock[]
 }) {
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme === "dark"
   const host = useRef<HTMLDivElement | null>(null)
-  const docs = useMemo(() => buildDiffDocuments(file), [file])
+  const { docs, deleted } = useMemo(() => {
+    const built = buildDiffDocuments(file)
+    const deleted = built.doc.length === 0 && built.original.length > 0
+    return { docs: deleted ? oldSideAlone(built) : built, deleted }
+  }, [file])
   const path = file.newPath ?? file.oldPath ?? ""
   // Nothing to compare against: the file is new (or its whole content is one
   // added hunk), so there is no old side for the merge view to diff.
-  const allAdded = docs.original.length === 0 && docs.doc.length > 0
+  // A deleted file is its old side alone, which `docs` then holds.
+  const oneSide = docs.original.length === 0 && docs.doc.length > 0
+
+  const [hosts] = useState(() => new Map<string, HTMLElement>())
+  const hostOf = useMemo(
+    () => (key: string) => {
+      const held = hosts.get(key)
+      if (held) return held
+      const made = document.createElement("div")
+      made.className = "cm-inlineBlock"
+      hosts.set(key, made)
+      return made
+    },
+    [hosts],
+  )
+  // The blocks change with no new editor, which would lose the reader's place.
+  const [inline] = useState(() => new Compartment())
+  const editor = useRef<EditorView | null>(null)
+  const drawn = useRef(blocks)
+  drawn.current = blocks
 
   useEffect(() => {
     const parent = host.current
@@ -400,13 +580,17 @@ export function DiffEditor({
           ...(wrap ? [EditorView.lineWrapping] : []),
           numberGutters(docs),
           EditorView.decorations.of(hunkHeaderDecorations(docs)),
+          inline.of(EditorView.decorations.of(inlineDecorations(docs, drawn.current, hostOf))),
+          inlineWidth,
           EditorView.decorations.of(focusDecorations(docs, focused)),
           diffTheme,
           EditorView.darkTheme.of(dark),
           ...HIGHLIGHT_STYLES[dark ? "dark" : "light"].map((style) => syntaxHighlighting(style)),
           ...languageFor(path),
-          allAdded
-            ? EditorView.decorations.of(addedLineDecorations(docs))
+          oneSide
+            ? EditorView.decorations.of(
+                wholeSideDecorations(docs, deleted ? "cm-removedLine" : "cm-addedLine"),
+              )
             : unifiedMergeView({
                 original: docs.original,
                 mergeControls: false,
@@ -415,7 +599,13 @@ export function DiffEditor({
         ],
       }),
     })
-    const first = focused[0]
+    editor.current = view
+    const key = focus?.block
+    const target = drawn.current.find((block) => block.key === key)
+    // A block that is not of this editor is the caller's to bring into view.
+    const at = target ? lineOf(docs, target)?.index : key === undefined ? focused[0] : undefined
+    const first = at === undefined ? undefined : Math.min(at, view.state.doc.lines - 1)
+    let frame: number | undefined
     if (first !== undefined) {
       view.dispatch({
         effects: EditorView.scrollIntoView(view.state.doc.line(first + 1).from, {
@@ -424,10 +614,29 @@ export function DiffEditor({
         }),
       })
     }
+    if (target) {
+      // The editor scrolls to a line in its own frame, asked for first. The
+      // block is drawn by then, and it can be taller than any margin.
+      frame = requestAnimationFrame(() => hostOf(target.key).scrollIntoView?.({ block: "start" }))
+    }
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      editor.current = null
       view.destroy()
     }
-  }, [docs, dark, path, allAdded, wrap, focus])
+  }, [docs, deleted, dark, path, oneSide, wrap, focus, hostOf, inline])
 
-  return <div ref={host} />
+  useEffect(() => {
+    editor.current?.dispatch({
+      effects: inline.reconfigure(
+        EditorView.decorations.of(inlineDecorations(docs, blocks, hostOf)),
+      ),
+    })
+  }, [docs, blocks, hostOf, inline])
+
+  return (
+    <div ref={host}>
+      {blocks.map((block) => createPortal(block.content, hostOf(block.key), block.key))}
+    </div>
+  )
 }

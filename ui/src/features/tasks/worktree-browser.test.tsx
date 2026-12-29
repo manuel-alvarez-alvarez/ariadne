@@ -264,18 +264,59 @@ it("shows the changed files by default and the whole tree on a toggle", async ()
   expect(within(nav).queryByRole("button", { name: "main.rs" })).toBeNull()
 })
 
-it("shows the whole diff exactly as sent behind Raw, with no tree", async () => {
+it("has no Raw toggle, and never reads the whole diff", async () => {
   const stub = worktree()
   renderBrowser(stub)
-  await screen.findByRole("navigation", { name: "Files of the change" })
+  expect(await screen.findByText("farewell text")).toBeTruthy()
 
-  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
+  expect(screen.queryByRole("button", { name: /raw/i })).toBeNull()
+  expect(asked(stub, "diff")).toEqual(["docs/old.md"])
+})
 
-  expect(await screen.findByText(/diff --git a\/src\/lib\/b.ts/)).toBeTruthy()
-  expect(asked(stub, "diff")).toContain("")
-  expect(screen.queryByRole("navigation", { name: "Files of the change" })).toBeNull()
-  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
-  expect(await screen.findByRole("navigation", { name: "Files of the change" })).toBeTruthy()
+it("holds back a file of more than 3000 lines, and shows it as plain text on Show anyway", async () => {
+  const lines = Array.from({ length: 3001 }, (_, index) => `+row ${index + 1}`)
+  const diff = [
+    "diff --git a/big.txt b/big.txt",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/big.txt",
+    "@@ -0,0 +1,3001 @@",
+    ...lines,
+    "",
+  ].join("\n")
+  renderBrowser(
+    worktree({
+      entries: [{ path: "big.txt", kind: "file", change: "added" }],
+      diffs: { "big.txt": diff },
+    }),
+  )
+  expect(await screen.findByText(/changed lines — too large to render/)).toBeTruthy()
+  expect(document.querySelector("pre")).toBeNull()
+
+  fireEvent.click(screen.getByRole("button", { name: "Show anyway" }))
+
+  expect(document.querySelector("pre")?.textContent).toBe(diff.trimEnd())
+  expect(document.querySelector(".cm-editor")).toBeNull()
+})
+
+it("shows text that is no file diff as plain text, above the file where there is one", async () => {
+  renderBrowser(
+    worktree({
+      entries: [
+        { path: "odd.txt", kind: "file", change: "modified" },
+        { path: "src/a.ts", kind: "file", change: "modified" },
+      ],
+      diffs: { "odd.txt": "warning: not a diff\n", "src/a.ts": `warning: odd text\n${MODIFIED}` },
+    }),
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "odd.txt modified" }))
+  expect((await screen.findByText(/warning: not a diff/)).tagName).toBe("PRE")
+
+  fireEvent.click(screen.getByRole("button", { name: "a.ts modified" }))
+
+  const text = await screen.findByText("warning: odd text")
+  const line = await screen.findByText("added line")
+  expect(text.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 })
 
 it("filters the tree by name and steps from one file to the next, wrapping", async () => {
@@ -377,12 +418,10 @@ it("keeps an open unchanged file on show when the toggle goes back to Changed on
   expect(screen.queryByText("farewell text")).toBeNull()
 })
 
-it("leaves Raw when the change empties, and shows its empty state", async () => {
+it("shows its empty state when the change empties", async () => {
   const stub = worktree()
   const { queryClient } = renderBrowser(stub)
   await screen.findByRole("navigation", { name: "Files of the change" })
-  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
-  expect(await screen.findByText(/diff --git a\/src\/lib\/b.ts/)).toBeTruthy()
 
   stub.entries = [{ path: "README.md", kind: "file" }]
   await act(() => queryClient.invalidateQueries())
@@ -390,7 +429,6 @@ it("leaves Raw when the change empties, and shows its empty state", async () => 
   expect(
     await screen.findByText("The branch exists but has no changes against its base yet"),
   ).toBeTruthy()
-  expect(screen.getByRole("button", { name: /Raw/ }).getAttribute("aria-pressed")).toBe("false")
 })
 
 it("shows what the caller says when a later file read answers 409", async () => {
@@ -415,15 +453,15 @@ it("opens another task in its own default view", async () => {
   const first = { kind: "task", id: TASK_ID, host: "local" } as const
   const { rerender } = renderScreen(<WorktreeBrowser subject={first} />)
   await screen.findByRole("navigation", { name: "Files of the change" })
-  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
-  expect(screen.getByRole("button", { name: /Raw/ }).getAttribute("aria-pressed")).toBe("true")
+  fireEvent.click(screen.getByRole("button", { name: "All files" }))
+  const pressed = async (name: string) =>
+    (await screen.findByRole("button", { name })).getAttribute("aria-pressed")
+  expect(await pressed("All files")).toBe("true")
 
   rerender(<WorktreeBrowser subject={{ ...first, id: "01JTASK0000000000000000002" }} />)
 
-  // The other task's tree is read: the browser starts over rather than keeping Raw.
-  expect((await screen.findByRole("button", { name: /Raw/ })).getAttribute("aria-pressed")).toBe(
-    "false",
-  )
+  // The other task's tree is read: the browser starts over rather than keeping the toggle.
+  expect(await pressed("All files")).toBe("false")
   expect(await screen.findByRole("navigation", { name: "Files of the change" })).toBeTruthy()
 })
 
@@ -474,7 +512,6 @@ it("says there are no changes when the branch has none yet", async () => {
     await screen.findByText("The branch exists but has no changes against its base yet"),
   ).toBeTruthy()
   expect(screen.getByText("No changes")).toBeTruthy()
-  expect((screen.getByRole("button", { name: /Raw/ }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it("reads a pull request's change under its own route, on the host it names", async () => {

@@ -14,8 +14,9 @@
  * with the tree beside the file. It is lifted rather than duplicated: one
  * instance, mounted in whichever of the two frames is showing.
  *
- * Explain asks an agent for a walkthrough of the change (044), which shows
- * beside the browser and opens each step's file at its lines.
+ * Explain asks an agent for a walkthrough of the change (044). Its steps and
+ * the forge's review comments stand in the diff, at the lines they are about,
+ * the same way for both subjects.
  */
 
 import { useQuery } from "@tanstack/react-query"
@@ -27,7 +28,6 @@ import {
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
-  FileTextIcon,
   FolderIcon,
   LightbulbIcon,
   Maximize2Icon,
@@ -49,12 +49,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn, plural } from "@/lib/format"
 import { languageForPath } from "@/lib/highlight"
-import { DiffEditor, type DiffFocus, LARGE_FILE_LINES } from "./diff-editor"
-import { type DiffFile, parseUnifiedDiff } from "./diff-parse"
+import { DiffEditor, type DiffFocus, type InlineBlock, LARGE_FILE_LINES } from "./diff-editor"
+import { type DiffFile, parseUnifiedDiff, showsLine } from "./diff-parse"
 import { useDiffWrap } from "./diff-prefs"
-import { Walkthrough } from "./walkthrough"
+import { ThreadCard, threadsOf } from "./review-threads"
+import { ExplanationNotice, entryOf, StepBar, StepCard } from "./walkthrough"
 import {
   useExplain,
+  useWorktreeComments,
   type WorktreeSubject,
   worktreeDiffQueryOptions,
   worktreeExplanationQueryOptions,
@@ -73,6 +75,17 @@ interface WorktreeOpen {
   end?: number
   /** Which side of a diff the numbers are of; the new side where it is left out. */
   side?: "old" | "new"
+  /** The key of a block of the file to bring into view, in place of the lines. */
+  block?: string
+}
+
+/** A card of a file: at a line of its diff, or above the file where the diff shows no such line. */
+interface FileBlock extends Omit<InlineBlock, "line"> {
+  path: string
+  /** `null` for one that is on no line. */
+  line: number | null
+  /** The cards of one group are one card above the file. */
+  group: string
 }
 
 type Change = NonNullable<TreeEntryDto["change"]>
@@ -108,16 +121,15 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   const [focus, setFocus] = useState<WorktreeOpen | null>(null)
   const [filter, setFilter] = useState("")
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({})
-  const [raw, setRaw] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const { wrap, setWrap } = useDiffWrap()
-  const whole = useQuery({ ...worktreeDiffQueryOptions(subject), enabled: raw })
 
   const explanation = useQuery({
     ...worktreeExplanationQueryOptions(subject),
     enabled: tree.data !== undefined,
   })
   const explain = useExplain(subject)
+  const review = useWorktreeComments(subject, tree.data !== undefined)
   // The step of one walkthrough the reader is on, kept across the expanded view.
   const [onStep, setOnStep] = useState<{ id: string; index: number }>()
 
@@ -137,7 +149,6 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
       picked.current = ask
       setSelected(ask.path)
       setFocus(ask)
-      setRaw(false)
     }
     if (!tree.data || switched.current === ask) return
     switched.current = ask
@@ -148,11 +159,6 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
 
   const entries = tree.data?.entries
   const changed = useMemo(() => (entries ?? []).filter((entry) => entry.change), [entries])
-  // A change that empties has no diff left to show whole: leave Raw, which the toolbar still offers.
-  const emptied = tree.data !== undefined && changed.length === 0
-  useEffect(() => {
-    if (emptied) setRaw(false)
-  }, [emptied])
   // The counts of each changed file, from one `--stat` of the whole change.
   const stat = useQuery({
     ...worktreeStatQueryOptions(subject),
@@ -172,6 +178,63 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   // The file the pane shows: the one picked, wherever the tree now stands, else the first it draws.
   const first = useMemo(() => treeFiles(foldTree(shown))[0], [shown])
   const current = (entries ?? []).find((entry) => entry.path === selected) ?? first
+
+  const steps = explanation.data?.status === "done" ? explanation.data.steps : undefined
+  const stepIndex = onStep && onStep.id === explanation.data?.id ? onStep.index : -1
+  const explanationId = explanation.data?.id ?? ""
+  // A step that no file of the tree holds shows above the file on show while the bar is on it.
+  const currentPath = current?.path
+  const stepBlocks = useMemo(
+    () =>
+      (steps ?? []).flatMap((each, index): FileBlock[] => {
+        const card = {
+          group: `step:${index}`,
+          place: "above" as const,
+          content: (
+            <StepCard
+              step={each}
+              current={index === stepIndex}
+              entries={entries ?? []}
+              onOpen={(target) => {
+                setOnStep({ id: explanationId, index })
+                setAsk(target)
+              }}
+            />
+          ),
+        }
+        const seen = new Set<string>()
+        const placed = each.anchors.flatMap((anchor, at): FileBlock[] => {
+          const path = entryOf(entries ?? [], anchor.path, anchor.side)?.path
+          const place = `${path}:${anchor.side}:${anchor.start_line}`
+          if (path === undefined || seen.has(place)) return []
+          seen.add(place)
+          const { side, start_line: line } = anchor
+          return [{ ...card, key: `step:${index}:${at}`, path, side, line }]
+        })
+        if (placed.length > 0 || index !== stepIndex || currentPath === undefined) return placed
+        return [{ ...card, key: `step:${index}`, path: currentPath, side: "new", line: null }]
+      }),
+    [steps, stepIndex, entries, explanationId, currentPath],
+  )
+  const threadBlocks = useMemo(
+    () =>
+      threadsOf(review.comments ?? []).flatMap((thread): FileBlock[] => {
+        const entry = entryOf(entries ?? [], thread.path, "new")
+        if (!entry) return []
+        const key = `thread:${thread.id}`
+        // The forge names no side: a line is of the new one, which a deleted file has not.
+        const side = entry.change === "deleted" ? "old" : "new"
+        const content = <ThreadCard key={thread.id} thread={thread} />
+        return [
+          { key, group: key, path: entry.path, side, line: thread.line, place: "below", content },
+        ]
+      }),
+    [review.comments, entries],
+  )
+  const blocks = useMemo(
+    () => [...stepBlocks, ...threadBlocks].filter((block) => block.path === currentPath),
+    [stepBlocks, threadBlocks, currentPath],
+  )
 
   if (tree.isPending) {
     return (
@@ -204,6 +267,21 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     if (entry) select(entry.path)
   }
 
+  function goToStep(index: number) {
+    const each = steps?.[index]
+    if (!each) return
+    setOnStep({ id: explanationId, index })
+    const at = each.anchors.findIndex((anchor) => entryOf(entries ?? [], anchor.path, anchor.side))
+    const anchor = each.anchors[at]
+    const path = anchor && entryOf(entries ?? [], anchor.path, anchor.side)?.path
+    if (anchor && path !== undefined) {
+      const { start_line: start, end_line: end, side } = anchor
+      setAsk({ path, start, end, side, block: `step:${index}:${at}` })
+    } else if (current) {
+      setAsk({ path: current.path, block: `step:${index}` })
+    }
+  }
+
   const toolbar = (
     <Toolbar
       count={changed.length}
@@ -214,8 +292,12 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
         if (current) setSelected(current.path)
         setView(next)
       }}
-      raw={raw}
-      onRaw={() => setRaw((value) => !value)}
+      steps={
+        steps && steps.length > 0 ? (
+          <StepBar count={steps.length} current={stepIndex} onGo={goToStep} />
+        ) : null
+      }
+      reading={review.pending}
       wrap={wrap}
       onWrap={() => setWrap(!wrap)}
       expanded={expanded}
@@ -239,29 +321,32 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     />
   )
 
-  const startError = explain.error ? (
-    <ErrorState
-      title="Could not explain the change"
-      error={explain.error}
-      description={explain.error.message}
-    />
-  ) : null
-
-  const walkthrough =
-    explanation.data || explanation.error ? (
-      <Walkthrough
+  const notices = (
+    <>
+      {explain.error ? (
+        <ErrorState
+          title="Could not explain the change"
+          error={explain.error}
+          description={explain.error.message}
+        />
+      ) : null}
+      <ExplanationNotice
         explanation={explanation.data}
         error={explanation.error}
         onRetry={() => void explanation.refetch()}
         head={tree.data.head_sha}
-        entries={tree.data.entries}
-        step={onStep && onStep.id === explanation.data?.id ? onStep.index : -1}
-        onStep={(index) => setOnStep({ id: explanation.data?.id ?? "", index })}
-        onOpen={setAsk}
         onExplain={() => explain.mutate()}
         explaining={explain.isPending}
       />
-    ) : null
+      {review.error ? (
+        <ErrorState
+          title="Could not load the review comments"
+          error={review.error}
+          onRetry={review.retry}
+        />
+      ) : null}
+    </>
+  )
 
   const treePane = (
     <TreePane
@@ -288,42 +373,17 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
       unavailable={unavailable}
       wrap={wrap}
       focus={focus?.path === current?.path ? focus : null}
+      blocks={blocks}
     />
-  )
-
-  const rawPane = whole.isPending ? (
-    <Skeleton className="h-40 w-full" />
-  ) : whole.error ? (
-    <ReadError error={whole.error} unavailable={unavailable} onRetry={() => void whole.refetch()} />
-  ) : (
-    <RawDiff text={whole.data ?? ""} wrap={wrap} />
   )
 
   if (!expanded) {
     return (
       <div className="space-y-3">
         {toolbar}
-        {startError}
-        <div className="@container">
-          {/* Beside the browser where the panel is wide enough, else above it. */}
-          <div className="flex flex-col gap-3 @3xl:flex-row-reverse @3xl:items-start">
-            {walkthrough ? (
-              <div className="flex min-w-0 flex-col @3xl:sticky @3xl:top-0 @3xl:max-h-[80vh] @3xl:w-80 @3xl:shrink-0">
-                {walkthrough}
-              </div>
-            ) : null}
-            <div className="min-w-0 space-y-3 @3xl:flex-1">
-              {raw ? (
-                rawPane
-              ) : (
-                <>
-                  {none && view === "changed" ? null : treePane}
-                  {contentPane}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        {notices}
+        {none && view === "changed" ? null : treePane}
+        {contentPane}
       </div>
     )
   }
@@ -356,41 +416,25 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
             {subject.kind === "task" ? "Diff of the task branch" : "Diff of the pull request"}
           </DialogTitle>
           {toolbar}
-          {startError}
-          <div className="flex min-h-0 flex-1 gap-3">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {/* The padding keeps the Linux scrollbar (see `index.css`) off the diff
-              text on a WebKitGTK that has no `scrollbar-gutter`; where it is
-              supported the gutter reserves the space and the padding is spare. */}
-              {raw ? (
-                <div
-                  data-testid="diff-scroll"
-                  className="min-h-0 flex-1 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
-                >
-                  {rawPane}
-                </div>
-              ) : (
-                <div
-                  className={cn(
-                    "grid min-h-0 flex-1 gap-3",
-                    none && view === "changed"
-                      ? "grid-cols-1"
-                      : "grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)]",
-                  )}
-                >
-                  {none && view === "changed" ? null : treePane}
-                  <div
-                    data-testid="diff-scroll"
-                    className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
-                  >
-                    {contentPane}
-                  </div>
-                </div>
-              )}
+          {notices}
+          <div
+            className={cn(
+              "grid min-h-0 flex-1 gap-3",
+              none && view === "changed"
+                ? "grid-cols-1"
+                : "grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)]",
+            )}
+          >
+            {none && view === "changed" ? null : treePane}
+            {/* The padding keeps the Linux scrollbar (see `index.css`) off the diff
+                text on a WebKitGTK that has no `scrollbar-gutter`; where it is
+                supported the gutter reserves the space and the padding is spare. */}
+            <div
+              data-testid="diff-scroll"
+              className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
+            >
+              {contentPane}
             </div>
-            {walkthrough ? (
-              <div className="flex min-h-0 w-80 shrink-0 flex-col">{walkthrough}</div>
-            ) : null}
           </div>
         </DialogContent>
       </Dialog>
@@ -403,8 +447,8 @@ function Toolbar({
   none,
   view,
   onView,
-  raw,
-  onRaw,
+  steps,
+  reading,
   wrap,
   onWrap,
   expanded,
@@ -415,8 +459,9 @@ function Toolbar({
   none: boolean
   view: "changed" | "all"
   onView: (view: "changed" | "all") => void
-  raw: boolean
-  onRaw: () => void
+  steps: ReactNode
+  /** The review comments are still being read. */
+  reading: boolean
   wrap: boolean
   onWrap: () => void
   expanded: boolean
@@ -436,7 +481,6 @@ function Toolbar({
           variant={view === "changed" ? "secondary" : "ghost"}
           size="sm"
           aria-pressed={view === "changed"}
-          disabled={raw}
           onClick={() => onView("changed")}
         >
           Changed only
@@ -445,13 +489,14 @@ function Toolbar({
           variant={view === "all" ? "secondary" : "ghost"}
           size="sm"
           aria-pressed={view === "all"}
-          disabled={raw}
           onClick={() => onView("all")}
         >
           All files
         </Button>
       </ButtonGroup>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex flex-wrap items-center gap-1">
+        {reading ? <Skeleton aria-label="Loading review comments" className="h-7 w-12" /> : null}
+        {steps}
         {explain}
         <Tooltip>
           <TooltipTrigger
@@ -468,25 +513,6 @@ function Toolbar({
             Wrap
           </TooltipTrigger>
           <TooltipContent>{wrap ? "Stop wrapping long lines" : "Wrap long lines"}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant={raw ? "secondary" : "ghost"}
-                size="sm"
-                onClick={onRaw}
-                disabled={!raw && none}
-                aria-pressed={raw}
-              />
-            }
-          >
-            <FileTextIcon />
-            Raw
-          </TooltipTrigger>
-          <TooltipContent>
-            {raw ? "Back to the rendered diff" : "Show the diff exactly as the daemon sent it"}
-          </TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -690,6 +716,7 @@ function ContentPane({
   unavailable,
   wrap,
   focus,
+  blocks,
 }: {
   subject: WorktreeSubject
   entry: TreeEntryDto | undefined
@@ -698,6 +725,8 @@ function ContentPane({
   unavailable: ReactNode
   wrap: boolean
   focus: WorktreeOpen | null
+  /** The cards of this file. */
+  blocks: FileBlock[]
 }) {
   if (empty) {
     return (
@@ -721,11 +750,17 @@ function ContentPane({
         unavailable={unavailable}
         wrap={wrap}
         focus={focus}
+        blocks={blocks}
       />
     )
   }
   if (entry.kind === "submodule") {
-    return <EmptyState emphasis="quiet" title="A submodule has no contents to show" />
+    return (
+      <>
+        <AboveFile blocks={blocks} focus={focus} />
+        <EmptyState emphasis="quiet" title="A submodule has no contents to show" />
+      </>
+    )
   }
   return (
     <PlainFile
@@ -734,13 +769,42 @@ function ContentPane({
       entry={entry}
       unavailable={unavailable}
       focus={focus}
+      blocks={blocks}
     />
+  )
+}
+
+/** The cards of a file that no line of its diff takes, each group once. */
+function AboveFile({ blocks, focus }: { blocks: FileBlock[]; focus: WorktreeOpen | null }) {
+  const box = useRef<HTMLDivElement>(null)
+  const cards = blocks.filter(
+    (block, at) => blocks.findIndex((other) => other.group === block.group) === at,
+  )
+  const asked = blocks.find((block) => block.key === focus?.block)?.group
+  // Brought into view for each ask, and not again as other cards arrive.
+  useEffect(() => {
+    if (!focus || asked === undefined) return
+    box.current
+      ?.querySelector(`[data-group="${CSS.escape(asked)}"]`)
+      ?.scrollIntoView?.({ block: "start" })
+  }, [focus, asked])
+
+  if (cards.length === 0) return null
+  return (
+    <div ref={box} className="mb-3 space-y-2">
+      {cards.map((block) => (
+        <div key={block.group} data-group={block.group}>
+          {block.content}
+        </div>
+      ))}
+    </div>
   )
 }
 
 function focusOf(focus: WorktreeOpen | null): DiffFocus | undefined {
   if (!focus || focus.start === undefined) return undefined
-  return { side: focus.side ?? "new", start: focus.start, end: focus.end ?? focus.start }
+  const { start, end = start, side = "new", block } = focus
+  return { side, start, end, block }
 }
 
 /** A changed file: its diff alone, narrowed on the daemon. */
@@ -750,16 +814,18 @@ function ChangedFile({
   unavailable,
   wrap,
   focus,
+  blocks,
 }: {
   subject: WorktreeSubject
   entry: TreeEntryDto
   unavailable: ReactNode
   wrap: boolean
   focus: WorktreeOpen | null
+  blocks: FileBlock[]
 }) {
   const diff = useQuery(worktreeDiffQueryOptions(subject, entry.path))
   const parsed = useMemo(() => parseUnifiedDiff(diff.data ?? ""), [diff.data])
-  const [showRaw, setShowRaw] = useState(false)
+  const [showAnyway, setShowAnyway] = useState(false)
   // One object for one ask, so the editor marks and scrolls again for a new ask alone.
   const diffFocus = useMemo(() => focusOf(focus), [focus])
   const file = parsed.files[0]
@@ -767,6 +833,21 @@ function ChangedFile({
     () => file?.hunks.reduce((total, hunk) => total + hunk.lines.length, 0) ?? 0,
     [file],
   )
+  const huge = lineCount > LARGE_FILE_LINES
+  // What the editor draws between its lines, and what is left to stand above the file.
+  const { inline, above } = useMemo(() => {
+    const inline: InlineBlock[] = []
+    const above: FileBlock[] = []
+    for (const block of blocks) {
+      const { line } = block
+      if (file && !file.binary && !huge && line !== null && showsLine(file, block.side, line)) {
+        inline.push({ ...block, line })
+      } else {
+        above.push(block)
+      }
+    }
+    return { inline, above }
+  }, [blocks, file, huge])
 
   if (diff.isPending) return <Skeleton className="h-40 w-full" />
   if (diff.error) {
@@ -776,47 +857,48 @@ function ChangedFile({
   }
 
   const change = entry.change ? CHANGE_META[entry.change] : CHANGE_META.modified
-  const huge = lineCount > LARGE_FILE_LINES
-
   return (
-    <section className="overflow-hidden rounded-lg border">
-      <header className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-2 py-1.5">
-        <change.icon className="size-3.5 shrink-0 text-muted-foreground" />
-        {/* Truncated to the header's width, so the whole path is the hint —
+    <>
+      <AboveFile blocks={above} focus={focus} />
+      <section className="overflow-hidden rounded-lg border">
+        <header className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-2 py-1.5">
+          <change.icon className="size-3.5 shrink-0 text-muted-foreground" />
+          {/* Truncated to the header's width, so the whole path is the hint —
             and a hint here is a tooltip a keyboard can open, never a `title=`. */}
-        <Tooltip>
-          <TooltipTrigger render={<span className="min-w-0 truncate font-mono text-xs" />}>
-            {entry.from_path ? `${entry.from_path} → ${entry.path}` : entry.path}
-          </TooltipTrigger>
-          <TooltipContent className="font-mono">{entry.path}</TooltipContent>
-        </Tooltip>
-        <Badge variant="outline" className="shrink-0">
-          {change.label}
-        </Badge>
-        {file && !file.binary ? (
-          <DiffStat additions={file.additions} deletions={file.deletions} />
-        ) : null}
-      </header>
-      {!file ? (
-        parsed.preamble ? (
-          <RawDiff text={parsed.preamble} wrap={wrap} bare />
+          <Tooltip>
+            <TooltipTrigger render={<span className="min-w-0 truncate font-mono text-xs" />}>
+              {entry.from_path ? `${entry.from_path} → ${entry.path}` : entry.path}
+            </TooltipTrigger>
+            <TooltipContent className="font-mono">{entry.path}</TooltipContent>
+          </Tooltip>
+          <Badge variant="outline" className="shrink-0">
+            {change.label}
+          </Badge>
+          {file && !file.binary ? (
+            <DiffStat additions={file.additions} deletions={file.deletions} />
+          ) : null}
+        </header>
+        {parsed.preamble ? <PlainText text={parsed.preamble} wrap={wrap} /> : null}
+        {!file ? (
+          parsed.preamble ? null : (
+            <p className="px-3 py-2 text-sm text-muted-foreground">
+              No content changes (metadata only).
+            </p>
+          )
         ) : (
-          <p className="px-3 py-2 text-sm text-muted-foreground">
-            No content changes (metadata only).
-          </p>
-        )
-      ) : (
-        <ChangedFileBody
-          file={file}
-          lineCount={lineCount}
-          huge={huge}
-          showRaw={showRaw}
-          onShowRaw={() => setShowRaw(true)}
-          wrap={wrap}
-          focus={diffFocus}
-        />
-      )}
-    </section>
+          <ChangedFileBody
+            file={file}
+            lineCount={lineCount}
+            huge={huge}
+            showAnyway={showAnyway}
+            onShowAnyway={() => setShowAnyway(true)}
+            wrap={wrap}
+            focus={diffFocus}
+            blocks={inline}
+          />
+        )}
+      </section>
+    </>
   )
 }
 
@@ -824,18 +906,20 @@ function ChangedFileBody({
   file,
   lineCount,
   huge,
-  showRaw,
-  onShowRaw,
+  showAnyway,
+  onShowAnyway,
   wrap,
   focus,
+  blocks,
 }: {
   file: DiffFile
   lineCount: number
   huge: boolean
-  showRaw: boolean
-  onShowRaw: () => void
+  showAnyway: boolean
+  onShowAnyway: () => void
   wrap: boolean
   focus: DiffFocus | undefined
+  blocks: InlineBlock[]
 }) {
   return (
     <div className="min-w-0">
@@ -850,17 +934,17 @@ function ChangedFileBody({
         <p className="px-3 py-2 text-sm text-muted-foreground">
           No content changes (metadata only).
         </p>
-      ) : huge && !showRaw ? (
+      ) : huge && !showAnyway ? (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
           {lineCount.toLocaleString()} changed lines — too large to render.
-          <Button variant="outline" size="xs" onClick={onShowRaw}>
-            Show raw
+          <Button variant="outline" size="xs" onClick={onShowAnyway}>
+            Show anyway
           </Button>
         </div>
       ) : huge ? (
-        <RawDiff text={file.raw} wrap={wrap} bare />
+        <PlainText text={file.raw} wrap={wrap} />
       ) : (
-        <DiffEditor file={file} wrap={wrap} focus={focus} />
+        <DiffEditor file={file} wrap={wrap} focus={focus} blocks={blocks} />
       )}
     </div>
   )
@@ -872,11 +956,13 @@ function PlainFile({
   entry,
   unavailable,
   focus,
+  blocks,
 }: {
   subject: WorktreeSubject
   entry: TreeEntryDto
   unavailable: ReactNode
   focus: WorktreeOpen | null
+  blocks: FileBlock[]
 }) {
   const file = useQuery(worktreeFileQueryOptions(subject, entry.path))
   const box = useRef<HTMLDivElement>(null)
@@ -886,7 +972,8 @@ function PlainFile({
 
   // Brought into view once the lines are drawn, and again for a new ask.
   useEffect(() => {
-    if (focus?.start === undefined || text == null) return
+    // A card above the file is what a step asks for, in place of its lines.
+    if (focus?.start === undefined || focus.block !== undefined || text == null) return
     box.current
       ?.querySelector(`[data-line="${focus.start}"]`)
       ?.scrollIntoView?.({ block: "center" })
@@ -901,36 +988,39 @@ function PlainFile({
 
   const { binary, truncated, size } = file.data
   return (
-    <section className="overflow-hidden rounded-lg border">
-      <header className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-2 py-1.5">
-        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate font-mono text-xs">{entry.path}</span>
-        <Badge variant="outline" className="shrink-0">
-          unchanged
-        </Badge>
-      </header>
-      <div ref={box} className="min-w-0 p-1">
-        {binary ? (
-          <p className="px-3 py-2 text-sm text-muted-foreground">
-            Binary file of {size.toLocaleString()} bytes — no text to show.
-          </p>
-        ) : truncated ? (
-          <p className="px-3 py-2 text-sm text-muted-foreground">
-            File of {size.toLocaleString()} bytes — larger than 1 MiB, so no text to show.
-          </p>
-        ) : text == null || text === "" ? (
-          <p className="px-3 py-2 text-sm text-muted-foreground">Empty file.</p>
-        ) : (
-          <CodeBlock
-            code={text}
-            language={languageForPath(entry.path)}
-            firstLine={1}
-            markLines={start === undefined || end === undefined ? undefined : [start, end]}
-            className="border-0"
-          />
-        )}
-      </div>
-    </section>
+    <>
+      <AboveFile blocks={blocks} focus={focus} />
+      <section className="overflow-hidden rounded-lg border">
+        <header className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-2 py-1.5">
+          <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate font-mono text-xs">{entry.path}</span>
+          <Badge variant="outline" className="shrink-0">
+            unchanged
+          </Badge>
+        </header>
+        <div ref={box} className="min-w-0 p-1">
+          {binary ? (
+            <p className="px-3 py-2 text-sm text-muted-foreground">
+              Binary file of {size.toLocaleString()} bytes — no text to show.
+            </p>
+          ) : truncated ? (
+            <p className="px-3 py-2 text-sm text-muted-foreground">
+              File of {size.toLocaleString()} bytes — larger than 1 MiB, so no text to show.
+            </p>
+          ) : text == null || text === "" ? (
+            <p className="px-3 py-2 text-sm text-muted-foreground">Empty file.</p>
+          ) : (
+            <CodeBlock
+              code={text}
+              language={languageForPath(entry.path)}
+              firstLine={1}
+              markLines={start === undefined || end === undefined ? undefined : [start, end]}
+              className="border-0"
+            />
+          )}
+        </div>
+      </section>
+    </>
   )
 }
 
@@ -952,16 +1042,14 @@ function DiffStat({ additions, deletions }: { additions: number; deletions: numb
   )
 }
 
-/** The fallback: the diff exactly as the daemon sent it. */
-function RawDiff({ text, wrap, bare = false }: { text: string; wrap: boolean; bare?: boolean }) {
+/** The fallback: text of the diff exactly as the daemon sent it. */
+function PlainText({ text, wrap }: { text: string; wrap: boolean }) {
   return (
     <pre
       className={cn(
         "px-3 py-2 font-mono text-xs leading-relaxed",
-        // The wrap toggle means the same thing here as it does in the editor,
-        // so the raw view follows it rather than always scrolling sideways.
+        // The wrap toggle means the same thing here as it does in the editor.
         wrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto",
-        !bare && "rounded-lg border bg-muted/20",
       )}
     >
       {text}
