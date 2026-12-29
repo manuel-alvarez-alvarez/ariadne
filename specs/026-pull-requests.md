@@ -21,6 +21,7 @@ tests:
   - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
   - crates/ariadne-daemon/tests/it/pull_request_detail_skip.rs
   - crates/ariadne-daemon/tests/it/pull_request_lists.rs
+  - crates/ariadne-daemon/tests/it/pull_request_panel.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
   - crates/ariadne-daemon/tests/it/forge_host_limit.rs
   - crates/ariadne-daemon/tests/it/tunnel.rs
@@ -98,7 +99,7 @@ The `pr` column, its gate and how its task ends belong to [030](030-workflows.md
    Each fetch also holds its repository's whole list the same way (`forge::live::LivePulls`, by repository id): every open request and which of them ask for the user's review, as the fetch itself read them, when, and the forge identity that supplied them.
    Disabling an integration or changing that identity clears the held list; a route also rejects a list whose identity differs from its current integration.
    `GET /v1/pull-requests` and its search answer from that held list alone, joined to the rows as the routes above do; neither calls the forge. A repository with no fetch yet holds no list, which both read as empty rather than live.
-   `GET /v1/pull-requests/{id}` answers the held read of the row the same way; `GET /v1/repositories/{id}/pull-requests/{number}` stays live, since that is the panel reading one request on demand.
+   `GET /v1/pull-requests/{id}` answers the held read of the row the same way. Rule 4b covers the route of the panel.
    `POST /v1/pull-requests/refresh` is still how a human asks the forge to be read again.
 4a. `GET /v1/pull-requests` sends one page of at most 25 requests (`PULL_REQUEST_PAGE_SIZE`), the most recently updated first, then by repository and number.
     The caller cannot choose another page size.
@@ -108,6 +109,24 @@ The `pr` column, its gate and how its task ends belong to [030](030-workflows.md
     `q` narrows every held request before the route cuts the page: each word of it, ignoring case, is in the number (`#12`), the title, the description, the author or the head branch.
     `repo`, `role` and `requested` narrow the list the same way, on every page.
     With `task`, the route answers the requests that task opened and ignores `repo`, `role` and `requested`, as it did before the list had pages; `q` and `cursor` still apply.
+4b. `GET /v1/repositories/{id}/pull-requests/{number}` feeds the panel of the desktop.
+    Where the daemon holds a read of the request (rule 4), the route answers it at once and makes no forge call before the answer.
+    It then starts one forge read in the background.
+    With no held read, as on a request Ariadne does not work on, the route reads the forge before it answers.
+    A call with the `X-Ariadne-Session` header also reads the forge before it answers.
+    A repository with its integration off answers 409.
+    The read of a route publishes `pull_requests_changed` only where the held data of the request changed, or its evidence failed or recovered.
+    Held data is the request's own read, its review ask, its comments, its failed checks and its base state.
+    The order of comments and checks does not count.
+    The desktop reads the panel again on that event, and that read starts one more forge read.
+    That forge read finds the held data and publishes nothing, so the reads stop.
+4c. Identical forge detail reads that run at the same time share one (`forge::reads::DetailReads`).
+    Two reads are identical where the repository, the number and the login agree.
+    The reads of one request run one after the other.
+    The panel takes a read that runs when it asks.
+    A session, a fetch and the read after a reply take only a read that begins after they ask.
+    Such a caller can wait for one read and then for the next.
+
 5. A repository fetch lists every open request of the repository in one read; GitHub names each request's own requested reviewers on that same read (`reviewRequests`), so the login's own review requests need no second read.
    It starts the work on each review request rule 3 names, then reads each row of the repository: the list's read where the list holds it, else a read of its own — a merged or closed request, or one the list misses.
    A row that asks for review keeps asking while the list names the login among its requested reviewers; one it no longer does, and that asked on the last read, is asked of the forge's timeline (029 rule 3).
@@ -132,7 +151,7 @@ The `pr` column, its gate and how its task ends belong to [030](030-workflows.md
 7. `unanswered_comments` counts unresolved threads whose last comment is by the other side: a login other than the integration login, or, on a request of the user's own, an Ariadne review (029).
    A thread answered last by the integration login's own side counts zero. A resolved thread counts zero.
    It is worked out from the comments as the forge holds them and the marks (`forge::live`), never stored.
-8. A fetch publishes `pull_requests_changed` with the repository id where its requests moved since that worker's last read: the open list, the review requests, and what the requests Ariadne works on read now.
+8. A fetch publishes `pull_requests_changed` with the repository id where its requests moved since that worker's last read: the open list, the review requests, and all the held data (rule 4b) of the requests Ariadne works on.
    A row Ariadne starts or stops working on, or one whose review ask moves, publishes it too.
    The event carries no request: the desktop reads its lists and panels again (012).
 
@@ -319,7 +338,7 @@ All routes appear in OpenAPI, under the rules of [012](012-http-api-events-and-u
 | `GET /v1/pull-requests?repo=&role=&requested=&q=&cursor=` | List the open requests of the enabled repositories, or of one, from each repository's last fetch: every one, or by role, by whether a request asks for the user's review and by text, each joined to its row where Ariadne works on it. Answer one page of at most 25 with its `next_cursor` (rule 4a). A repository with no fetch yet answers none of its requests. An explicit repository with its integration off answers 409. |
 | `GET /v1/pull-requests?task=` | The request a task opened, while Ariadne works on it, as one page (rule 4a). |
 | `GET /v1/pull-requests/{id}` | A request Ariadne works on, as the last fetch found it, or read off the forge now where nothing has read it yet. |
-| `GET /v1/repositories/{id}/pull-requests/{number}` | One request of a repository, read off the forge now with its checks and comments, joined to its row where there is one. What the desktop's panel reads. |
+| `GET /v1/repositories/{id}/pull-requests/{number}` | One request of a repository with its checks and comments, joined to its row where there is one: the held read at once, else a read off the forge now (rule 4b). What the desktop's panel reads. |
 | `GET /v1/repositories/{id}/pull-requests/search?q=` | Search the repository's last fetched list by number, title, or author, the user's own left out. Each match says with `tracked` whether Ariadne works on it. A repository with no fetch yet matches nothing. |
 | `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review` | Take `{asked}`: ask Ariadne to review any open request, which starts its work on it and makes the review task, or stop asking, which cancels it (029). |
 | `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit` | Take `{asked}`: ask Ariadne to keep any open request, opened by no task, by hand, which starts its work on it and makes the babysit task, or stop asking, which cancels it (032). |
@@ -338,7 +357,7 @@ There is no route that adds or removes a request.
 The command and screen follow [014](014-command-line-interface.md) and [015](015-desktop-app.md).
 
 - `pr ls [--repo <id|path>] [--mine | --review-requests] [--watch]` lists every open request from the repository's last fetch, the user's own with `--mine` (`role=author`), or the ones that ask for their review with `--review-requests` (`role=reviewer&requested=true`); the two do not combine. It follows every cursor and prints every row of every page, with and without `--watch`. Its author column reads "you" on a request of the user's, its `ariadne` column says whether Ariadne keeps it for a task, reviews it, babysits it by hand (032), both of the last two together, or nothing, its `branches` column reads `head → base`, and its `session` column links the request's newest session. It has no `ariadne approval` column: Ariadne holds no approval of its own (029 rule 15a).
-- `pr inspect <repo> <number>` prints every field of one request, read off the forge now, as a hand-written key-value block in a fixed reading order, the body last after a `---` line (014).
+- `pr inspect <repo> <number>` prints every field of one request, as the panel's route answers it (rule 4b), as a hand-written key-value block in a fixed reading order, the body last after a `---` line (014).
 - `pr search --repo <id|path> <query>` searches the repository's last fetched list.
 - `pr refresh [--repo <id|path>]` requests a fetch.
 - `pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill S]... [--attach]` calls `PUT .../ariadne-review` with `{asked: true, model, effort, skills}` (029): `--model` is required, since there is no repository pin to fall back to any more, and a usage error names it when it is missing. `--attach` waits for the review session to start and opens its console, as `session new --attach` does. `pr review <repo> <number> --stop` sends `{asked: false}` alone, and conflicts with `--model`, `--effort`, `--skill` and `--attach`.
@@ -374,7 +393,7 @@ Below 60rem of table, a row folds into lines: the request across the row, then t
 A click on a row, Enter on it, or **Open** in its row menu opens the request's panel (015 rule 138). That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
-The panel reads the request off the forge by its repository and number. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
+The panel reads the request by its repository and number. It shows the held data at once and reads again on `pull_requests_changed` (rule 4b). It shows no age of the data. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
 Under it are the facts by name — a link to the request on the forge, the repository, the author, the branches, the head, the unanswered comments, the base, what Ariadne does with it, the task that keeps it and each failed check linked to its run — then two tabs: Description, the body rendered as Markdown, and Sessions, the request's review and keeper sessions and the task's keeping agent.
 Picking a session drills into it in the panel, as `?session=` beside `?pr=`, with a way back to the request.
 The panel offers Start review and Stop review on any open request (029), and, on any open request that no task keeps, Start babysit and Stop babysit (032), regardless of its author. Nothing on the screen adds or removes a request.
@@ -474,13 +493,25 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::a_fetch_whose_list_read_field_moved_runs_the_detail_read`,
   `::a_fetch_after_ariadne_posts_a_comment_runs_the_detail_read`,
   `::a_fetch_after_a_failed_detail_read_runs_the_detail_read_again`.
-- Two reads of the list and of the search after one fetch make no further `pr list` call, a repository with no fetch yet lists empty with 200 and a disabled one still answers 409, the single-request route answers the held read with no `details()` call, and the panel route still reads live:
+- The panel route answers a held read before any forge call returns, reads the forge once behind it, and publishes only a change:
+  `pull_request_panel.rs::a_held_read_answers_the_panel_before_the_forge_does`,
+  `dispatch.test.ts::reads every request again on pull_requests_changed, and no worktree`.
+- Identical forge reads that run at the same time share one:
+  `pull_request_panel.rs::simultaneous_panel_reads_of_a_held_request_run_one_forge_read`,
+  `::simultaneous_panel_reads_with_no_held_read_run_one_forge_read`.
+- A session never gets a read that began before its call, and the panel route reads the forge for it:
+  `pull_request_panel.rs::a_session_read_never_joins_a_forge_read_that_began_before_it`,
+  `::a_session_reads_the_panel_route_off_the_forge`.
+- A fetch publishes a change of any held data, and another order of the same data is no change:
+  `pull_request_panel.rs::a_fetch_that_finds_only_the_description_changed_says_so`,
+  `forge/live.rs::tests::the_fingerprint_ignores_the_order_the_forge_lists_in`.
+- Two reads of the list and of the search after one fetch make no further `pr list` call, a repository with no fetch yet lists empty with 200 and a disabled one still answers 409, the single-request route answers the held read with no `details()` call, and the panel route reads live with no held read:
   `pull_request_lists.rs::two_reads_after_one_fetch_run_no_further_pr_list_call`,
   `::a_repository_with_no_fetch_yet_lists_empty_and_a_disabled_one_is_refused`,
   `::a_changed_forge_clears_the_held_list_before_its_fetch_succeeds`,
   `poll.rs::tests::a_stopped_worker_cannot_restore_its_held_list`,
   `::the_single_request_route_answers_the_held_read_with_no_details_call`,
-  `::the_panel_route_still_reads_live`.
+  `::the_panel_route_reads_live_with_no_held_read`.
 - An open author request kept by hand reads the forge once per cleanup wait,
   a request change reads inside that wait, and a failed read starts its own
   wait: `pull_request_keep_retry.rs::an_open_kept_request_is_read_once_per_wait`,
@@ -759,6 +790,10 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
 
 ## Known gap
+
+`get_pull_request` calls `GET /v1/pull-requests/{id}`, which answers the held read of the row (rule 4).
+So that tool can give a session an earlier read, against rule 15.
+[013](013-mcp-tool-surface.md) says that the tool reads the forge at the call, which is not true either.
 
 GitHub's `reviewRequests` names a team by a slug or a name, never a login.
 A review asked of a team the user belongs to is read as asking nobody, so it

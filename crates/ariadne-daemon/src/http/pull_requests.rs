@@ -11,6 +11,7 @@ use super::{
 use crate::base_fetch::BaseBranch;
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
+use crate::forge::reads::{ReadKey, Turn, Wanted};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
 use crate::gitwt::DiffView;
 use ariadne_api::browse::DiffQuery;
@@ -79,35 +80,17 @@ fn client(state: &AppState, forge: &ForgeIntegration) -> ForgeClient {
     ForgeClient::for_repository(&state.launcher.cfg, forge)
 }
 
-/// Tell a client watching the stream that this request's readiness
-/// evidence actually moved, through this direct, route-level read rather
-/// than the poll's own cycle: publishing on every call here, success or
-/// not, would have an event-triggered panel re-read of this very route
-/// republish forever even where nothing changed, so this names only an
-/// actual transition between the fingerprints `before` and `after`
-/// bracket — taken from [`live::LivePulls::set_fingerprinted`] or
-/// [`live::LivePulls::mark_evidence_failed_fingerprinted`], both read and
-/// written under the one lock each holds, so the pair compared here is
-/// the one a single mutation actually bridged rather than a snapshot
-/// taken before some slow network await, which a second call racing the
-/// first past that same await could already have moved past. `before`
-/// is `None` where nothing was cached before this read — the row's
-/// first — which is a transition too: `attention::items` skips a row
-/// `LivePulls` holds nothing of yet (`live::of_row`), so the very first
-/// successful read can create a readiness or review-start item out of
-/// one that, a moment ago, could not exist at all, and an existing
-/// watcher never told of that has no way to learn of it on its own
-/// under `WakeOnly`. Only `before == Some(after)` — the read changed
-/// nothing a watcher could already see — stays silent. The poll's own
-/// dedup is invalidated the same moment a transition fires, so the next
-/// poll-driven fetch is compared against nothing rather than a hash
-/// taken before it, and reads it as a change too.
-async fn publish_evidence_transition(
-    state: &AppState,
-    row: &PullRequestRow,
-    before: Option<u64>,
-    after: u64,
-) {
+/// Tell a client watching the stream that a route's own read, which the
+/// poll never runs, changed what is held of this request: only where the
+/// [`live::fingerprint`] moved from `before` to `after`, since a client reads
+/// again on each announcement. [`live::LivePulls::set_fingerprinted`] and
+/// [`live::LivePulls::mark_evidence_failed_fingerprinted`] take both under
+/// the one lock of the write, so a read that raced past the same forge call
+/// cannot be mistaken for it. `before` is `None` where nothing was held: a
+/// change too, since the row's first read can create an attention item. The
+/// poll's own dedup is dropped with it, so its next fetch is compared against
+/// nothing rather than against a hash taken before this read.
+async fn publish_change(state: &AppState, row: &PullRequestRow, before: Option<u64>, after: u64) {
     if before != Some(after) {
         if let Err(error) =
             crate::attention::pull_requests::items(&state.store, &state.launcher.live).await
@@ -127,52 +110,77 @@ async fn read_now(state: &AppState, row: PullRequestRow) -> ApiResult<PullReques
     // merge below knows which local addition, if any, is newer than this
     // read's own snapshot (`forge::live::LivePulls::generation`).
     let since = state.launcher.live.generation(&row.id);
-    read_since(state, row, since).await
+    let wanted = state.launcher.live.reads.later();
+    read_since(state, row, since, wanted).await
 }
 
-/// [`read_now`] for a caller that wrote to the forge first: `since` is the
-/// generation it captured before its own local addition, so a read that
-/// the forge answers before it holds that write does not drop the addition.
-async fn read_since(state: &AppState, row: PullRequestRow, since: u64) -> ApiResult<PullRequest> {
-    let forge = integration(state, &row.repository_id).await?;
-    let login = forge.login.clone().unwrap_or_default();
-    let details = match client(state, &forge)
-        .details(
-            &slug(&forge),
-            row.number,
+/// The details of request `number` off the forge, shared with each identical
+/// read that runs at the same time (026).
+async fn read_details(
+    state: &AppState,
+    forge: &ForgeIntegration,
+    number: i64,
+    id: Option<&str>,
+    wanted: Wanted,
+) -> Turn {
+    let key = ReadKey {
+        repository: slug(forge),
+        number,
+        login: forge.login.clone().unwrap_or_default(),
+    };
+    state
+        .launcher
+        .live
+        .read_details(
+            client(state, forge),
+            key,
             crate::timeouts::Timeouts::default().forge_details,
-            &login,
+            id,
+            wanted,
         )
         .await
-    {
+}
+
+/// [`read_now`] for a caller that says which read it takes, and for one that
+/// wrote to the forge first: `since` is the generation it captured before its
+/// own local addition, so a read that the forge answers before it holds that
+/// write does not drop the addition.
+async fn read_since(
+    state: &AppState,
+    row: PullRequestRow,
+    since: u64,
+    wanted: Wanted,
+) -> ApiResult<PullRequest> {
+    let forge = integration(state, &row.repository_id).await?;
+    let turn = read_details(state, &forge, row.number, Some(&row.id), wanted).await;
+    // A shared read may have begun before `since` was captured: the older
+    // generation of the two says what the read could not have seen.
+    let since = since.min(turn.since);
+    let read = turn
+        .details
+        .clone()
+        .and_then(|details| match details.pull.number == row.number {
+            true => Ok(details),
+            false => Err("the forge returned another request number".into()),
+        });
+    let details = match read {
         Ok(details) => details,
         Err(error) => {
             // No new read to leave standing in its place: the cache's own
             // evidence, where it holds any, is no longer confirmed
             // current, the same as a failed detail fetch through the
             // poll's own path leaves it (`forge::live::LivePulls::set_pull_evidence_failed`).
-            if let Some((before, after)) = state
+            let moved = state
                 .launcher
                 .live
-                .mark_evidence_failed_fingerprinted(&row.id)
-            {
-                publish_evidence_transition(state, &row, Some(before), after).await;
+                .mark_evidence_failed_fingerprinted(&row.id);
+            drop(turn);
+            if let Some((before, after)) = moved {
+                publish_change(state, &row, Some(before), after).await;
             }
             return Err(forge_error(error));
         }
     };
-    if details.pull.number != row.number {
-        if let Some((before, after)) = state
-            .launcher
-            .live
-            .mark_evidence_failed_fingerprinted(&row.id)
-        {
-            publish_evidence_transition(state, &row, Some(before), after).await;
-        }
-        return Err(forge_error(
-            "the forge returned another request number".into(),
-        ));
-    }
     // A detail read says nothing of whether the request still asks for my
     // review: preserve the last fetch's word. With no cached read, keep a
     // reviewer row asking until a fetch checks the list and timeline (029).
@@ -195,7 +203,8 @@ async fn read_since(state: &AppState, row: PullRequestRow, since: u64) -> ApiRes
             ..Default::default()
         },
     );
-    publish_evidence_transition(state, &row, before, after).await;
+    drop(turn);
+    publish_change(state, &row, before, after).await;
     live::of_row(&state.store, &state.launcher.live, row)
         .await?
         .ok_or_else(|| ApiError::conflict("the request could not be read off the forge"))
@@ -434,29 +443,58 @@ pub(super) async fn get(
     Ok(Json(pull_request_dto_of(&state.store, pull).await?))
 }
 
-/// One open request of a repository, read off the forge now (026): its
-/// own read, its checks and its comments, with what Ariadne keeps of it
-/// where it works on it. What the desktop's panel shows.
+/// Read a request again behind the answer that gave its held read (026). The
+/// read announces what it changed; a failure marks the held evidence, as
+/// every failed read does.
+fn refresh_behind(state: &AppState, row: PullRequestRow, wanted: Wanted) {
+    let since = state.launcher.live.generation(&row.id);
+    let state = state.clone();
+    tokio::spawn(async move {
+        let id = row.id.clone();
+        if let Err(error) = read_since(&state, row, since, wanted).await {
+            let error = error.body.error.message;
+            tracing::warn!(pull_request = %id, %error, "cannot read the request again");
+        }
+    });
+}
+
+/// One open request of a repository (026): its own read, its checks and its
+/// comments, with what Ariadne keeps of it where it works on it. What the
+/// desktop's panel shows. Where the daemon holds a read of the request, the
+/// route answers it at once and reads the forge behind the answer, and
+/// `pull_requests_changed` says that the read found a change. With no held
+/// read, and for a session, the route reads the forge before it answers.
 #[utoipa::path(get, path = "/v1/repositories/{id}/pull-requests/{number}", tag = "pull-requests", params(("id" = String, Path), ("number" = i64, Path)), responses((status = 200, body = PullRequestDto), (status = 409), (status = 502)))]
 pub(super) async fn get_by_number(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, i64)>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<PullRequestDto>> {
-    if let Some(row) = state.store.pull_request_by_number(&id, number).await? {
-        let pull = read_now(&state, row).await?;
+    // A session never gets an earlier read, held or shared.
+    let session = headers.contains_key(ariadne_api::SESSION_HEADER);
+    let wanted = match session {
+        true => state.launcher.live.reads.later(),
+        false => state.launcher.live.reads.running(),
+    };
+    let row = state.store.pull_request_by_number(&id, number).await?;
+    let forge = integration(&state, &id).await?;
+    if let Some(row) = row {
+        if !session
+            && let Some(held) =
+                live::of_row(&state.store, &state.launcher.live, row.clone()).await?
+        {
+            let dto = pull_request_dto_of(&state.store, held).await?;
+            refresh_behind(&state, row, wanted);
+            return Ok(Json(dto));
+        }
+        let since = state.launcher.live.generation(&row.id);
+        let pull = read_since(&state, row, since, wanted).await?;
         return Ok(Json(pull_request_dto_of(&state.store, pull).await?));
     }
-    let forge = integration(&state, &id).await?;
     let login = forge.login.clone().unwrap_or_default();
-    let details = client(&state, &forge)
-        .details(
-            &slug(&forge),
-            number,
-            crate::timeouts::Timeouts::default().forge_details,
-            &login,
-        )
-        .await
-        .map_err(forge_error)?;
+    let turn = read_details(&state, &forge, number, None, wanted).await;
+    let details = turn.details.clone().map_err(forge_error)?;
+    drop(turn);
     let role = pulls::role(&details.pull.author_login, &forge);
     let comments = live::answered(live::comments("", &details.comments, &[]), role, &login);
     let unanswered = live::waiting_threads(&comments, role, &login).len() as i64;
@@ -811,7 +849,8 @@ pub(super) async fn reply(
     // judged on the stale head (029 rule 8a). Where that read fails the poll
     // woken above reads the request itself, and the scheduler hears of it
     // from there.
-    if from_review || read_since(&state, row, since).await.is_ok() {
+    let wanted = state.launcher.live.reads.later();
+    if from_review || read_since(&state, row, since, wanted).await.is_ok() {
         state.notify_scheduler_pull_request(&pull.id);
     }
     Ok((

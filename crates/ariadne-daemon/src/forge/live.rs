@@ -22,7 +22,9 @@ use ariadne_store::{
     PullRequestLive, PullRequestRow,
 };
 
+use super::ForgeClient;
 use super::pulls::{CONVERSATION, FailedCheck, ForgePullRequest, signature, unsigned};
+use super::reads::{DetailRead, DetailReads, ReadKey, Turn, Wanted};
 
 /// The age at which a matching list read must refresh its held details.
 ///
@@ -199,6 +201,8 @@ pub struct LivePulls {
     review_rounds: Arc<RwLock<HashMap<String, ReviewRounds>>>,
     rows: Arc<RwLock<HashMap<String, Live>>>,
     lists: Arc<RwLock<HashMap<String, RepositoryList>>>,
+    /// The detail reads that run now, which the fetch and the routes share.
+    pub reads: DetailReads,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -356,9 +360,32 @@ impl LivePulls {
             .unwrap_or(0)
     }
 
-    /// [`Self::set`], answering the attention fingerprint
-    /// ([`attention_fingerprint`]) of whatever this call itself just
-    /// replaced, and of `new` — both read and written under the one
+    /// The details of the request `key` names, read off the forge in a
+    /// [`Turn`] that identical reads share (026). `id` is the row the read
+    /// is of, where Ariadne works on the request.
+    pub(crate) async fn read_details(
+        &self,
+        client: ForgeClient,
+        key: ReadKey,
+        within: Duration,
+        id: Option<&str>,
+        wanted: Wanted,
+    ) -> Turn {
+        let live = self.clone();
+        let id = id.map(str::to_string);
+        self.reads
+            .read(key.clone(), wanted, async move {
+                let since = id.map_or(0, |id| live.generation(&id));
+                let details = client
+                    .details(&key.repository, key.number, within, &key.login)
+                    .await;
+                DetailRead { since, details }
+            })
+            .await
+    }
+
+    /// [`Self::set`], answering the [`fingerprint`] of whatever this call
+    /// itself just replaced, and of `new` — both read and written under the one
     /// lock this call holds throughout, so a caller comparing them
     /// afterward is comparing against the value this exact write
     /// followed, never a snapshot taken before some slow network await,
@@ -369,8 +396,8 @@ impl LivePulls {
             .rows
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let before = held.get(id).map(attention_fingerprint);
-        let after = attention_fingerprint(&new);
+        let before = held.get(id).map(fingerprint);
+        let after = fingerprint(&new);
         held.insert(id.to_string(), new);
         (before, after)
     }
@@ -565,7 +592,7 @@ impl LivePulls {
             .rows
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let before = held.get(id).map(attention_fingerprint);
+        let before = held.get(id).map(fingerprint);
         let (details, generation, local_additions) =
             merge_fresh_details(held.get(id), since, details);
         let new = Live {
@@ -577,7 +604,7 @@ impl LivePulls {
             local_additions,
             evidence_ok: true,
         };
-        let after = attention_fingerprint(&new);
+        let after = fingerprint(&new);
         held.insert(id.to_string(), new);
         (before, after)
     }
@@ -607,7 +634,7 @@ impl LivePulls {
 
     /// [`Self::mark_evidence_failed`], fingerprinted the same way
     /// [`Self::set_fingerprinted`] is: both reads of
-    /// [`attention_fingerprint`] bracket the one flip to `evidence_ok`,
+    /// [`fingerprint`] bracket the one flip to `evidence_ok`,
     /// under the one lock they share with it, so the "before" here is
     /// the state this call's own flip actually followed rather than one
     /// a concurrent read raced it past.
@@ -617,9 +644,9 @@ impl LivePulls {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let live = held.get_mut(id)?;
-        let before = attention_fingerprint(live);
+        let before = fingerprint(live);
         live.evidence_ok = false;
-        let after = attention_fingerprint(live);
+        let after = fingerprint(live);
         Some((before, after))
     }
 
@@ -685,41 +712,32 @@ fn merge_fresh_details(
     (details, previous.generation, local_additions)
 }
 
-/// A fingerprint of everything about one read the `pull_request`
-/// attention producer's output can depend on: the forge's own fields
-/// `forge::poll::pulls_moved` hashes for a whole repository's list,
-/// read here for one row alone, beside every comment's own resolution
-/// (`forge_id`, `resolved` — this item cares which thread resolved, not
-/// a comment's text) and `evidence_ok` itself. Two reads that
-/// fingerprint the same can never produce a different readiness item,
-/// review-start item, or absence of either; two that differ might —
-/// which is what [`LivePulls::set_fingerprinted`] and
-/// [`LivePulls::mark_evidence_failed_fingerprinted`] compare a direct,
-/// route-level read's own before and after against, rather than
-/// `evidence_ok` alone, which a successful read changing nothing about
-/// it can still leave exactly as it found it while every other field
-/// above moves — a dismissed approval, a reopened thread, a new commit,
-/// a failed check, or a request that closed.
-fn attention_fingerprint(live: &Live) -> u64 {
+/// A fingerprint of all that one read holds of a request. Two reads that
+/// hold the same data fingerprint the same, in whatever order the forge
+/// listed their comments and checks. A read is announced only where the
+/// fingerprint moved (026): the desktop reads again on each announcement,
+/// and that read starts a forge read, so an announcement of the same data
+/// would never stop.
+pub(crate) fn fingerprint(live: &Live) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let pull = &live.pull;
-    (
-        &pull.state,
-        pull.draft,
-        &pull.head_sha,
-        &pull.checks,
-        &pull.review_decision,
-        &pull.mergeable,
-        live.review_requested,
-    )
-        .hash(&mut hasher);
-    live.evidence_ok.hash(&mut hasher);
+    (&live.pull, live.review_requested, live.evidence_ok).hash(&mut hasher);
     if let Some(details) = &live.details {
-        details.head_sha.hash(&mut hasher);
-        for comment in &details.comments {
-            (&comment.forge_id, comment.resolved).hash(&mut hasher);
-        }
+        (&details.head_sha, details.behind_base).hash(&mut hasher);
+        let mut checks: Vec<_> = details
+            .failed_checks
+            .iter()
+            .map(|c| (&c.name, &c.url, &c.conclusion))
+            .collect();
+        checks.sort();
+        checks.hash(&mut hasher);
+        let mut comments: Vec<_> = details
+            .comments
+            .iter()
+            .map(|c| (&c.forge_id, &c.thread_id, &c.body, c.resolved))
+            .collect();
+        comments.sort();
+        comments.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -1165,6 +1183,30 @@ mod tests {
 
     /// A list read that repeats every field a detail read would also show
     /// leaves `unmoved` true, so `read_row` may skip the detail read.
+    #[test]
+    fn the_fingerprint_ignores_the_order_the_forge_lists_in() {
+        let check = |name: &str| FailedCheck {
+            name: name.into(),
+            url: String::new(),
+            conclusion: "failure".into(),
+        };
+        let mut live = sample_live(true);
+        let details = live.details.as_mut().unwrap();
+        details.comments = vec![
+            comment("rc-1", "t1", "other", "2026-10-02T00:00:00Z"),
+            comment("rc-2", "t2", "other", "2026-10-02T00:01:00Z"),
+        ];
+        details.failed_checks = vec![check("build"), check("test")];
+        let mut reordered = live.clone();
+        let details = reordered.details.as_mut().unwrap();
+        details.comments.reverse();
+        details.failed_checks.reverse();
+
+        assert_eq!(fingerprint(&live), fingerprint(&reordered));
+        reordered.details.as_mut().unwrap().comments[0].body = "edited".into();
+        assert_ne!(fingerprint(&live), fingerprint(&reordered));
+    }
+
     #[test]
     fn unmoved_holds_where_the_list_read_repeats_the_held_fields() {
         let live = sample_live(true);

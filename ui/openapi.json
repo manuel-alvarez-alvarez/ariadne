@@ -5193,7 +5193,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "One open request of a repository, read off the forge now (026): its\nown read, its checks and its comments, with what Ariadne keeps of it\nwhere it works on it. What the desktop's panel shows.",
+        "summary": "One open request of a repository (026): its own read, its checks and its\ncomments, with what Ariadne keeps of it where it works on it. What the\ndesktop's panel shows. Where the daemon holds a read of the request, the\nroute answers it at once and reads the forge behind the answer, and\n`pull_requests_changed` says that the read found a change. With no held\nread, and for a session, the route reads the forge before it answers.",
         "operationId": "get_by_number",
         "parameters": [
           {
