@@ -79,9 +79,11 @@ pub fn settled(step: &StepDto) -> bool {
                 )
         }
         StepDto::Compaction(step) => step.status != CompactionStatus::Running,
-        StepDto::Permission(_) | StepDto::Question(_) | StepDto::Note(_) | StepDto::Error(_) => {
-            true
+        // The daemon's own answer is on its way: the reply names it.
+        StepDto::Permission(step) => {
+            step.state != PermissionState::Answered || step.answer.is_some()
         }
+        StepDto::Question(_) | StepDto::Note(_) | StepDto::Error(_) => true,
     }
 }
 
@@ -826,6 +828,20 @@ mod tests {
                 false,
             ),
             (step("permission", "p", "t", json!({})), true),
+            (
+                step("permission", "p", "t", json!({"state": "answered"})),
+                false,
+            ),
+            (
+                step(
+                    "permission",
+                    "p",
+                    "t",
+                    json!({"state": "answered",
+                           "answer": {"option_id": "yes", "label": "Allow", "decided_by": "auto"}}),
+                ),
+                true,
+            ),
         ] {
             let typed = typed_step(value.clone());
             assert_eq!(settled(&typed), expected, "{value}");
