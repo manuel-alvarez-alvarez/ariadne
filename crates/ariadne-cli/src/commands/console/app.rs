@@ -30,12 +30,12 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
     AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
-    InputDelivery, QuestionDto, SessionDto, SetSessionConfigRequest,
+    InputDelivery, MoveQueuedMessageRequest, QuestionDto, SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
-    StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
-    TrajectoryStreamQuery,
+    QueuedMessageDto, StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery,
+    TrajectorySnapshotDto, TrajectoryStreamQuery,
 };
 use ariadne_client::{Client, SseStream};
 use ariadne_console::LinkBackend;
@@ -281,6 +281,52 @@ impl Host for Posts<'_> {
                 }),
             )
             .await
+            .map_err(|e| e.human())
+    }
+
+    async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
+        self.client
+            .request::<QueuedMessageDto, ()>(
+                http::Method::DELETE,
+                &format!("/v1/sessions/{}/console/queue/{id}", self.id),
+                None,
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn move_queued(&self, id: &str, position: usize) -> Result<(), String> {
+        self.client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/queue/{id}/move", self.id),
+                Some(&MoveQueuedMessageRequest { position }),
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn send_queued(&self, id: &str) -> Result<(), String> {
+        self.client
+            .send_no_content::<()>(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/queue/{id}/send", self.id),
+                None,
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn queued(&self) -> Result<Vec<QueuedMessageDto>, String> {
+        let query = TrajectoryQuery {
+            before: None,
+            limit: Some(1),
+            subagent: None,
+        };
+        self.client
+            .trajectory(self.id, &query)
+            .await
+            .map(|snapshot| snapshot.session.queued)
             .map_err(|e| e.human())
     }
 

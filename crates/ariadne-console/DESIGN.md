@@ -202,10 +202,19 @@ console does not have says so, and says what takes its place.
 | Long | the first 8 rows, then `▎ … N more lines` |
 | Expanded | every row; Left folds it again |
 | Selected | the selection background across the whole block; the bar keeps its colour |
-| Pending | `○ queued` under it until a turn holds it |
+| Pending | `○ queued` under it until a turn or the queue holds it |
 | Failed | the refusal under the transcript after `✗` (rule 49) |
 | Narrow | wraps at the width; the bar is on every row |
 | Keys | Enter, a click on the more-lines row, Left, `y` copies it |
+
+### Queued messages (rule 74)
+
+| State | Appearance |
+| --- | --- |
+| Default | one dim `○ queued  text` row each, above the input box, then `ctrl-q to change the queue` |
+| More than 5 | the first 5 rows, then the count of the rest |
+| Focused | `❯` and the selection background on the picked row, then the keys of the list |
+| Empty | no rows |
 
 ### Assistant message (rule 41)
 
@@ -424,7 +433,7 @@ does that (031).
 | Empty | `Tell the agent what to do`, or `Enter answers the question` |
 | Multiline | grows to four rows, then scrolls with the cursor |
 | Running turn | `ctrl-s steer` or `ctrl-s interrupt and send` at the right end of the bottom rule (008 rule 73) |
-| Keys | Enter, Ctrl-S, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
+| Keys | Enter, Ctrl-S, Ctrl-Q for the queue, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
 
 ### Autocomplete (rule 49)
 
@@ -728,8 +737,11 @@ Not built (section 7). The `?` overlay lists every key.
   ▸ ⠋ 3s
     ◐ $ cargo build                                             3s
 
-▎ Add benchmarks for large repositories.
-  ○ queued
+  ○ queued  Add benchmarks for large repositories.
+  ○ queued  Then update the manual.
+  ctrl-q to change the queue
+────────────────────────────────────────────────────────────────────────
+❯ Tell the agent what to do
 ```
 
 ### 23. Narrow terminal (live, 60 by 24)
@@ -873,8 +885,6 @@ built here; each needs its own task.
   view belongs to `ariadne session ls` or the desktop app.
 - **Global density modes** (compact, standard, detailed). Each block has its
   own fold now.
-- **Editing a queued prompt.** The daemon has no route that changes its
-  queue.
 - **Esc as cancel.** Esc in the input zone cancels the running turn (rule
   44), as in Claude Code. The divider now says so, but there is no undo.
 - **Run summaries of older turns.** The console holds no steps of an ended

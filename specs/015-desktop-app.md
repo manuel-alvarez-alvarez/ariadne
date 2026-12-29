@@ -550,8 +550,9 @@ Out: the daemon endpoints themselves (012).
     `interrupt`. Its title names the action and the chord. In a narrow console
     its words are cut, and the input and each control stay inside
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
-    and the chord sends as Enter does. With a blank draft, neither sends
-    anything, and no queued message goes again. While a permission waits, the
+    and the chord sends as Enter does. With a blank draft, the button sends
+    nothing, and the chord sends the first queued message now (rule 22i).
+    With no queued message, it sends nothing. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
     completes the command as Enter does (rule 23c). The Retry of a refused
     message (rule 22d) queues it
@@ -573,6 +574,21 @@ Out: the daemon endpoints themselves (012).
     `::leaves a steered message with no text out of the prompt history`,
     `::recalls each prompt once after one sent now overtakes a queued one`,
     `::keeps the answer of a turn of no segments that holds a steered message`).
+22i. The queued messages of the user (021, rule 31) show in a list over the
+    composer, in order, and not in the transcript. A prompt that the daemon
+    does not list yet shows in the transcript (rule 95). Each row has the
+    buttons Send now, Edit, Move up, Move down and Remove. Tab reaches a row.
+    On a row, Enter takes the message back into the composer, ahead of a
+    draft. Delete or Backspace removes it, Alt+Up and Alt+Down move it, and
+    ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
+    change shows a toast, and the console reads the queue again
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
+    `::removes, moves and sends a queued message from the keyboard`,
+    `::takes a queued message back into the composer ahead of the draft`,
+    `::sends the first queued message on Ctrl+Enter from an empty composer`,
+    `::sends the draft now on Ctrl+Enter, and leaves the queue as it is`,
+    `::shows a prompt typed during a turn only where the daemon lists it`,
+    `::reads the queue again when a change is refused`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream
@@ -2375,9 +2391,9 @@ history and the `?` overlay (rules 120 to 124).
     prompt's `text` as it was submitted (040), which leaves out the seat
     brief, else its content where a daemon sends no `text`. A prompt that
     only ends with the same text holds another text. Each turn takes one
-    queued prompt, once. A message of the daemon's queue shows as `queued`
-    in any console, and takes the place of the sent prompt of the same text
-    (021 rule 30). A refused prompt stays with Retry and Edit, and where the
+    queued prompt, once. A message of the daemon's queue shows in the list
+    of rule 22i in any console, and takes the place of the sent prompt of the
+    same text (021 rule 30). A refused prompt stays with Retry and Edit, and where the
     echo of an identical send took its entry, the refusal clears the entry
     that echo left behind (rule 95). Stop and Escape post the cancel, and
     ⌘Escape moves the keyboard to the pane's Close button and closes

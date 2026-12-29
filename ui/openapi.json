@@ -5816,6 +5816,132 @@
         }
       }
     },
+    "/v1/sessions/{id}/console/queue/{message_id}": {
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Take a queued console message back: the agent never gets it (021, rule\n29). The answer holds its text, for a client that edits it.",
+        "operationId": "console_queue_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "queued message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedMessageDto"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {
+            "description": "the message already went out"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/console/queue/{message_id}/move": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Move a queued console message among the queued ones (021, rule 31).",
+        "operationId": "console_queue_move",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "queued message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveQueuedMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {},
+          "409": {
+            "description": "the message already went out"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/console/queue/{message_id}/send": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Send one queued console message now (021, rules 28 and 29).",
+        "operationId": "console_queue_send",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "queued message id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {},
+          "409": {
+            "description": "the message already went out"
+          }
+        }
+      }
+    },
     "/v1/sessions/{id}/console/terminal": {
       "get": {
         "tags": [
@@ -12862,6 +12988,21 @@
           "fast",
           "local"
         ]
+      },
+      "MoveQueuedMessageRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/sessions/{id}/console/queue/{message_id}/move`.",
+        "required": [
+          "position"
+        ],
+        "properties": {
+          "position": {
+            "type": "integer",
+            "description": "Where the message goes among the queued messages, from 0. A position\npast the end is the last one.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "MoveTaskRequest": {
         "type": "object",

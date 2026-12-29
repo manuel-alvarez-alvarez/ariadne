@@ -21,12 +21,22 @@ export const CONSOLE_KEYS: readonly KeyGroup[] = [
     keys: [
       { keys: "Enter", what: "send the prompt" },
       { keys: "Shift+Enter", what: "add a line" },
-      { keys: "⌘Enter", what: "send now: during a turn, steer it or interrupt it" },
+      { keys: "⌘Enter", what: "send now: steer or interrupt; from an empty box, the first queued" },
       { keys: "↑ ↓", what: "box rows, then prompt history; the draft comes back" },
       { keys: "Esc", what: "cancel the running turn; idle and empty, go to the transcript" },
       { keys: "/", what: "open the slash commands" },
       { keys: "↑ ↓ Enter", what: "pick and complete a slash command" },
       { keys: "End", what: "in an empty box, follow the newest output" },
+    ],
+  },
+  {
+    zone: "Queue",
+    keys: [
+      { keys: "Tab", what: "reach a queued message and its buttons" },
+      { keys: "Enter", what: "take the message back to edit it" },
+      { keys: "Delete", what: "remove the message" },
+      { keys: "Alt+↑ ↓", what: "move the message" },
+      { keys: "⌘Enter", what: "send the message now" },
     ],
   },
   {

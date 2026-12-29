@@ -56,7 +56,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::StreamExt;
@@ -216,6 +216,7 @@ impl AppState {
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
         sessions::set_config,
         console::input, console::cancel, console::login, attachments::files,
+        console::remove_queued, console::move_queued, console::send_queued,
         questions::list, questions::answer,
         trajectory::snapshot, trajectory::stream, trajectory::steps,
         trajectory::item, trajectory::blob,
@@ -255,6 +256,7 @@ impl AppState {
         ariadne_api::attention::AttentionSubjectDto,
         ariadne_api::attention::AttentionSubjectKind, ariadne_api::attention::AttentionTarget,
         ariadne_api::sessions::QuestionDto, ariadne_api::sessions::QuestionAction,
+        ariadne_api::sessions::MoveQueuedMessageRequest,
         ariadne_api::sessions::AnswerQuestionRequest,
         ariadne_api::sessions::TerminalClientMessage, ariadne_api::sessions::TerminalKey,
         ariadne_api::sessions::TerminalModifier, ariadne_api::sessions::TerminalMouse,
@@ -573,6 +575,18 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/sessions/{id}/console/files", get(attachments::files))
         .route("/v1/sessions/{id}/console/login", post(console::login))
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}",
+            delete(console::remove_queued),
+        )
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}/move",
+            post(console::move_queued),
+        )
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}/send",
+            post(console::send_queued),
+        )
         .route("/v1/sessions/{id}/questions", get(questions::list))
         .route("/v1/sessions/{id}/trajectory", get(trajectory::snapshot))
         .route(

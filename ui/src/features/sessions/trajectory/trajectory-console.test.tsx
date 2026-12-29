@@ -572,8 +572,9 @@ it("shows the daemon's queued message to a console that did not send it", () => 
   const session = { ...aSnapshot([]).session, queued: [{ id: "q1", text: "Add a test" }] }
   renderConsole({ ...aSnapshot([aTurn()]), session })
 
-  within(transcript()).getByText("queued")
-  within(transcript()).getByText("Add a test")
+  expect(queuedRows()).toHaveLength(1)
+  row("Add a test")
+  expect(within(transcript()).queryByText("Add a test")).toBeNull()
 })
 
 it("shows a sent prompt once when the daemon queues it", async () => {
@@ -584,8 +585,8 @@ it("shows a sent prompt once when the daemon queues it", async () => {
   const session = { ...aSnapshot([]).session, queued: [{ id: "q1", text: "Add a test" }] }
   act(() => source.emit("update", anUpdate(2, [{ op: "session_patch", session }])))
 
-  expect(within(transcript()).getAllByText("Add a test")).toHaveLength(1)
-  within(transcript()).getByText("queued")
+  expect(within(transcript()).queryByText("Add a test")).toBeNull()
+  expect(queuedRows()).toHaveLength(1)
   // The daemon's entry is in the prompt history, once.
   fireEvent.keyDown(input(), { key: "ArrowUp" })
   expect(input()).toHaveProperty("value", "Add a test")
@@ -1699,4 +1700,122 @@ it("sends no second answer for a permission from a pane that Expand or Collapse 
   )
   await user.click(within(picker(next)).getByRole("option", { name: /Reject/ }))
   await waitFor(() => expect(posts("/console/input")).toHaveLength(2))
+})
+
+/** A console on a running turn, with the messages of `texts` queued behind it. */
+function renderQueue(...texts: string[]) {
+  const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
+  snapshot.session.queued = texts.map((text, at) => ({ id: `q${at + 1}`, text }))
+  return renderConsole(snapshot, "running")
+}
+
+function queuedRows() {
+  return within(screen.getByRole("list", { name: "Queued messages" })).getAllByRole("listitem")
+}
+
+function row(text: string) {
+  return screen.getByRole("listitem", { name: `Queued message: ${text}` })
+}
+
+function queueRequests() {
+  return requests
+    .filter((one) => one.path.includes("/console/queue/"))
+    .map((one) => [one.method, one.path.split("/console/queue/")[1], one.body])
+}
+
+it("lists the queued messages of the session in order over the composer", () => {
+  renderQueue("first", "second")
+
+  expect(queuedRows().map((one) => one.getAttribute("aria-label"))).toEqual([
+    "Queued message: first",
+    "Queued message: second",
+  ])
+  expect(row("second").compareDocumentPosition(input())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+})
+
+it("removes, moves and sends a queued message from the keyboard", async () => {
+  const user = userEvent.setup({ delay: null })
+  renderQueue("first", "second")
+
+  act(() => row("second").focus())
+  await user.keyboard("{Alt>}{ArrowUp}{/Alt}")
+  await user.keyboard("{Control>}{Enter}{/Control}")
+  act(() => row("first").focus())
+  await user.keyboard("{Delete}")
+
+  await waitFor(() =>
+    expect(queueRequests()).toEqual([
+      ["POST", "q2/move", JSON.stringify({ position: 0 })],
+      ["POST", "q2/send", ""],
+      ["DELETE", "q1", ""],
+    ]),
+  )
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("takes a queued message back into the composer ahead of the draft", async () => {
+  const user = userEvent.setup({ delay: null })
+  reply("DELETE", "/console/queue/q1", Response.json({ id: "q1", text: "first" }))
+  renderQueue("first")
+  await user.type(input(), "draft")
+
+  act(() => row("first").focus())
+  await user.keyboard("{Enter}")
+
+  await waitFor(() => expect((input() as HTMLTextAreaElement).value).toBe("first\ndraft"))
+  expect(queueRequests()).toEqual([["DELETE", "q1", ""]])
+})
+
+it("sends the first queued message on Ctrl+Enter from an empty composer", async () => {
+  const user = userEvent.setup({ delay: null })
+  renderQueue("first", "second")
+
+  await user.click(input())
+  await user.keyboard("{Control>}{Enter}{/Control}")
+
+  await waitFor(() => expect(queueRequests()).toEqual([["POST", "q1/send", ""]]))
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("sends the draft now on Ctrl+Enter, and leaves the queue as it is", async () => {
+  const user = userEvent.setup({ delay: null })
+  renderQueue("first")
+
+  await user.type(input(), "stop that{Control>}{Enter}{/Control}")
+
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({
+    text: "stop that",
+    delivery: "now",
+  })
+  expect(queueRequests()).toEqual([])
+})
+
+it("shows a prompt typed during a turn only where the daemon lists it", async () => {
+  const user = userEvent.setup({ delay: null })
+  const { source } = renderQueue()
+
+  await user.type(input(), "later{Enter}")
+  within(transcript()).getByText("queued")
+
+  const session = aSnapshot([]).session
+  session.queued = [{ id: "q1", text: "later" }]
+  act(() => source.emit("update", anUpdate(2, [{ op: "session_patch", session }])))
+  expect(within(transcript()).queryByText("queued")).toBeNull()
+  expect(queuedRows()).toHaveLength(1)
+})
+
+it("reads the queue again when a change is refused", async () => {
+  const user = userEvent.setup({ delay: null })
+  reply("DELETE", "/console/queue/q1", errorResponse(409, "conflict", "it already went out"))
+  const after = aSnapshot([])
+  after.session.queued = [{ id: "q2", text: "kept" }]
+  reply("GET", "/trajectory", Response.json(after))
+  renderQueue("gone", "kept")
+
+  await user.click(within(row("gone")).getByRole("button", { name: "Remove" }))
+
+  await waitFor(() => expect(queuedRows()).toHaveLength(1))
+  row("kept")
+  expect((input() as HTMLTextAreaElement).value).toBe("")
 })

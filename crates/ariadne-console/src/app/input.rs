@@ -365,6 +365,19 @@ impl Input {
         self.vertical_column = None;
     }
 
+    /// Put `text` in the box, ahead of what it holds.
+    pub(super) fn pull(&mut self, text: &str) {
+        match self.is_empty() {
+            true => self.replace(text),
+            false => {
+                let draft = self.joined();
+                self.replace(&format!("{text}\n{draft}"));
+            }
+        }
+        self.history_at = None;
+        self.draft = None;
+    }
+
     pub(super) fn sync_history(&mut self, prompts: Vec<String>) {
         let local = self.history[self.snapshot_history.min(self.history.len())..].to_vec();
         let confirmed = (0..=local.len())

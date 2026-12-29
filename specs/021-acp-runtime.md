@@ -20,6 +20,7 @@ tests:
   - crates/ariadne-daemon/src/acp_questions.rs
   - crates/ariadne-daemon/tests/it/subagents.rs
   - crates/ariadne-daemon/src/acp_subagents.rs
+  - crates/ariadne-daemon/src/acp_queue.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/send_now.rs
   - crates/ariadne-daemon/tests/it/attachments.rs
@@ -874,9 +875,38 @@ it leaves nothing to delete.
       before the session takes console input. A
       steering request of the running turn keeps its entry. A request that
       the turn took has no entry, also where another message has its text.
+31. A user changes each message that waits, by the `id` of its entry
+    (rule 30). A post, a step briefing, news and a scheduler nudge have no
+    entry, so no user changes them.
+    - `DELETE /v1/sessions/{id}/console/queue/{message_id}` takes the message
+      out and answers `{id, text}`. The agent never gets it.
+    - `POST .../queue/{message_id}/move` with `{position}` moves it among the
+      entries, from 0. A position past the end is the last one. A prompt with
+      no entry keeps its place in the queue.
+    - `POST .../queue/{message_id}/send` sends it now, as `delivery: "now"`
+      does (rule 28). While a turn runs, the message leaves the list at once
+      and reaches the agent once. Its entry stays in the display state, marked
+      `sent_now`, so rule 30 still reports a loss. With no turn that runs, it
+      goes to the front of the queue and stays listed. A login wait refuses it.
+    - A message that went out refuses each of the three with `409`. So does a
+      message that the running turn or a next prompt already holds.
+    - Each change reaches the followers of the trajectory as a new `queued`
+      of the session (040).
+    - The daemon that runs the agent serves the routes. The daemon of a
+      session on another host forwards them.
 
 ## Acceptance criteria
 
+- Rule 31, list, move and remove:
+  `crates/ariadne-daemon/tests/it/send_now.rs::the_queue_lists_moves_and_removes_the_users_messages_alone`;
+  `ariadne-daemon::acp_queue::tests::a_new_order_moves_the_named_items_and_leaves_the_others_in_place`;
+  `::a_removed_item_is_never_received_and_a_closed_queue_takes_none`.
+- Rule 31, send now:
+  `send_now.rs::a_queued_message_sent_now_is_steered_into_the_turn_once`;
+  `::a_queued_message_sent_now_interrupts_and_goes_out_once`;
+  `::a_queued_message_sent_now_that_the_session_loses_is_reported`.
+- Rule 31, a refusal: `::a_change_to_a_message_that_went_out_is_refused`.
+- Rule 31, the followers: `::the_trajectory_stream_carries_each_change_of_the_queue`.
 - Rule 29, the capabilities:
   `crates/ariadne-daemon/tests/it/attachments.rs::the_session_state_gives_the_prompt_capabilities_of_the_agent`.
 - Rule 29, an image: `::a_queued_image_goes_out_after_the_text_and_shows_in_the_trajectory`;

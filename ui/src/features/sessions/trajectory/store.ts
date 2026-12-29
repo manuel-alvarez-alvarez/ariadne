@@ -25,6 +25,7 @@
 
 import type {
   ContentBlockDto,
+  QueuedMessageDto,
   StepDto,
   TrajectorySnapshotDto,
   TrajectoryStepsDto,
@@ -233,6 +234,11 @@ export function addStepPage(
         ]
       : page.steps
   return { ...state, pages: { ...state.pages, [turnId]: { steps, earlier: page.earlier_steps } } }
+}
+
+/** Take the queue as a read of the daemon holds it. */
+export function setQueued(state: TrajectoryState, queued: QueuedMessageDto[]): TrajectoryState {
+  return state.session ? { ...state, session: { ...state.session, queued } } : state
 }
 
 /**

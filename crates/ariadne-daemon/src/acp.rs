@@ -36,6 +36,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 
 use ariadne_api::events::{AgentEventDto, IngestEventRequest, PermissionReplyDto};
 use ariadne_api::sessions::InputDelivery;
+use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
@@ -44,6 +45,7 @@ use ariadne_store::{PullRequestTold, Store};
 
 use crate::acp_calls::{self, PromptTurn, Steer, auth_required};
 use crate::acp_questions::{QUESTION_EVENT, QUESTION_RESOLVED_EVENT, Questions};
+use crate::acp_queue::{QueueReceiver, QueueSender, Queued, queue};
 use crate::acp_subagents::{CancelEligibility, SUBAGENT_UPDATE, Subagents};
 use crate::acp_transport::{PromptWrites, witnessed_pipes};
 use crate::ai_permissions::AiPermissions;
@@ -362,7 +364,7 @@ impl PromptSource {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Prompt {
     text: String,
-    /// The images and files of console input, after the text (021, rule 29).
+    /// The images and files of console input, after the text (021, rule 31).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<v1::ContentBlock>,
     source: PromptSource,
@@ -402,11 +404,31 @@ fn stored_prompt(content: &[v1::ContentBlock]) -> Vec<Value> {
     stored_content(&blocks)
 }
 
+/// What a change to a message that left the queue is refused with.
+fn not_queued() -> anyhow::Error {
+    anyhow!("the message is not queued any more")
+}
+
 /// A prompt on its way to the driver, and the place it takes among the
 /// agents at work until its turn is over.
 struct QueuedPrompt {
     prompt: Prompt,
     work: Work,
+}
+
+impl Queued for QueuedPrompt {
+    fn id(&self) -> Option<&str> {
+        self.prompt.queued.as_deref()
+    }
+}
+
+/// What a change to the queue of a session needs.
+struct QueueAccess {
+    prompts: QueueSender<QueuedPrompt>,
+    now: mpsc::UnboundedSender<QueuedPrompt>,
+    turn: Arc<tokio::sync::Mutex<Turn>>,
+    outbound: Outbound,
+    sink: EventSink,
 }
 
 /// One prompt queued or in its turn. Its drop ends the work and tells the
@@ -859,7 +881,7 @@ struct RunningAgent {
     /// Console input for this agent: each send becomes a `session/prompt`,
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
-    prompts: mpsc::UnboundedSender<QueuedPrompt>,
+    prompts: QueueSender<QueuedPrompt>,
     /// Console input to deliver to the turn that runs (021, rule 28).
     now: mpsc::UnboundedSender<QueuedPrompt>,
     /// How many prompts are queued or in their turn ([`Work`]).
@@ -1744,7 +1766,7 @@ impl AcpRuntime {
         &self,
         session_id: &str,
     ) -> impl FnOnce() + '_ {
-        let (closed, unread) = mpsc::unbounded_channel();
+        let (closed, unread) = queue();
         drop(unread);
         let taken = self
             .inner
@@ -1865,28 +1887,31 @@ impl AcpRuntime {
         // (`prompt_once`) and it never reaches the turn after.
         let turn = turn.lock().await;
         let to_turn = delivery == InputDelivery::Now && turn.running;
-        let queue = if to_turn { now } else { prompts };
         // Every message is listed until it goes out: an agent that still
         // starts holds one as surely as a running turn does.
         let message = ariadne_store::SessionQueuedMessage {
             id: new_id(),
             text: text.clone(),
+            sent_now: false,
         };
-        queue
-            .send(QueuedPrompt {
-                prompt: Prompt {
-                    text,
-                    attachments,
-                    source: PromptSource::Console,
-                    delivery: None,
-                    kind: None,
-                    queued: Some(message.id.clone()),
-                },
-                work: Work::new(&pending, &self.inner),
-            })
-            .map_err(|_| {
-                anyhow!("the ACP agent for session {session_id} is no longer listening")
-            })?;
+        let prompt = QueuedPrompt {
+            prompt: Prompt {
+                text,
+                attachments,
+                source: PromptSource::Console,
+                delivery: None,
+                kind: None,
+                queued: Some(message.id.clone()),
+            },
+            work: Work::new(&pending, &self.inner),
+        };
+        let sent = match to_turn {
+            true => now.send(prompt).is_ok(),
+            false => prompts.send(prompt).is_ok(),
+        };
+        if !sent {
+            bail!("the ACP agent for session {session_id} is no longer listening");
+        }
         // Listed after the send, so that a caller that goes away in between
         // costs the entry and never the message. The turn lock keeps the
         // driver from taking the entry out before it is in.
@@ -1903,6 +1928,134 @@ impl AcpRuntime {
             state.queued.push(message);
         })
         .await;
+        Ok(())
+    }
+
+    /// What a change to the queue of a session's console messages needs.
+    fn queue_of(&self, session_id: &str) -> Result<QueueAccess> {
+        // Taken first: it locks the registry too.
+        let console = self.console_of(session_id);
+        let running = self.inner.running.lock().expect("acp registry lock");
+        let agent = running
+            .get(session_id)
+            .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+        Ok(QueueAccess {
+            prompts: agent.prompts.clone(),
+            now: agent.now.clone(),
+            turn: agent.turn.clone(),
+            outbound: agent.outbound.clone(),
+            sink: EventSink {
+                effect: None,
+                runtime: self.clone(),
+                session_id: session_id.to_string(),
+                launch_id: agent.launch_id.clone(),
+                task_id: agent.task_id.clone(),
+                agent_session: Arc::new(OnceLock::new()),
+                console,
+            },
+        })
+    }
+
+    /// The console messages that wait and that a user can still change.
+    pub(crate) async fn queued_messages(&self, session_id: &str) -> Result<Vec<QueuedMessageDto>> {
+        let state = self.inner.store.session_display_state(session_id).await?;
+        Ok(state
+            .queued
+            .into_iter()
+            .filter(|message| !message.sent_now)
+            .map(|message| QueuedMessageDto {
+                id: message.id,
+                text: message.text,
+            })
+            .collect())
+    }
+
+    /// Take a queued console message back. The agent never gets it.
+    pub(crate) async fn remove_queued(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<QueuedMessageDto> {
+        let queue = self.queue_of(session_id)?;
+        // The turn lock orders this change among the others of the queue.
+        let turn = queue.turn.lock().await;
+        let removed = queue.prompts.remove(message_id).ok_or_else(not_queued)?;
+        let agent_session = json!(turn.agent_session);
+        queue.sink.unqueue(&agent_session, message_id).await;
+        Ok(QueuedMessageDto {
+            id: message_id.into(),
+            text: removed.prompt.text,
+        })
+    }
+
+    /// Move a queued console message to `position` among the listed ones.
+    pub(crate) async fn move_queued(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        position: usize,
+    ) -> Result<()> {
+        let queue = self.queue_of(session_id)?;
+        let turn = queue.turn.lock().await;
+        if !queue.prompts.contains(message_id) {
+            return Err(not_queued());
+        }
+        let mut order = Vec::new();
+        queue
+            .sink
+            .update_display(&json!(turn.agent_session), &["queued"], |state| {
+                let slots: Vec<usize> = (0..state.queued.len())
+                    .filter(|at| !state.queued[*at].sent_now)
+                    .collect();
+                let mut waiting: Vec<_> =
+                    slots.iter().map(|at| state.queued[*at].clone()).collect();
+                if let Some(from) = waiting.iter().position(|one| one.id == message_id) {
+                    let moved = waiting.remove(from);
+                    waiting.insert(position.min(waiting.len()), moved);
+                }
+                order = waiting.iter().map(|one| one.id.clone()).collect();
+                for (at, message) in slots.into_iter().zip(waiting) {
+                    state.queued[at] = message;
+                }
+            })
+            .await;
+        queue.prompts.reorder(&order);
+        Ok(())
+    }
+
+    /// Send a queued console message now: it leaves the queue and reaches the
+    /// agent as input with [`InputDelivery::Now`] does (rule 28). Between
+    /// turns it is the next prompt.
+    pub(crate) async fn send_queued_now(&self, session_id: &str, message_id: &str) -> Result<()> {
+        let queue = self.queue_of(session_id)?;
+        queue.outbound.refuse_during_login()?;
+        // As in `send_input`: the end of the turn finds the message.
+        let turn = queue.turn.lock().await;
+        let message = queue.prompts.remove(message_id).ok_or_else(not_queued)?;
+        let running = turn.running;
+        let sent = match running {
+            true => queue.now.send(message).is_ok(),
+            false => queue.prompts.send_first(message).is_ok(),
+        };
+        if !sent {
+            bail!("the ACP agent for session {session_id} is no longer listening");
+        }
+        queue
+            .sink
+            .update_display(&json!(turn.agent_session), &["queued"], |state| {
+                let Some(at) = state.queued.iter().position(|one| one.id == message_id) else {
+                    return;
+                };
+                // A running turn takes it at once, so it is no longer listed.
+                // The entry stays until it goes out, so that no loss is silent.
+                if running {
+                    state.queued[at].sent_now = true;
+                } else {
+                    let message = state.queued.remove(at);
+                    state.queued.insert(0, message);
+                }
+            })
+            .await;
         Ok(())
     }
 
@@ -2221,7 +2374,7 @@ impl AcpRuntime {
 
         let (stop, stopped) = oneshot::channel();
         let (reaped, ended) = oneshot::channel();
-        let (prompts, queued) = mpsc::unbounded_channel();
+        let (prompts, queued) = queue();
         let (now, sent_now) = mpsc::unbounded_channel();
         let (switches, pending_switches) = mpsc::unbounded_channel();
         let reports: Followers = Arc::default();
@@ -2671,7 +2824,7 @@ impl AcpRuntime {
         mut child: Option<Child>,
         io: DriverIo,
         stopped: oneshot::Receiver<()>,
-        prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+        prompts: QueueReceiver<QueuedPrompt>,
         switches: mpsc::UnboundedReceiver<Change>,
     ) {
         let active_turn = io
@@ -3883,7 +4036,7 @@ impl Rpc {
     /// None once the console side is gone.
     async fn next_prompt(
         first: &mut VecDeque<QueuedPrompt>,
-        queued: &mut mpsc::UnboundedReceiver<QueuedPrompt>,
+        queued: &mut QueueReceiver<QueuedPrompt>,
     ) -> Option<QueuedPrompt> {
         match first.pop_front() {
             Some(prompt) => Some(prompt),
@@ -5027,7 +5180,7 @@ async fn run_protocol(
     rpc: &mut Rpc,
     launch: &AcpLaunch,
     config: &LaunchConfig,
-    prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+    prompts: QueueReceiver<QueuedPrompt>,
     switches: mpsc::UnboundedReceiver<Change>,
 ) -> Result<()> {
     if rpc.effects.is_some() {
@@ -5231,7 +5384,7 @@ async fn run_protocol(
 async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
-    mut prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+    mut prompts: QueueReceiver<QueuedPrompt>,
     mut switches: mpsc::UnboundedReceiver<Change>,
     mut options: Vec<v1::SessionConfigOption>,
 ) -> Result<()> {

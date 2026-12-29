@@ -282,6 +282,15 @@ impl InputDelivery {
     }
 }
 
+/// Body of `POST /v1/sessions/{id}/console/queue/{message_id}/move`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveQueuedMessageRequest {
+    /// Where the message goes among the queued messages, from 0. A position
+    /// past the end is the last one.
+    pub position: usize,
+}
+
 /// Body of `POST /v1/sessions/{id}/console/login`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

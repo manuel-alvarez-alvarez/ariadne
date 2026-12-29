@@ -98,6 +98,7 @@ import {
 import type { FormDraft } from "../console/form-card"
 import { listQuestions } from "../console/form-questions"
 import { LoginCard } from "../console/login-card"
+import { type QueueActions, QueuedMessages } from "../console/queued-messages"
 import {
   elapsedSeconds,
   FailedMessage,
@@ -140,6 +141,7 @@ import {
   prependTurns,
   queuePrompt,
   type StepPage,
+  setQueued,
   shownTurns,
   type TrajectoryState,
 } from "./store"
@@ -481,6 +483,7 @@ function TrajectoryPane({
 
   const live = isLiveStatus(status)
   const sessionState = state.session
+  const queued = sessionState?.queued ?? []
   useEffect(() => {
     if (sessionState) onSessionState?.(sessionState)
   }, [sessionState, onSessionState])
@@ -947,12 +950,71 @@ function TrajectoryPane({
   /** Send the draft; `asked` asks for it now, where a turn runs. */
   function send(asked = false) {
     const text = draft
-    if (!live || text.trim().length === 0) return
+    if (!live) return
+    if (text.trim().length === 0) {
+      // Sent now from an empty box, the first queued message goes. A request
+      // that waits keeps its answer.
+      const first = queued[0]
+      if (asked && first && !livePermission && questionSteps.length === 0) {
+        queueActions.send(first.id)
+      }
+      return
+    }
     if (heldForPermission()) return
     historyAt.current = null
     edit("", 0)
     dispatch(text, asked && sendNow !== undefined)
     field.current?.focus()
+  }
+
+  /** Say why a change to the queue was refused, and read the queue again. */
+  function refusedChange(error: unknown) {
+    toast.error("Could not change the queue", { description: describeError(error) })
+    unwrap(
+      api(host).GET("/v1/sessions/{id}/trajectory", {
+        params: { path: { id: sessionId }, query: { limit: 1 } },
+      }),
+    )
+      .then((page) => setState((current) => setQueued(current, page.session.queued)))
+      .catch(() => undefined)
+  }
+
+  function removeQueued(id: string) {
+    return unwrap(
+      api(host).DELETE("/v1/sessions/{id}/console/queue/{message_id}", {
+        params: { path: { id: sessionId, message_id: id } },
+      }),
+    )
+  }
+
+  const queueActions: QueueActions = {
+    send: (id) => {
+      unwrap(
+        api(host).POST("/v1/sessions/{id}/console/queue/{message_id}/send", {
+          params: { path: { id: sessionId, message_id: id } },
+        }),
+      ).catch(refusedChange)
+      field.current?.focus()
+    },
+    // The message leaves the queue before its text comes back to the box.
+    edit: (id) => {
+      removeQueued(id).then((message) => {
+        const newer = field.current?.value ?? ""
+        fill(newer.length === 0 ? message.text : `${message.text}\n${newer}`, message.text.length)
+      }, refusedChange)
+    },
+    remove: (id) => {
+      removeQueued(id).catch(refusedChange)
+      field.current?.focus()
+    },
+    move: (id, position) => {
+      unwrap(
+        api(host).POST("/v1/sessions/{id}/console/queue/{message_id}/move", {
+          params: { path: { id: sessionId, message_id: id } },
+          body: { position },
+        }),
+      ).catch(refusedChange)
+    },
   }
 
   function retry(one: FailedSend) {
@@ -1663,7 +1725,8 @@ function TrajectoryPane({
                     forms={forms}
                   />
                 ))}
-                {[...(state.session?.queued ?? []), ...state.queued].map((prompt) => (
+                {/* The daemon's queue has its own list, over the composer. */}
+                {state.queued.map((prompt) => (
                   <div key={prompt.id} data-block="prompt">
                     <PromptBox text={prompt.text} queued />
                   </div>
@@ -1730,6 +1793,7 @@ function TrajectoryPane({
           login={sessionState.login}
         />
       ) : null}
+      {live ? <QueuedMessages queued={queued} actions={queueActions} /> : null}
       <Composer
         fieldRef={field}
         menu={menu}

@@ -177,12 +177,17 @@ the chords above, under one heading for each zone:
 |---|---|---|
 | Input | `Enter` | send the prompt |
 | Input | `Shift+Enter` | add a line |
-| Input | `⌘Enter` | send now: during a turn, steer it or interrupt it |
+| Input | `⌘Enter` | send now: steer or interrupt; from an empty box, the first queued |
 | Input | `↑ ↓` | box rows, then prompt history; the draft comes back |
 | Input | `Esc` | cancel the running turn; idle and empty, go to the transcript |
 | Input | `/` | open the slash commands |
 | Input | `↑ ↓ Enter` | pick and complete a slash command |
 | Input | `End` | in an empty box, follow the newest output |
+| Queue | `Tab` | reach a queued message and its buttons |
+| Queue | `Enter` | take the message back to edit it |
+| Queue | `Delete` | remove the message |
+| Queue | `Alt+↑ ↓` | move the message |
+| Queue | `⌘Enter` | send the message now |
 | Permission | `↑ ↓` | pick an option, from an empty box |
 | Permission | `1-9` | pick the option of that number |
 | Permission | `Enter` | answer with the picked option |
