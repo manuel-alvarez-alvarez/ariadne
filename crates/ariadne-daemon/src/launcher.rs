@@ -2546,7 +2546,7 @@ fn tail(id: &str) -> &str {
 /// call to `GitManager`: the remote and a forge-held branch name reach that
 /// line unescaped otherwise, and a branch name may hold `$`, `(`, `;`, `|`,
 /// `&` or a backtick.
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 

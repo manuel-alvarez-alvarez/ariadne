@@ -1888,3 +1888,97 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
         answer.error.message
     );
 }
+
+#[tokio::test]
+async fn source_console_reads_and_answers_the_worker_login() {
+    let (p, goal) = setup().await;
+    let source = draft(&p, &goal, "Login", &[]).await;
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the worker draft to be authorized", async || {
+        let task: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
+        task.execution_context.unwrap().authorized
+    })
+    .await;
+    p.far.store.start_first_step(&source.id).await.unwrap();
+    let far_task = p.far.store.get_task(&source.id).await.unwrap();
+    let repo = p.far.store.get_repository(&far_task.repo_id).await.unwrap();
+    sh(
+        std::path::Path::new(&repo.path),
+        &format!("git remote set-url origin {}", repo.path),
+    );
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([{"id":"browser","name":"Browser"}]);
+    p.far.agent.reprogram(scripted);
+    let agent = p
+        .far
+        .store
+        .list_task_agents(&far_task.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let session = p
+        .far
+        .launcher
+        .start_step_agent(&far_task, &agent)
+        .await
+        .unwrap();
+    let alias = format!("far~{}~{}", source.id, session.id);
+    let trajectory = format!("/v1/sessions/{alias}/trajectory");
+    eventually(TIMEOUT, "the worker login on the source", || async {
+        let snapshot: Value = p.local.get(&trajectory).await;
+        snapshot["session"]["login"]["methods"][0]["id"] == "browser"
+            && snapshot["session"]["host"] == "far"
+    })
+    .await;
+    let address = Front::default().serve(&p.local).await;
+    let client = ariadne_client::Client::tcp(format!("http://{address}"));
+    let mut stream = client
+        .stream(&format!("{trajectory}/stream"))
+        .await
+        .unwrap();
+    let snapshot = tokio::time::timeout(TIMEOUT, stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot.event, "snapshot");
+    let snapshot: Value = serde_json::from_str(&snapshot.data).unwrap();
+    assert_eq!(snapshot["session"]["login"]["methods"][0]["id"], "browser");
+    assert_eq!(
+        p.local
+            .response(post_json(
+                &format!("/v1/sessions/{alias}/console/login"),
+                json!({"method_id":"browser"}),
+            ))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    tokio::time::timeout(TIMEOUT, async {
+        while let Some(frame) = stream.next().await {
+            let frame = frame.unwrap();
+            let update: Value = serde_json::from_str(&frame.data).unwrap();
+            if update["ops"].as_array().into_iter().flatten().any(|op| {
+                op["op"] == "session_patch" && op["session"].get("login") == Some(&Value::Null)
+            }) {
+                return;
+            }
+        }
+        panic!("worker login stream closed before login cleared");
+    })
+    .await
+    .expect("worker login clears on the source stream");
+    eventually(TIMEOUT, "the worker to retry session setup", async || {
+        p.far
+            .agent
+            .methods()
+            .windows(2)
+            .any(|pair| pair == ["authenticate", "session/new"])
+    })
+    .await;
+    assert_eq!(
+        p.far.agent.calls_of("authenticate")[0]["methodId"],
+        "browser"
+    );
+}

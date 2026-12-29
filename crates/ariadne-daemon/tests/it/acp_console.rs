@@ -2428,3 +2428,148 @@ async fn a_startup_prompt_holds_maintenance_until_its_turn_ends() {
     let status: serde_json::Value = h.get("/v1/maintenance").await;
     assert_eq!(status["ready"], true);
 }
+
+#[tokio::test]
+async fn login_holds_setup_for_attention_and_retries_after_authentication() {
+    check_login("session/new", false).await;
+}
+
+#[tokio::test]
+async fn terminal_login_retries_the_same_prompt_without_running_a_command() {
+    check_login("session/prompt", true).await;
+}
+
+async fn check_login(action: &str, terminal: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("logged-in");
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!(action);
+    scripted["terminal_login_file"] = json!(marker);
+    scripted["auth_methods"] = json!([
+        {"id":"browser","name":"Browser","description":"Open a browser"},
+        {"id":"decline","name":"Decline"},
+        {"id":"shell","name":"Shell","_meta":{"terminal-auth":{
+            "command":"touch","args":[marker]
+        }}},
+        {"id":"terminal","name":"Terminal","type":"terminal","args":["--login"],
+         "env":{"AUTH_MODE":"interactive"}}
+    ]);
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness()
+        .home(home_with_stub(&dir, &stub))
+        .discover_agents()
+        .await;
+    discovery_settled(&h, &stub).await;
+    let cast = acp_cast(&h).await;
+    ready(&h, &cast.task.id).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    let trajectory = format!("/v1/sessions/{}/trajectory", session.id);
+    let login = format!("/v1/sessions/{}/console/login", session.id);
+    let post_login = |method| post_json(&login, json!({"method_id": method}));
+
+    eventually(TIMEOUT, "login state and attention", || async {
+        let snapshot: serde_json::Value = h.get(&trajectory).await;
+        snapshot["session"]["login"].is_object()
+            && snapshot["session"]["attention_reason"].is_string()
+    })
+    .await;
+    let snapshot: serde_json::Value = h.get(&trajectory).await;
+    let methods = &snapshot["session"]["login"]["methods"];
+    assert_eq!(
+        methods[0],
+        json!({
+            "id":"browser","name":"Browser","description":"Open a browser",
+            "kind":"agent","command":null
+        })
+    );
+    assert_eq!(methods[2]["kind"], "terminal");
+    assert_eq!(
+        methods[2]["command"],
+        format!("'touch' '{}'", marker.display())
+    );
+    assert_eq!(
+        methods[3],
+        json!({
+            "id":"terminal","name":"Terminal","description":null,"kind":"terminal",
+            "command":format!("env -- 'AUTH_MODE=interactive' '{}' '--login'", stub.bin)
+        })
+    );
+    assert!(h.session_status(&session).await.is_live());
+    let attention: serde_json::Value = h.get("/v1/attention").await;
+    assert!(
+        attention["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["target"]["session_id"] == session.id
+                && item["summary"] == "The agent needs you to log in.")
+    );
+
+    assert_eq!(
+        h.response(post_login(Some("shell"))).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        h.response(post_login(Some("terminal"))).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        h.response(post_login(Some("unknown"))).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert!(stub.calls_of("authenticate").is_empty());
+    assert!(!marker.exists());
+    let before = stub.calls_of(action).len();
+    if terminal {
+        std::fs::write(&marker, "").unwrap();
+        assert_eq!(
+            h.response(post_login(None)).await.status(),
+            StatusCode::NO_CONTENT
+        );
+    } else {
+        assert_eq!(
+            h.response(post_login(Some("decline"))).await.status(),
+            StatusCode::NO_CONTENT
+        );
+        eventually(TIMEOUT, "the failed login reason", || async {
+            let events: Vec<AgentEventDto> =
+                h.get(&format!("/v1/events?session={}", session.id)).await;
+            events.iter().any(|event| {
+                event.kind == "session.login_required"
+                    && event.payload["reason"]
+                        .as_str()
+                        .is_some_and(|reason| reason.contains("Login was declined"))
+            })
+        })
+        .await;
+        let waiting: serde_json::Value = h.get(&trajectory).await;
+        assert_eq!(&waiting["session"]["login"]["methods"], methods);
+        assert!(waiting["session"]["attention_reason"].is_string());
+        assert_eq!(stub.calls_of(action).len(), before);
+        assert_eq!(
+            h.response(post_login(Some("browser"))).await.status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    eventually(TIMEOUT, "the retried turn to end", || async {
+        h.session_status(&session).await == SessionStatus::Idle
+    })
+    .await;
+    let after = stub.calls_of(action);
+    assert_eq!(after.len(), before + 1);
+    assert_eq!(after[before - 1], after[before]);
+    let authenticated = stub.calls_of("authenticate");
+    if terminal {
+        assert!(authenticated.is_empty());
+    } else {
+        assert_eq!(authenticated.len(), 2);
+        assert_eq!(authenticated[1]["methodId"], "browser");
+    }
+    let snapshot: serde_json::Value = h.get(&trajectory).await;
+    assert!(snapshot["session"]["login"].is_null());
+    assert!(snapshot["session"]["attention_reason"].is_null());
+    assert_eq!(
+        h.response(post_login(None)).await.status(),
+        StatusCode::CONFLICT
+    );
+}

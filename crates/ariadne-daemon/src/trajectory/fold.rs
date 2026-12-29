@@ -718,6 +718,7 @@ fn row_state(session: &SessionDto) -> SessionStateDto {
     SessionStateDto {
         status: session.status,
         attention_reason: session.attention_reason,
+        login: None,
         running_turn_id: None,
         title: None,
         mode: None,
@@ -748,6 +749,7 @@ pub(crate) fn blank_session(status: ariadne_core::SessionStatus) -> SessionState
     SessionStateDto {
         status,
         attention_reason: None,
+        login: None,
         running_turn_id: None,
         title: None,
         mode: None,

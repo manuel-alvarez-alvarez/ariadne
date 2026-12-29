@@ -28,7 +28,7 @@ use ariadne_core::models::agent_of;
 use ariadne_store::{InstalledAgent, Store, StoreError};
 
 use crate::acp::{apply_agent_launch_environment, find_config_option};
-use crate::acp_calls::call;
+use crate::acp_calls::{auth_required, call};
 use crate::acp_index::{self, IndexAgent};
 use crate::acp_transport::pipes;
 use crate::agent_install::{
@@ -1176,7 +1176,18 @@ async fn probe_protocol(
         }
         None => {
             let closes = advertised.session_capabilities.close.is_some();
-            read_catalog(entry, cx, cwd, closes, opened_session, capabilities).await?
+            match read_catalog(entry, cx, cwd, closes, opened_session, capabilities).await {
+                Err(error) if auth_required(&error) => {
+                    // Login belongs to a real session. Discovery has no catalog
+                    // to keep, and must probe again once the user has signed in.
+                    return Ok(Discovery {
+                        agent: listed(entry, AcpAgentStatus::Ready, capabilities.clone(), None),
+                        catalog: Catalog::default(),
+                        version: None,
+                    });
+                }
+                result => result?,
+            }
         }
     };
 
