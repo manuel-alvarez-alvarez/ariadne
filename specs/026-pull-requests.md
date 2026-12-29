@@ -5,6 +5,7 @@ updated: 2026-12-29
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/src/attention/pull_requests.rs
   - crates/ariadne-daemon/src/base_fetch.rs
   - crates/ariadne-daemon/src/forge/mod.rs
   - crates/ariadne-daemon/src/forge/news.rs
@@ -445,6 +446,13 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `kept_requests.rs::a_refused_draft_mark_is_retried_on_the_same_head`.
 - An unanswered comment blocks promotion:
   `kept_requests.rs::an_unanswered_comment_blocks_draft_promotion`.
+- Each other missing part of the evidence withholds promotion:
+  `attention/pull_requests.rs::tests::only_successful_checks_are_ready`,
+  `::only_a_clean_mergeability_is_ready`, `::a_failed_refresh_is_not_ready`,
+  `::details_of_another_head_or_none_are_not_ready`,
+  `::a_disabled_integration_is_not_ready`.
+- A review summary neither blocks promotion nor answers a comment:
+  `attention/pull_requests.rs::tests::a_review_summary_neither_blocks_nor_answers`.
 - A draft uses GitHub's conflict evidence; a blocked non-draft stays blocked:
   `github/pulls.rs::tests::a_drafts_mergeability_uses_githubs_conflict_evidence`.
 - The daemon promotes only its own checked draft once per head:

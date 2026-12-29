@@ -212,3 +212,175 @@ pub(crate) async fn ready_evidence(
     )
     .is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use ariadne_core::ForgeKind;
+    use ariadne_store::{
+        NewPullRequest, NewPullRequestComment, NewRepository, PullRequestRow, SetForgeIntegration,
+    };
+
+    use super::*;
+    use crate::forge::live::{Details, Live};
+    use crate::forge::pulls::{CONVERSATION, ForgePullRequest};
+
+    /// A store with one kept draft of the login's own, and no read of it.
+    async fn kept_draft() -> (Store, tempfile::TempDir, PullRequestRow) {
+        let (store, dir) = crate::test_store::open().await;
+        let repo = store
+            .create_repository(NewRepository {
+                auto_merge: None,
+                default_workflow: None,
+                path: dir.path().display().to_string(),
+                base_branch: "main".into(),
+                description: None,
+                permission_mode: None,
+            })
+            .await
+            .unwrap();
+        store
+            .set_forge_integration(SetForgeIntegration {
+                repository_id: repo.id.clone(),
+                kind: ForgeKind::Github,
+                host: "github.com".into(),
+                owner: "acme".into(),
+                name: "widgets".into(),
+                remote: "origin".into(),
+                enabled: true,
+                login: Some("me".into()),
+                webhook_enabled: false,
+                poll_interval_minutes: None,
+            })
+            .await
+            .unwrap();
+        let (row, _) = store
+            .upsert_pull_request(NewPullRequest {
+                repository_id: repo.id,
+                number: 1,
+                url: "https://github.com/acme/widgets/pull/1".into(),
+                role: "author".into(),
+                origin_task_id: None,
+            })
+            .await
+            .unwrap();
+        (store, dir, row)
+    }
+
+    /// A read that passes every guard: each test breaks one part of it.
+    fn ready_live() -> Live {
+        Live::new(
+            ForgePullRequest {
+                number: 1,
+                url: "https://github.com/acme/widgets/pull/1".into(),
+                title: "Fix widgets".into(),
+                body: String::new(),
+                author_login: "me".into(),
+                state: "open".into(),
+                draft: true,
+                head_branch: "fix".into(),
+                head_sha: "abc".into(),
+                head_repo: None,
+                base_branch: "main".into(),
+                checks: "success".into(),
+                review_decision: "none".into(),
+                mergeable: "clean".into(),
+                opened_at: "2026-10-01T00:00:00Z".into(),
+                updated_at: "2026-10-01T00:00:00Z".into(),
+                merge_sha: None,
+            },
+            false,
+            Some(Details {
+                comments: Vec::new(),
+                failed_checks: Vec::new(),
+                behind_base: false,
+                head_sha: "abc".into(),
+                resolved_threads: HashMap::new(),
+            }),
+            true,
+        )
+    }
+
+    fn conversation_comment(id: &str, author: &str, from_review: bool) -> NewPullRequestComment {
+        NewPullRequestComment {
+            forge_id: id.into(),
+            thread_id: CONVERSATION.into(),
+            kind: "issue_comment".into(),
+            author_login: author.into(),
+            author_is_bot: false,
+            body: format!("comment {id}"),
+            path: None,
+            line: None,
+            side: None,
+            outdated: false,
+            in_reply_to: None,
+            created_at: format!("2026-10-01T00:00:0{id}Z"),
+            resolved: false,
+            from_review,
+        }
+    }
+
+    /// What `ready_evidence` answers for `ready_live` after `change`.
+    async fn ready_after(change: impl FnOnce(&mut Live)) -> bool {
+        let (store, _dir, row) = kept_draft().await;
+        let cache = LivePulls::default();
+        let mut read = ready_live();
+        change(&mut read);
+        cache.set(&row.id, read);
+        let pull = live::of_row(&store, &cache, row).await.unwrap().unwrap();
+        ready_evidence(&store, &cache, &pull, true).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_successful_checks_are_ready() {
+        assert!(ready_after(|_| {}).await);
+        for checks in ["pending", "failure", "none"] {
+            assert!(
+                !ready_after(|read| read.pull.checks = checks.into()).await,
+                "{checks}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_clean_mergeability_is_ready() {
+        for mergeable in ["blocked", "behind", "dirty", "unknown"] {
+            assert!(
+                !ready_after(|read| read.pull.mergeable = mergeable.into()).await,
+                "{mergeable}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_is_not_ready() {
+        assert!(!ready_after(|read| read.evidence_ok = false).await);
+    }
+
+    #[tokio::test]
+    async fn details_of_another_head_or_none_are_not_ready() {
+        assert!(!ready_after(|read| read.pull.head_sha = "def".into()).await);
+        assert!(!ready_after(|read| read.details = None).await);
+    }
+
+    /// The review's own summary asks for no answer, and answers no comment
+    /// of the other side either.
+    #[tokio::test]
+    async fn a_review_summary_neither_blocks_nor_answers() {
+        let with = |comments| |read: &mut Live| read.details.as_mut().unwrap().comments = comments;
+        let summary = conversation_comment("2", "me", true);
+        assert!(ready_after(with(vec![summary.clone()])).await);
+        let open = conversation_comment("1", "alice", false);
+        assert!(!ready_after(with(vec![open, summary])).await);
+    }
+
+    #[tokio::test]
+    async fn a_disabled_integration_is_not_ready() {
+        let (store, _dir, row) = kept_draft().await;
+        let cache = LivePulls::default();
+        cache.set(&row.id, ready_live());
+        let pull = live::of_row(&store, &cache, row).await.unwrap().unwrap();
+        assert!(!ready_evidence(&store, &cache, &pull, false).await.unwrap());
+    }
+}
