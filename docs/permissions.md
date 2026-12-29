@@ -205,7 +205,9 @@ see [What this daemon pushes to each host](configuration.md#what-this-daemon-pus
 ## The AI permission model
 
 The AI permission model is the model behind the `ai` mode. It is a decision
-model of one of your [AI gateways](ai-gateways.md), and you choose which one.
+model of one of your [AI gateways](ai-gateways.md). It is the [default
+decision model](ai-gateways.md#choose-the-default-decision-model), or a model
+that you choose for permissions only.
 Ariadne installs and runs no model. It sends each permission request to the
 gateway, so choose a gateway that may read your commands and paths. A gateway
 on your own machine keeps them there.
@@ -263,14 +265,26 @@ records each decision with its fields.
 
 ### Choose the gateway and the model
 
-Add the gateway, find its decision models, then select one and turn it on:
+Add the gateway, find its decision models, then set the default and turn the
+model on:
 
 ```sh
 ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1
 ariadne ai-gateway models omlx
-ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne ai-gateway default omlx d3-ultra-27B-MLX-8bit
 ariadne permissions ai enable
 ```
+
+To override the default for permissions and failure diagnosis, choose a
+gateway and a model of their own:
+
+```sh
+ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne permissions ai set --use-default     # clears the override
+```
+
+The override applies when you set both a gateway and a model. With neither,
+the default answers. With one of the two only, the model is `unavailable`.
 
 `ariadne ai-gateway models` marks each decision model. Only a decision model
 can answer. `enable` asks the gateway first, and refuses with the reason when
@@ -283,7 +297,8 @@ ariadne permissions ai show
 ariadne permissions ai disable
 ```
 
-`show` prints one of three states:
+`show` names the model in use, and its `source` is `own` or `default`. It
+prints one of three states:
 
 | State | Meaning |
 | --- | --- |
@@ -291,7 +306,7 @@ ariadne permissions ai disable
 | `ready` | The gateway lists the model as a decision model. |
 | `unavailable` | The model cannot answer, and `show` gives the reason. |
 
-The reason is one of these: no gateway is selected, the gateway does not
+The reason is one of these: no gateway is selected for your model, the gateway does not
 exist, no model is selected, the gateway does not answer, the gateway does not
 list the model, or the model is not a decision model. While the model is
 `unavailable`, each request falls back to `learn`. `ariadne doctor` shows the
@@ -365,10 +380,13 @@ the `ai` permission mode needs the AI permission model; turn it on with
 ### On other hosts
 
 Make your changes on `local`. The local daemon pushes the switch, the
-thresholds, the gateway and the model to every host, after the gateways
-themselves. Each host then asks the gateway itself, so the gateway's address
-must work from there. A host that cannot reach the model refuses the change.
-`ariadne host ls` shows the reason, and the local daemon tries again.
+thresholds, your gateway and model to every host, after the gateways and the
+default decision model. A host with an earlier version does not use the
+default, so it needs your own gateway and model. Each host then asks the
+gateway itself, so the gateway's address must work from there. A host that is
+off and cannot reach the model refuses to turn on. `ariadne host ls` shows the
+reason, and the local daemon tries again. A host that is on takes the change,
+and shows `unavailable` with the reason.
 `ariadne permissions ai show --host all` shows the state on each host.
 
 ### In the desktop app
@@ -376,7 +394,9 @@ must work from there. A host that cannot reach the model refuses the change.
 Open **Permissions**, then the **AI** tab. The card holds the gateway, the
 decision models of that gateway, the switch, the thresholds and a button to
 test a request. One line says whether the model answers, or why it does not.
-Another gateway clears the model, so pick one from the new gateway. Every
+The card names the model in use and says when it is the default. **Use the
+default** clears your choice. Another gateway clears the model, so pick one
+from the new gateway. Every
 control sends its change as you make it, and a refusal shows in a toast. Each
 other host has a card with its own state.
 

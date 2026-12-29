@@ -7,6 +7,10 @@
 
 use std::time::Duration;
 
+/// The one time limit of the ranking after a refresh (011). It stays well
+/// under the 30 seconds that a client waits for the answer.
+const MODEL_RANKING_LIMIT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     /// How long a stopping daemon lets its open requests finish once its
@@ -155,6 +159,9 @@ pub struct Timeouts {
     pub ai_permissions_decision: Duration,
     /// How long an AI gateway may take to list its models (042).
     pub ai_gateway_models: Duration,
+    /// How long the ranking of the unranked models after a refresh may take,
+    /// the model reads of the hosts included (011).
+    pub model_ranking: Duration,
     /// How long one advisory failure-diagnosis request may take at the
     /// gateway model (024). The request is bounded by
     /// this alone: nothing an ACP driver or the scheduler waits for ever
@@ -253,6 +260,7 @@ impl Default for Timeouts {
             agent_managed: Duration::from_secs(300),
             ai_permissions_decision: Duration::from_secs(5),
             ai_gateway_models: Duration::from_secs(3),
+            model_ranking: MODEL_RANKING_LIMIT,
             failure_diagnosis_decision: Duration::from_secs(5),
             transcript_poll: Duration::from_secs(15),
             tool_progress: Duration::from_secs(5),

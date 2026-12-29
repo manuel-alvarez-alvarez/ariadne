@@ -322,6 +322,7 @@ export function anAiPermissionsStatus(
     deny_threshold: 0.8,
     gateway: null,
     model: null,
+    in_use: null,
     state: "disabled",
     unavailable_reason: null,
     ...overrides,

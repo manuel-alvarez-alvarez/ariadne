@@ -355,6 +355,56 @@ describe("the gateway and model pickers", () => {
   })
 })
 
+describe("the default decision model", () => {
+  const DEFAULT = { gateway: "omlx", model: "d3-4b", source: "default" } as const
+
+  function card() {
+    return document.body.textContent
+  }
+
+  it("names the model in use and says that it is the default", async () => {
+    current = anAiPermissionsStatus({ enabled: true, state: "ready", in_use: DEFAULT })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
+
+    expect(
+      await screen.findByText("In use: d3-4b on omlx, the default decision model."),
+    ).toBeDefined()
+    expect(card()).toContain(
+      "d3-4b on omlx, the default decision model, answers permission requests.",
+    )
+    expect(screen.getByRole("button", { name: "Use the default" }).hasAttribute("disabled")).toBe(
+      true,
+    )
+  })
+
+  it("names its own model, and clears the selection on Use the default", async () => {
+    current = anAiPermissionsStatus({
+      ...SELECTED,
+      in_use: { gateway: "omlx", model: "d3-27b", source: "own" },
+    })
+    const user = userEvent.setup({ delay: null })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
+
+    expect(await screen.findByText("In use: d3-27b on omlx.")).toBeDefined()
+    await user.click(screen.getByRole("button", { name: "Use the default" }))
+
+    await waitFor(() => expect(lastWrite()?.body).toEqual({ gateway: null, model: null }))
+  })
+
+  it("names its own model for a daemon that sends no model in use", async () => {
+    current = anAiPermissionsStatus({ ...SELECTED, in_use: undefined })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
+
+    expect(await screen.findByText("In use: d3-27b on omlx.")).toBeDefined()
+  })
+
+  it("says that no model is in use without a selection and a default", async () => {
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
+
+    expect(await screen.findByText("No model is in use.")).toBeDefined()
+  })
+})
+
 describe("tabs", () => {
   it("opens the Learned tab when the URL says nothing", async () => {
     renderScreen(<PermissionsPage />, { route: "/permissions" })

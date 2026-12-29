@@ -646,6 +646,14 @@ struct Pending {
     facts: EventFacts,
 }
 
+impl Pending {
+    /// Whether the request waits on a person. One the daemon answers itself
+    /// is here only for its reply to find it.
+    fn waits(&self) -> bool {
+        !self.facts.automatic
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Subagent {
     step: SubagentStepDto,
@@ -1077,7 +1085,7 @@ impl Fold {
             let mut waiting: Vec<&str> = self
                 .pending
                 .iter()
-                .filter(|pending| pending.turn == turn.id)
+                .filter(|pending| pending.waits() && pending.turn == turn.id)
                 .map(|pending| pending.id.as_str())
                 .chain(
                     self.questions
@@ -1496,7 +1504,7 @@ impl Fold {
     fn waiting_in(&self, turn_id: &str) -> usize {
         self.pending
             .iter()
-            .filter(|pending| pending.turn == turn_id)
+            .filter(|pending| pending.waits() && pending.turn == turn_id)
             .count()
             + self
                 .questions
@@ -1515,7 +1523,7 @@ impl Fold {
         let mut ids: Vec<String> = self
             .pending
             .iter()
-            .filter(|pending| pending.turn == turn.id)
+            .filter(|pending| pending.waits() && pending.turn == turn.id)
             .map(|pending| pending.id.clone())
             .collect();
         ids.extend(
@@ -2175,10 +2183,9 @@ impl Fold {
                 None => merge_call_facts(call, &input.facts, input.created_at),
             }
             if call.status == ToolCallStatus::Pending
-                && !self
-                    .pending
-                    .iter()
-                    .any(|pending| call.permission.as_deref() == Some(pending.id.as_str()))
+                && !self.pending.iter().any(|pending| {
+                    pending.waits() && call.permission.as_deref() == Some(pending.id.as_str())
+                })
                 && turn.state == TurnState::Running
             {
                 call.status = ToolCallStatus::Running;
@@ -2233,7 +2240,10 @@ impl Fold {
             && let StepDto::ToolCall(call) = step
         {
             call.permission = Some(input.id.to_string());
-            call.status = ToolCallStatus::Pending;
+            // A call the daemon answers for itself runs on.
+            if !input.facts.automatic {
+                call.status = ToolCallStatus::Pending;
+            }
             ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
         }
     }
@@ -3154,7 +3164,12 @@ fn permission_step(event: &AgentEventDto, turn_id: &str, facts: &EventFacts) -> 
             None => title,
         },
         options: permission_options(payload),
-        state: PermissionState::Pending,
+        // The daemon has its answer already where the request waits on
+        // nobody: the reply that follows names it.
+        state: match facts.automatic {
+            true => PermissionState::Answered,
+            false => PermissionState::Pending,
+        },
         answer: None,
         ai: ariadne_api::permissions::ai_permission_note(payload),
         learned: None,
@@ -3448,6 +3463,22 @@ mod tests {
         assert_eq!(message.id, "item-1");
         assert_eq!(message.content, text("Hi there"));
         assert_eq!(message.message_id.as_deref(), Some("m-1"));
+    }
+
+    /// A turn that stops for a reason other than `end_turn` is still
+    /// `completed`, and keeps the reason for the clients to show.
+    #[test]
+    fn a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason() {
+        for reason in ["refusal", "max_tokens", "max_turn_requests"] {
+            let mut s = Session::new();
+            s.prompt("Go");
+            s.event("stop", json!({"stop_reason": reason}));
+
+            let turn = &s.fold.snapshot(0, 20, None).turns[0];
+
+            assert_eq!(turn.state, TurnState::Completed, "{reason}");
+            assert_eq!(turn.stop_reason.as_deref(), Some(reason), "{reason}");
+        }
     }
 
     /// A closed turn carries its prompt, what it did as counts, and its
@@ -3950,6 +3981,75 @@ mod tests {
             panic!("missing call")
         };
         assert_eq!(call.status, ToolCallStatus::Pending);
+    }
+
+    /// A request the daemon answers itself waits on nobody: no revision
+    /// between it and its reply holds a pending step, an attention step or a
+    /// call that waits (rules 16, 21, 23).
+    #[test]
+    fn a_permission_the_daemon_answers_never_waits() {
+        use ariadne_api::trajectory::ToolCallStatus;
+        for decided_by in ["auto", "ai", "learned", "plan"] {
+            let mut s = Session::new();
+            let turn = s.prompt("Go");
+            s.event(
+                "pre_tool_use",
+                json!({"tool_name": "Bash", "acp": {"toolCallId": "c", "status": "pending"}}),
+            );
+            let (request, ops) = s.event(
+                "permission_request",
+                json!({"tool_name": "Bash", "acp": {"toolCallId": "c"}, "waiting": false,
+                       "decided_by": decided_by,
+                       "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]}),
+            );
+            for op in &ops {
+                match op {
+                    TrajectoryOpDto::ItemUpsert {
+                        step: StepDto::Permission(step),
+                    } => {
+                        assert_eq!(step.state, PermissionState::Answered, "{decided_by}");
+                        assert!(step.answer.is_none(), "the reply names the answer");
+                    }
+                    TrajectoryOpDto::ItemUpsert {
+                        step: StepDto::ToolCall(call),
+                    } => assert_eq!(call.status, ToolCallStatus::Running, "{decided_by}"),
+                    TrajectoryOpDto::TurnUpsert { turn } => {
+                        assert!(turn.attention.is_empty(), "{decided_by}");
+                        assert_eq!(turn.attention_more, 0, "{decided_by}");
+                    }
+                    _ => {}
+                }
+            }
+            let shown = &s.fold.snapshot(0, 20, None).turns[0];
+            assert!(shown.attention.is_empty(), "{decided_by}");
+            assert_eq!(shown.attention_more, 0, "{decided_by}");
+            assert!(s.fold.missing_attention().is_empty(), "{decided_by}");
+
+            // An update of the call before the reply leaves it running.
+            s.event(
+                "tool_call_update",
+                json!({"acp": {"toolCallId": "c", "status": "pending"}}),
+            );
+            let held = s.fold.held_steps(&turn, MAIN_LANE);
+            let StepDto::ToolCall(call) = &held[0] else {
+                panic!("the call");
+            };
+            assert_eq!(call.status, ToolCallStatus::Running, "{decided_by}");
+
+            s.event(
+                "permission.replied",
+                json!({"option_id": "yes", "decided_by": decided_by}),
+            );
+            let held = s.fold.held_steps(&turn, MAIN_LANE);
+            let Some(StepDto::Permission(answered)) =
+                held.iter().find(|step| step_id(step) == request)
+            else {
+                panic!("the permission step");
+            };
+            let answer = answered.answer.as_ref().expect("the answer");
+            assert_eq!(answer.label, "Allow");
+            assert_eq!(answer.decided_by.as_deref(), Some(decided_by));
+        }
     }
 
     #[test]
