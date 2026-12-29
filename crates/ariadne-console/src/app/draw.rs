@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
-    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
-    ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
+    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, SendNow, StepDto,
+    SubagentStepDto, ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -246,6 +246,9 @@ impl App {
             self.zone == Zone::Input && !self.keys_open,
             self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
+        if let Some(hint) = self.send_hint() {
+            draw_footer(frame, input_area, hint);
+        }
         frame.render_widget(
             Paragraph::new(self.status_row(width, second.is_none())),
             bottom_area,
@@ -722,7 +725,11 @@ impl App {
         // Text appends update the message step between turn headers.
         let live_answer = if turn.state == TurnState::Running {
             turn.steps.iter().rev().find_map(|step| match step {
-                StepDto::Message(message) if message.lane == MAIN_LANE => Some(message),
+                StepDto::Message(message)
+                    if message.lane == MAIN_LANE && message.source.is_none() =>
+                {
+                    Some(message)
+                }
                 _ => None,
             })
         } else {
@@ -1216,6 +1223,20 @@ impl App {
         )
     }
 
+    /// What Ctrl-X does with the draft while a turn runs. Between turns it
+    /// is Enter, and with a permission or a question it answers.
+    fn send_hint(&self) -> Option<&'static str> {
+        let view = self.view.as_ref()?;
+        if !self.live || !self.running() || self.permission().is_some() || self.question().is_some()
+        {
+            return None;
+        }
+        Some(match view.session().send_now {
+            SendNow::Steer => "ctrl-x steer",
+            SendNow::Interrupt => "ctrl-x interrupt and send",
+        })
+    }
+
     /// Row 2, under row 1: where the session sits and runs, its model and
     /// mode, and its context, tokens and cost. `None` where the session is
     /// not read yet or no fact fits.
@@ -1299,6 +1320,20 @@ impl App {
         shown.extend(lines.into_iter().skip(from).take(room));
         frame.render_widget(Paragraph::new(Text::from(shown)), over);
     }
+}
+
+/// Write `hint` into the bottom rule of the input box `area`, one column
+/// from its right end. A rule with no room for it shows no part of it.
+fn draw_footer(frame: &mut Draw, area: Rect, hint: &str) {
+    let hint = format!(" {hint} ");
+    let width = u16::try_from(wrap::width(&hint)).unwrap_or(u16::MAX);
+    if area.height == 0 || width.saturating_add(2) > area.width {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(Line::styled(hint, DIM)),
+        Rect::new(area.right() - width - 1, area.bottom() - 1, width, 1),
+    );
 }
 
 /// The indent of a key, the columns it is padded to, and the gap between
@@ -1447,6 +1482,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("wheel", "scroll the transcript or the plan"),
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
+            ("ctrl-x", "send now: steer, or interrupt and send"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
@@ -2312,6 +2348,10 @@ impl App {
 
     fn whole_step_lines(&self, step: &StepDto, item: &Item, width: usize, rows: &mut Vec<Row>) {
         match step {
+            StepDto::Message(message) if message.source.is_some() => {
+                let said = text(&message.content);
+                self.message_rows(&theme::USER_ACTOR, &said, width, rows);
+            }
             StepDto::Message(message) => {
                 gap(rows);
                 for mut line in content_lines(&self.markdown, &message.content, prose(width)) {

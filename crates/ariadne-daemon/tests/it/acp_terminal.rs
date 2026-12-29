@@ -411,6 +411,44 @@ async fn typed_keys_and_enter_reach_the_stub_agent_as_a_prompt() {
         .await;
 }
 
+/// Ctrl-X in the socket sends the typed message into the turn that runs: the
+/// agent that steers takes it, and the footer names the action first.
+#[tokio::test]
+async fn ctrl_x_sends_the_typed_message_into_the_running_turn() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let finish = agent_dir.path().join("finish");
+    let mut scripted = script();
+    scripted["initialize_meta"] = json!({"steering": {"supported": true}});
+    scripted["steers"] = json!([{"result": {"outcome": "injected"}}]);
+    scripted["prompts"] = json!([{"wait_for": finish, "stop_reason": "end_turn"}]);
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    let address = serve(&h).await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    client
+        .read_until("the footer of the running turn", |screen| {
+            screen.contains("ctrl-x steer")
+        })
+        .await;
+
+    for character in "use tabs".chars() {
+        client.key(TerminalKey::Char(character)).await;
+    }
+    client.ctrl('x').await;
+
+    eventually(TIMEOUT, "the message to reach the running turn", || async {
+        stub.calls_of("_session/steering").len() == 1
+    })
+    .await;
+    assert_eq!(
+        stub.calls_of("_session/steering")[0]["prompt"][0]["text"],
+        "use tabs"
+    );
+    std::fs::write(&finish, "go").unwrap();
+}
+
 /// A pending permission question is drawn as the picker, and the keys that
 /// choose an option answer it: the agent gets the option, and the flag comes
 /// down.

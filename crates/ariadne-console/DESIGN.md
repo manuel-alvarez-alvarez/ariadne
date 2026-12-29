@@ -423,7 +423,8 @@ does that (031).
 | Not focused | the rules and `❯` dim, no text cursor |
 | Empty | `Tell the agent what to do`, or `Enter answers the question` |
 | Multiline | grows to four rows, then scrolls with the cursor |
-| Keys | Enter, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
+| Running turn | `ctrl-x steer` or `ctrl-x interrupt and send` at the right end of the bottom rule (008 rule 70) |
+| Keys | Enter, Ctrl-X, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
 
 ### Autocomplete (rule 49)
 
@@ -872,8 +873,8 @@ built here; each needs its own task.
   view belongs to `ariadne session ls` or the desktop app.
 - **Global density modes** (compact, standard, detailed). Each block has its
   own fold now.
-- **Steering versus queueing**, and editing a queued prompt. The daemon has
-  one input route; a steer needs an agent capability first.
+- **Editing a queued prompt.** The daemon has no route that changes its
+  queue.
 - **Esc as cancel.** Esc in the input zone cancels the running turn (rule
   44), as in Claude Code. The divider now says so, but there is no undo.
 - **Run summaries of older turns.** The console holds no steps of an ended

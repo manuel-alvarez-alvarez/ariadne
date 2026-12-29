@@ -388,7 +388,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     On a truncated trajectory, the host reads the prompt history through the pages of older turns of the trajectory (040), at most four pages of 50 turns.
     The terminal of rule 15 does the same.
     The slash commands are the commands of the session in the trajectory.
-    A sent prompt shows `○ queued` under it until a new console turn holds its text.
+    A sent prompt shows `○ queued` under it until a new console turn holds its text, or a message of a turn that the user sent (rule 70).
     A transcript with no turn says what the box does and where the keys are, in two dim rows.
     The box that has the keys shows the accent colour on its top rule and its prompt `❯`. The box without them is dim.
     A refused prompt leaves the queue, and the console shows the refusal under the transcript.
@@ -591,6 +591,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 69. An `explainer` session belongs to one explanation of a task or a pull request (044). It runs once.
     A resume and a model switch of it are refused.
 
+70. Enter during a turn queues the prompt. Ctrl-X sends it now, with `delivery: "now"` (rule 12), from both zones.
+    Ctrl-X does all that Enter does in the input zone. A pending permission and an open question take it as they take Enter.
+    Between turns it sends as Enter does.
+    While a turn runs, the bottom rule of the input box names the action at its right end: `ctrl-x steer` where the `send_now` of the session is `steer`, else `ctrl-x interrupt and send`.
+    The hint does not show between turns, while the stream is down, or while a permission or a question waits. A rule with no room for the whole hint shows none of it.
+    A `message` step with the `source` `console` (040 rule 15) draws as a user message at its place in the turn. Its pending prompt then shows no more.
+    The key list names Ctrl-X.
+
 ## Acceptance criteria
 
 - Rule 12, `delivery`: `crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`;
@@ -699,6 +707,11 @@ Number selection and question navigation use
     Existing run tests prove compatibility with hosts that omit `place`.
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
+56. Rule 70, the key: `ariadne-console::app::tests::ctrl_x_sends_the_draft_now_and_enter_queues_it`, `::ctrl_x_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_x_between_turns_sends_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint`.
+    The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_sends_the_typed_message_into_the_running_turn`.
+    The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_x_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.
+    The transcript: `::a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued`.
+    The key list: `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal`, `::a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone`.
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 

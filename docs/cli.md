@@ -382,7 +382,8 @@ cursor.
 
 | Key, in the input | What it does |
 | --- | --- |
-| Enter | Sends what you typed, or answers the permission question on screen |
+| Enter | Sends what you typed, or answers the permission question on screen. During a turn, the prompt waits in the queue |
+| Ctrl-X | Sends what you typed now. It does the same as Enter between turns and for a permission or a question |
 | Shift+Enter, Alt+Enter, Ctrl-J | Starts a new line without sending. Shift+Enter needs a terminal that reports it through the kitty keyboard protocol; Alt+Enter and Ctrl-J work in every terminal |
 | `\` then Enter | Removes the final backslash and starts a new line without sending |
 | ↑, ↓ | Moves by a wrapped row; at the first or last row, moves through prompt history |
@@ -409,7 +410,9 @@ daemon.
 
 A typed prompt shows with its bar straight away. Until a turn holds it, it
 carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
-turn to end. A prompt the daemon refuses leaves the queue, and the reason
+turn to end. Press Ctrl-X instead of Enter to send it now. The bottom rule of
+the input box then names what happens: `ctrl-x steer` puts the message into the
+running turn, and `ctrl-x interrupt and send` cancels the turn first. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
 is shown twice.
