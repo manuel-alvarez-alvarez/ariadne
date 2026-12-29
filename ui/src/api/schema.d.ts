@@ -3043,7 +3043,7 @@ export interface paths {
         post?: never;
         /**
          * Take a queued console message back: the agent never gets it (021, rule
-         *     29). The answer holds its text, for a client that edits it.
+         *     31). The answer holds its text, for a client that edits it.
          */
         delete: operations["sessions_console_queue_remove"];
         options?: never;
@@ -3077,7 +3077,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send one queued console message now (021, rules 28 and 29). */
+        /** Send one queued console message now (021, rules 28 and 31). */
         post: operations["sessions_console_queue_send"];
         delete?: never;
         options?: never;

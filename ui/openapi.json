@@ -5821,7 +5821,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Take a queued console message back: the agent never gets it (021, rule\n29). The answer holds its text, for a client that edits it.",
+        "summary": "Take a queued console message back: the agent never gets it (021, rule\n31). The answer holds its text, for a client that edits it.",
         "operationId": "console_queue_remove",
         "parameters": [
           {
@@ -5911,7 +5911,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Send one queued console message now (021, rules 28 and 29).",
+        "summary": "Send one queued console message now (021, rules 28 and 31).",
         "operationId": "console_queue_send",
         "parameters": [
           {

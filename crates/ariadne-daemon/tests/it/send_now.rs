@@ -980,6 +980,52 @@ async fn a_message_sent_now_into_a_running_turn_is_not_listed() {
     assert_eq!(held.queued_texts().await, ["waits"]);
 }
 
+/// The steering request of the turn keeps its own entry, and not the one of a
+/// queued message with its text. No console lists it.
+#[tokio::test]
+async fn a_reconnect_does_not_list_a_steered_message_as_queued() {
+    let held = Held::start_on_relay(steering(json!([{}])), Timeouts::default()).await;
+    held.queue("same").await;
+    held.now("same").await;
+    held.steers(1).await;
+
+    let runtime = held.restart().await;
+
+    assert!(held.queued().await.is_empty());
+    let notices = held.stored("notice").await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["description"], "same");
+    held.finish();
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// The old daemon can end after it steers a queued message and before it
+/// marks the entry.
+#[tokio::test]
+async fn a_reconnect_marks_the_entry_of_a_steered_message() {
+    let held = Held::start_on_relay(steering(json!([{}])), Timeouts::default()).await;
+    held.now("steered").await;
+    held.steers(1).await;
+    let launch = held.h.store.get_session(&held.session.id).await.unwrap();
+    held.h
+        .store
+        .update_session_display_state(
+            &held.session.id,
+            launch.launch_id.as_deref().unwrap(),
+            |state| state.queued[0].sent_now = false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(held.queued_texts().await, ["steered"]);
+
+    let runtime = held.restart().await;
+
+    assert!(held.queued().await.is_empty());
+    assert!(held.stored("notice").await.is_empty());
+    held.finish();
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
 #[tokio::test]
 async fn a_change_to_a_message_that_went_out_is_refused() {
     let held = Held::start(script()).await;

@@ -1,8 +1,10 @@
 //! Open `ariadne attach` in a terminal on this machine.
 //!
-//! The terminal is chosen by the OS, with no setting. The choice is a pure
-//! function of the OS, the environment and a probe for each binary, so tests
-//! run it for every OS without starting a terminal. No argument is ever
+//! The user can choose the terminal in Settings (`terminal.rs`). With no
+//! choice, the OS picks it here. That pick is a pure
+//! function of the OS, the environment, the default app for `.command` files
+//! and a probe for each binary, so tests run it for every OS without starting
+//! a terminal. No argument is ever
 //! joined into a shell string.
 
 use std::ffi::OsString;
@@ -11,6 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::cli::installed_cli;
+use crate::terminal::{saved_choice, this_machine, Choice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Os {
@@ -20,7 +23,7 @@ pub(crate) enum Os {
 }
 
 impl Os {
-    fn current() -> Os {
+    pub(crate) fn current() -> Os {
         if cfg!(target_os = "macos") {
             Os::Macos
         } else if cfg!(windows) {
@@ -52,7 +55,7 @@ pub(crate) struct Plan {
 
 /// AppleScript that runs its arguments as one quoted command in Terminal.app.
 /// The arguments reach it as `argv`, never inside the script text.
-const MACOS_SCRIPT: [&str; 10] = [
+pub(crate) const MACOS_SCRIPT: [&str; 10] = [
     "on run argv",
     "set shellLine to \"\"",
     "repeat with argText in argv",
@@ -64,6 +67,45 @@ const MACOS_SCRIPT: [&str; 10] = [
     "end tell",
     "end run",
 ];
+
+pub(crate) const GHOSTTY: &str = "com.mitchellh.ghostty";
+
+/// `MACOS_SCRIPT` for Ghostty: types the same quoted command into the user's
+/// shell in a new window. Opening a `.command` file instead would make Ghostty
+/// ask for a confirmation each time.
+pub(crate) const GHOSTTY_SCRIPT: [&str; 12] = [
+    "on run argv",
+    "set shellLine to \"\"",
+    "repeat with argText in argv",
+    "set shellLine to shellLine & (quoted form of (argText as text)) & \" \"",
+    "end repeat",
+    "tell application id \"com.mitchellh.ghostty\"",
+    "activate",
+    "set surfaceConfig to new surface configuration",
+    "set initial input of surfaceConfig to shellLine & linefeed",
+    "new window with configuration surfaceConfig",
+    "end tell",
+    "end run",
+];
+
+/// The bundle id of the app macOS opens a `.command` file with, which is the
+/// closest thing macOS has to a default terminal.
+#[cfg(target_os = "macos")]
+fn command_file_app() -> Option<String> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{ns_string, NSBundle};
+    use objc2_uniform_type_identifiers::UTType;
+
+    let kind = UTType::typeWithIdentifier(ns_string!("com.apple.terminal.shell-script"))?;
+    let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenContentType(&kind)?;
+    let id = NSBundle::bundleWithURL(&app)?.bundleIdentifier()?;
+    Some(id.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn command_file_app() -> Option<String> {
+    None
+}
 
 const LINUX_TERMINALS: [(&str, &str); 6] = [
     ("x-terminal-emulator", "-e"),
@@ -97,12 +139,14 @@ fn command_line(cli: &Path, id: &str, host: Option<&str>) -> Vec<OsString> {
     line
 }
 
-/// Choose the terminals to try. `env` reads an environment variable and
-/// `found` tells whether a binary is on this machine.
+/// Choose the terminals to try. `env` reads an environment variable, `found`
+/// tells whether a binary is on this machine, and `default_app` is the bundle
+/// id of the app that opens `.command` files, on macOS only.
 pub(crate) fn plan(
     os: Os,
     env: impl Fn(&str) -> Option<String>,
     found: impl Fn(&str) -> bool,
+    default_app: Option<&str>,
     command: &[OsString],
 ) -> Plan {
     let mut candidates: Vec<Launch> = Vec::new();
@@ -115,13 +159,20 @@ pub(crate) fn plan(
     let mut names_only: Vec<String> = Vec::new();
     match os {
         Os::Macos => {
-            let mut args: Vec<OsString> = Vec::new();
-            for line in MACOS_SCRIPT {
-                args.push("-e".into());
-                args.push(line.into());
+            let mut scripts: Vec<(&str, &[&str])> = Vec::new();
+            if default_app.is_some_and(|id| id.eq_ignore_ascii_case(GHOSTTY)) {
+                scripts.push(("Ghostty", &GHOSTTY_SCRIPT));
             }
-            args.extend(command.iter().cloned());
-            candidates.push(launch("Terminal.app", "osascript", args, None));
+            scripts.push(("Terminal.app", &MACOS_SCRIPT));
+            for (name, script) in scripts {
+                let mut args: Vec<OsString> = Vec::new();
+                for line in script {
+                    args.push("-e".into());
+                    args.push(line.into());
+                }
+                args.extend(command.iter().cloned());
+                candidates.push(launch(name, "osascript", args, None));
+            }
         }
         Os::Linux => {
             let mut terminals: Vec<(String, &str)> = Vec::new();
@@ -204,6 +255,29 @@ fn on_path(program: &str) -> bool {
     })
 }
 
+/// Where a program of the user's own choice is: a full path, or a name on the
+/// `PATH` or in the directories a desktop launcher leaves out of it.
+pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
+    let path = Path::new(program);
+    if path.components().count() > 1 {
+        return (path.is_absolute() && path.is_file()).then(|| path.to_path_buf());
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|dirs| std::env::split_paths(&dirs).collect())
+        .unwrap_or_default();
+    if cfg!(unix) {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
+    dirs.into_iter().find_map(|dir| {
+        let file = dir.join(program);
+        if file.is_file() {
+            return Some(file);
+        }
+        let exe = file.with_extension("exe");
+        (cfg!(windows) && exe.is_file()).then_some(exe)
+    })
+}
+
 fn no_terminal(names: &[String]) -> String {
     format!("No terminal started. Tried: {}.", names.join(", "))
 }
@@ -255,25 +329,36 @@ fn start(plan: Plan) -> Result<(), String> {
     }
 }
 
-fn open(id: &str, host: Option<&str>, cli: PathBuf) -> Result<(), String> {
+fn open(id: &str, host: Option<&str>, cli: PathBuf, choice: &Choice) -> Result<(), String> {
     let line = command_line(&cli, id, host);
+    let os = Os::current();
+    if let Some(chosen) = this_machine().chosen(os, choice, &line)? {
+        return start(chosen);
+    }
     start(plan(
-        Os::current(),
+        os,
         |name| std::env::var(name).ok(),
         on_path,
+        command_file_app().as_deref(),
         &line,
     ))
 }
 
 #[tauri::command]
-pub(crate) async fn open_console(id: String, host: Option<String>) -> Result<(), String> {
+pub(crate) async fn open_console(
+    app: tauri::AppHandle,
+    id: String,
+    host: Option<String>,
+) -> Result<(), String> {
     check_argument("id", &id)?;
     if let Some(host) = &host {
         check_argument("host", host)?;
     }
-    tauri::async_runtime::spawn_blocking(move || open(&id, host.as_deref(), installed_cli()?))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        open(&id, host.as_deref(), installed_cli()?, &saved_choice(&app)?)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -307,7 +392,7 @@ mod tests {
     fn registers_open_console_with_id_and_host() {
         let source = include_str!("lib.rs");
         assert!(source.contains("console::open_console"));
-        let _: fn(String, Option<String>) -> _ = open_console;
+        let _: fn(tauri::AppHandle, String, Option<String>) -> _ = open_console;
     }
 
     #[test]
@@ -339,7 +424,7 @@ mod tests {
         // A name that would split or expand in a shell stays one argument.
         let tricky = command_line(Path::new("/o p/ariadne"), "a.b", Some("$h"));
         for os in [Os::Macos, Os::Linux, Os::Windows] {
-            let plan = plan(os, no_env, all, &tricky);
+            let plan = plan(os, no_env, all, None, &tricky);
             assert!(!plan.launches.is_empty());
             for launch in plan.launches {
                 // cmd starts in the CLI's directory and names the file alone.
@@ -356,7 +441,7 @@ mod tests {
 
     #[test]
     fn macos_runs_terminal_app_through_osascript() {
-        let plan = plan(Os::Macos, no_env, all, &line(None));
+        let plan = plan(Os::Macos, no_env, all, None, &line(None));
         assert_eq!(plan.names, ["Terminal.app"]);
         assert_eq!(plan.launches[0].program, "osascript");
         let script: Vec<_> = plan.launches[0]
@@ -373,9 +458,46 @@ mod tests {
     }
 
     #[test]
+    fn macos_tries_ghostty_first_when_it_opens_command_files() {
+        let tricky = command_line(Path::new("/o p/ariadne"), "a.b", Some("$h"));
+        let plan = plan(
+            Os::Macos,
+            no_env,
+            all,
+            Some("com.mitchellh.Ghostty"),
+            &tricky,
+        );
+        assert_eq!(plan.names, ["Ghostty", "Terminal.app"]);
+        let ghostty = &plan.launches[0];
+        assert_eq!(ghostty.program, "osascript");
+        assert!(ghostty
+            .args
+            .contains(&format!("tell application id \"{GHOSTTY}\"").into()));
+        assert_eq!(
+            tail(ghostty, 5),
+            ["/o p/ariadne", "attach", "a.b", "--host", "$h"]
+        );
+    }
+
+    #[test]
+    fn macos_keeps_terminal_app_when_another_app_opens_command_files() {
+        for app in ["com.apple.Terminal", "dev.zed.Zed"] {
+            let plan = plan(Os::Macos, no_env, all, Some(app), &line(None));
+            assert_eq!(plan.names, ["Terminal.app"], "{app}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reads_the_app_that_opens_command_files() {
+        // Every macOS has Terminal.app, so some app always opens them.
+        assert!(command_file_app().is_some_and(|id| id.contains('.')));
+    }
+
+    #[test]
     fn linux_tries_terminal_variable_then_the_fixed_list_in_order() {
         let env = |name: &str| (name == "TERMINAL").then(|| "foot".to_owned());
-        let plan = plan(Os::Linux, env, all, &line(None));
+        let plan = plan(Os::Linux, env, all, None, &line(None));
         assert_eq!(
             plan.names,
             [
@@ -395,7 +517,7 @@ mod tests {
     #[test]
     fn linux_skips_a_terminal_that_is_not_installed() {
         let found = |name: &str| matches!(name, "konsole" | "xterm");
-        let plan = plan(Os::Linux, no_env, found, &line(None));
+        let plan = plan(Os::Linux, no_env, found, None, &line(None));
         let programs: Vec<_> = plan.launches.iter().map(|l| l.program.as_str()).collect();
         assert_eq!(programs, ["konsole", "xterm"]);
         assert_eq!(plan.names.len(), 6);
@@ -403,7 +525,7 @@ mod tests {
 
     #[test]
     fn windows_tries_wt_then_cmd_start() {
-        let plan = plan(Os::Windows, no_env, all, &line(None));
+        let plan = plan(Os::Windows, no_env, all, None, &line(None));
         assert_eq!(plan.names, ["wt", "cmd /c start"]);
         assert_eq!(plan.launches[0].program, "wt");
         assert_eq!(plan.launches[1].program, "cmd");
@@ -412,7 +534,7 @@ mod tests {
 
     #[test]
     fn names_every_terminal_it_tried_when_none_starts() {
-        let plan = plan(Os::Linux, no_env, |_| false, &line(None));
+        let plan = plan(Os::Linux, no_env, |_| false, None, &line(None));
         assert!(plan.launches.is_empty());
         let error = start(plan).unwrap_err();
         for name in [
@@ -450,6 +572,7 @@ mod tests {
         let capabilities = include_str!("../capabilities/default.json");
         assert!(!capabilities.contains("shell"));
         assert!(!capabilities.contains("open_console"));
+        assert!(!capabilities.contains("terminal"));
         let manifest = include_str!("../Cargo.toml");
         assert!(!manifest.contains("tauri-plugin-shell"));
     }
@@ -479,7 +602,13 @@ mod tests {
     }
 
     fn plan_for(os: Os, cli: &str) -> Plan {
-        plan(os, no_env, all, &command_line(Path::new(cli), "x", None))
+        plan(
+            os,
+            no_env,
+            all,
+            None,
+            &command_line(Path::new(cli), "x", None),
+        )
     }
 
     #[cfg(unix)]
@@ -611,7 +740,7 @@ mod tests {
     #[test]
     fn the_macos_script_names_its_variables_with_no_applescript_class_or_command() {
         // `word` is a text class and `command` a modifier key; neither compiles as a variable.
-        let script = MACOS_SCRIPT.join("\n");
+        let script = [MACOS_SCRIPT.join("\n"), GHOSTTY_SCRIPT.join("\n")].join("\n");
         for reserved in ["word", "command"] {
             assert!(
                 !script

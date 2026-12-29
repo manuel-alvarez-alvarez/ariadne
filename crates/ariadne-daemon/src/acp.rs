@@ -2761,10 +2761,16 @@ impl AcpRuntime {
             .map(|request| {
                 let (text, attachments) = steered_message(request);
                 // A message the turn took left the list then: an entry of
-                // its text is another one.
-                let at = listed
-                    .iter()
-                    .position(|message| message.text == text)
+                // its text is another one. An entry with no mark is the
+                // message's own only where no marked one has its text: the
+                // old daemon can end between the send and the mark.
+                let entry = |sent_now: bool| {
+                    listed
+                        .iter()
+                        .position(|one| one.sent_now == sent_now && one.text == text)
+                };
+                let at = entry(true)
+                    .or_else(|| entry(false))
                     .filter(|_| !was_taken(request));
                 let id = at.map(|at| listed.remove(at).id);
                 (text, attachments, id)
@@ -2774,8 +2780,16 @@ impl AcpRuntime {
             .iter()
             .filter_map(|(_, _, id)| id.as_deref())
             .collect();
-        sink.report_unsent(&sink.agent_session_id(&launch.config), &kept)
+        let agent_session = sink.agent_session_id(&launch.config);
+        if !kept.is_empty() {
+            sink.update_display(&agent_session, &["queued"], |state| {
+                for message in &mut state.queued {
+                    message.sent_now |= kept.contains(&message.id.as_str());
+                }
+            })
             .await;
+        }
+        sink.report_unsent(&agent_session, &kept).await;
         recovered
     }
 
