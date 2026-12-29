@@ -14,7 +14,7 @@
 //! vocabulary, which is what moves a session's status, attention and internal
 //! id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -35,12 +35,13 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 
 use ariadne_api::events::{AgentEventDto, IngestEventRequest, PermissionReplyDto};
+use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
 use ariadne_core::{PermissionMode, PromptKind, TokenUsage};
 use ariadne_store::{PullRequestTold, Store};
 
-use crate::acp_calls::PromptTurn;
+use crate::acp_calls::{self, PromptTurn, auth_required};
 use crate::acp_questions::{QUESTION_EVENT, QUESTION_RESOLVED_EVENT, Questions};
 use crate::acp_subagents::{CancelEligibility, SUBAGENT_UPDATE, Subagents};
 use crate::acp_transport::{PromptWrites, witnessed_pipes};
@@ -174,6 +175,10 @@ pub struct AcpLaunch {
     pub agent_id: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The part of `env` the registry gives the agent, which its terminal
+    /// login needs too. A launch retained by an earlier release has none.
+    #[serde(default)]
+    pub agent_env: BTreeMap<String, String>,
     pub cwd: PathBuf,
     pub config: LaunchConfig,
     /// Repository this session works in. Learned approvals are scoped here.
@@ -847,9 +852,23 @@ struct Outbound {
     /// The `plan` mode this launch set, which `finalize_plan` ends
     /// ([`AcpRuntime::end_plan_mode`]). None where the launch set none.
     plan_mode: Arc<Mutex<Option<ModeOffer>>>,
+    login: Arc<Mutex<Option<LoginWait>>>,
+}
+
+struct LoginWait {
+    methods: Arc<SessionLoginDto>,
+    reply: Option<oneshot::Sender<Option<String>>>,
 }
 
 impl Outbound {
+    /// Err while the driver waits for login, where it reads nothing else.
+    fn refuse_during_login(&self) -> Result<()> {
+        if self.login.lock().expect("ACP login lock").is_some() {
+            bail!("the agent is waiting for login");
+        }
+        Ok(())
+    }
+
     /// Cancel whichever turn `turn` says is running. Answers whether a
     /// cancel went out, which is false when the agent is not connected yet
     /// or is between turns.
@@ -1300,6 +1319,7 @@ impl AcpRuntime {
 
     /// Queue an option change ahead of the next prompt. A running turn does
     /// not hold up the caller; between turns the caller receives the result.
+    /// Errs while the agent waits for login: its driver reads no change then.
     pub(crate) async fn switch_pin(
         &self,
         session_id: &str,
@@ -1311,6 +1331,7 @@ impl AcpRuntime {
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            agent.outbound.refuse_during_login()?;
             (agent.switches.clone(), agent.turn.clone())
         };
         let (done, result) = oneshot::channel();
@@ -1579,6 +1600,34 @@ impl AcpRuntime {
         }
     }
 
+    /// Give the blocked call one login attempt. Its driver owns the retry.
+    pub(crate) fn request_login(&self, session_id: &str, method_id: Option<String>) -> Result<()> {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        let agent = running
+            .get(session_id)
+            .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+        let mut login = agent.outbound.login.lock().expect("ACP login lock");
+        let wait = login
+            .as_mut()
+            .ok_or_else(|| anyhow!("the agent is not waiting for login"))?;
+        if let Some(id) = &method_id {
+            let method = wait
+                .methods
+                .methods
+                .iter()
+                .find(|method| &method.id == id)
+                .ok_or_else(|| anyhow!("the agent did not offer that login method"))?;
+            if method.kind == LoginMethodKind::Terminal {
+                bail!("run the login command on the session's host, then retry");
+            }
+        }
+        wait.reply
+            .take()
+            .ok_or_else(|| anyhow!("a login attempt is in progress"))?
+            .send(method_id)
+            .map_err(|_| anyhow!("the agent is no longer waiting for login"))
+    }
+
     /// Hand the running agent console input. A pending permission consumes it
     /// as an option answer; otherwise it becomes a prompt as before.
     ///
@@ -1590,6 +1639,7 @@ impl AcpRuntime {
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            agent.outbound.refuse_during_login()?;
             (agent.prompts.clone(), agent.permission.clone())
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
@@ -2501,7 +2551,7 @@ impl AcpRuntime {
                     }
                     turn.lock().await.owed = config.initial_prompt.is_some();
                     protocol_outcome =
-                        Some(run_protocol(&mut rpc, &launch.cwd, &config, prompts, switches).await);
+                        Some(run_protocol(&mut rpc, &launch, &config, prompts, switches).await);
                     Ok(())
                 }),
         );
@@ -2524,6 +2574,17 @@ impl AcpRuntime {
         // it held with it — the store's event order among them, which the
         // session's last words below take again.
         drop(protocol);
+        let login = outbound.login.lock().expect("ACP login lock").take();
+        if login.is_some() {
+            sink.update_display(
+                &sink.agent_session_id(&launch.config),
+                &["login"],
+                |state| {
+                    state.login = None;
+                },
+            )
+            .await;
+        }
         // A claimed delivery whose prompt never reached the agent's stdin —
         // the write failed, or a kill came first — waits for the next live
         // agent again (026).
@@ -3151,6 +3212,7 @@ struct Rpc {
     /// carried any: what the agent says it runs on now, whatever the
     /// daemon's own copy holds.
     answered_options: Option<Vec<v1::SessionConfigOption>>,
+    login_methods: Arc<SessionLoginDto>,
 }
 
 impl Rpc {
@@ -3184,6 +3246,9 @@ impl Rpc {
             default_mode: false,
             permission_mode: PermissionMode::Auto,
             answered_options: None,
+            login_methods: Arc::new(SessionLoginDto {
+                methods: Vec::new(),
+            }),
         }
     }
 
@@ -3192,13 +3257,67 @@ impl Rpc {
     /// by the connection's own handlers, not here.
     async fn call<R>(&self, method: &str, request: R) -> Result<R::Response>
     where
-        R: JsonRpcRequest + Send,
+        R: JsonRpcRequest + Clone + Send,
     {
-        self.connection
-            .send_request(request)
-            .block_task()
-            .await
-            .with_context(|| format!("ACP {method} failed"))
+        loop {
+            let response = acp_calls::call(&self.connection, method, request.clone()).await;
+            match response {
+                Err(error) if auth_required(&error) => self.wait_for_login(error).await?,
+                response => return response,
+            }
+        }
+    }
+
+    /// Pause the rejected call until the user signs in or asks to retry it.
+    async fn wait_for_login(&self, mut reason: anyhow::Error) -> Result<()> {
+        let mut sink = self.sink.clone();
+        sink.effect = None;
+        let session_id = json!(sink.agent_session.get());
+        let login =
+            serde_json::to_value(self.login_methods.as_ref()).expect("login methods are JSON");
+        let mut publish_methods = true;
+        loop {
+            let (reply, answer) = oneshot::channel();
+            *self.outbound.login.lock().expect("ACP login lock") = Some(LoginWait {
+                methods: self.login_methods.clone(),
+                reply: Some(reply),
+            });
+            if std::mem::take(&mut publish_methods) {
+                sink.update_display(&session_id, &["login"], |state| {
+                    state.login = Some(login.clone())
+                })
+                .await;
+            }
+            sink.emit(
+                "session.login_required",
+                json!({
+                    "session_id": session_id,
+                    "reason": format!("{reason:#}"),
+                }),
+            )
+            .await;
+            let method_id = tokio::select! {
+                answer = answer => answer.context("ACP login answer channel closed")?,
+                () = self.connection.incoming_closed() => bail!("the agent disconnected during login"),
+            };
+            if let Some(id) = method_id
+                && let Err(error) = acp_calls::call(
+                    &self.connection,
+                    "authenticate",
+                    v1::AuthenticateRequest::new(id),
+                )
+                .await
+            {
+                reason = error;
+                continue;
+            }
+            sink.update_display(&session_id, &["login"], |state| state.login = None)
+                .await;
+            sink.emit("session.login_resolved", json!({"session_id": session_id}))
+                .await;
+            self.outbound.login.lock().expect("ACP login lock").take();
+            return Ok(());
+        }
     }
 }
 
@@ -4206,7 +4325,7 @@ impl RuntimeIncoming {
 /// until it exits.
 async fn run_protocol(
     rpc: &mut Rpc,
-    cwd: &Path,
+    launch: &AcpLaunch,
     config: &LaunchConfig,
     prompts: mpsc::UnboundedReceiver<Prompt>,
     switches: mpsc::UnboundedReceiver<ConfigSwitch>,
@@ -4223,6 +4342,14 @@ async fn run_protocol(
         bail!("ACP agent did not negotiate protocol version 1");
     }
 
+    rpc.login_methods = Arc::new(SessionLoginDto {
+        methods: initialized
+            .auth_methods
+            .iter()
+            .filter_map(|method| login_method(method, launch))
+            .collect(),
+    });
+    let cwd = &launch.cwd;
     let capable = takes_system_prompt(&initialized);
     // The first prompt that goes with a system prompt records it as the
     // brief. A session with no record sends the brief of this launch.
@@ -4586,6 +4713,7 @@ impl MessageInFlight {
 fn initialize() -> RawInitialize {
     let capabilities = v1::ClientCapabilities::new()
         .terminal(false)
+        .auth(v1::AuthCapabilities::new().terminal(true))
         .session(
             v1::ClientSessionCapabilities::new()
                 .config_options(v1::SessionConfigOptionsCapabilities::new())
@@ -4605,6 +4733,7 @@ fn initialize() -> RawInitialize {
     let mut params = serde_json::to_value(request).expect("an initialize request is JSON");
     params["clientCapabilities"]["subagents"] = json!({});
     params["clientCapabilities"]["plan"] = json!({});
+    params["clientCapabilities"]["_meta"]["terminal-auth"] = json!(true);
     RawInitialize(params)
 }
 
@@ -4614,6 +4743,87 @@ fn initialize() -> RawInitialize {
 #[request(method = "initialize", response = v1::InitializeResponse)]
 #[serde(transparent)]
 struct RawInitialize(Value);
+
+/// Use the launch's argv for ACP terminal methods. Older agents give a
+/// separate command in their method metadata.
+fn login_method(method: &v1::AuthMethod, launch: &AcpLaunch) -> Option<LoginMethodDto> {
+    use crate::launcher::shell_quote;
+
+    let (id, name, description, command) = match method {
+        v1::AuthMethod::Terminal(method) => (
+            &method.id,
+            &method.name,
+            &method.description,
+            Some(login_command(
+                std::iter::once(&launch.program)
+                    .chain(&launch.args)
+                    .chain(&method.args)
+                    .map(|arg| shell_quote(arg)),
+                // The method's own value wins over the same name.
+                launch
+                    .agent_env
+                    .iter()
+                    .chain(&method.env)
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )),
+        ),
+        v1::AuthMethod::Agent(method) => {
+            let legacy = method
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("terminal-auth"));
+            let command = legacy.and_then(|legacy| {
+                let program = legacy.get("command")?.as_str()?;
+                let args = legacy["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str);
+                let env = legacy["env"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(key, value)| Some((key.as_str(), value.as_str()?)));
+                Some(login_command(
+                    std::iter::once(program).chain(args).map(shell_quote),
+                    env,
+                ))
+            });
+            (&method.id, &method.name, &method.description, command)
+        }
+        _ => return None,
+    };
+    Some(LoginMethodDto {
+        id: id.0.to_string(),
+        name: name.clone(),
+        description: description.clone(),
+        kind: if command.is_some() {
+            LoginMethodKind::Terminal
+        } else {
+            LoginMethodKind::Agent
+        },
+        command,
+    })
+}
+
+fn login_command<'a>(
+    argv: impl IntoIterator<Item = String>,
+    env: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> String {
+    use crate::launcher::shell_quote;
+
+    let env: BTreeMap<_, _> = env.into_iter().collect();
+    let mut command = Vec::new();
+    if !env.is_empty() {
+        command.push("env --".into());
+        command.extend(
+            env.into_iter()
+                .map(|(key, value)| shell_quote(&format!("{key}={value}"))),
+        );
+    }
+    command.extend(argv);
+    command.join(" ")
+}
 
 /// One typed ACP request as the `params` object the transport sends.
 ///
@@ -5247,41 +5457,51 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // figure moves before its `stop`.
     let (reading, sink) = (rpc.transcript.clone(), rpc.sink.clone());
     let every = sink.runtime.inner.timeouts.transcript_poll;
-    let response: Result<Value> = async {
-        let prompt = v1::PromptRequest::new(
-            session_id.to_string(),
-            vec![v1::ContentBlock::Text(v1::TextContent::new(full.clone()))],
-        );
-        // The enqueue happens under the lock a cancel also takes, so a
-        // `session/cancel` cannot be written between a turn being seen
-        // running and this prompt starting one. The wait below does not hold
-        // it: a turn runs for minutes, and a cancel has to reach it.
-        let sent = {
-            let _sending = rpc.outbound.sending.lock().await;
-            rpc.connection.send_request(PromptTurn(to_params(&prompt)?))
-        };
-        let request_id = serde_json::to_value(sent.id())?;
-        let request = async { sent.block_task().await.context("ACP session/prompt failed") };
-        tokio::pin!(request);
-        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let response = loop {
-            tokio::select! {
-                response = &mut request => break response,
-                _ = ticks.tick(), if reading.is_some() => {
-                    if let Some(usage) = transcript_usage(reading.as_ref()).await {
-                        sink.record_usage(usage).await;
+    let response = loop {
+        let response: Result<Value> = async {
+            let prompt = v1::PromptRequest::new(
+                session_id.to_string(),
+                vec![v1::ContentBlock::Text(v1::TextContent::new(full.clone()))],
+            );
+            // The enqueue happens under the lock a cancel also takes, so a
+            // `session/cancel` cannot be written between a turn being seen
+            // running and this prompt starting one. The wait below does not hold
+            // it: a turn runs for minutes, and a cancel has to reach it.
+            let sent = {
+                let _sending = rpc.outbound.sending.lock().await;
+                rpc.connection.send_request(PromptTurn(to_params(&prompt)?))
+            };
+            let request_id = serde_json::to_value(sent.id())?;
+            let request = async { sent.block_task().await.context("ACP session/prompt failed") };
+            tokio::pin!(request);
+            let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let response = loop {
+                tokio::select! {
+                    response = &mut request => break response,
+                    _ = ticks.tick(), if reading.is_some() => {
+                        if let Some(usage) = transcript_usage(reading.as_ref()).await {
+                            sink.record_usage(usage).await;
+                        }
                     }
                 }
+            };
+            rpc.sink.effect = rpc
+                .effects
+                .as_ref()
+                .and_then(|effects| effects.response(&request_id));
+            response
+        }
+        .await;
+        match response {
+            Err(error) if auth_required(&error) => {
+                rpc.turn.lock().await.running = false;
+                rpc.wait_for_login(error).await?;
+                rpc.turn.lock().await.running = true;
             }
-        };
-        rpc.sink.effect = rpc
-            .effects
-            .as_ref()
-            .and_then(|effects| effects.response(&request_id));
-        response
-    }
-    .await;
+            response => break response,
+        }
+    };
     {
         let mut turn = rpc.turn.lock().await;
         if let Some((kind, payload)) = turn.end_text() {
@@ -5792,16 +6012,9 @@ async fn relay_bridge(
     use tokio::io::AsyncWriteExt;
     let (reader, mut writer) = tokio::io::split(stream);
     let mut input = BufReader::new(reader).lines();
-    let mut cached: std::collections::VecDeque<_> = recovery
+    let mut cached = recovery
         .as_ref()
-        .map(|history| {
-            history
-                .requests
-                .iter()
-                .take_while(|request| request.message["method"] != "session/prompt")
-                .cloned()
-                .collect()
-        })
+        .map(crate::acp_recovery::RecoveryHistory::setup_requests)
         .unwrap_or_default();
     let old_responses: HashSet<_> = recovery
         .as_ref()
@@ -6431,6 +6644,7 @@ mod tests {
                     agent_id: "stub".into(),
                     args: vec![],
                     env: vec![],
+                    agent_env: Default::default(),
                     cwd: dir.path().to_path_buf(),
                     config: ariadne_core::acp::LaunchConfig {
                         version: 1,
@@ -6588,6 +6802,7 @@ mod tests {
             agent_id: "claude-acp".into(),
             args: Vec::new(),
             env: Vec::new(),
+            agent_env: Default::default(),
             cwd: "/".into(),
             config: ariadne_core::acp::LaunchConfig {
                 version: 1,

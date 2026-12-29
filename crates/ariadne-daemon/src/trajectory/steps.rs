@@ -508,6 +508,9 @@ fn commands_in(list: Option<&Value>) -> Vec<CommandDto> {
 /// the ACP JSON the agent sent. Answers whether `display` held a list of
 /// commands, an empty one included.
 pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> bool {
+    if let Some(login) = display.get("login") {
+        session.login = serde_json::from_value(login.clone()).ok();
+    }
     if let Some(mode) = display.get("mode") {
         session.mode = mode.is_object().then(|| ModeStateDto {
             current_id: string_at(mode, "/current_id"),

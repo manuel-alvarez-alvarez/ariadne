@@ -726,6 +726,7 @@ fn row_state(session: &SessionDto) -> SessionStateDto {
     SessionStateDto {
         status: session.status,
         attention_reason: session.attention_reason,
+        login: None,
         running_turn_id: None,
         title: None,
         mode: None,
@@ -756,6 +757,7 @@ pub(crate) fn blank_session(status: ariadne_core::SessionStatus) -> SessionState
     SessionStateDto {
         status,
         attention_reason: None,
+        login: None,
         running_turn_id: None,
         title: None,
         mode: None,
@@ -4335,6 +4337,47 @@ mod tests {
         assert_eq!(plans[2].markdown.as_deref(), Some("# P"));
         assert_eq!(plans[2].path.as_deref(), Some("/w/P.md"));
         assert!(!plans[2].removed);
+    }
+
+    /// A markdown plan keeps its text until its `plan_removed` marks it removed,
+    /// and a later update of its `plan_id` opens it again (rule 32).
+    #[test]
+    fn a_markdown_plan_is_removed_by_its_plan_id_and_keeps_its_text_until_then() {
+        let mut s = Session::new();
+        s.prompt("Go");
+        let (id, _) = s.event(
+            "plan_update",
+            json!({"plan": {"type": "markdown", "plan_id": "p-md", "content": "# Ship",
+                            "path": "/w/P.md"}}),
+        );
+        let plans = s.fold.snapshot(0, 20, None).plans;
+        let [plan] = plans.as_slice() else {
+            panic!("one plan: {plans:?}");
+        };
+        assert_eq!(plan.plan_id, id);
+        assert_eq!(plan.markdown.as_deref(), Some("# Ship"));
+        assert!(!plan.removed);
+
+        let (_, removed) = s.event("plan_removed", json!({"plan_id": "p-md"}));
+        assert!(
+            removed
+                .iter()
+                .any(|op| matches!(op, TrajectoryOpDto::PlanUpsert { plan }
+                if plan.plan_id == id && plan.removed && plan.variant == PlanVariant::Markdown)),
+            "{removed:?}"
+        );
+        let plans = s.fold.snapshot(0, 20, None).plans;
+        assert!(plans[0].removed);
+        assert_eq!(plans[0].markdown.as_deref(), Some("# Ship"));
+
+        s.event(
+            "plan_update",
+            json!({"plan": {"type": "markdown", "plan_id": "p-md", "content": "# Again",
+                            "path": "/w/P.md"}}),
+        );
+        let plans = s.fold.snapshot(0, 20, None).plans;
+        assert!(!plans[0].removed);
+        assert_eq!(plans[0].markdown.as_deref(), Some("# Again"));
     }
 
     /// A launch that reported no commands has none, whatever an older daemon
