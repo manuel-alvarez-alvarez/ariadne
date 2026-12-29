@@ -2,7 +2,7 @@
  * A task's workflow steps as one compact row of dots, for the board card: a
  * check for a step the task has been through, a filled dot for the one it is
  * in, a ring for one still ahead. Each dot has a tooltip with what the step is
- * and who staffs it; the task panel's own track (`workflow-steps.tsx`) says
+ * and who staffs it, which is only on the whole task (`useLookedAtTask`); the task panel's own track (`workflow-steps.tsx`) says
  * the same at full size, and shares its step states.
  *
  * The dots sit inside the card's link, so none of them is a tab stop
@@ -14,11 +14,12 @@
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { useLocation, useSearchParams } from "react-router-dom"
 
-import type { Host, TaskDto, WorkflowStepDto } from "@/api"
+import type { Host, TaskDto, TaskRowDto } from "@/api"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
 import { taskSessionPanelFrom } from "@/routes/paths"
-import { stepAgent, stepTitle } from "./steps"
+import { describedSteps, stepAgent, stepTitle, type TrackStep } from "./steps"
 import { SessionLink } from "./task-sessions"
 import { type StepState, stepState } from "./workflow-steps"
 
@@ -55,16 +56,26 @@ export function stepDotsWidth(count: number): number {
   return shown * (DOT_REM + LINK_REM) + ELLIPSIS_REM
 }
 
+/** The whole task behind the dots, once its card is looked at. */
+interface LookedAtTask {
+  task: TaskDto | undefined
+  /** The read of the task failed, so the tooltips cannot say who staffs a step. */
+  failed: boolean
+}
+
 export function StepTrack({
   task,
-  steps,
+  looked,
+  steps: columns,
   host,
 }: {
-  task: TaskDto
-  steps: WorkflowStepDto[]
+  task: TaskRowDto
+  looked: LookedAtTask
+  steps: readonly TrackStep[]
   /** The host the card's own panel link carries, which its session links share. */
   host: Host
 }) {
+  const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
   const folds = steps.length > FOLD_OVER
   const anchor = Math.max(current, 0)
@@ -76,7 +87,6 @@ export function StepTrack({
     >
       {steps.map((step, index) => {
         const state = stepState(task, index, current)
-        const agent = stepAgent(task, step)
         const first = index === 0
         return (
           <li
@@ -108,7 +118,7 @@ export function StepTrack({
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines task={task} host={host} agent={agent} step={step} steps={steps} />
+                <AgentLines looked={looked} host={host} step={step} steps={steps} />
               </TooltipContent>
             </Tooltip>
             <span
@@ -141,13 +151,7 @@ export function StepTrack({
                   <span key={step.id} className="flex flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines
-                      task={task}
-                      host={host}
-                      agent={stepAgent(task, step)}
-                      step={step}
-                      steps={steps}
-                    />
+                    <AgentLines looked={looked} host={host} step={step} steps={steps} />
                   </span>
                 ) : null,
               )}
@@ -163,23 +167,27 @@ function Arrow() {
   return <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
 }
 
-type TaskAgent = TaskDto["agents"][number]
-
 function AgentLines({
-  task,
+  looked: { task, failed },
   host,
-  agent,
   step,
   steps,
 }: {
-  task: TaskDto
+  looked: LookedAtTask
   host: Host
-  agent: TaskAgent | undefined
-  step: WorkflowStepDto
-  steps: readonly WorkflowStepDto[]
+  step: TrackStep
+  steps: readonly TrackStep[]
 }) {
   const { pathname } = useLocation()
   const [search] = useSearchParams()
+  if (!task) {
+    return failed ? (
+      <span className="italic">agent not loaded</span>
+    ) : (
+      <Skeleton aria-label="Loading agent" className="h-3 w-32" />
+    )
+  }
+  const agent = stepAgent(task, step)
   if (!agent) return <span className="italic">none staffed</span>
   return (
     <>

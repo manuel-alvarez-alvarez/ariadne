@@ -3464,7 +3464,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List tasks. */
+        /** List tasks as short rows, one page at a time, newest first. */
         get: operations["tasks_list"];
         put?: never;
         /** Create a local task without a goal. Only the user can create one. */
@@ -6903,6 +6903,8 @@ export interface components {
             pull_request_id?: string | null;
             seat?: components["schemas"]["Seat"] | null;
             status?: components["schemas"]["SessionStatus"] | null;
+            /** @description The workflow column that agent works (`SessionDto.step`). */
+            step?: string | null;
             /** @description The staffed agent this session runs; None for an orchestrator or PR session. */
             task_agent_id?: string | null;
             task_id?: string | null;
@@ -7493,6 +7495,89 @@ export interface components {
             source_daemon_id?: string | null;
             source_goal?: components["schemas"]["SourceGoalReference"] | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
+        };
+        /** @description One page of `GET /v1/tasks`, newest task first. */
+        TaskPageDto: {
+            /**
+             * @description The durable id of the daemon that answers: the `host_daemon_id` of
+             *     each row that names none.
+             */
+            daemon_id: string;
+            /** @description The `cursor` that continues after this page; null on the last one. */
+            next_cursor?: string | null;
+            tasks: components["schemas"]["TaskRowDto"][];
+            /** @description How many tasks the filters leave, over every page. */
+            total: number;
+        };
+        /** @description The part of [`TaskExecutionContext`] that a list reads. */
+        TaskRowContext: {
+            /** @description Persistent daemon ID of the worker that owns execution. */
+            execution_owner: string;
+            /** @description The source of a task that has no goal. */
+            source_daemon_id?: string | null;
+            source_goal?: components["schemas"]["TaskRowGoal"] | null;
+        };
+        /**
+         * @description One row of `GET /v1/tasks`: what a list, the board and the CLI table show
+         *     of a task. `GET /v1/tasks/{id}` gives the rest: the description, the
+         *     agents and what each one spent. A row leaves out each field that is null,
+         *     false or empty.
+         */
+        TaskRowDto: {
+            branch: string;
+            created_at: string;
+            /** @description Ids of tasks that must finish before this one starts. */
+            depends_on?: string[];
+            execution_context?: components["schemas"]["TaskRowContext"] | null;
+            /** @description Absent for a task with no goal. */
+            goal_id?: string | null;
+            /**
+             * @description The host the task runs on; absent for `local`.
+             * @example worker
+             */
+            host?: string;
+            /**
+             * @description The durable id of the daemon that runs the task; absent for the daemon
+             *     that answers the page, whose id is `TaskPageDto.daemon_id`.
+             */
+            host_daemon_id?: string | null;
+            /** @description The daemon has still to choose the host. */
+            host_pending?: boolean;
+            /** @description The source progress is stale after a loss of the host. */
+            host_unreachable?: boolean;
+            id: string;
+            /** @description The pull or merge request of the task (`TaskDto.pr_url`). */
+            pr_url?: string | null;
+            /** @description Why the task ended, or why it waits (`TaskDto.reason`). */
+            reason?: string | null;
+            /** @description An agent of the task has a live session. */
+            running?: boolean;
+            /** @description Ids of the unfinished dependencies the task started on. */
+            stacked_on?: string[];
+            /** @description The agent went idle without advancing the task. */
+            stalled?: boolean;
+            status: components["schemas"]["TaskStatus"];
+            /** @description The column the task is in while it is `in_progress`. */
+            step?: string | null;
+            /** @description The columns of a task that has no goal here to read them from. */
+            steps?: components["schemas"]["TaskRowStepDto"][];
+            title: string;
+            updated_at: string;
+            /** @description What the agents of this task have spent between them. */
+            usage: components["schemas"]["TokenUsageDto"];
+        };
+        /** @description The goal of a worker's task, on the daemon that owns the goal. */
+        TaskRowGoal: {
+            daemon_id: string;
+            goal_id: string;
+            title: string;
+        };
+        /** @description One column of a [`TaskRowDto`]. */
+        TaskRowStepDto: {
+            id: string;
+            /** @description The column whose session this one shares. */
+            session?: string | null;
+            title: string;
         };
         /**
          * @description Task lifecycle status.
@@ -13104,6 +13189,10 @@ export interface operations {
                  *     goal and status: one task at most.
                  */
                 origin_task_id?: string | null;
+                /** @description Max tasks in the page (default 50, cap 200). */
+                limit?: number | null;
+                /** @description The `next_cursor` of the page before this one; opaque. */
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -13116,8 +13205,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskDto"][];
+                    "application/json": components["schemas"]["TaskPageDto"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

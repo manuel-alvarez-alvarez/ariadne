@@ -15,7 +15,7 @@
  * `task-card.tsx` and `task-panel.tsx`'s breadcrumb for the way back.
  */
 
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
@@ -171,7 +171,7 @@ function GoalView({
   // The two counted tabs, on the very keys their own tabs read, so the numbers
   // cost nothing beyond the first tab that is opened — and stay live with it,
   // since the dispatcher invalidates both lists.
-  const tasks = useQuery(taskListQueryOptions(host, { goal: goal.id }))
+  const tasks = useInfiniteQuery(taskListQueryOptions(host, { goal: goal.id }))
   const sessions = useQuery(sessionsQueryOptions(host, { goal: goal.id, seat: "orchestrator" }))
 
   function setTab(next: Tab) {
@@ -254,7 +254,7 @@ function GoalView({
           <TabsList>
             <TabsTrigger value="description" icon={<TAB_ICONS.description />} label="Description" />
             <TabsTrigger value="tasks" icon={<TAB_ICONS.tasks />} label="Tasks">
-              <TabCount count={tasks.data?.length} noun="task" />
+              <TabCount count={tasks.data?.pages.at(-1)?.total} noun="task" />
             </TabsTrigger>
             {/* The goal's own sessions: its orchestrator, once per resume or
               restart. The sessions its tasks have run are each task panel's,

@@ -10,7 +10,7 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::{
     AgentAssignment, CreateStandaloneTaskRequest, CreateTaskRequest, LOCAL_HOST, MoveTaskRequest,
-    TaskDto, TaskListQuery, TaskTransitionDto,
+    TaskDto, TaskListQuery, TaskRowDto, TaskTransitionDto,
 };
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
@@ -705,7 +705,7 @@ async fn resolve_task_goal(client: &Client, typed: &str) -> Result<String> {
     match resolve::id(client, Kind::Goal, typed).await {
         Ok(id) => Ok(id),
         Err(error) if crate::error::exit(&error) == crate::error::Exit::NotFound => {
-            let tasks: Vec<TaskDto> = client.get_json("/v1/tasks").await?;
+            let tasks: Vec<TaskRowDto> = client.all_tasks(&TaskListQuery::default()).await?;
             let mut goals = std::collections::BTreeMap::new();
             for task in tasks {
                 if let Some(context) = task.execution_context
@@ -751,31 +751,43 @@ async fn listing(
     // `GET /v1/tasks` takes one status, so one is asked for and the rest is
     // narrowed on the answer — with the live/finished split.
     let status = one_of(statuses);
-    let path = query_path(
-        "/v1/tasks",
-        &TaskListQuery {
+    let tasks: Vec<TaskRowDto> = client
+        .all_tasks(&TaskListQuery {
             no_goal,
             goal,
             status,
-            origin_task_id: None,
-        },
-    )?;
-    let tasks: Vec<TaskDto> = client.get_json(&path).await?;
+            ..TaskListQuery::default()
+        })
+        .await?;
     let tasks = visible(tasks, all, statuses, step);
     let now = chrono::Utc::now();
     // `HOST` appears only when a task of the list runs somewhere other than
     // the daemon that answered, or has no host yet.
     let hosts = tasks.iter().any(|t| t.host != LOCAL_HOST || t.host_pending);
-    Listing::of(
-        &tasks,
-        if hosts { LS_HOST } else { LS },
-        |t| {
+    let rows = tasks
+        .iter()
+        .map(|t| {
             let mut row = ls_row(t, now);
             if hosts {
-                row.insert(2, host_cell(t));
+                row.insert(2, host_cell(&t.host, t.host_pending, t.host_unreachable));
             }
             row
-        },
+        })
+        .collect();
+    // A row of the daemon leaves out the usual host. A script reads it here.
+    let payload = tasks
+        .iter()
+        .map(|t| {
+            let mut task = serde_json::to_value(t)?;
+            task["host"] = t.host.as_str().into();
+            task["host_unreachable"] = t.host_unreachable.into();
+            Ok(task)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Listing::new(
+        &payload,
+        if hosts { LS_HOST } else { LS },
+        rows,
         // An empty list under a filter is not an empty system, and saying so
         // would send the reader looking for tasks that are right there.
         match (filtered, all) {
@@ -789,18 +801,18 @@ async fn listing(
 /// The host of a task in `task ls`. A host that cannot be reached is marked,
 /// so the row says why its state may be old. A task whose host the daemon has
 /// still to choose says so.
-fn host_cell(t: &TaskDto) -> String {
-    if t.host_pending {
+fn host_cell(host: &str, pending: bool, unreachable: bool) -> String {
+    if pending {
         return "not chosen".into();
     }
-    match t.host_unreachable {
-        true => format!("{} (unreachable)", t.host),
-        false => t.host.clone(),
+    match unreachable {
+        true => format!("{host} (unreachable)"),
+        false => host.into(),
     }
 }
 
 /// One row of `task ls`, in [`LS`]'s order.
-fn ls_row(t: &TaskDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+fn ls_row(t: &TaskRowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
     vec![
         t.id.clone(),
         t.title.clone(),
@@ -809,7 +821,7 @@ fn ls_row(t: &TaskDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
         age(&t.created_at, now),
         yes_no(t.stalled, "-"),
         yes_no(t.pr_url.is_some(), "-"),
-        usage_cell(&t.usage.total),
+        usage_cell(&t.usage),
         t.branch.clone(),
     ]
 }
@@ -838,12 +850,12 @@ fn history_row(t: &TaskTransitionDto) -> Vec<String> {
 /// thirty. A named --status takes over, since it has already said which tasks
 /// are wanted.
 fn visible(
-    tasks: Vec<TaskDto>,
+    tasks: Vec<TaskRowDto>,
     all: bool,
     statuses: &[TaskStatus],
     step: Option<&str>,
-) -> Vec<TaskDto> {
-    let mut tasks: Vec<TaskDto> = tasks
+) -> Vec<TaskRowDto> {
+    let mut tasks: Vec<TaskRowDto> = tasks
         .into_iter()
         // `--status` is asked of the daemon one at a time; the rest of what it
         // named is narrowed here, as `session ls --seat` has always been.
@@ -904,7 +916,13 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         ("description", format!("\n---\n{}", t.description).into()),
     ];
     if t.host != LOCAL_HOST || t.host_pending {
-        pairs.insert(3, ("host", host_cell(t).into()));
+        pairs.insert(
+            3,
+            (
+                "host",
+                host_cell(&t.host, t.host_pending, t.host_unreachable).into(),
+            ),
+        );
     }
     pairs
 }
@@ -1021,6 +1039,11 @@ mod tests {
         }
     }
 
+    /// The task as the list answers it.
+    fn listed(task: &TaskDto) -> TaskRowDto {
+        TaskRowDto::of(task.clone(), "")
+    }
+
     fn usage(input: u64, cached: u64, output: u64) -> TokenUsageDto {
         TokenUsageDto {
             input_tokens: input,
@@ -1062,7 +1085,7 @@ mod tests {
     /// know".
     #[test]
     fn a_task_that_has_spent_nothing_says_zero() {
-        assert_eq!(ls_row(&dto(), now())[7], "↑0 0.0% ↓0");
+        assert_eq!(ls_row(&listed(&dto()), now())[7], "↑0 0.0% ↓0");
         let block = usage_lines(&dto());
         assert_eq!(block.lines().next().unwrap(), "input   0  0.0%");
         assert!(block.contains("output  0"), "{block}");
@@ -1111,7 +1134,7 @@ mod tests {
             .join("\n")
         );
         assert_eq!(
-            ls_row(&t, now())[7],
+            ls_row(&listed(&t), now())[7],
             "↑1.2M 91.3% ↓45k",
             "the row carries the total, and the same share"
         );
@@ -1163,7 +1186,10 @@ mod tests {
             host_pending: true,
             ..dto()
         };
-        assert_eq!(host_cell(&t), "not chosen");
+        assert_eq!(
+            host_cell(&t.host, t.host_pending, t.host_unreachable),
+            "not chosen"
+        );
         let block = kv_block(&inspect_pairs(&t, None), &View::plain());
         assert!(block.contains("not chosen"), "{block}");
     }
@@ -1252,7 +1278,7 @@ mod tests {
             pr_url: Some("https://github.com/owner/repo/pull/12".into()),
             ..dto()
         };
-        let row = ls_row(&published, now());
+        let row = ls_row(&listed(&published), now());
         assert_eq!(row.len(), LS.len(), "a row per column, in LS's order");
         assert_eq!(
             row,
@@ -1269,7 +1295,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ls_row(&dto(), now())[6],
+            ls_row(&listed(&dto()), now())[6],
             "-",
             "and a task nobody published says nothing"
         );
@@ -1290,7 +1316,7 @@ mod tests {
             ..dto()
         };
         let tasks = visible(
-            vec![develop.clone(), review.clone()],
+            vec![listed(&develop), listed(&review)],
             true,
             &[],
             Some("review"),
@@ -1299,7 +1325,7 @@ mod tests {
             tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["01REVIEW"]
         );
-        let unfiltered = visible(vec![develop, review], true, &[], None);
+        let unfiltered = visible(vec![listed(&develop), listed(&review)], true, &[], None);
         assert_eq!(unfiltered.len(), 2, "no --step leaves every column in");
     }
 

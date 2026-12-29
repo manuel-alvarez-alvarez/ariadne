@@ -48,13 +48,14 @@ import {
   UserCheckIcon,
   UserMinusIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { ErrorState } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
+import { NearEnd } from "@/components/near-end"
 import { PageHeader } from "@/components/page-header"
 import { PrLink } from "@/components/pr-link"
 import { Button } from "@/components/ui/button"
@@ -493,43 +494,6 @@ function sessionLines(
   return showHost
     ? lines
     : lines.filter((line, index) => lines.findIndex((each) => each.kind === line.kind) === index)
-}
-
-/** How close to the end of the table the next page starts to load. */
-const NEAR_END_MARGIN = "0px 0px 400px 0px"
-
-/**
- * A mark under the table that asks for the next page once it scrolls within
- * {@link NEAR_END_MARGIN} of the view. The observer is made again for each
- * new page: a mark still in view after a short page reports it at once.
- */
-function NearEnd({
-  armed,
-  pages,
-  onReach,
-}: {
-  armed: boolean
-  pages: number
-  onReach: () => void
-}) {
-  const mark = useRef<HTMLDivElement>(null)
-  const reach = useRef(onReach)
-  reach.current = onReach
-  // A new page is a new observer, which reports where the mark is now.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `pages` re-arms the observer
-  useEffect(() => {
-    const node = mark.current
-    if (!armed || !node || typeof IntersectionObserver === "undefined") return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) reach.current()
-      },
-      { rootMargin: NEAR_END_MARGIN },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [armed, pages])
-  return <div ref={mark} aria-hidden="true" />
 }
 
 /**

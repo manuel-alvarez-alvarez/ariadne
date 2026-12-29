@@ -28,7 +28,7 @@ import { expect, it } from "vitest"
 import { qk } from "@/api"
 import { GoalBoard } from "@/features/goals/goal-board"
 import { paths } from "@/routes/paths"
-import { aGoal, aSession, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { DetailPanels } from "./detail-panels"
 
@@ -140,7 +140,7 @@ it("floats a goal over the board, and a click on its scrim closes the goal", asy
       route: "/goals?goal=g1",
       seed: (client) => {
         client.setQueryData(qk.goals.detail("local", first.id), first)
-        client.setQueryData(qk.tasks.list("local", {}), [])
+        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([])))
       },
     },
   )
@@ -168,7 +168,7 @@ it("swaps the open goal for another goal the URL names", async () => {
       seed: (client) => {
         client.setQueryData(qk.goals.detail("local", first.id), first)
         client.setQueryData(qk.goals.detail("local", second.id), second)
-        client.setQueryData(qk.tasks.list("local", {}), [])
+        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([])))
       },
     },
   )

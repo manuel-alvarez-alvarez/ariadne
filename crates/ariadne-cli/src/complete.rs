@@ -20,6 +20,7 @@ use std::time::Duration;
 use clap_complete::engine::CompletionCandidate;
 use serde_json::Value;
 
+use ariadne_api::tasks::TaskListQuery;
 use ariadne_client::{Client, endpoint};
 use ariadne_core::models::agent_of;
 use ariadne_core::{SessionStatus, TaskStatus};
@@ -260,22 +261,44 @@ fn task_help(t: &Value) -> String {
     format!("[{}] {}", s(t, "status"), s(t, "title"))
 }
 
+/// Every task of one daemon, oldest first, or nothing at all.
+async fn all_tasks(client: &Client, status: Option<TaskStatus>) -> Vec<Value> {
+    let query = TaskListQuery {
+        status,
+        ..TaskListQuery::default()
+    };
+    client.all_tasks(&query).await.unwrap_or_else(|e| {
+        debug("/v1/tasks", &e);
+        Vec::new()
+    })
+}
+
+/// The tasks of each selected host that `keep` accepts, newest first.
+fn tasks_by_id(status: Option<TaskStatus>, keep: fn(&Value) -> bool) -> Vec<CompletionCandidate> {
+    let rows: Vec<Value> = per_host(|client| async move { all_tasks(&client, status).await })
+        .into_iter()
+        .flatten()
+        .filter(keep)
+        .collect();
+    ids(&rows, task_help)
+}
+
 /// Task ids, newest first (task subcommands and `--depends-on`).
 pub(crate) fn task_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/tasks", anything, task_help)
+    tasks_by_id(None, anything)
 }
 
 /// What `task retry` can act on: the failed ones, the only status it takes.
 /// `GET /v1/tasks` filters by one status, and this is one.
 pub(crate) fn retryable_task_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/tasks?status=failed", anything, task_help)
+    tasks_by_id(Some(TaskStatus::Failed), anything)
 }
 
 /// What `task cancel` can act on: everything that has not already finished or
 /// been cancelled. Seven statuses against a query that takes one, so the
 /// narrowing is here.
 pub(crate) fn cancellable_task_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/tasks", task_is_open, task_help)
+    tasks_by_id(None, task_is_open)
 }
 
 fn task_is_open(row: &Value) -> bool {
@@ -385,13 +408,13 @@ pub(crate) fn attach_ids() -> Vec<CompletionCandidate> {
     let hosts = per_host(|client| async move {
         tokio::join!(
             get(&client, "/v1/sessions"),
-            get(&client, "/v1/tasks"),
+            all_tasks(&client, None),
             get(&client, "/v1/goals"),
         )
     });
     for (s, t, g) in hosts {
         sessions.extend(session_rows(s));
-        tasks.extend(rows(t));
+        tasks.extend(t);
         goals.extend(rows(g));
     }
     attach_order(sessions, tasks, goals)

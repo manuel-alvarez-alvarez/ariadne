@@ -901,6 +901,7 @@ mod tests {
             task_id: None,
             seat: Some(Seat::Orchestrator),
             task_agent_id: None,
+            step: None,
             model: Some("codex-acp:model".into()),
             effort: None,
             internal_session_id: Some(id.into()),

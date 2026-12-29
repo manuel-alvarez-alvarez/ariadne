@@ -6,7 +6,7 @@ import {
   type HostRow,
   qk,
   resolveRunHost,
-  type TaskDto,
+  type TaskRowDto,
   unwrap,
   useHosts,
 } from "@/api"
@@ -62,7 +62,7 @@ export function useSourceHost(daemonId: string | undefined): {
  * as the task it owns, the worker as the copy it runs. A worker copy stays
  * when its source host is not configured, so the task is still shown.
  */
-export function withoutWorkerCopies<T extends HostRow<TaskDto>>(
+export function withoutWorkerCopies<T extends HostRow<TaskRowDto>>(
   rows: readonly T[],
   daemonIds: ReadonlyMap<Host, string | undefined>,
 ): T[] {

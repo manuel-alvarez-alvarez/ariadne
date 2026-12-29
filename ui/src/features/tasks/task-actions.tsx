@@ -2,7 +2,7 @@ import { BanIcon, EllipsisVerticalIcon, PencilIcon, RotateCcwIcon, ServerIcon } 
 import { useId, useState } from "react"
 import { toast } from "sonner"
 
-import type { Host, TaskDto } from "@/api"
+import type { Host, TaskRowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { IconButton } from "@/components/icon-button"
 import {
@@ -30,7 +30,7 @@ export function TaskMenu({
 }: {
   /** The daemon the task was read from, which receives the actions. */
   host: Host
-  task: TaskDto
+  task: TaskRowDto
   /** `-1` on a card or a row, which is one tab stop: the panel has the keyboard route. */
   tabIndex?: number
   size?: "icon-xs" | "icon-sm"
@@ -142,7 +142,7 @@ export function TaskMenu({
       {open === "edit" && (
         <EditTaskDialog
           host={host}
-          task={task}
+          taskId={task.id}
           open
           onOpenChange={(next) => {
             if (!next) close()

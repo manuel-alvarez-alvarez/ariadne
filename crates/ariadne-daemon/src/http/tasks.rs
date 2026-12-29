@@ -5,10 +5,13 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::{Deserialize, Serialize};
 
 use ariadne_api::tasks::{
-    AgentAssignment, CreateTaskRequest, TaskDto, TaskListQuery, TaskTransitionDto,
-    TransitionRequest, UpdateTaskRequest,
+    AgentAssignment, CreateTaskRequest, TaskDto, TaskListQuery, TaskPageDto, TaskRowDto,
+    TaskTransitionDto, TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::{Goal, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
@@ -347,14 +350,24 @@ pub(super) async fn create(
     Ok((status, Json(dto)))
 }
 
-/// List tasks.
+/// List tasks as short rows, one page at a time, newest first.
 #[utoipa::path(get, path = "/v1/tasks", tag = "tasks",
     params(TaskListQuery),
-    responses((status = 200, body = [TaskDto])))]
+    responses((status = 200, body = TaskPageDto), (status = 400)))]
 pub(super) async fn list(
     State(state): State<AppState>,
     Query(q): Query<TaskListQuery>,
-) -> ApiResult<Json<Vec<TaskDto>>> {
+) -> ApiResult<Json<TaskPageDto>> {
+    let after = match q.cursor.as_deref() {
+        Some(cursor) => Some(ListCursor::decode(cursor).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "the cursor is not one this list sent",
+            )
+        })?),
+        None => None,
+    };
     let mut tasks = match &q.origin_task_id {
         Some(origin) => state
             .store
@@ -379,7 +392,54 @@ pub(super) async fn list(
             && (!q.no_goal || task.goal_id.is_none())
             && q.status.is_none_or(|status| task.status() == status)
     });
-    Ok(Json(task_dtos_of(&state.store, tasks).await?))
+    let total = tasks.len();
+    // The store lists by id, and an id sorts by its time.
+    tasks.reverse();
+    if let Some(after) = after {
+        tasks.retain(|task| task.id < after.id);
+    }
+    let more = tasks.len() > q.limit();
+    tasks.truncate(q.limit());
+    let next_cursor = tasks
+        .last()
+        .filter(|_| more)
+        .map(|task| ListCursor::of(task).encode());
+    let daemon_id = state.store.daemon_id().await?;
+    Ok(Json(TaskPageDto {
+        tasks: task_dtos_of(&state.store, tasks)
+            .await?
+            .into_iter()
+            .map(|task| TaskRowDto::of(task, &daemon_id))
+            .collect(),
+        daemon_id,
+        next_cursor,
+        total,
+    }))
+}
+
+/// The last task of a page, as the client carries it back. A page continues
+/// from that task rather than from an offset, so a task made or deleted
+/// between two reads moves no other task out of the next page.
+#[derive(Serialize, Deserialize)]
+struct ListCursor {
+    id: String,
+}
+
+impl ListCursor {
+    fn of(task: &Task) -> Self {
+        Self {
+            id: task.id.clone(),
+        }
+    }
+
+    fn encode(&self) -> String {
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("a cursor serializes"))
+    }
+
+    fn decode(cursor: &str) -> Option<Self> {
+        let bytes = URL_SAFE_NO_PAD.decode(cursor).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
 }
 
 /// Inspect a task.

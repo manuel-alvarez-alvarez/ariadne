@@ -5,10 +5,10 @@ import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
 import type { TaskDto } from "@/api"
-import { qk } from "@/api"
+import { qk, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, GOAL_ID } from "@/test/fixtures"
+import { aTask, aTaskList, aTaskPage, aTaskRow, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, LOCAL } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
@@ -27,7 +27,13 @@ function states() {
 }
 
 function card(overrides: Partial<TaskDto>) {
-  renderScreen(<TaskCard host="local" task={aTask(overrides)} steps={STEPS} />)
+  // The whole task is in the cache, as after a look at the card.
+  renderScreen(<TaskCard host="local" task={aTaskRow(overrides)} steps={STEPS} />, {
+    seed: (client) => {
+      const task = aTask(overrides)
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+    },
+  })
 }
 
 it.each([
@@ -56,7 +62,11 @@ it("shows no state badge for a task under way", () => {
 
 it("shows the colored remote host and its unreachable state", () => {
   renderScreen(
-    <TaskCard host="local" task={aTask({ host: "box", host_unreachable: true })} steps={STEPS} />,
+    <TaskCard
+      host="local"
+      task={aTaskRow({ host: "box", host_unreachable: true })}
+      steps={STEPS}
+    />,
     {
       seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, { ...BOX, color: "blue" }]),
     },
@@ -79,7 +89,7 @@ it("updates the goal task host label from task_updated without a reload", async 
   const options = taskListQueryOptions("local", { goal: GOAL_ID })
   const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={STEPS} />, {
     seed: (client) => {
-      client.setQueryData(options.queryKey, [task])
+      client.setQueryData(options.queryKey, aTaskList(aTaskPage([task])))
       client.setQueryData(qk.hosts.list(), [LOCAL, { ...BOX, color: "blue" }])
     },
   })
@@ -91,7 +101,7 @@ it("updates the goal task host label from task_updated without a reload", async 
       typeof input === "string" || input instanceof URL ? input : input.url,
       "http://x",
     )
-    return Promise.resolve(jsonResponse(url.pathname === "/v1/tasks" ? [moved] : []))
+    return Promise.resolve(jsonResponse(url.pathname === "/v1/tasks" ? aTaskPage([moved]) : []))
   })
   dispatchDomainEvent(queryClient, "local", {
     event: "task_updated",
@@ -247,7 +257,7 @@ it("keeps a long workflow on one line and folds its far steps", () => {
     skills: [],
     ranks: [],
   }))
-  renderScreen(<TaskCard host="local" task={aTask({ step: "s11" })} steps={many} />)
+  renderScreen(<TaskCard host="local" task={aTaskRow({ step: "s11" })} steps={many} />)
   const track = screen.getByRole("list", { name: "Workflow steps" })
   expect(within(track).getAllByRole("listitem")).toHaveLength(12)
   expect(track.className).toContain("flex-nowrap")
@@ -259,7 +269,7 @@ it("shows the latest of the task's update and its sessions' activity", () => {
   renderScreen(
     <TaskCard
       host="local"
-      task={aTask({ updated_at: "2026-01-01T00:00:00Z" })}
+      task={aTaskRow({ updated_at: "2026-01-01T00:00:00Z" })}
       steps={STEPS}
       lastActivityAt="2026-02-01T00:00:00Z"
     />,
@@ -269,7 +279,7 @@ it("shows the latest of the task's update and its sessions' activity", () => {
 
 it("falls back to the task's update without session activity", () => {
   renderScreen(
-    <TaskCard host="local" task={aTask({ updated_at: "2026-01-01T00:00:00Z" })} steps={STEPS} />,
+    <TaskCard host="local" task={aTaskRow({ updated_at: "2026-01-01T00:00:00Z" })} steps={STEPS} />,
   )
   expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00Z")
 })
@@ -283,7 +293,7 @@ it("lists the folded steps in the fold marker's tooltip", async () => {
     ranks: [],
   }))
   renderScreen(
-    <TaskCard host="local" task={aTask({ status: "in_progress", step: "s7" })} steps={many} />,
+    <TaskCard host="local" task={aTaskRow({ status: "in_progress", step: "s7" })} steps={many} />,
   )
   await userEvent.setup({ delay: null }).hover(screen.getByLabelText("6 more steps"))
   expect(await screen.findByText("Does 0.")).toBeTruthy()
@@ -333,8 +343,12 @@ it("anchors task usage and activity at the bottom of the card", () => {
 it("links a local card to its panel and a remote card to its panel on its host", () => {
   renderScreen(
     <>
-      <TaskCard host="local" task={aTask({ id: "t-local", title: "Local card" })} steps={STEPS} />
-      <TaskCard host="box" task={aTask({ id: "t-box", title: "Remote card" })} steps={STEPS} />
+      <TaskCard
+        host="local"
+        task={aTaskRow({ id: "t-local", title: "Local card" })}
+        steps={STEPS}
+      />
+      <TaskCard host="box" task={aTaskRow({ id: "t-box", title: "Remote card" })} steps={STEPS} />
     </>,
   )
   expect(screen.getByRole("link", { name: /Local card/ })).toBeTruthy()
@@ -369,7 +383,7 @@ it("labels a projected task by worker identity and keeps the source route", asyn
     },
     [LOCAL, BOX, gpu],
   )
-  renderScreen(<TaskCard host="box" task={worker} steps={STEPS} />)
+  renderScreen(<TaskCard host="box" task={taskRow(worker)} steps={STEPS} />)
   expect(await screen.findByText("local")).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
   expect(screen.getByRole("link").getAttribute("href")).toContain("host=box")
@@ -392,7 +406,7 @@ it("labels an unknown execution owner as unconfigured after identities resolve",
       authorized_revision: 1,
     },
   })
-  renderScreen(<TaskCard host="box" task={task} steps={STEPS} />)
+  renderScreen(<TaskCard host="box" task={taskRow(task)} steps={STEPS} />)
   expect(await screen.findByText("Unconfigured worker")).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
 })
@@ -419,7 +433,7 @@ it("keeps the reason of a failed task in the badge hint, not on a wait line", ()
 
 function stackedCard(stacked_on: string[], titles: Record<string, string>) {
   renderScreen(
-    <TaskCard host="local" task={aTask({ status: "in_progress", stacked_on })} steps={STEPS} />,
+    <TaskCard host="local" task={aTaskRow({ status: "in_progress", stacked_on })} steps={STEPS} />,
     {
       seed: (client) => {
         for (const [id, title] of Object.entries(titles)) {
@@ -458,7 +472,7 @@ it("drops the Stacked on badge when task_updated empties stacked_on", async () =
   const options = taskListQueryOptions("local", { goal: GOAL_ID })
   const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={STEPS} />, {
     seed: (client) => {
-      client.setQueryData(options.queryKey, [task])
+      client.setQueryData(options.queryKey, aTaskList(aTaskPage([task])))
       client.setQueryData(qk.tasks.detail("local", "up-1"), aTask({ id: "up-1", title: "Lay it" }))
     },
   })
@@ -469,7 +483,7 @@ it("drops the Stacked on badge when task_updated empties stacked_on", async () =
       typeof input === "string" || input instanceof URL ? input : input.url,
       "http://x",
     )
-    return Promise.resolve(jsonResponse(url.pathname === "/v1/tasks" ? [updated] : []))
+    return Promise.resolve(jsonResponse(url.pathname === "/v1/tasks" ? aTaskPage([updated]) : []))
   })
   dispatchDomainEvent(queryClient, "local", {
     event: "task_updated",
@@ -484,29 +498,26 @@ const SHARED_STEPS = [
 ]
 
 function sharedCard(host = "local", taskHost?: string, route = "/goals?goal=g1") {
-  renderScreen(
-    <TaskCard
-      host={host}
-      task={aTask({
-        id: "t1",
-        host: taskHost ?? host,
-        status: "in_progress",
-        step: "fix",
-        agents: [
-          {
-            id: "a1",
-            step: "build",
-            skills: ["coding"],
-            model: "codex-acp:o3",
-            effort: "high",
-            session_id: SESSION,
-          },
-        ],
-      })}
-      steps={SHARED_STEPS}
-    />,
-    { route },
-  )
+  const task = aTask({
+    id: "t1",
+    host: taskHost ?? host,
+    status: "in_progress",
+    step: "fix",
+    agents: [
+      {
+        id: "a1",
+        step: "build",
+        skills: ["coding"],
+        model: "codex-acp:o3",
+        effort: "high",
+        session_id: SESSION,
+      },
+    ],
+  })
+  renderScreen(<TaskCard host={host} task={taskRow(task)} steps={SHARED_STEPS} />, {
+    route,
+    seed: (client) => client.setQueryData(qk.tasks.detail(host, task.id), task),
+  })
 }
 
 it("opens the shared session under the card's task, not the open panel's goal", async () => {

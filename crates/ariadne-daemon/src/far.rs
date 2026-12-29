@@ -1028,14 +1028,11 @@ impl Follower<'_> {
         // What the host already made of this task, in whatever goal and
         // status: a send whose answer was lost, even where the linked goal
         // ended since, finds it and makes nothing again.
-        let made: Vec<TaskDto> = self
-            .fenced(
-                self.client
-                    .get_json(&format!("/v1/tasks?origin_task_id={}", task.id)),
-            )
+        let made = self
+            .fenced(task_made_of(&self.client, &task.id))
             .await
             .ok_or(Unsent::Left)??;
-        if let Some(far) = made.into_iter().next() {
+        if let Some(far) = made {
             return self.remember(task, &far).await;
         }
         let paired = self
@@ -1652,6 +1649,35 @@ impl Follower<'_> {
     }
 }
 
+/// The task that the host runs for the far task `origin`, whole, if it made
+/// one. The list only names it: its rows are short, so the task is read alone.
+async fn task_made_of(client: &Client, origin: &str) -> Result<Option<TaskDto>, ClientError> {
+    /// A host of an older version answers the list with no page around it.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Listed {
+        Page { tasks: Vec<Made> },
+        All(Vec<Made>),
+    }
+    #[derive(serde::Deserialize)]
+    struct Made {
+        id: String,
+    }
+    let listed = client
+        .get_json(&format!("/v1/tasks?origin_task_id={origin}"))
+        .await?;
+    let (Listed::Page { tasks } | Listed::All(tasks)) = listed;
+    let Some(made) = tasks.into_iter().next() else {
+        return Ok(None);
+    };
+    match client.get_json(&format!("/v1/tasks/{}", made.id)).await {
+        Ok(task) => Ok(Some(task)),
+        // It went between the two reads.
+        Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Whether the worker that `protocol` describes takes moved tasks and
 /// revokes their copies (037).
 pub(crate) fn takes_moves(protocol: &ariadne_api::tasks::RemoteTaskProtocol) -> bool {
@@ -1720,5 +1746,59 @@ fn local_store(error: ariadne_store::StoreError) -> ClientError {
     ClientError::Unreachable {
         endpoint: "the local store".into(),
         source: Box::new(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// The task that a host whose list answer is `list` made of `origin`.
+    async fn made(list: Value) -> Option<TaskDto> {
+        let far = json!({
+            "id": "far", "goal_id": "goal", "repo_id": "repo", "title": "t",
+            "description": "whole", "status": "pending", "branch": "b",
+            "worktree_path": null, "step": null, "stalled": false, "agents": [],
+            "depends_on": [], "merge_commit": null, "pr_url": null, "reason": null,
+            "usage": {"total": {"input_tokens": 0, "cached_input_tokens": 0,
+                                "output_tokens": 0}, "agents": []},
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        });
+        let app = Router::new()
+            .route("/v1/tasks", get(async move || Json(list)))
+            .route("/v1/tasks/far", get(async move || Json(far)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::tcp(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let made = task_made_of(&client, "origin").await.unwrap();
+        server.abort();
+        made
+    }
+
+    #[tokio::test]
+    async fn the_task_a_host_made_is_read_whole_from_a_page_and_from_a_bare_list() {
+        let row = json!({"id": "far"});
+        for list in [
+            json!({"tasks": [row], "next_cursor": null, "total": 1}),
+            json!([row]),
+        ] {
+            assert_eq!(made(list).await.unwrap().description, "whole");
+        }
+        for list in [
+            json!({"tasks": [], "next_cursor": null, "total": 0}),
+            json!([]),
+        ] {
+            assert!(made(list).await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_task_that_went_after_the_list_named_it_was_not_made() {
+        let gone = json!({"tasks": [{"id": "gone"}], "next_cursor": null, "total": 1});
+        assert!(made(gone).await.is_none());
     }
 }

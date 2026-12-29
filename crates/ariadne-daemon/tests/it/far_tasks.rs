@@ -741,7 +741,7 @@ pub(crate) async fn linked_goals(far: &Harness, goal: &GoalDto) -> Vec<GoalDto> 
 pub(crate) async fn far_tasks(far: &Harness, goal: &GoalDto) -> Vec<TaskDto> {
     let mut tasks = Vec::new();
     for linked in linked_goals(far, goal).await {
-        let more: Vec<TaskDto> = far.get(&format!("/v1/tasks?goal={}", linked.id)).await;
+        let more = far.tasks(&format!("/v1/tasks?goal={}", linked.id)).await;
         tasks.extend(more);
     }
     tasks

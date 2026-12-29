@@ -11,7 +11,7 @@
  * says.
  */
 
-import type { HostRow, TaskDto, TaskStatus } from "@/api"
+import type { HostRow, TaskRowDto, TaskStatus } from "@/api"
 import { plural } from "@/lib/format"
 
 /** What the board orders a group by: one goal with its tasks, or one task with no goal. */
@@ -82,7 +82,7 @@ interface GoalCounts {
 
 const WAITING_STATUSES: readonly TaskStatus[] = ["pending", "ready"]
 
-export function goalCounts(tasks: readonly TaskDto[]): GoalCounts {
+export function goalCounts(tasks: readonly TaskRowDto[]): GoalCounts {
   const counts: GoalCounts = {
     pipeline: 0,
     finished: 0,
@@ -114,7 +114,7 @@ export function goalCounts(tasks: readonly TaskDto[]): GoalCounts {
  * as a fraction of itself. It is the whole of a folded goal's row, so it has
  * to read as a sentence about the goal and not as a row of counters.
  */
-export function goalSummary(tasks: readonly TaskDto[]): string {
+export function goalSummary(tasks: readonly TaskRowDto[]): string {
   const counts = goalCounts(tasks)
   if (counts.pipeline === 0 && counts.cancelled === 0) return "No tasks"
 
@@ -138,7 +138,7 @@ export function goalSummary(tasks: readonly TaskDto[]): string {
  * of one row: narrowed by the board's active-only toggle and its title search
  * the way the goals are.
  */
-export function goallessTasks<T extends TaskDto>(
+export function goallessTasks<T extends TaskRowDto>(
   rows: readonly HostRow<T>[],
   activeOnly: boolean,
   query: string,

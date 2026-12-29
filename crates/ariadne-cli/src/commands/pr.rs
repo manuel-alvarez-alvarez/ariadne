@@ -1217,6 +1217,7 @@ mod tests {
             task_id: None,
             seat: None,
             task_agent_id: None,
+            step: None,
             model: None,
             effort: None,
             internal_session_id: None,

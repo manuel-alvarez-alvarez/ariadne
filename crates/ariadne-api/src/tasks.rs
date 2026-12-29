@@ -317,6 +317,169 @@ pub struct TaskListQuery {
     /// goal and status: one task at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_task_id: Option<String>,
+    /// Max tasks in the page (default 50, cap 200).
+    pub limit: Option<usize>,
+    /// The `next_cursor` of the page before this one; opaque.
+    pub cursor: Option<String>,
+}
+
+impl TaskListQuery {
+    pub fn limit(&self) -> usize {
+        self.limit.unwrap_or(50).clamp(1, 200)
+    }
+}
+
+/// One row of `GET /v1/tasks`: what a list, the board and the CLI table show
+/// of a task. `GET /v1/tasks/{id}` gives the rest: the description, the
+/// agents and what each one spent. A row leaves out each field that is null,
+/// false or empty.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowDto {
+    pub id: String,
+    /// Absent for a task with no goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_id: Option<String>,
+    pub title: String,
+    pub status: TaskStatus,
+    /// The column the task is in while it is `in_progress`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// The columns of a task that has no goal here to read them from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TaskRowStepDto>,
+    /// The agent went idle without advancing the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stalled: bool,
+    /// An agent of the task has a live session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
+    /// Why the task ended, or why it waits (`TaskDto.reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub branch: String,
+    /// The pull or merge request of the task (`TaskDto.pr_url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
+    /// Ids of tasks that must finish before this one starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// Ids of the unfinished dependencies the task started on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stacked_on: Vec<String>,
+    /// What the agents of this task have spent between them.
+    pub usage: TokenUsageDto,
+    pub created_at: String,
+    pub updated_at: String,
+    /// The host the task runs on; absent for `local`.
+    #[serde(default = "local_host", skip_serializing_if = "is_local_host")]
+    #[schema(example = "worker")]
+    pub host: String,
+    /// The durable id of the daemon that runs the task; absent for the daemon
+    /// that answers the page, whose id is `TaskPageDto.daemon_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_daemon_id: Option<String>,
+    /// The source progress is stale after a loss of the host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_unreachable: bool,
+    /// The daemon has still to choose the host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_pending: bool,
+    /// Whose task this is, for a task that a worker runs for another daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_context: Option<TaskRowContext>,
+}
+
+fn is_local_host(host: &str) -> bool {
+    host == LOCAL_HOST
+}
+
+/// One column of a [`TaskRowDto`].
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowStepDto {
+    pub id: String,
+    pub title: String,
+    /// The column whose session this one shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// The part of [`TaskExecutionContext`] that a list reads.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowContext {
+    /// Persistent daemon ID of the worker that owns execution.
+    pub execution_owner: String,
+    /// Absent for a task that has no goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_goal: Option<TaskRowGoal>,
+    /// The source of a task that has no goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_daemon_id: Option<String>,
+}
+
+/// The goal of a worker's task, on the daemon that owns the goal.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowGoal {
+    pub daemon_id: String,
+    pub goal_id: String,
+    pub title: String,
+}
+
+impl TaskRowDto {
+    /// The row of `task` in a page that the daemon `daemon_id` answers.
+    pub fn of(task: TaskDto, daemon_id: &str) -> Self {
+        Self {
+            running: task.agents.iter().any(|agent| agent.session_id.is_some()),
+            steps: task
+                .steps
+                .into_iter()
+                .map(|step| TaskRowStepDto {
+                    id: step.id,
+                    title: step.title,
+                    session: step.session,
+                })
+                .collect(),
+            usage: task.usage.total,
+            host_daemon_id: Some(task.host_daemon_id).filter(|id| id != daemon_id),
+            execution_context: task.execution_context.map(|context| TaskRowContext {
+                execution_owner: context.execution_owner,
+                source_goal: context.source_goal.map(|goal| TaskRowGoal {
+                    daemon_id: goal.daemon_id,
+                    goal_id: goal.goal_id,
+                    title: goal.title,
+                }),
+                source_daemon_id: context.source_daemon_id,
+            }),
+            id: task.id,
+            goal_id: task.goal_id,
+            title: task.title,
+            status: task.status,
+            step: task.step,
+            stalled: task.stalled,
+            reason: task.reason,
+            branch: task.branch,
+            pr_url: task.pr_url,
+            depends_on: task.depends_on,
+            stacked_on: task.stacked_on,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+            host: task.host,
+            host_unreachable: task.host_unreachable,
+            host_pending: task.host_pending,
+        }
+    }
+}
+
+/// One page of `GET /v1/tasks`, newest task first.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskPageDto {
+    pub tasks: Vec<TaskRowDto>,
+    /// The durable id of the daemon that answers: the `host_daemon_id` of
+    /// each row that names none.
+    pub daemon_id: String,
+    /// The `cursor` that continues after this page; null on the last one.
+    pub next_cursor: Option<String>,
+    /// How many tasks the filters leave, over every page.
+    pub total: usize,
 }
 
 /// Body of `POST /v1/tasks/{id}/step/complete`: the current column's agent

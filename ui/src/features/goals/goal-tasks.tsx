@@ -8,19 +8,20 @@
  * gesture as opening it from a lane.
  *
  * The list is one query with the rest of the tasks screens
- * (`GET /v1/tasks?goal=`), which the SSE dispatcher invalidates on
- * `task_created` / `task_updated`, so a status changes here on its own.
+ * (`GET /v1/tasks?goal=`), a page at a time, which the SSE dispatcher keeps
+ * current, so a status changes here on its own.
  */
 
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { useMemo } from "react"
 
-import type { Host, WorkflowStepDto } from "@/api"
+import { type Host, taskRows, type WorkflowStepDto } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, RefreshWarning } from "@/components/error-state"
 import { IconButton } from "@/components/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { MoreTasks } from "@/features/tasks/more-tasks"
 import { taskListQueryOptions } from "@/features/tasks/queries"
 import { compareByAttention } from "@/features/tasks/status"
 import { TaskCard } from "@/features/tasks/task-card"
@@ -40,7 +41,7 @@ export function GoalTasks({
   /** Opens the create-task dialog; absent when the goal no longer takes one. */
   onNewTask?: () => void
 }) {
-  const tasks = useQuery(taskListQueryOptions(host, { goal: goalId }))
+  const tasks = useInfiniteQuery(taskListQueryOptions(host, { goal: goalId }))
   // The board's own badges, from the board's own sessions query: a card in the
   // panel says the same thing about a blocked agent as the card in the lane
   // behind it.
@@ -48,7 +49,7 @@ export function GoalTasks({
   const attention = useBoardAttention(hosts).get(host) ?? NO_BOARD_ATTENTION
   // What needs a person comes first: the panel is a small window, and the task
   // that is stuck should not be the one below the fold.
-  const ordered = useMemo(() => [...(tasks.data ?? [])].sort(compareByAttention), [tasks.data])
+  const ordered = useMemo(() => taskRows(tasks.data).sort(compareByAttention), [tasks.data])
 
   const stale = tasks.error && tasks.data !== undefined
   if (tasks.error && !stale) {
@@ -109,6 +110,13 @@ export function GoalTasks({
           </li>
         ))}
       </ul>
+      <MoreTasks
+        lists={{
+          ...tasks,
+          pages: tasks.data.pages.length,
+          fetchNextPage: () => void tasks.fetchNextPage(),
+        }}
+      />
     </div>
   )
 }

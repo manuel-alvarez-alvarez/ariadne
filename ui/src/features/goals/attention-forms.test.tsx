@@ -10,7 +10,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
 
 import { type AttentionItemDto, qk } from "@/api"
-import { aSessionPage } from "@/test/fixtures"
+import { aSessionPage, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 
@@ -44,7 +44,7 @@ function open(schema: unknown, message = "Which database should I use?") {
   const seen = stubHosts(
     {
       local: {
-        "/v1/tasks": [],
+        "/v1/tasks": aTaskPage([]),
         "/v1/goals": [],
         "/v1/sessions": aSessionPage([]),
         "/v1/attention": { items: [ITEM], complete: true },
@@ -178,7 +178,7 @@ it("shows a second question of a session whose question list is cached", async (
   stubHosts(
     {
       local: {
-        "/v1/tasks": [],
+        "/v1/tasks": aTaskPage([]),
         "/v1/goals": [],
         "/v1/sessions": aSessionPage([]),
         "/v1/attention": () => Response.json({ items, complete: true }),

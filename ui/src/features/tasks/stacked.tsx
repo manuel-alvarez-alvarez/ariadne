@@ -11,7 +11,7 @@
 import { useQueries } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 
-import type { Host, TaskDto } from "@/api"
+import type { Host, TaskRowDto } from "@/api"
 import { StatusBadge } from "@/components/status-badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useTaskPanelTo } from "@/routes/paths"
@@ -20,7 +20,7 @@ import { taskQueryOptions } from "./queries"
 const STACKED_TONE = "bg-muted text-muted-foreground"
 
 /** The ids a task is stacked on; none for a task the daemon sent no field for. */
-export function stackedOn(task: TaskDto): string[] {
+export function stackedOn(task: Pick<TaskRowDto, "stacked_on">): string[] {
   return task.stacked_on ?? []
 }
 
@@ -43,7 +43,7 @@ export function StackedBadge({
   hintTabIndex,
 }: {
   host: Host
-  task: TaskDto
+  task: TaskRowDto
   hintTabIndex?: number
 }) {
   const ids = stackedOn(task)
@@ -68,7 +68,7 @@ export function StackedBadge({
  * The pill for the panel header: the same summary as the card's, with the
  * first title a link, and the others behind the count, each a link too.
  */
-export function StackedLinks({ host, task }: { host: Host; task: TaskDto }) {
+export function StackedLinks({ host, task }: { host: Host; task: Pick<TaskRowDto, "stacked_on"> }) {
   const ids = stackedOn(task)
   const upstreams = useUpstreams(host, ids)
   if (ids.length === 0) return null

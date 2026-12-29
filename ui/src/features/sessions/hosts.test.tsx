@@ -8,13 +8,13 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import type { PullRequestDto } from "@/api"
+import type { PullRequestDto, SessionRowDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { Toaster } from "@/components/ui/sonner"
 import { EventStreamProvider } from "@/events/provider"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX as BOX_HOST, forgetHosts, LOCAL as LOCAL_HOST_ROW, stubHosts } from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
@@ -51,12 +51,15 @@ const REMOTE = aSession({
   task_id: TASK.id,
   host_daemon_id: BOX_ID,
 })
-const LOCAL = aSession({
-  id: "01JLOCSESS00000000000000S2",
-  goal_id: "g-local",
-  task_id: "t-local",
-  host_daemon_id: LOCAL_ID,
-})
+const LOCAL: SessionRowDto = {
+  ...aSession({
+    id: "01JLOCSESS00000000000000S2",
+    goal_id: "g-local",
+    task_id: "t-local",
+    host_daemon_id: LOCAL_ID,
+  }),
+  title: "Task on local",
+}
 
 beforeEach(() => {
   stubEventSource()
@@ -70,12 +73,12 @@ it("merges the sessions of every host, each row naming its host, and opens one o
     local: {
       "/v1/sessions": aSessionPage([LOCAL]),
       "/v1/goals": [],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
     },
     box: {
       "/v1/sessions": aSessionPage([REMOTE]),
       "/v1/goals": [GOAL],
-      "/v1/tasks": [TASK],
+      "/v1/tasks": aTaskPage([TASK]),
     },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
@@ -93,11 +96,11 @@ it("merges the sessions of every host, each row naming its host, and opens one o
 it("applies the picked host to the list and names no host", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": [] },
+    local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
     box: {
       "/v1/sessions": aSessionPage([REMOTE]),
       "/v1/goals": [GOAL],
-      "/v1/tasks": [TASK],
+      "/v1/tasks": aTaskPage([TASK]),
     },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
@@ -119,8 +122,16 @@ const FAR = aSession({
 it("shows under a pick the sessions that run on it, those of a goal on local included", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([LOCAL, FAR]), "/v1/goals": [], "/v1/tasks": [] },
-    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+    local: {
+      "/v1/sessions": aSessionPage([LOCAL, FAR]),
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([]),
+    },
+    box: {
+      "/v1/sessions": aSessionPage([REMOTE]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": aTaskPage([TASK]),
+    },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -131,8 +142,16 @@ it("shows under a pick the sessions that run on it, those of a goal on local inc
 it("shows under the local pick only the sessions that run on this machine", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([LOCAL, FAR]), "/v1/goals": [], "/v1/tasks": [] },
-    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+    local: {
+      "/v1/sessions": aSessionPage([LOCAL, FAR]),
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([]),
+    },
+    box: {
+      "/v1/sessions": aSessionPage([REMOTE]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": aTaskPage([TASK]),
+    },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -147,8 +166,16 @@ it("shows a session of an unknown host only under All, with the label unknown ho
     host_daemon_id: "stranger-daemon",
   })
   const answers = {
-    local: { "/v1/sessions": aSessionPage([LOCAL, stranger]), "/v1/goals": [], "/v1/tasks": [] },
-    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+    local: {
+      "/v1/sessions": aSessionPage([LOCAL, stranger]),
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([]),
+    },
+    box: {
+      "/v1/sessions": aSessionPage([REMOTE]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": aTaskPage([TASK]),
+    },
   }
   for (const [pick, count] of [
     ["local", "1 of 1 sessions"],
@@ -181,7 +208,7 @@ it("labels a session of an unknown host even with only local configured", async 
       local: {
         "/v1/sessions": aSessionPage([LOCAL, stranger]),
         "/v1/goals": [],
-        "/v1/tasks": [],
+        "/v1/tasks": aTaskPage([]),
       },
     },
     [LOCAL_HOST_ROW],
@@ -199,10 +226,10 @@ it("names the host a far session runs on, and opens it on the goal's daemon", as
     local: {
       "/v1/sessions": aSessionPage([FAR]),
       "/v1/goals": [],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
       [`/v1/sessions/${FAR.id}`]: FAR,
     },
-    box: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": [] },
+    box: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
   })
   const { location } = renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -217,8 +244,12 @@ it("names the host a far session runs on, and opens it on the goal's daemon", as
 it("names each row's host under a saved pick the daemon no longer lists", async () => {
   useSettingsStore.setState({ hostFilter: "gone" })
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": [] },
-    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+    local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
+    box: {
+      "/v1/sessions": aSessionPage([REMOTE]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": aTaskPage([TASK]),
+    },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -227,8 +258,12 @@ it("names each row's host under a saved pick the daemon no longer lists", async 
 })
 
 const BOTH = {
-  local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": [] },
-  box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+  local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
+  box: {
+    "/v1/sessions": aSessionPage([REMOTE]),
+    "/v1/goals": [GOAL],
+    "/v1/tasks": aTaskPage([TASK]),
+  },
 }
 
 it("says which listed host is not shown and why, with host badges on the rows", async () => {
@@ -249,7 +284,7 @@ it("says which listed host is not shown and why, with host badges on the rows", 
 })
 
 it("names the host that still loads while another has answered", async () => {
-  stubDaemons({ ...BOTH, box: { "/v1/goals": [], "/v1/tasks": [] } })
+  stubDaemons({ ...BOTH, box: { "/v1/goals": [], "/v1/tasks": aTaskPage([]) } })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   const loading = (await screen.findByText(/^Still loading:/)) as HTMLElement
@@ -411,12 +446,12 @@ it("titles each row from its own host when two hosts share a goal and task id", 
     local: {
       "/v1/sessions": aSessionPage([here]),
       "/v1/goals": [sameGoal],
-      "/v1/tasks": [sameTask],
+      "/v1/tasks": aTaskPage([sameTask]),
     },
     box: {
       "/v1/sessions": aSessionPage([there]),
       "/v1/goals": [{ ...sameGoal, title: "Goal of box" }],
-      "/v1/tasks": [{ ...sameTask, title: "Task of box" }],
+      "/v1/tasks": aTaskPage([{ ...sameTask, title: "Task of box" }]),
     },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
@@ -608,11 +643,11 @@ it("reads the request link of a pull request row of the sessions table on its ho
     url: "https://forge.test/acme/app/pull/7",
   } as PullRequestDto
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": [] },
+    local: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
     box: {
       "/v1/sessions": aSessionPage([session]),
       "/v1/goals": [],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
       [`/v1/pull-requests/${session.pull_request_id}`]: pull,
     },
   })
@@ -659,25 +694,28 @@ it("links a worker session to its source goal without reading a worker goal", as
 })
 
 it("names a worker session by the task's saved workflow", async () => {
+  const saved = { id: "build", title: "Saved column", description: "", skills: [], ranks: [] }
   const task = aTask({
     ...TASK,
     agents: [{ id: "worker-agent", step: "build", skills: [], model: "codex:o3" }],
+    steps: [saved],
     execution_context: {
       source_goal: { daemon_id: "source", goal_id: GOAL.id, title: "Source", description: "" },
       execution_owner: "worker",
-      workflow: {
-        name: "saved",
-        steps: [{ id: "build", title: "Saved column", description: "", skills: [], ranks: [] }],
-      },
+      workflow: { name: "saved", steps: [saved] },
       revision: 1,
       authorized: true,
       authorized_revision: 1,
     },
   })
-  const session = aSession({ ...REMOTE, seat: "agent", task_agent_id: "worker-agent" })
+  const session = aSession({ ...REMOTE, seat: "agent", step: "build" })
   stubDaemons({
-    local: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": [] },
-    box: { "/v1/sessions": aSessionPage([session]), "/v1/goals": [], "/v1/tasks": [task] },
+    local: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
+    box: {
+      "/v1/sessions": aSessionPage([session]),
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([task]),
+    },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
   expect(await screen.findByText("Saved column")).toBeTruthy()
@@ -692,9 +730,13 @@ it("applies the goal of a source daemon under a worker pick, and hides the sessi
     local: {
       "/v1/sessions": aSessionPage([FAR]),
       "/v1/goals": [sourceGoal],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
     },
-    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+    box: {
+      "/v1/sessions": aSessionPage([REMOTE]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": aTaskPage([TASK]),
+    },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 

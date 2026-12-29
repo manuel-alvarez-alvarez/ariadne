@@ -26,10 +26,14 @@ import type {
   RepositoryDto,
   SessionDto,
   SessionEntryDto,
+  SessionRowDto,
   SkillDto,
   TaskDto,
+  TaskPageDto,
+  TaskRowDto,
   WorkflowDto,
 } from "@/api"
+import { type TaskPages, taskPage, taskRow } from "@/api/task-rows"
 
 type SessionPageDto = components["schemas"]["SessionPageDto"]
 
@@ -123,6 +127,21 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
   }
 }
 
+/** The list row of `aTask` under the same overlay. */
+export function aTaskRow(overrides: Partial<TaskDto> = {}): TaskRowDto {
+  return taskRow(aTask(overrides))
+}
+
+/** One page of `GET /v1/tasks` over whole tasks: their short rows, newest first. */
+export function aTaskPage(tasks: TaskDto[], page: Partial<TaskPageDto> = {}): TaskPageDto {
+  return { ...taskPage(tasks), daemon_id: "00000000000000000000000001", ...page }
+}
+
+/** The cache entry of a task list: what an infinite query over the pages holds. */
+export function aTaskList(...pages: TaskPageDto[]): TaskPages {
+  return { pages, pageParams: pages.map((_, index) => pages[index - 1]?.next_cursor ?? null) }
+}
+
 export function aSession(overrides: Partial<SessionDto> = {}): SessionDto {
   const id = overrides.id ?? SESSION_ID
   return {
@@ -153,7 +172,7 @@ export function aSession(overrides: Partial<SessionDto> = {}): SessionDto {
  * answers it.
  */
 export function aSessionPage(
-  sessions: SessionDto[],
+  sessions: SessionRowDto[],
   page: Partial<SessionPageDto> = {},
 ): SessionPageDto {
   return aPage(

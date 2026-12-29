@@ -84,6 +84,7 @@ async fn task_narrows_the_listing_to_one_tasks_sessions() {
 
     assert_eq!(ids(&page), [agent.id.as_str()]);
     assert_eq!(only(&page).title.as_deref(), Some(cast.task.title.as_str()));
+    assert_eq!(only(&page).step.as_deref(), Some("develop"));
 }
 
 #[tokio::test]

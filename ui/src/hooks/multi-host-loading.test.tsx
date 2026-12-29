@@ -7,7 +7,7 @@ import { AttentionPopover } from "@/features/goals/attention-strip"
 import { IssuesPage } from "@/features/issues/issues-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { useSettingsStore } from "@/stores/settings"
-import { anAgentConfig, aSession, aSessionPage } from "@/test/fixtures"
+import { anAgentConfig, aSession, aSessionPage, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 
@@ -37,7 +37,7 @@ it("keeps attention unresolved after one empty host answer", async () => {
   const seen = stubHosts({
     local: {
       "/v1/goals": [],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { items: [], complete: true },
     },

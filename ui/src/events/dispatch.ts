@@ -40,10 +40,14 @@ import {
   type HostDto,
   hostBaseUrl,
   LOCAL_HOST,
+  patchTaskPages,
   qk,
   rememberHosts,
   type SessionDto,
+  type SessionRowDto,
   type TaskDto,
+  type TaskPages,
+  taskRow,
 } from "@/api"
 
 /** The host list with `host` in place of its row, or added to it. */
@@ -443,10 +447,11 @@ interface TaskListKeyFilters {
 /**
  * Write a changed task into every cached task list, in place.
  *
- * A list reads every task with all its parts, and tasks move often while
- * agents work. The event carries the whole row, and a list is narrowed only by
- * fields on that row. So the row goes into each list whose filter holds it, in
- * the daemon's order (by id), and leaves each list whose filter it left.
+ * Tasks move often while agents work, and a read of a list reads each of its
+ * loaded pages again. The event carries the whole task, and a list is narrowed
+ * only by fields on it. So its short row goes into each list whose filter holds
+ * it, in the daemon's order (newest first), and leaves each list whose filter
+ * it left. A task on a page that is not loaded changes nothing.
  *
  * Two lists are read again, not patched:
  *
@@ -460,7 +465,7 @@ interface TaskListKeyFilters {
 function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): void {
   for (const query of queryClient.getQueryCache().findAll({ queryKey: qk.tasks.lists(host) })) {
     const { fetchStatus, isInvalidated } = query.state
-    const rows = query.state.data as TaskDto[] | undefined
+    const list = query.state.data as TaskPages | undefined
     const key = { queryKey: query.queryKey, exact: true }
     if (fetchStatus === "fetching" && query.isActive()) {
       void queryClient
@@ -476,20 +481,14 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
         .then(() => queryClient.invalidateQueries(key, { cancelRefetch: false }))
       continue
     }
-    if (!rows) continue
+    if (!list) continue
     const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
     const belongs =
       (!filters.goal || task.goal_id === filters.goal) &&
       (!filters.status || task.status === filters.status)
-    const others = rows.filter((row) => row.id !== task.id)
-    if (!belongs && others.length === rows.length) continue
-    queryClient.setQueryData(query.queryKey, belongs ? [...others, task].sort(byId) : others)
+    const next = patchTaskPages(list, taskRow(task), belongs)
+    if (next !== list) queryClient.setQueryData(query.queryKey, next)
   }
-}
-
-/** The daemon's task list order. */
-function byId(a: TaskDto, b: TaskDto): number {
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 /** The daemon-side filters a sessions list key carries (`SessionListFilters`). */
@@ -509,7 +508,8 @@ interface SessionListKeyFilters {
  * agents work. Refetching on each move kept the daemon answering the same
  * listing without end. The event carries the whole row, and the list is
  * narrowed only by the fields on that row, so the patch is exact. The row
- * goes where the daemon would put it: newest activity first.
+ * goes where the daemon would put it: newest activity first. An event has no
+ * title, so the row keeps the one its listing gave it.
  *
  * A list that is still being read is refetched instead, because the read that
  * is under way would land after the patch and put the older row back.
@@ -523,8 +523,11 @@ function patchSessionLists(queryClient: QueryClient, host: Host, session: Sessio
     const rows = query.state.data
     if (!Array.isArray(rows)) continue
     const filters = (query.queryKey[3] ?? {}) as SessionListKeyFilters
-    const others = (rows as SessionDto[]).filter((row) => row.id !== session.id)
-    const next = belongsIn(session, filters) ? [...others, session].sort(newestFirst) : others
+    const others = (rows as SessionRowDto[]).filter((row) => row.id !== session.id)
+    const title = (rows as SessionRowDto[]).find((row) => row.id === session.id)?.title
+    const next = belongsIn(session, filters)
+      ? [...others, { ...session, title }].sort(newestFirst)
+      : others
     if (next.length === others.length && others.length === rows.length) continue
     queryClient.setQueryData(query.queryKey, next)
   }

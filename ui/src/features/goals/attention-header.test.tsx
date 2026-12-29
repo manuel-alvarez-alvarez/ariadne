@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 import type { AttentionItemDto } from "@/api"
-import { aGoal, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { AttentionPopover } from "./attention-strip"
 
@@ -20,7 +20,7 @@ beforeEach(() => {
       typeof input === "string" ? input : input instanceof URL ? input : input.url,
     )
     if (url.pathname === "/v1/goals") return Promise.resolve(jsonResponse([goal]))
-    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse([task]))
+    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(aTaskPage([task])))
     if (url.pathname.endsWith("/dismiss")) {
       recovery = recovery.filter(
         (item) =>

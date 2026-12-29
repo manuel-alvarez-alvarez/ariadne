@@ -17,7 +17,7 @@ import { SessionsPage } from "@/features/sessions/sessions-page"
 import { paths, useTaskPanelTo } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
 import { aSnapshot } from "@/test/trajectory"
 
@@ -53,7 +53,7 @@ beforeEach(() => {
     if (url.pathname === "/v1/goals/g1") return answer(GOAL)
     if (url.pathname === "/v1/tasks/t1") return answer(TASK)
     if (url.pathname === "/v1/tasks/t2") return answer(OTHER)
-    if (url.pathname === "/v1/tasks") return answer([TASK, OTHER])
+    if (url.pathname === "/v1/tasks") return answer(aTaskPage([TASK, OTHER]))
     if (url.pathname === "/v1/sessions/s1") return answer(SESSION)
     if (url.pathname === "/v1/sessions") {
       sessionQueries.push(url.searchParams)

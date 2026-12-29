@@ -19,7 +19,7 @@ import { beforeEach, expect, it } from "vitest"
 
 import { type GoalDto, qk } from "@/api"
 import { useSettingsStore } from "@/stores/settings"
-import { aGoal, aRepository, aTask } from "@/test/fixtures"
+import { aGoal, aRepository, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { GoalsListPage } from "./goals-list-page"
 
@@ -378,7 +378,7 @@ it("shows terminal tasks when leaving the Active filter", async () => {
         url.pathname === "/v1/goals"
           ? [goal]
           : url.pathname === "/v1/tasks"
-            ? [aTask({ goal_id: goal.id, title: "Completed task", status: "finished" })]
+            ? aTaskPage([aTask({ goal_id: goal.id, title: "Completed task", status: "finished" })])
             : [],
       ),
     )
@@ -424,7 +424,7 @@ it("shows the rows of goal-less tasks on a board with no goals at all", async ()
     return Promise.resolve(
       jsonResponse(
         url.pathname === "/v1/tasks"
-          ? [aTask({ goal_id: null, title: "Only a loose task", steps: [] })]
+          ? aTaskPage([aTask({ goal_id: null, title: "Only a loose task", steps: [] })])
           : [],
       ),
     )
@@ -456,7 +456,7 @@ it("keeps the rows of goal-less tasks when the goals request fails", async () =>
         ? errorResponse(503, "unavailable", "daemon is busy")
         : jsonResponse(
             url.pathname === "/v1/tasks"
-              ? [aTask({ goal_id: null, title: "Loose task", steps: [] })]
+              ? aTaskPage([aTask({ goal_id: null, title: "Loose task", steps: [] })])
               : [],
           ),
     )
@@ -477,7 +477,7 @@ it("shows a matching goal-less task beside the goal-only no-match notice", async
         url.pathname === "/v1/goals"
           ? [aGoal({ id: "g1", title: "Write docs" })]
           : url.pathname === "/v1/tasks"
-            ? [aTask({ goal_id: null, title: "Repair printer", steps: [] })]
+            ? aTaskPage([aTask({ goal_id: null, title: "Repair printer", steps: [] })])
             : [],
       ),
     )

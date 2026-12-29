@@ -23,7 +23,7 @@
  * stale would leave the screen showing what the daemon said before the gap.
  */
 
-import { QueryClient, QueryObserver } from "@tanstack/react-query"
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -35,6 +35,7 @@ import {
   rememberHosts,
   type SessionDto,
   type TaskDto,
+  type TaskPages,
   type TaskStatus,
 } from "@/api"
 import { taskListQueryOptions } from "@/features/tasks/queries"
@@ -46,6 +47,8 @@ import {
   aRepository,
   aSession,
   aTask,
+  aTaskList,
+  aTaskPage,
   aWorkflow,
 } from "@/test/fixtures"
 import { daemonFetch, jsonResponse } from "@/test/harness"
@@ -130,7 +133,7 @@ describe("goal events", () => {
     const queryClient = seeded()
     queryClient.setQueryData(qk.goals.list("local"), [GOAL])
     queryClient.setQueryData(qk.goals.detail("local", GOAL.id), GOAL)
-    queryClient.setQueryData(qk.tasks.list("local", { goal: GOAL.id }), [])
+    queryClient.setQueryData(qk.tasks.list("local", { goal: GOAL.id }), aTaskList(aTaskPage([])))
     queryClient.setQueryData(qk.sessions.list("local", { goal: GOAL.id }), [])
 
     dispatch(queryClient, { event: "goal_deleted", data: { id: GOAL.id } })
@@ -149,7 +152,7 @@ describe("task events", () => {
   /** A client showing the diff tab of a task, next to everything else. */
   function withDiff(): QueryClient {
     const queryClient = seeded()
-    queryClient.setQueryData(qk.tasks.list("local"), [TASK])
+    queryClient.setQueryData(qk.tasks.list("local"), aTaskList(aTaskPage([TASK])))
     queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
     queryClient.setQueryData(qk.tasks.diff("local", TASK.id), "diff --git a/one b/one\n")
     queryClient.setQueryData(qk.tasks.diff("local", TASK.id, "one"), "diff --git a/one b/one\n")
@@ -258,37 +261,49 @@ describe("task events", () => {
 describe("task lists", () => {
   type Filters = { goal?: string; status?: TaskStatus }
 
+  /** A task list with every task on its one page. */
+  function list(...tasks: TaskDto[]): TaskPages {
+    return aTaskList(aTaskPage(tasks))
+  }
+
   function moved(client: QueryClient, task: TaskDto): void {
     dispatch(client, { event: "task_updated", data: { task, transition: null } })
   }
 
+  function pages(client: QueryClient, filters: Filters = {}): TaskPages | undefined {
+    return client.getQueryData<TaskPages>(qk.tasks.list("local", filters))
+  }
+
+  function rows(client: QueryClient, filters: Filters = {}) {
+    return pages(client, filters)?.pages.flatMap((page) => page.tasks) ?? []
+  }
+
   /** The ids a cached task list holds, in order. */
   function ids(client: QueryClient, filters: Filters = {}): string[] {
-    const rows = client.getQueryData<TaskDto[]>(qk.tasks.list("local", filters))
-    return (rows ?? []).map((row) => row.id)
+    return rows(client, filters).map((row) => row.id)
   }
 
   /** A task list on a screen, answered by `queryFn`. */
-  function show(client: QueryClient, queryFn: () => Promise<TaskDto[]>): void {
+  function show(client: QueryClient, queryFn: () => Promise<TaskPages>): void {
     const options = { queryKey: qk.tasks.list("local"), queryFn, retry: false }
     new QueryObserver(client, options).subscribe(() => {})
   }
 
   /** A read of the daemon that the test answers. */
   function held() {
-    let answer: (rows: TaskDto[]) => void = () => {}
-    const promise = new Promise<TaskDto[]>((resolve) => {
+    let answer: (list: TaskPages) => void = () => {}
+    const promise = new Promise<TaskPages>((resolve) => {
       answer = resolve
     })
     return { promise, answer }
   }
 
   it("starts no read of /v1/tasks for a task_updated when the lists are in the cache", async () => {
-    daemonFetch.mockImplementation(() => Promise.resolve(jsonResponse([TASK])))
+    daemonFetch.mockImplementation(() => Promise.resolve(jsonResponse(aTaskPage([TASK]))))
     const client = createQueryClient()
     const lists: Filters[] = [{}, { goal: TASK.goal_id as string }, { status: TASK.status }]
     for (const filters of lists) {
-      new QueryObserver(client, taskListQueryOptions("local", filters)).subscribe(() => {})
+      new InfiniteQueryObserver(client, taskListQueryOptions("local", filters)).subscribe(() => {})
     }
     await vi.waitFor(() => expect(client.isFetching()).toBe(0))
     expect(daemonFetch).toHaveBeenCalledTimes(lists.length)
@@ -299,8 +314,7 @@ describe("task lists", () => {
     expect(client.isFetching()).toBe(0)
     expect(daemonFetch).not.toHaveBeenCalled()
     for (const filters of lists) {
-      const rows = client.getQueryData<TaskDto[]>(qk.tasks.list("local", filters))
-      expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
+      expect(rows(client, filters).map((row) => row.title)).toEqual(["Renamed"])
     }
     client.clear()
   })
@@ -310,22 +324,110 @@ describe("task lists", () => {
     const first = aTask({ id: "01A", goal_id: "old", status: "ready" })
     const task = aTask({ id: "01B", goal_id: "old", status: "ready" })
     const last = aTask({ id: "01C", goal_id: "new", status: "in_progress" })
-    client.setQueryData(qk.tasks.list("local", {}), [first, task, last])
-    client.setQueryData(qk.tasks.list("local", { goal: "old" }), [first, task])
-    client.setQueryData(qk.tasks.list("local", { status: "ready" }), [first, task])
-    client.setQueryData(qk.tasks.list("local", { goal: "new" }), [last])
-    client.setQueryData(qk.tasks.list("local", { status: "in_progress" }), [last])
-    const elsewhere = [aTask({ id: "01D", goal_id: "other" })]
+    client.setQueryData(qk.tasks.list("local", {}), list(first, task, last))
+    client.setQueryData(qk.tasks.list("local", { goal: "old" }), list(first, task))
+    client.setQueryData(qk.tasks.list("local", { status: "ready" }), list(first, task))
+    client.setQueryData(qk.tasks.list("local", { goal: "new" }), list(last))
+    client.setQueryData(qk.tasks.list("local", { status: "in_progress" }), list(last))
+    const elsewhere = list(aTask({ id: "01D", goal_id: "other" }))
     client.setQueryData(qk.tasks.list("local", { goal: "other" }), elsewhere)
 
     moved(client, { ...task, goal_id: "new", status: "in_progress" })
 
-    expect(ids(client)).toEqual(["01A", "01B", "01C"])
+    expect(ids(client)).toEqual(["01C", "01B", "01A"])
     expect(ids(client, { goal: "old" })).toEqual(["01A"])
     expect(ids(client, { status: "ready" })).toEqual(["01A"])
-    expect(ids(client, { goal: "new" })).toEqual(["01B", "01C"])
-    expect(ids(client, { status: "in_progress" })).toEqual(["01B", "01C"])
+    expect(ids(client, { goal: "new" })).toEqual(["01C", "01B"])
+    expect(ids(client, { status: "in_progress" })).toEqual(["01C", "01B"])
     expect(client.getQueryData(qk.tasks.list("local", { goal: "other" }))).toBe(elsewhere)
+  })
+
+  /** A list of two pages, "05" and "04" then "03" and "02", with more behind them. */
+  function twoPages(): TaskPages {
+    const page = (ids: string[], next_cursor: string) =>
+      aTaskPage(
+        ids.map((id) => aTask({ id })),
+        { next_cursor, total: 9 },
+      )
+    return aTaskList(page(["05", "04"], "after-04"), page(["03", "02"], "after-02"))
+  }
+
+  it.each([
+    [
+      "05",
+      [
+        ["05", "04"],
+        ["03", "02"],
+      ],
+      9,
+    ],
+    [
+      "02",
+      [
+        ["05", "04"],
+        ["03", "02"],
+      ],
+      9,
+    ],
+    [
+      "06",
+      [
+        ["06", "05", "04"],
+        ["03", "02"],
+      ],
+      10,
+    ],
+    [
+      "035",
+      [
+        ["05", "04"],
+        ["035", "03", "02"],
+      ],
+      10,
+    ],
+  ])("puts task %s on its loaded page, in the daemon's order", (id, expected, total) => {
+    const client = new QueryClient()
+    client.setQueryData(qk.tasks.list("local"), twoPages())
+
+    moved(client, aTask({ id, title: "Renamed" }))
+
+    const list = pages(client)
+    expect(list?.pages.map((page) => page.tasks.map((row) => row.id))).toEqual(expected)
+    expect(rows(client).find((row) => row.id === id)?.title).toBe("Renamed")
+    expect(list?.pages.map((page) => page.total)).toEqual([total, total])
+    expect(list?.pages.map((page) => page.next_cursor)).toEqual(["after-04", "after-02"])
+  })
+
+  it("leaves the pages alone for a task on a page that is not loaded", () => {
+    const client = new QueryClient()
+    const loaded = twoPages()
+    client.setQueryData(qk.tasks.list("local"), loaded)
+
+    moved(client, aTask({ id: "01" }))
+
+    expect(pages(client)).toBe(loaded)
+  })
+
+  it("adds the oldest task to the last page when no page is left", () => {
+    const client = new QueryClient()
+    client.setQueryData(qk.tasks.list("local"), list(aTask({ id: "02" })))
+
+    moved(client, aTask({ id: "01" }))
+
+    expect(ids(client)).toEqual(["02", "01"])
+  })
+
+  it("writes the short row of the task, with no part of the whole one", () => {
+    const client = new QueryClient()
+    client.setQueryData(qk.tasks.list("local"), list(TASK))
+
+    moved(client, { ...TASK, description: "A long text", stalled: true })
+
+    const [row] = rows(client)
+    expect(row?.stalled).toBe(true)
+    expect(row).not.toHaveProperty("description")
+    expect(row).not.toHaveProperty("agents")
+    expect(row?.usage).toEqual(TASK.usage.total)
   })
 
   /** Runs every pending promise step, as the gap between two events does. */
@@ -338,11 +440,13 @@ describe("task lists", () => {
     async (read) => {
       const client = createQueryClient()
       const key = qk.tasks.list("local")
-      if (read !== "first read") client.setQueryData(key, [TASK])
+      if (read !== "first read") client.setQueryData(key, list(TASK))
       const older = held()
-      const queryFn = vi.fn<() => Promise<TaskDto[]>>()
+      const queryFn = vi.fn<() => Promise<TaskPages>>()
       if (read === "retry of a failed read") queryFn.mockRejectedValueOnce(new Error("down"))
-      queryFn.mockReturnValueOnce(older.promise).mockResolvedValue([{ ...TASK, title: "Renamed" }])
+      queryFn
+        .mockReturnValueOnce(older.promise)
+        .mockResolvedValue(list({ ...TASK, title: "Renamed" }))
       show(client, queryFn)
       if (read === "read again") void client.invalidateQueries({ queryKey: key })
       if (read === "retry of a failed read") {
@@ -356,11 +460,10 @@ describe("task lists", () => {
       }
       // No event cancels the read under way, so it can land.
       expect(queryFn).toHaveBeenCalledTimes(1)
-      older.answer([TASK])
+      older.answer(list(TASK))
 
       await vi.waitFor(() => {
-        const rows = client.getQueryData<TaskDto[]>(key)
-        expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
+        expect(rows(client).map((row) => row.title)).toEqual(["Renamed"])
         expect(client.isFetching()).toBe(0)
       })
       // One more read follows it for all the events together.
@@ -373,12 +476,12 @@ describe("task lists", () => {
     const client = createQueryClient()
     const older = held()
     const key = qk.tasks.list("local")
-    client.setQueryData(key, [TASK])
+    client.setQueryData(key, list(TASK))
     const reading = client.fetchQuery({ queryKey: key, queryFn: () => older.promise, staleTime: 0 })
 
     moved(client, { ...TASK, title: "Renamed" })
     await vi.waitFor(() => expect(stale(client, key)).toBe(true))
-    older.answer([TASK])
+    older.answer(list(TASK))
     await reading.catch(() => {})
     await vi.waitFor(() => expect(client.isFetching()).toBe(0))
 
@@ -388,7 +491,7 @@ describe("task lists", () => {
 
   it("leaves a stale list that no screen shows marked for its next read", async () => {
     const client = createQueryClient()
-    client.setQueryData(qk.tasks.list("local"), [TASK])
+    client.setQueryData(qk.tasks.list("local"), list(TASK))
     // As after a gap in the stream: the list misses what happened in it.
     await client.invalidateQueries({ queryKey: qk.tasks.lists("local") })
 
