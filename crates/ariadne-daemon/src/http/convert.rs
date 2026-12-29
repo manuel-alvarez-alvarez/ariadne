@@ -152,12 +152,12 @@ dto! {
 
     /// The agents come from the caller, which loads them with their skills,
     /// in the order the orchestrator listed them. So does `reason`, which only
-    /// an ended task has. `sessions` is the task's own, which each agent's
-    /// live one is found among.
+    /// an ended or held task has. `sessions` holds the task's live ones, which
+    /// each agent's is found among.
     fn task_dto(
         t: store::Task,
         agents: Vec<(store::TaskAgent, Vec<String>)>,
-        sessions: Vec<store::AgentSession>,
+        sessions: &[(String, String)],
         depends_on: Vec<String>,
         usage: TaskUsageDto,
         reason: Option<String>,
@@ -176,7 +176,7 @@ dto! {
         agents: agents
             .into_iter()
             .map(|(a, skills)| {
-                let session_id = live_session_id(&a.id, &sessions);
+                let session_id = live_session_id(&a.id, sessions);
                 task_agent_dto(a, skills, session_id)
             })
             .collect(),
@@ -261,25 +261,14 @@ pub(crate) fn event_dto(e: store::AgentEvent) -> AgentEventDto {
     }
 }
 
-/// The names of the skills an agent loads, in the order they reach it.
-///
-/// An agent has no name of its own, so this is what a reader identifies it
-/// by: an agent on `coding` and `testing` is read as exactly that.
-async fn agent_skills(store: &Store, agent_id: &str) -> Vec<String> {
-    store
-        .agent_skills(agent_id)
-        .await
-        .map(|skills| skills.into_iter().map(|s| s.name).collect())
-        .unwrap_or_default()
-}
-
 /// This agent's live session, so the orchestrator finds a session
 /// `switch_session` can act on. An agent between runs carries none.
-fn live_session_id(agent_id: &str, sessions: &[store::AgentSession]) -> Option<String> {
+/// `sessions` holds the live ones of the task, each as agent and session id.
+fn live_session_id(agent_id: &str, sessions: &[(String, String)]) -> Option<String> {
     sessions
         .iter()
-        .find(|s| s.task_agent_id.as_deref() == Some(agent_id) && s.status().is_live())
-        .map(|s| s.id.clone())
+        .find(|(agent, _)| agent == agent_id)
+        .map(|(_, session)| session.clone())
 }
 
 /// [`task_dto`] with everything it needs loaded from the store: the agents
@@ -289,101 +278,145 @@ fn live_session_id(agent_id: &str, sessions: &[store::AgentSession]) -> Option<S
 /// The skills beside every agent are what a task is read for: an agent is its
 /// skills, and no prompt can teach a reader to read an id.
 pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<TaskDto, StoreError> {
-    // Read before the reference: a task that gets a far host meanwhile then
-    // reads as one with no host yet, never as a task of this daemon.
-    let host_pending = store.task_unplaced(&task.id).await?;
-    if let Some(reference) = store.source_task_reference(&task.id).await? {
-        return super::source_tasks::project_reference(store, &task.id, reference).await;
+    let mut dtos = task_dtos_of(store, vec![task]).await?;
+    Ok(dtos.pop().expect("one task in, one task out"))
+}
+
+/// [`task_dto_of`] for many tasks, in the order given. The store reads what
+/// they all need at once ([`Store::task_list_parts`]), so the number of
+/// queries stays the same whatever the number of tasks and agents.
+pub(crate) async fn task_dtos_of(
+    store: &Store,
+    mut tasks: Vec<store::Task>,
+) -> Result<Vec<TaskDto>, StoreError> {
+    if tasks.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut agents = Vec::new();
-    for agent in store.list_task_agents(&task.id).await? {
-        let skills = agent_skills(store, &agent.id).await;
-        agents.push((agent, skills));
-    }
-    let sessions = store
-        .list_sessions(SessionFilter {
-            task_id: Some(task.id.clone()),
-            ..Default::default()
-        })
-        .await?;
-    let depends_on = store.list_task_dependencies(&task.id).await?;
-    let stacked_on = store.task_stacked_on(&task.id).await?;
-    let usage = task_usage(store, &task.id, &agents).await?;
+    let parts = store.task_list_parts(&tasks).await?;
     // A host wait is set after the scheduler made the task ready. A task
     // read before that is stale: read it again, and look the wait up again
     // only then, so the status and the wait come from one moment. A wait
     // seen once is never paired with the first, older status.
-    let mut wait = store.task_wait(&task);
-    let task = if wait.is_some() && task.status() == ariadne_core::TaskStatus::Pending {
-        let fresh = store.get_task(&task.id).await?;
-        wait = store.task_wait(&fresh);
-        fresh
-    } else {
-        task
-    };
-    let reason = match wait {
-        Some(wait) => Some(wait),
-        None => store.ended_reason(&task).await?,
-    };
-    let link = store.task_pull_request(&task.id).await?;
-    let operation = link.as_ref().and_then(|link| link.operation());
-    // A review or babysit task works on a request without opening one, so
-    // the response names that request; the stored `pr_url` stays as it is.
-    let mut task = task;
-    if let Some(link) = link
-        && task.pr_url.is_none()
-    {
-        task.pr_url = Some(link.url);
-    }
-    let remote = store.remote_task_context(&task.id).await?;
-    let workflow = store.task_workflow(&task.id).await?;
-    let steps = if workflow.is_some() {
-        store
-            .task_steps(&task)
+    let mut waits: Vec<Option<String>> = tasks.iter().map(|t| store.task_wait(t)).collect();
+    let stale: Vec<&str> = tasks
+        .iter()
+        .zip(&waits)
+        .filter(|(task, wait)| wait.is_some() && task.status() == ariadne_core::TaskStatus::Pending)
+        .map(|(task, _)| task.id.as_str())
+        .collect();
+    if !stale.is_empty() {
+        let fresh: HashMap<String, store::Task> = store
+            .tasks_by_id(&stale)
             .await?
             .into_iter()
-            .map(step_dto)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        Vec::new()
-    };
-    let mut dto = task_dto(task, agents, sessions, depends_on, usage, reason, operation);
-    dto.host_daemon_id = store.daemon_id().await?;
-    dto.host_pending = host_pending;
-    dto.stacked_on = stacked_on;
-    dto.workflow = workflow;
-    dto.steps = steps;
-    if let Some(remote) = remote {
-        let request: ariadne_api::tasks::CreateRemoteTaskRequest =
-            serde_json::from_str(&remote.request)
-                .map_err(|e| StoreError::Invalid(e.to_string()))?;
-        dto.workflow = (!remote.workflow.is_empty()).then(|| remote.workflow.clone());
-        dto.steps = request.workflow.steps.clone();
-        dto.execution_context = Some(ariadne_api::tasks::TaskExecutionContext {
-            source_daemon_id: remote
-                .source_goal_id
-                .is_empty()
-                .then(|| remote.source_daemon_id.clone()),
-            source_goal: (!remote.source_goal_id.is_empty()).then_some(
-                ariadne_api::tasks::SourceGoalReference {
-                    daemon_id: remote.source_daemon_id,
-                    goal_id: remote.source_goal_id,
-                    title: remote.source_title,
-                    description: remote.source_description,
-                },
-            ),
-            execution_owner: store.daemon_id().await?,
-            workflow: ariadne_api::tasks::TaskWorkflowContext {
-                name: remote.workflow,
-                steps: request.workflow.steps,
-            },
-            revision: remote.revision,
-            authorized: remote.authorized_revision.is_some(),
-            authorized_revision: remote.authorized_revision,
-            move_id: remote.move_id,
-        });
+            .map(|task| (task.id.clone(), task))
+            .collect();
+        for (task, wait) in tasks.iter_mut().zip(&mut waits) {
+            if let Some(row) = fresh.get(&task.id) {
+                *wait = store.task_wait(row);
+                *task = row.clone();
+            }
+        }
     }
-    Ok(dto)
+    let ended = store.ended_reasons(&tasks).await?;
+    let daemon_id = store.daemon_id().await?;
+
+    tasks
+        .into_iter()
+        .zip(waits)
+        .map(|(task, wait)| {
+            let id = task.id.clone();
+            let depends_on = parts.depends_on.get(&id).cloned().unwrap_or_default();
+            let stacked_on = parts.stacked_on.get(&id).cloned().unwrap_or_default();
+            if let Some(reference) = parts.references.get(&id) {
+                return super::source_tasks::reference_dto(
+                    &id,
+                    reference.clone(),
+                    depends_on,
+                    stacked_on,
+                );
+            }
+            let staffing = parts.staffing.get(&id).cloned().unwrap_or_default();
+            let usage =
+                arranged_usage(staffing.usage, &staffing.agents, &staffing.unstaffed_skills);
+            let link = parts.pull_requests.get(&id);
+            let operation = link.and_then(|link| link.operation());
+            // A review or babysit task works on a request without opening one,
+            // so the response names that request; the stored `pr_url` stays as
+            // it is.
+            let mut task = task;
+            if let Some(link) = link
+                && task.pr_url.is_none()
+            {
+                task.pr_url = Some(link.url.clone());
+            }
+            let workflow = parts.workflows.get(&id).cloned();
+            let steps = parts
+                .steps
+                .get(&id)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(step_dto)
+                .collect::<Result<Vec<_>, _>>()?;
+            let reason = wait.or_else(|| ended.get(&id).cloned());
+            let sessions = parts.live_sessions.get(&id).map_or(&[][..], Vec::as_slice);
+            let mut dto = task_dto(
+                task,
+                staffing.agents,
+                sessions,
+                depends_on,
+                usage,
+                reason,
+                operation,
+            );
+            dto.host_daemon_id = daemon_id.clone();
+            dto.host_pending = parts.unplaced.contains(&id);
+            dto.stacked_on = stacked_on;
+            dto.workflow = workflow;
+            dto.steps = steps;
+            if let Some(remote) = parts.remote_contexts.get(&id).cloned() {
+                add_execution_context(&mut dto, remote, &daemon_id)?;
+            }
+            Ok(dto)
+        })
+        .collect()
+}
+
+/// Name the source of a task this daemon runs for another one.
+fn add_execution_context(
+    dto: &mut TaskDto,
+    remote: store::RemoteTaskContext,
+    daemon_id: &str,
+) -> Result<(), StoreError> {
+    let request: ariadne_api::tasks::CreateRemoteTaskRequest =
+        serde_json::from_str(&remote.request).map_err(|e| StoreError::Invalid(e.to_string()))?;
+    dto.workflow = (!remote.workflow.is_empty()).then(|| remote.workflow.clone());
+    dto.steps = request.workflow.steps.clone();
+    dto.execution_context = Some(ariadne_api::tasks::TaskExecutionContext {
+        source_daemon_id: remote
+            .source_goal_id
+            .is_empty()
+            .then(|| remote.source_daemon_id.clone()),
+        source_goal: (!remote.source_goal_id.is_empty()).then_some(
+            ariadne_api::tasks::SourceGoalReference {
+                daemon_id: remote.source_daemon_id,
+                goal_id: remote.source_goal_id,
+                title: remote.source_title,
+                description: remote.source_description,
+            },
+        ),
+        execution_owner: daemon_id.to_string(),
+        workflow: ariadne_api::tasks::TaskWorkflowContext {
+            name: remote.workflow,
+            steps: request.workflow.steps,
+        },
+        revision: remote.revision,
+        authorized: remote.authorized_revision.is_some(),
+        authorized_revision: remote.authorized_revision,
+        move_id: remote.move_id,
+    });
+    Ok(())
 }
 
 /// [`session_dto`] with what the session has spent, and the column its
@@ -504,30 +537,14 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
 }
 
 /// What a task has spent, arranged the way it is read: one entry per agent
-/// in column order, and the total of every session on the task.
+/// in column order, and the total of every session on the task. `unstaffed`
+/// holds the skills of each agent in `spent` that is not in `agents`.
 ///
 /// The total is every session of the task, not only those of the agents the
 /// task is staffed with today — a task re-staffed keeps what the first
 /// staffing spent, and a total that did not count it would not add up. An
 /// agent no longer staffed is listed after those that are, for the same
 /// reason, with no column of its own.
-async fn task_usage(
-    store: &Store,
-    task_id: &str,
-    agents: &[(store::TaskAgent, Vec<String>)],
-) -> Result<TaskUsageDto, StoreError> {
-    let spent = store.task_usage(task_id).await?;
-    let mut unstaffed = HashMap::new();
-    for p in &spent {
-        if agents.iter().all(|(agent, _)| agent.id != p.agent_id) {
-            unstaffed.insert(p.agent_id.clone(), agent_skills(store, &p.agent_id).await);
-        }
-    }
-    Ok(arranged_usage(spent, agents, &unstaffed))
-}
-
-/// [`task_usage`] with everything loaded: `unstaffed` holds the skills of
-/// each agent in `spent` that is not in `agents`.
 fn arranged_usage(
     spent: Vec<AgentUsage>,
     agents: &[(store::TaskAgent, Vec<String>)],
