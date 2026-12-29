@@ -667,7 +667,7 @@ async fn available_commands_reach_the_trajectory_without_storage() {
 }
 
 /// A listed slash command reaches the agent unchanged, and so does every
-/// later prompt: only the first turn of a session carries the seat brief, on
+/// later prompt: only the first turn of a launch carries the seat brief, on
 /// an agent that takes it in a turn (006).
 #[tokio::test]
 async fn only_available_slash_commands_skip_the_system_prompt() {

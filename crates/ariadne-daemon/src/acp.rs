@@ -4224,8 +4224,8 @@ async fn run_protocol(
     }
 
     let capable = takes_system_prompt(&initialized);
-    // A session has its brief once a prompt of it recorded one. A slash
-    // command records none, so the brief is then still to be delivered.
+    // The first prompt that goes with a system prompt records it as the
+    // brief. A session with no record sends the brief of this launch.
     let delivered = match capable {
         true => recorded_brief(&rpc.sink).await?,
         false => None,

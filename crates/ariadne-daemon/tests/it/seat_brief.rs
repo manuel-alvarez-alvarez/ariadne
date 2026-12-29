@@ -3,7 +3,7 @@
 //! The MCP server's instructions carry both for every seat. No adapter is
 //! proven to keep those instructions in its real system prompt through a
 //! compaction, so an agent that takes no system prompt gets the seat text and
-//! the skill index ahead of the first turn of a session, and again ahead of
+//! the skill index ahead of the first turn of a launch, and again ahead of
 //! the first turn after a model switch. Every other turn is its own text
 //! alone.
 //!
@@ -121,7 +121,7 @@ async fn a_claude_agent_gets_the_seat_brief_first_and_each_later_turn_word_for_w
     assert_eq!(turn(&h, &session, nudge).await, nudge);
 }
 
-/// The first turn of a session, and the first turn after a model switch,
+/// The first turn of a launch, and the first turn after a model switch,
 /// carry the seat text and the skill index ahead of their own text. Every
 /// other turn is its own text alone.
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch() {
 }
 
 /// A prompt of the trajectory holds the seat brief that it carried, as its
-/// own field. The prompt of the first turn of a session and the first one
+/// own field. The prompt of the first turn of a launch and the first one
 /// after a model switch hold it, each other prompt holds none, and `text`
 /// is the text as it was submitted.
 #[tokio::test]
@@ -357,11 +357,16 @@ async fn a_session_resumed_before_its_first_prompt_still_gets_and_records_the_br
 
         let sent = relaunch_turn(&h, &session, "Go on.").await;
 
-        let expected = match capable {
-            true => "Go on.".to_string(),
-            false => format!("{brief}\n\nGo on."),
+        let (expected, system) = match capable {
+            true => ("Go on.".to_string(), as_system_prompt(&brief)),
+            false => (format!("{brief}\n\nGo on."), json!(null)),
         };
         assert_eq!(sent, expected, "{method}, capable: {capable}");
+        assert_eq!(
+            system_prompts(&h, method),
+            vec![system],
+            "{method}, capable: {capable}"
+        );
         assert_eq!(
             briefs(&h, &session).await,
             vec![json!(brief)],
