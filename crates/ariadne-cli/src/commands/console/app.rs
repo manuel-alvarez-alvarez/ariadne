@@ -274,7 +274,11 @@ impl Host for Posts<'_> {
             .send_no_content(
                 http::Method::POST,
                 &format!("/v1/sessions/{}/console/input", self.id),
-                Some(&ConsoleInputRequest { text, delivery }),
+                Some(&ConsoleInputRequest {
+                    text,
+                    delivery,
+                    attachments: Vec::new(),
+                }),
             )
             .await
             .map_err(|e| e.human())

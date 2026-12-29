@@ -222,6 +222,45 @@ pub struct ConsoleInputRequest {
     /// What a turn that runs does with the text. A request without it queues.
     #[serde(default, skip_serializing_if = "InputDelivery::is_queue")]
     pub delivery: InputDelivery,
+    /// The images and files that go with the text, in order: at most 8.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<InputAttachment>,
+}
+
+/// An image or a file that goes with console input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InputAttachment {
+    /// Refused where the `prompt_capabilities` of the session take no image.
+    Image {
+        /// An `image/*` type.
+        mime_type: String,
+        /// The bytes in base64, at most 1 MiB of it.
+        data: String,
+    },
+    /// The agent gets the text of a file of up to 256 KiB where it takes
+    /// embedded context. It gets a link to every other file or directory.
+    File {
+        /// Relative to the working directory of the session, and inside it.
+        path: String,
+    },
+}
+
+/// Query of `GET /v1/sessions/{id}/console/files`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ConsoleFilesQuery {
+    /// Text the path contains, case-insensitive. Empty matches every path.
+    #[serde(default)]
+    pub query: String,
+}
+
+/// What `GET /v1/sessions/{id}/console/files` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ConsoleFilesDto {
+    /// Relative to the working directory of the session, the best match
+    /// first: at most 50. A directory ends in `/`.
+    pub paths: Vec<String>,
 }
 
 /// When console input reaches an agent whose turn runs. Between turns both

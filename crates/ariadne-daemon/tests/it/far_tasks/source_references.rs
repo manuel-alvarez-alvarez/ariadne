@@ -1975,10 +1975,11 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
     );
 }
 
-#[tokio::test]
-async fn source_console_reads_and_answers_the_worker_login() {
+/// A far task whose agent runs `scripted` on the worker, and the id the source
+/// gives that agent's session.
+async fn agent_on_worker(scripted: Value) -> (Pair, ariadne_store::AgentSession, String) {
     let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Login", &[]).await;
+    let source = draft(&p, &goal, "Far", &[]).await;
     activate(&p.local, &goal).await;
     eventually(TIMEOUT, "the worker draft to be authorized", async || {
         let task: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
@@ -1992,9 +1993,6 @@ async fn source_console_reads_and_answers_the_worker_login() {
         std::path::Path::new(&repo.path),
         &format!("git remote set-url origin {}", repo.path),
     );
-    let mut scripted = script();
-    scripted["auth_required_at"] = json!("session/new");
-    scripted["auth_methods"] = json!([{"id":"browser","name":"Browser"}]);
     p.far.agent.reprogram(scripted);
     let agent = p
         .far
@@ -2010,6 +2008,15 @@ async fn source_console_reads_and_answers_the_worker_login() {
         .await
         .unwrap();
     let alias = format!("far~{}~{}", source.id, session.id);
+    (p, session, alias)
+}
+
+#[tokio::test]
+async fn source_console_reads_and_answers_the_worker_login() {
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([{"id":"browser","name":"Browser"}]);
+    let (p, _, alias) = agent_on_worker(scripted).await;
     let trajectory = format!("/v1/sessions/{alias}/trajectory");
     eventually(TIMEOUT, "the worker login on the source", || async {
         let snapshot: Value = p.local.get(&trajectory).await;
@@ -2067,6 +2074,51 @@ async fn source_console_reads_and_answers_the_worker_login() {
         p.far.agent.calls_of("authenticate")[0]["methodId"],
         "browser"
     );
+}
+
+/// The worker reads the file and lists the paths, in its own worktree. An
+/// input passes the 2 MB that other forwarded calls keep to.
+#[tokio::test]
+async fn source_console_attaches_the_files_of_the_worker() {
+    let mut scripted = script();
+    scripted["capabilities"]["promptCapabilities"] =
+        json!({"image": true, "embeddedContext": true});
+    let (p, session, alias) = agent_on_worker(scripted).await;
+    let worktree = session.worktree_path.unwrap();
+    std::fs::write(format!("{worktree}/on-worker.md"), "from the worker").unwrap();
+    eventually(TIMEOUT, "the capabilities on the source", async || {
+        let snapshot: Value = p
+            .local
+            .get(&format!("/v1/sessions/{alias}/trajectory"))
+            .await;
+        snapshot["session"]["prompt_capabilities"]
+            == json!({"image": true, "embedded_context": true})
+    })
+    .await;
+
+    let found: Value = p
+        .local
+        .get(&format!("/v1/sessions/{alias}/console/files?query=on-w"))
+        .await;
+    assert_eq!(found, json!({"paths": ["on-worker.md"]}));
+    let image = json!({"type": "image", "mime_type": "image/png", "data": "A".repeat(700 * 1024)});
+    let (status, answer) = p
+        .local
+        .send(post_json(
+            &format!("/v1/sessions/{alias}/console/input"),
+            json!({"text": "read", "attachments":
+                   [{"type": "file", "path": "on-worker.md"}, image, image, image]}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer:?}");
+    eventually(TIMEOUT, "the turn to end on the worker", async || {
+        let events = p.far.store.list_session_events(&session.id).await.unwrap();
+        events.iter().any(|event| event.kind == "stop")
+    })
+    .await;
+    let prompt = p.far.agent.calls_of("session/prompt")[0]["prompt"].clone();
+    assert_eq!(prompt[1]["resource"]["text"], "from the worker");
+    assert_eq!(prompt.as_array().unwrap().len(), 5);
 }
 
 /// Give the far task a branch and a worktree on its worker, to explain in.
