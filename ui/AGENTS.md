@@ -290,8 +290,8 @@ src/
                    and the browser stand-ins the suite shares
 src-tauri/         the Tauri shell: the per-OS webview setup it needs before it
                    opens (`lib.rs`), `release_update` (`update.rs`),
-                   `open_console` (`console.rs`) and the installed-CLI lookup
-                   they share (`cli.rs`)
+                   `open_console` (`console.rs`), the terminal setting it reads
+                   (`terminal.rs`) and the installed-CLI lookup (`cli.rs`)
 ```
 
 Every screen renders under one header bar (`components/app-shell.tsx`), not a
@@ -381,6 +381,7 @@ the host first; below, the host is left out of each key for brevity:
 ["sessions",     "detail", id, "questions", { stamp }]
 ["sessions",     "detail", id, "pending-permission", { stamp }]
 ["sessions",     "detail", id, "login", { since }]
+["sessions",     "detail", id, "files", { query }]
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
 ["sessions",     "detail", id, "trajectory-steps", turnId, { subagentId, steps }]

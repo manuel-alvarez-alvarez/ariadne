@@ -51,6 +51,13 @@ Saving the address starts a connection attempt; it does not confirm a connection
 Expand Daemon setup help for startup and TCP listener instructions.
 Use Retry connection after checking the setup. The other settings apply immediately.
 
+In the desktop app, **Terminal** picks where **Open console** runs. Automatic
+lets the system pick. The list has the known terminals installed on this
+machine, and **Custom command** takes any other one: a program and its
+arguments, with `{command}` where the attach command goes, such as
+`wezterm start -- {command}`. No shell reads the line. The choice is kept on
+this machine, in `terminal.json` in the app's configuration directory.
+
 That daemon is `local`. The app also reads every host its `GET /v1/hosts`
 lists: the `[hosts.<name>]` tables of its `config.toml`. The Hosts screen
 (`#/hosts`) lists each host's name, kind, status, endpoint and error, as
@@ -177,12 +184,17 @@ the chords above, under one heading for each zone:
 |---|---|---|
 | Input | `Enter` | send the prompt |
 | Input | `Shift+Enter` | add a line |
-| Input | `⌘Enter` | send now: during a turn, steer it or interrupt it |
+| Input | `⌘Enter` | send now: steer or interrupt; from an empty box, the first queued |
 | Input | `↑ ↓` | box rows, then prompt history; the draft comes back |
 | Input | `Esc` | cancel the running turn; idle and empty, go to the transcript |
 | Input | `/` | open the slash commands |
 | Input | `↑ ↓ Enter` | pick and complete a slash command |
 | Input | `End` | in an empty box, follow the newest output |
+| Queue | `Tab` | reach a queued message and its buttons |
+| Queue | `Enter` | take the message back to edit it |
+| Queue | `Delete` | remove the message |
+| Queue | `Alt+↑ ↓` | move the message |
+| Queue | `⌘Enter` | send the message now |
 | Permission | `↑ ↓` | pick an option, from an empty box |
 | Permission | `1-9` | pick the option of that number |
 | Permission | `Enter` | answer with the picked option |

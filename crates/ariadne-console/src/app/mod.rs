@@ -39,7 +39,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use tokio::time::interval;
 
-use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionDto};
+use ariadne_api::sessions::{AnswerQuestionRequest, InputAttachment, InputDelivery, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
     QuestionStepDto, QueuedMessageDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
@@ -51,6 +51,7 @@ use ariadne_core::Seat;
 use crate::fields::{self, FormField};
 use crate::trajectory::{Printer, Touched, View, step_id};
 
+mod attach;
 mod commands;
 mod detail;
 mod draw;
@@ -58,6 +59,7 @@ mod form;
 mod history;
 mod input;
 mod login;
+mod queue;
 mod reads;
 mod runs;
 mod scroll;
@@ -69,6 +71,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 
+pub use attach::Attached;
 use form::FormState;
 pub use history::{PAGE as HISTORY_PAGE, reach_back};
 use history::{from_console, prompt_text, typed};
@@ -115,6 +118,65 @@ pub trait Host {
         text: String,
         delivery: InputDelivery,
     ) -> impl Future<Output = Result<(), String>> + Send;
+
+    /// Whether this host takes attachments (008, rule 75). The console of a
+    /// host that takes none offers none.
+    fn attaches(&self) -> bool {
+        false
+    }
+
+    /// Post a typed prompt with its images and files.
+    fn send_attached(
+        &self,
+        text: String,
+        attachments: Vec<InputAttachment>,
+        delivery: InputDelivery,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (text, attachments, delivery);
+        std::future::ready(Err(NO_ATTACHMENTS.to_string()))
+    }
+
+    /// The paths of the working directory of the session that match `query`.
+    fn files(&self, query: &str) -> impl Future<Output = Result<Vec<String>, String>> + Send {
+        let _ = query;
+        std::future::ready(Err(NO_ATTACHMENTS.to_string()))
+    }
+
+    /// The image file at `path`, on the machine of the terminal.
+    fn image(&self, path: &str) -> impl Future<Output = Result<InputAttachment, String>> + Send {
+        let _ = path;
+        std::future::ready(Err(NO_ATTACHMENTS.to_string()))
+    }
+
+    /// Take the queued message `id` out of the queue, and give it back.
+    fn remove_queued(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<QueuedMessageDto, String>> + Send {
+        let _ = id;
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// Move the queued message `id` to `position` in the queue.
+    fn move_queued(
+        &self,
+        id: &str,
+        position: usize,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (id, position);
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// Send the queued message `id` now.
+    fn send_queued(&self, id: &str) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = id;
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// The queue as the session holds it now, for a refused change.
+    fn queued(&self) -> impl Future<Output = Result<Vec<QueuedMessageDto>, String>> + Send {
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
 
     /// Answer the agent's question `question_id` (021).
     fn answer(
@@ -239,6 +301,12 @@ pub trait Host {
     fn copy(&self, text: String);
 }
 
+/// What a host that takes no attachments says.
+const NO_ATTACHMENTS: &str = "this console attaches nothing";
+
+/// What a host that holds no queue says to a change of it.
+const NO_QUEUE: &str = "this console changes no queue";
+
 /// What a key or a click asked the console to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -249,6 +317,26 @@ pub enum Action {
     Send(String),
     /// Post this typed prompt for the turn that runs to take now.
     SendNow(String),
+    /// Post this typed prompt with the images and files of the draft.
+    SendAttached {
+        text: String,
+        attachments: Vec<Attached>,
+        delivery: InputDelivery,
+    },
+    /// Read the image at this path and attach it. `pasted` is the paste that
+    /// named it, which is text for the box where the image cannot be read.
+    AttachImage {
+        path: String,
+        pasted: Option<String>,
+    },
+    /// Send the queued message of this id now.
+    SendQueued(String),
+    /// Take the queued message of this id out of the queue.
+    RemoveQueued(String),
+    /// Take the queued message of this id back into the input box.
+    EditQueued(String),
+    /// Move a queued message to this position in the queue.
+    MoveQueued { id: String, position: usize },
     /// Answer the agent's question of this id (021).
     Answer {
         question_id: String,
@@ -277,6 +365,10 @@ pub enum Action {
 pub enum Zone {
     Input,
     Transcript,
+    /// The queued messages above the input box.
+    Queue,
+    /// The attachments of the draft, above the input box.
+    Attachments,
 }
 
 /// One item of the transcript: a turn, or one step or group of steps of an
@@ -570,6 +662,8 @@ pub struct App {
     /// The entries of the daemon's queue seen: each takes one pending prompt
     /// away, once.
     adopted: HashSet<String>,
+    /// The selected queued message: its id, and where it stood.
+    queue_pick: Option<(String, usize)>,
     /// The turns the console has seen: only a turn new to it takes a pending
     /// prompt away.
     known: HashSet<String>,
@@ -595,6 +689,18 @@ pub struct App {
     /// Where each tab not on the screen was left.
     places: HashMap<Option<String>, Place>,
     tick: usize,
+    /// Whether the host takes attachments.
+    attaches: bool,
+    /// The images and files of the draft, in order.
+    attached: Vec<Attached>,
+    /// The attachment at the cursor of their list.
+    attached_pick: usize,
+    /// The query the host answered last, and its paths.
+    files: Option<(String, Vec<String>)>,
+    /// The query the host was asked about last.
+    asked_files: Option<String>,
+    /// The `@` word whose list Escape closed: its row and its start.
+    closed_files: Option<(usize, usize)>,
 }
 
 impl App {
@@ -658,6 +764,7 @@ impl App {
             question_failures: 0,
             pending: VecDeque::new(),
             adopted: HashSet::new(),
+            queue_pick: None,
             known: HashSet::new(),
             notices: Vec::new(),
             shown: BTreeMap::new(),
@@ -670,6 +777,12 @@ impl App {
             tab: None,
             places: HashMap::new(),
             tick: 0,
+            attaches: false,
+            attached: Vec::new(),
+            attached_pick: 0,
+            files: None,
+            asked_files: None,
+            closed_files: None,
         }
     }
 
@@ -713,6 +826,7 @@ impl App {
                 self.run_loads.clear();
                 self.question_failures = 0;
                 self.asked_questions.clear();
+                self.asked_files = None;
                 let view = View::new(*snapshot);
                 self.live = true;
                 let ids: Vec<String> = view.turns().iter().map(|turn| turn.id.clone()).collect();
@@ -783,13 +897,6 @@ impl App {
         self.shown.insert(turn.id.clone(), turn);
     }
 
-    /// The messages that wait behind a turn, as the daemon lists them.
-    fn queued(&self) -> &[QueuedMessageDto] {
-        self.view
-            .as_ref()
-            .map_or(&[], |view| &view.session().queued)
-    }
-
     /// Let the daemon's queue stand for each prompt it lists, so that the
     /// prompt shows once.
     fn adopt_queued(&mut self) {
@@ -824,6 +931,7 @@ impl App {
     /// an item gone goes to the nearest item drawn, and an open turn with no
     /// steps to show asks the host for them.
     fn settle(&mut self) {
+        self.settle_queue();
         self.settle_runs();
         self.settle_login();
         // The tab of a subagent the session no longer lists goes back to
@@ -1055,6 +1163,8 @@ impl App {
         self.answered_permissions.retain(|_, option| option != sent);
         if let Some(at) = self.pending.iter().rposition(|pending| pending == sent) {
             self.pending.remove(at);
+            // A prompt goes back to the box it was typed in (rule 75).
+            self.input.pull(sent);
         }
         self.failed(reason);
     }
@@ -1529,6 +1639,9 @@ impl App {
             TermEvent::Paste(text) => {
                 self.armed = false;
                 self.zone = Zone::Input;
+                if let Some(action) = self.pasted_image(&text) {
+                    return action;
+                }
                 self.input.paste(&text);
                 self.edited();
                 Action::None
@@ -1627,6 +1740,23 @@ impl App {
             self.show(None);
             return Action::None;
         }
+        if queue::opens_queue(key) {
+            match self.zone {
+                Zone::Queue => self.zone = Zone::Input,
+                _ => self.focus_queue(),
+            }
+            return Action::None;
+        }
+        if attach::opens_attached(key) {
+            self.focus_attached();
+            return Action::None;
+        }
+        if self.zone == Zone::Queue {
+            return self.queue_key(key);
+        }
+        if self.zone == Zone::Attachments && !sends_now(key) {
+            return self.attached_key(key);
+        }
         // The key that sends now is the same in both zones.
         if sends_now(key) {
             return self.input_key(key);
@@ -1659,7 +1789,7 @@ impl App {
             return Action::CancelSubagent(subagent_id);
         }
         match self.zone {
-            Zone::Input => self.input_key(key),
+            Zone::Input | Zone::Queue | Zone::Attachments => self.input_key(key),
             Zone::Transcript => {
                 let action = self.transcript_key(key);
                 self.activate_item();
@@ -1736,6 +1866,13 @@ impl App {
             return action;
         }
 
+        if ctrl && key.code == KeyCode::Char('v') && self.takes_attachments() {
+            return self.attach_typed();
+        }
+
+        if let Some(action) = self.file_key(key) {
+            return action;
+        }
         if let Some(action) = self.suggest_key(key) {
             return action;
         }
@@ -1757,15 +1894,19 @@ impl App {
                 self.input.newline();
                 Action::None
             }
+            KeyCode::Enter
+                if !now && !self.attached.is_empty() && self.input.joined().trim().is_empty() =>
+            {
+                self.say(attach::NEEDS_TEXT);
+                Action::None
+            }
             KeyCode::Enter => match self.input.take() {
                 Some(text) => {
                     self.pending.push_back(text.clone());
                     self.follow();
-                    match now {
-                        true => Action::SendNow(text),
-                        false => Action::Send(text),
-                    }
+                    self.submitted(text, now)
                 }
+                None if now && self.login().is_none() => self.send_first_queued(),
                 None => Action::None,
             },
             _ => {
@@ -1775,6 +1916,25 @@ impl App {
         };
         self.edited();
         action
+    }
+
+    /// What sends the prompt `text`, with the attachments of the draft.
+    fn submitted(&mut self, text: String, now: bool) -> Action {
+        if self.attached.is_empty() {
+            return match now {
+                true => Action::SendNow(text),
+                false => Action::Send(text),
+            };
+        }
+        self.zone = Zone::Input;
+        Action::SendAttached {
+            text,
+            attachments: std::mem::take(&mut self.attached),
+            delivery: match now {
+                true => InputDelivery::Now,
+                false => InputDelivery::Queue,
+            },
+        }
     }
 
     /// Give the keys to the transcript, its cursor on the newest turn where
@@ -2261,6 +2421,7 @@ where
     H: Host + Sync,
     E: Stream<Item = std::io::Result<TermEvent>> + Unpin,
 {
+    app.attaches = host.attaches();
     let mut source = std::pin::pin!(source);
     let mut ticker = interval(TICK);
 
@@ -2331,6 +2492,36 @@ where
                 Action::Quit => return Ok(()),
                 Action::Send(text) => post(app, host, text, InputDelivery::Queue).await,
                 Action::SendNow(text) => post(app, host, text, InputDelivery::Now).await,
+                Action::SendAttached {
+                    text,
+                    attachments,
+                    delivery,
+                } => {
+                    let sent = attachments.iter().map(|one| one.attachment.clone());
+                    if let Err(reason) = host
+                        .send_attached(text.clone(), sent.collect(), delivery)
+                        .await
+                    {
+                        app.refused(&text, &reason);
+                        app.attached = attachments;
+                    }
+                }
+                Action::AttachImage { path, pasted } => match host.image(&path).await {
+                    Ok(image) => app.image_read(&path, pasted.is_none(), image),
+                    Err(reason) => app.image_refused(pasted, &reason),
+                },
+                Action::SendQueued(id) => {
+                    if let Err(reason) = host.send_queued(&id).await {
+                        queue::refused(app, host, &reason).await;
+                    }
+                }
+                Action::RemoveQueued(id) => queue::remove(app, host, &id, false).await,
+                Action::EditQueued(id) => queue::remove(app, host, &id, true).await,
+                Action::MoveQueued { id, position } => {
+                    if let Err(reason) = host.move_queued(&id, position).await {
+                        queue::refused(app, host, &reason).await;
+                    }
+                }
                 Action::Answer {
                     question_id,
                     answer,

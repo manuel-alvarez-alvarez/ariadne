@@ -9,11 +9,11 @@ use std::path::PathBuf;
 
 use crate::common::{
     Harness, RUNS_OUT, TIMEOUT, as_session, eventually, eventually_some, harness, next_event,
-    put_json, sh, store_copy, test_pin,
+    patch_json, put_json, sh, store_copy, test_pin,
 };
 use crate::host_health::{Health, listed, serve_on_tcp};
 use ariadne_api::HealthResponse;
-use ariadne_api::hosts::{HostDto, HostStatus, PressureLevel};
+use ariadne_api::hosts::{HostColor, HostDto, HostStatus, PressureLevel};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{GoalStatus, TaskStatus};
@@ -215,6 +215,31 @@ async fn the_health_and_the_local_host_carry_the_latest_sample_of_the_machine() 
     let listed = local(&h).await;
     assert_eq!(listed.stats.map(|s| s.cores), Some(stats.cores));
     assert!(listed.pressure.is_some());
+}
+
+/// The `host_updated` event of a sample carries the whole row of `local`, its
+/// selected colour included: a client replaces its row with the event's.
+#[tokio::test]
+async fn a_sample_publishes_the_local_host_with_its_color() {
+    let h = harness().timeouts(timeouts()).host_load(CALM).await;
+    let _: Value = h
+        .json(
+            patch_json("/v1/hosts/local", json!({"color": "orange"})),
+            StatusCode::OK,
+        )
+        .await;
+    let mut events = h.bus.subscribe();
+    // Only a sample moves the hold, so the held row is one a sample published.
+    push_limits(&h, limits(Some(0.0))).await;
+    let sampled = next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::HostUpdated(host) if host.name == "local" && host.held),
+    )
+    .await;
+    let DomainEvent::HostUpdated(published) = sampled.event else {
+        unreachable!()
+    };
+    assert_eq!(published.color, Some(HostColor::Orange));
 }
 
 /// A daemon that samples nothing yet has no stats in its health, and

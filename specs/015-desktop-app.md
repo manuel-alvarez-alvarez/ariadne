@@ -6,6 +6,7 @@ areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
   - ui/src/components/release-updates.test.tsx
+  - ui/src/components/terminal-settings.test.tsx
   - ui/src/features/**/*.test.tsx
   - ui/src/features/**/*.browser.test.tsx
   - ui/src/features/**/*.test.ts
@@ -254,24 +255,27 @@ Out: the daemon endpoints themselves (012).
    Development event payload debug lines are outside telemetry.
 7. Query keys follow one convention, so an event knows which caches it
    invalidates.
-7. The Tauri shell holds only two commands, `release_update` and
-   `open_console`, and `ui/src-tauri` is excluded from the cargo workspace, so
-   a workspace build never builds the app. Both find the CLI that the installer
-   recorded (`cli.rs`).
+7. The Tauri shell holds only four commands, `release_update`, `open_console`,
+   `terminal_settings` and `set_terminal`, and `ui/src-tauri` is excluded from
+   the cargo workspace, so a workspace build never builds the app. The first
+   two find the CLI that the installer recorded (`cli.rs`).
    `open_console(id, host)` opens a terminal on this machine that runs
    `<cli> attach <id>`, with `--host <host>` when `host` is set (`null` is the
    local host). It refuses an empty `id` or `host`, or one with a character
    outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, and the error names the bad
    argument. It passes each argument as one process argument and never builds a
-   shell string; on macOS the arguments reach AppleScript as `argv`. The OS
-   picks the terminal, with no setting: macOS runs Terminal.app through
-   `osascript`; Linux tries `$TERMINAL`, `x-terminal-emulator`,
+   shell string; on macOS the arguments reach AppleScript as `argv`. The
+   user picks the terminal in Settings (rule 7a). With the default,
+   Automatic, the OS picks it: macOS runs, through `osascript`,
+   Ghostty when it is the default app for `.command` files, then
+   Terminal.app, which is also the choice when any other app is the default;
+   Linux tries `$TERMINAL`, `x-terminal-emulator`,
    gnome-terminal, konsole, kitty, alacritty, then xterm; Windows tries `wt`,
    then `cmd /c start`. The choice is a pure function of the OS, the
-   environment and a probe for each binary. A terminal counts as started
+   environment, that default app and a probe for each binary. A terminal counts as started
    when it has exited with success or is still running after 300 ms; one that
    exits with a failure in that time (no display, or `osascript` cannot reach
-   Terminal) hands over to the next. The command returns at that point at the
+   the terminal) hands over to the next. The command returns at that point at the
    latest, and never waits for the terminal to close. When none starts, it
    returns an error that names the terminals it tried, including `Terminal.app`
    on macOS. On Windows the arguments are never joined into a `cmd`
@@ -280,6 +284,26 @@ Out: the daemon endpoints themselves (012).
    attach <id>` starts in the CLI's directory and names only the file, so
    `&`, `^`, `%` and `;` in the directory are never parsed by `cmd`. The capabilities file
    grants it nothing extra, and the shell has no shell plugin.
+   7a. Settings has a Terminal field, in the desktop app only. It offers
+   Automatic, each known terminal installed on this machine, and Custom
+   command. macOS knows Terminal.app, Ghostty, iTerm2, kitty, Alacritty and
+   WezTerm; Linux knows Ghostty, GNOME Terminal, Konsole, kitty, Alacritty,
+   WezTerm and xterm; Windows knows Windows Terminal, Command Prompt,
+   Alacritty and WezTerm. Automatic or a known terminal is saved when picked,
+   and a custom command on Enter or its Save command button. A custom command
+   is a program, by name or full path, and arguments. Exactly one argument is
+   `{command}`, which becomes the separate arguments of the attach command.
+   Quotes group a word and a backslash escapes a character (not on Windows);
+   no shell reads the line. The native side validates the choice and keeps it
+   in `terminal.json` in the app's configuration directory of this machine,
+   never in the daemon. `open_console` reads it there and takes no program
+   from its caller. A picked terminal that is gone or does not start is an
+   error that names it, and no other terminal opens. A picked terminal that is
+   gone stays in the list, marked "not installed". A file that cannot be read,
+   or whose choice is not valid on this OS, is an error in Settings and on
+   "Open console" until a new choice is saved. Settings then selects no
+   terminal, so each choice, Automatic included, can be saved. Settings looks
+   for the installed terminals again each time it opens.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
    renderer aborts with `EGL_BAD_PARAMETER` on some systems; this stops that
@@ -452,8 +476,8 @@ Out: the daemon endpoints themselves (012).
 22b. The composer (`console/composer.tsx`) starts at one line and grows with
     newlines and pasted text to six lines, then scrolls inside. Send is an icon
     button with a tooltip at its right edge, aligned with its last line and never
-    wrapping under it, disabled while the draft is blank or the session is not
-    live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
+    wrapping under it, disabled while the draft is blank with no attachment (rule
+    22j) or the session is not live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
@@ -464,7 +488,8 @@ Out: the daemon endpoints themselves (012).
     of any newer draft, and gives the composer the keyboard. Refused messages are
     retained with the console's state (rule 99g), so Expand, Collapse and a
     change of tab keep them, and a send that fails after the pane was
-    replaced shows in the pane now mounted.
+    replaced shows in the pane now mounted. A refused message with attachments
+    goes back to the composer instead (rule 22m).
 22e. A plus menu beside the composer searches, by name and description, the
     agent's commands (rule 23c) and these actions: Switch agent/model, where
     the session's goal is not cancelled; Resume, only while the session is
@@ -550,8 +575,9 @@ Out: the daemon endpoints themselves (012).
     `interrupt`. Its title names the action and the chord. In a narrow console
     its words are cut, and the input and each control stay inside
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
-    and the chord sends as Enter does. With a blank draft, neither sends
-    anything, and no queued message goes again. While a permission waits, the
+    and the chord sends as Enter does. With a blank draft, the button sends
+    nothing, and the chord sends the first queued message now (rule 22i).
+    With no queued message, it sends nothing. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
     completes the command as Enter does (rule 23c). The Retry of a refused
     message (rule 22d) queues it
@@ -573,6 +599,75 @@ Out: the daemon endpoints themselves (012).
     `::leaves a steered message with no text out of the prompt history`,
     `::recalls each prompt once after one sent now overtakes a queued one`,
     `::keeps the answer of a turn of no segments that holds a steered message`).
+22i. The queued messages of the user (021, rule 31) show in a list over the
+    composer, in order, and not in the transcript. A prompt that the daemon
+    does not list yet shows in the transcript (rule 95). Each row has the
+    buttons Send now, Edit, Move up, Move down and Remove. Tab reaches a row.
+    On a row, Enter takes the message back into the composer, ahead of a
+    draft. Delete or Backspace removes it, Alt+Up and Alt+Down move it, and
+    ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
+    change shows a toast, and the console reads the queue again. A later change
+    of the queue takes no focus from another control. A message with no text
+    shows `(attachments only)`. Edit gives back no attachment, so it is
+    disabled on that row, and Enter leaves the row in the queue
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::leaves a queued message of attachments alone in the queue on Edit`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::names a queued message of attachments alone`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
+    `::removes, moves and sends a queued message from the keyboard`,
+    `::takes a queued message back into the composer ahead of the draft`,
+    `::sends the first queued message on Ctrl+Enter from an empty composer`,
+    `::sends the draft now on Ctrl+Enter, and leaves the queue as it is`,
+    `::shows a prompt typed during a turn only where the daemon lists it`,
+    `::reads the queue again when a change is refused`,
+    `::leaves the keyboard in the composer when the queue changes after a move`).
+22j. A message can carry attachments (rule 22 posts them as `attachments`, 012):
+    images, and paths of the session's working directory. The composer shows
+    each attachment of the draft by name, with a button that removes it. Send
+    takes a message of attachments alone. A message with no attachment has no
+    `attachments` field. The console's state keeps the attachments with the
+    draft (rule 99g). A draft with an attachment is not an empty input: Enter
+    sends it, and answers no permission
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::answers no permission with Enter from a draft of attachments alone`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::attaches the images chosen in the file dialog, and removes one`,
+    `::keeps the attachments of the draft when the console is mounted again`,
+    `ui/src/features/sessions/console/composer.test.tsx::sends with Enter and the Send control, and keeps a newline, a composition and a paste`).
+22k. While the cursor is in a word that starts with `@`, a list shows the paths
+    that `GET /v1/sessions/{id}/console/files?query=` gives for the rest of the
+    word, or says "no matching file". The keys and the click are those of rule
+    23c. A picked path completes the word to `@path` and becomes a file
+    attachment. Removing the attachment leaves the text as it is. While the
+    paths of the word are read, Enter picks nothing and sends nothing. A long
+    list scrolls inside itself. The caret stays on the line of the picked path
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the caret on the line of a path completed before a newline`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::scrolls a long list of paths inside itself, and keeps the console in place`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::picks no path of an older query while the new one is read`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
+    `::completes a path on a click, and says where no file matches`).
+22l. An image attaches by a paste in the composer, by a drop on the console, or
+    from the file dialog of the `Attach image` button, inside the message box.
+    A paste that also holds text pastes the text too. A dropped or chosen file
+    that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
+    false, the button is disabled with the reason "This agent takes no images.",
+    and a paste or a drop says the same, also for a drop with other files. The Tauri window leaves drops to the
+    webview (`dragDropEnabled: false`)
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::lets the text beside a pasted image paste`,
+    `::attaches a dropped image, and says why it takes no other file`,
+    `::says why a chosen file that is no image is refused`,
+    `::says that the agent takes no images when a drop mixes them with other files`,
+    `::disables the image control with a reason where the agent takes no image`,
+    `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
+22m. A refused input shows its reason over the message box. It keeps the draft
+    and its attachments: a refused message with attachments goes back to the
+    composer, in front of any newer draft, with each path once
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the draft and its attachments when the input is refused, and shows the reason`,
+    `::puts a refused message in front of the newer draft, with each path once`).
+22n. The transcript shows the images and the file rows of a sent message under
+    its text. In the packaged app, an image of the daemon shows from a `blob:`
+    URL, since rule 46 permits no image from the daemon's address
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::shows the attachments of a sent message in the transcript`,
+    `ui/src/features/sessions/trajectory/content-blocks.test.tsx::shows a daemon image of the packaged app from a blob: URL, which it frees after`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream
@@ -1282,6 +1377,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     from the app itself (`frame-src 'self'`), which is what lets the Dashboards
     screen's iframe (rule 37) open at all. It permits no objects, bases,
     embedded ancestors or evaluated script.
+46a. A file dropped where nothing takes it does not open in the webview
+    (`ui/src/hooks/use-ignore-file-drops.test.tsx::keeps the webview from opening a dropped file, and leaves a dragged text alone`).
 47. A click on an external `<a>`, anywhere in the app, opens it in the
     system's default browser instead of the webview, which otherwise ignores
     `target="_blank"` and has no opener wired in. The handler permits only
@@ -1994,7 +2091,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
 
-81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
+81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics, the terminal (rule 7a) and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
 81a. In the packaged app, Settings offers release checks for this machine, the
     connected daemon, and named hosts. Settings identifies the target and
     version before install and shows progress, failures, and relaunch guidance.
@@ -2375,9 +2472,9 @@ history and the `?` overlay (rules 120 to 124).
     prompt's `text` as it was submitted (040), which leaves out the seat
     brief, else its content where a daemon sends no `text`. A prompt that
     only ends with the same text holds another text. Each turn takes one
-    queued prompt, once. A message of the daemon's queue shows as `queued`
-    in any console, and takes the place of the sent prompt of the same text
-    (021 rule 30). A refused prompt stays with Retry and Edit, and where the
+    queued prompt, once. A message of the daemon's queue shows in the list
+    of rule 22i in any console, and takes the place of the sent prompt of the
+    same text (021 rule 30). A refused prompt stays with Retry and Edit, and where the
     echo of an identical send took its entry, the refusal clears the entry
     that echo left behind (rule 95). Stop and Escape post the cancel, and
     ⌘Escape moves the keyboard to the pane's Close button and closes
@@ -4605,6 +4702,26 @@ content blocks that are not text.
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
   `::says the change shows while a session runs, with Start review beside it`,
   `::reads no change of a request Ariadne does not work on, and says why`).
+- The Terminal setting starts what the user picked and nothing else, with each
+  argument whole
+  (`ui/src-tauri/src/terminal.rs::tests::automatic_leaves_the_choice_to_the_os`,
+  `::every_known_terminal_gets_the_command_as_whole_arguments`,
+  `::known_terminals_start_the_way_each_one_takes_a_command`,
+  `::a_known_terminal_that_is_gone_is_an_error_and_stays_listed`,
+  `::a_custom_command_expands_the_placeholder_into_separate_arguments`,
+  `::a_custom_command_is_never_read_by_a_shell`,
+  `::a_custom_command_splits_quotes_and_backslashes_by_os`,
+  `::refuses_a_custom_command_without_one_program_and_one_placeholder`,
+  `::a_custom_program_that_is_not_there_is_named`,
+  `::the_choice_survives_a_restart_and_a_broken_file_is_reported`);
+  Settings shows and saves it
+  (`ui/src/components/terminal-settings.test.tsx::shows nothing in a browser tab`,
+  `::saves a known terminal as soon as it is picked`,
+  `::saves a custom command on Enter without submitting the form around it`,
+  `::shows why a command was refused and keeps what was typed`,
+  `::names a saved terminal that is gone`,
+  `::selects nothing for a setting it cannot read, so Automatic can be saved`,
+  `::looks for installed terminals again each time it opens`).
 - The `open_console` command is registered with `id` and `host`
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the
@@ -4614,6 +4731,9 @@ content blocks that are not text.
   (`::builds_attach_with_the_host_only_when_set`); it keeps each argument whole
   on every OS (`::keeps_each_argument_whole_on_every_os`); it picks the
   terminal by OS (`::macos_runs_terminal_app_through_osascript`,
+  `::macos_tries_ghostty_first_when_it_opens_command_files`,
+  `::macos_keeps_terminal_app_when_another_app_opens_command_files`,
+  `::macos_reads_the_app_that_opens_command_files`,
   `::linux_tries_terminal_variable_then_the_fixed_list_in_order`,
   `::linux_skips_a_terminal_that_is_not_installed`,
   `::windows_tries_wt_then_cmd_start`); it returns without waiting for the

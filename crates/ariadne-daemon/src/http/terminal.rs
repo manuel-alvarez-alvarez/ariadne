@@ -42,6 +42,7 @@ use ariadne_api::sessions::{
     AnswerQuestionRequest, ConsoleLoginRequest, InputDelivery, QuestionDto, TerminalClientMessage,
     TerminalKey, TerminalModifier, TerminalMouse, TerminalServerMessage,
 };
+use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{
     StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
     TrajectoryStepsQuery,
@@ -400,6 +401,33 @@ impl Host for Posts {
         console::take_input(&self.state, &self.id, text, delivery, Vec::new())
             .await
             .map_err(|error| error.body.error.message)
+    }
+
+    async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
+        console::take_queued(&self.state, &self.id, id)
+            .await
+            .map_err(|error| error.body.error.message)
+    }
+
+    async fn move_queued(&self, id: &str, position: usize) -> Result<(), String> {
+        console::move_queued_to(&self.state, &self.id, id, position)
+            .await
+            .map_err(|error| error.body.error.message)
+    }
+
+    async fn send_queued(&self, id: &str) -> Result<(), String> {
+        console::send_queued_now(&self.state, &self.id, id)
+            .await
+            .map_err(|error| error.body.error.message)
+    }
+
+    async fn queued(&self) -> Result<Vec<QueuedMessageDto>, String> {
+        self.state
+            .launcher
+            .acp
+            .queued_messages(&self.id)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     async fn answer(&self, question_id: &str, answer: AnswerQuestionRequest) -> Result<(), String> {

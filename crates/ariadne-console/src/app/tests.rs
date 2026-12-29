@@ -14,7 +14,10 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
-use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionAction, QuestionDto};
+use ariadne_api::sessions::{
+    AnswerQuestionRequest, InputAttachment, InputDelivery, QuestionAction, QuestionDto,
+};
+use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TrajectorySnapshotDto};
 
 use super::*;
@@ -250,9 +253,78 @@ struct Stub {
     sent_now: Arc<Mutex<Vec<String>>>,
     /// Whether a read that asks for raw fails.
     raw_fails: bool,
+    /// The queue the session holds.
+    queue: Arc<Mutex<Vec<QueuedMessageDto>>>,
+    /// Whether the host takes attachments.
+    attaches: bool,
+    /// The paths of the working directory.
+    files: Vec<String>,
+    /// Each prompt sent with attachments.
+    attached: AttachedPrompts,
+    /// The starts of the queries whose paths never come.
+    unanswered: Vec<&'static str>,
+    /// The query whose paths come only once an image is read.
+    late: Option<(&'static str, Arc<tokio::sync::Notify>)>,
 }
 
+type AttachedPrompts = Arc<Mutex<Vec<(String, Vec<InputAttachment>)>>>;
+
 impl Host for Stub {
+    fn attaches(&self) -> bool {
+        self.attaches
+    }
+
+    async fn send_attached(
+        &self,
+        text: String,
+        attachments: Vec<InputAttachment>,
+        _: InputDelivery,
+    ) -> Result<(), String> {
+        self.attached.lock().unwrap().push((text, attachments));
+        match self.refuses {
+            true => Err("the agent of this session takes no images".into()),
+            false => Ok(()),
+        }
+    }
+
+    async fn files(&self, query: &str) -> Result<Vec<String>, String> {
+        if self.unanswered.iter().any(|start| query.starts_with(start)) {
+            std::future::pending::<()>().await;
+        }
+        if let Some((_, gate)) = self.late.as_ref().filter(|(held, _)| *held == query) {
+            gate.notified().await;
+        }
+        Ok(self
+            .files
+            .iter()
+            .filter(|path| path.contains(query))
+            .cloned()
+            .collect())
+    }
+
+    /// Each path that ends in `shot.png` is an image.
+    async fn image(&self, path: &str) -> Result<InputAttachment, String> {
+        if let Some((_, gate)) = &self.late {
+            gate.notify_one();
+        }
+        match path.ends_with("shot.png") {
+            true => Ok(png(path)),
+            false => Err(format!("cannot read {path}")),
+        }
+    }
+
+    async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
+        let mut queue = self.queue.lock().unwrap();
+        match queue.iter().position(|message| message.id == id) {
+            Some(at) => Ok(queue.remove(at)),
+            None => Err("the message is not queued any more".into()),
+        }
+    }
+
+    async fn queued(&self) -> Result<Vec<QueuedMessageDto>, String> {
+        Ok(self.queue.lock().unwrap().clone())
+    }
+
     async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
         if delivery == InputDelivery::Now {
             self.sent_now.lock().unwrap().push(text.clone());
@@ -657,8 +729,8 @@ fn the_daemons_queue_shows_queued_to_a_console_that_did_not_send_it() {
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
 
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ Second"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  Second"), 1, "{screen:#?}");
 }
 
 #[test]
@@ -675,8 +747,8 @@ fn a_sent_prompt_that_the_daemon_queues_shows_once() {
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
 
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ Second"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  Second"), 1, "{screen:#?}");
 }
 
 /// A session with a running turn `t1`, which takes a message sent now as
@@ -706,19 +778,193 @@ fn ctrl_s_sends_the_draft_now_and_enter_queues_it() {
     assert_ne!(empty, Action::SendNow(String::new()));
 }
 
+/// A console on a running turn, with the messages of `texts` queued behind
+/// it as `q1`, `q2` and so on.
+fn queueing(texts: &[&str]) -> App {
+    let mut app = App::new("s1");
+    app.frame(queueing_frame(texts));
+    app
+}
+
+fn queueing_frame(texts: &[&str]) -> Frame {
+    let mut snapshot = snapshot(1, vec![running("t1", "Work", vec![])]);
+    snapshot.session.running_turn_id = Some("t1".into());
+    snapshot.session.queued = queued_messages(texts);
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+fn queued_messages(texts: &[&str]) -> Vec<QueuedMessageDto> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(at, text)| QueuedMessageDto {
+            id: format!("q{}", at + 1),
+            text: (*text).into(),
+        })
+        .collect()
+}
+
 #[test]
-fn ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
+fn the_queued_messages_stand_above_the_input_box_in_order() {
+    let app = queueing(&["first", "second"]);
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+
+    let at = |text: &str| {
+        screen
+            .iter()
+            .position(|row| row.contains(text))
+            .unwrap_or_else(|| panic!("{text}: {screen:#?}"))
+    };
+    assert!(
+        at("○ queued  first") < at("○ queued  second"),
+        "{screen:#?}"
+    );
+    assert!(at("○ queued  second") < at("❯"), "{screen:#?}");
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_sends_the_first_queued_message() {
     for send_now in ["steer", "interrupt"] {
-        let mut app = busy(send_now);
-        typed(&mut app, "one");
-        app.event(key(KeyCode::Enter));
+        let mut app = queueing(&["first", "second"]);
+        let mut session = app.view.as_ref().unwrap().session().clone();
+        session.send_now = serde_json::from_value(json!(send_now)).unwrap();
+        app.frame(Frame::Update(update(
+            2,
+            json!([{"op": "session_patch", "session": session}]),
+        )));
 
-        let sent = app.event(ctrl('s'));
-        let screen = draw(&app, WIDTH, HEIGHT);
-
-        assert_eq!(sent, Action::None, "{send_now}");
-        assert_eq!(count(&screen, "○ queued"), 1, "{send_now}: {screen:#?}");
+        assert_eq!(app.event(ctrl('s')), Action::SendQueued("q1".into()));
     }
+}
+
+#[test]
+fn ctrl_s_sends_no_queued_message_while_a_question_or_a_permission_waits() {
+    let waiting = |frame: Frame| {
+        let Frame::Snapshot(mut snapshot, place) = frame else {
+            panic!("a snapshot opens the console");
+        };
+        snapshot.session.queued = vec![QueuedMessageDto {
+            id: "q1".into(),
+            text: "first".into(),
+        }];
+        let mut app = App::new("s1");
+        app.frame(Frame::Snapshot(snapshot, place));
+        app
+    };
+
+    let mut unread = waiting(asking());
+    assert_eq!(unread.event(ctrl('s')), Action::None);
+
+    let mut blank = waiting(asking());
+    blank.questions_read(vec![form()]);
+    blank.input.pull("  ");
+    assert_eq!(blank.event(ctrl('s')), Action::None);
+
+    let turn = running("t1", "Work", vec![permission()]);
+    let asked = Frame::Snapshot(Box::new(snapshot(1, vec![turn])), None);
+    assert_eq!(waiting(asked).event(ctrl('s')), Action::None);
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing() {
+    let mut app = queueing(&[]);
+
+    assert_eq!(app.event(ctrl('s')), Action::None);
+}
+
+#[test]
+fn ctrl_q_gives_the_queue_the_keys_to_edit_remove_move_and_send() {
+    let mut app = queueing(&["first", "second"]);
+    app.event(ctrl('q'));
+    app.event(key(KeyCode::Down));
+
+    assert_eq!(app.zone(), Zone::Queue);
+    assert_eq!(
+        app.event(TermEvent::Key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::SHIFT
+        ))),
+        Action::MoveQueued {
+            id: "q2".into(),
+            position: 0
+        }
+    );
+    assert_eq!(
+        app.event(TermEvent::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT
+        ))),
+        Action::None,
+        "the last message goes no further down"
+    );
+    assert_eq!(app.event(ctrl('s')), Action::SendQueued("q2".into()));
+    assert_eq!(
+        app.event(key(KeyCode::Char('d'))),
+        Action::RemoveQueued("q2".into())
+    );
+    assert_eq!(
+        app.event(key(KeyCode::Enter)),
+        Action::EditQueued("q2".into())
+    );
+    assert_eq!(app.zone(), Zone::Input);
+    app.event(ctrl('q'));
+    app.event(key(KeyCode::Esc));
+    assert_eq!(app.zone(), Zone::Input);
+}
+
+#[test]
+fn ctrl_q_with_an_empty_queue_leaves_the_keys_in_the_box() {
+    let mut app = queueing(&[]);
+
+    app.event(ctrl('q'));
+
+    assert_eq!(app.zone(), Zone::Input);
+}
+
+#[tokio::test]
+async fn a_message_edited_from_the_queue_goes_back_to_the_box_ahead_of_the_draft() {
+    let mut app = queueing(&["first"]);
+    typed(&mut app, "draft");
+    let mut stub = Stub {
+        queue: Arc::new(Mutex::new(queued_messages(&["first"]))),
+        ..Stub::default()
+    };
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![queueing_frame(&["first"])],
+        vec![ctrl('q'), key(KeyCode::Enter)],
+    )
+    .await;
+
+    assert_eq!(app.input.joined(), "first\ndraft");
+    assert!(stub.queue.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_change_is_said_and_the_queue_is_read_again() {
+    let mut app = queueing(&["gone", "kept"]);
+    let mut stub = Stub {
+        queue: Arc::new(Mutex::new(vec![
+            queued_messages(&["gone", "kept"]).remove(1),
+        ])),
+        ..Stub::default()
+    };
+
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![queueing_frame(&["gone", "kept"])],
+        vec![ctrl('q'), key(KeyCode::Char('d'))],
+    )
+    .await;
+
+    assert_eq!(count(&screen, "not queued any more"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  gone"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  kept"), 1, "{screen:#?}");
+    assert!(app.input.is_empty());
 }
 
 #[test]
@@ -4807,7 +5053,7 @@ fn untrusted_prompts_and_answers_show_highlights_and_a_help_legend() {
     );
     let mut app = app_with(vec![]);
     app.event(key(KeyCode::Char('?')));
-    let drawn = buffer(&app, 80, 80);
+    let drawn = buffer(&app, 80, 90);
     assert!(
         rows(&drawn)
             .iter()
@@ -11547,5 +11793,337 @@ async fn a_failure_read_by_a_poll_under_way_ends_the_sent_notice() {
         count(&screen, "the login request is sent"),
         0,
         "{screen:#?}"
+    );
+}
+
+/// The attachment the stub reads from the image file at `path`.
+fn png(path: &str) -> InputAttachment {
+    InputAttachment::Image {
+        mime_type: "image/png".into(),
+        data: path.into(),
+    }
+}
+
+fn file(path: &str) -> InputAttachment {
+    InputAttachment::File { path: path.into() }
+}
+
+/// A host of a session whose working directory holds three paths.
+fn attaching() -> Stub {
+    Stub {
+        attaches: true,
+        files: vec!["src/".into(), "src/main.rs".into(), "README.md".into()],
+        ..Stub::default()
+    }
+}
+
+fn capable(image: bool) -> Frame {
+    let mut snapshot = snapshot(1, vec![]);
+    snapshot.session.prompt_capabilities.image = image;
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+fn typing(text: &str) -> Vec<TermEvent> {
+    text.chars()
+        .map(|character| key(KeyCode::Char(character)))
+        .collect()
+}
+
+fn paste(text: &str) -> TermEvent {
+    TermEvent::Paste(text.into())
+}
+
+/// The screen after `events` on a session whose agent takes images or not.
+async fn attach_run(stub: &mut Stub, image: bool, events: Vec<TermEvent>) -> (App, Vec<String>) {
+    let mut app = App::new("s1");
+    let screen = run(&mut app, stub, vec![capable(image)], events).await;
+    (app, screen)
+}
+
+fn shows(screen: &[String], text: &str) -> bool {
+    screen.iter().any(|row| row.contains(text))
+}
+
+#[tokio::test]
+async fn an_at_sign_lists_the_paths_of_the_working_directory() {
+    let mut stub = attaching();
+
+    let (_, screen) = attach_run(&mut stub, true, typing("read @ma")).await;
+
+    assert!(shows(&screen, "❯ src/main.rs"), "{screen:#?}");
+    assert!(!shows(&screen, "README.md"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_picked_path_goes_with_the_message_as_a_file() {
+    let mut stub = attaching();
+    let mut events = typing("read @ma");
+    events.push(key(KeyCode::Enter));
+    events.extend(typing("now"));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [(
+            "read @src/main.rs now".to_string(),
+            vec![file("src/main.rs")]
+        )]
+    );
+}
+
+#[tokio::test]
+async fn tab_on_a_directory_completes_into_it() {
+    let mut stub = attaching();
+    let mut events = typing("@sr");
+    events.push(key(KeyCode::Tab));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "@src/");
+    assert!(shows(&screen, "src/main.rs"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_pasted_or_typed_image_path_goes_with_the_message_as_an_image() {
+    for mut events in [
+        vec![paste("/tmp/My\\ shot.png ")],
+        vec![paste("'/tmp/My shot.png'")],
+        {
+            let mut events = typing("/tmp/My\\ shot.png");
+            events.push(ctrl('v'));
+            events
+        },
+    ] {
+        let mut stub = attaching();
+        events.extend(typing("look"));
+        events.push(key(KeyCode::Enter));
+
+        attach_run(&mut stub, true, events).await;
+
+        assert_eq!(
+            *stub.attached.lock().unwrap(),
+            [("look".to_string(), vec![png("/tmp/My shot.png")])]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_session_without_images_offers_no_image_action_and_says_why() {
+    let mut stub = attaching();
+    let (app, screen) = attach_run(&mut stub, false, vec![paste("/tmp/shot.png")]).await;
+    assert_eq!(app.input.joined(), "/tmp/shot.png");
+    assert!(
+        shows(&screen, "the agent of this session takes no images"),
+        "{screen:#?}"
+    );
+
+    let mut app = App::new("s1");
+    app.attaches = true;
+    app.frame(capable(false));
+    app.event(key(KeyCode::Char('?')));
+    let keys = draw(&app, WIDTH, 100);
+    assert!(!shows(&keys, "ctrl-v"), "{keys:#?}");
+    assert!(
+        shows(&keys, "no image action: the agent takes none"),
+        "{keys:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_draft_shows_each_attachment_and_one_can_be_removed() {
+    let mut stub = attaching();
+    let mut events = typing("@READ");
+    events.push(key(KeyCode::Enter));
+    events.push(paste("/tmp/shot.png"));
+
+    let (_, screen) = attach_run(&mut stub, true, events.clone()).await;
+    assert!(shows(&screen, "file  README.md"), "{screen:#?}");
+    assert!(shows(&screen, "image  shot.png"), "{screen:#?}");
+
+    events.extend([ctrl('r'), key(KeyCode::Char('d')), key(KeyCode::Esc)]);
+    events.push(key(KeyCode::Enter));
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@README.md ".to_string(), vec![png("/tmp/shot.png")])]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_message_keeps_its_text_and_attachments() {
+    let mut stub = Stub {
+        refuses: true,
+        ..attaching()
+    };
+    let mut events = vec![paste("/tmp/shot.png")];
+    events.extend(typing("look"));
+    events.push(key(KeyCode::Enter));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "look");
+    assert!(shows(&screen, "image  shot.png"), "{screen:#?}");
+    assert!(
+        shows(&screen, "the agent of this session takes no images"),
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn enter_on_attachments_without_text_asks_for_text() {
+    let mut stub = attaching();
+    let events = vec![paste("/tmp/shot.png"), key(KeyCode::Enter)];
+
+    let (_, screen) = attach_run(&mut stub, true, events).await;
+
+    assert!(stub.attached.lock().unwrap().is_empty());
+    assert!(shows(&screen, "write a message"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_message_without_attachments_is_sent_as_before() {
+    let mut stub = attaching();
+    let mut events = typing("hello");
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(*stub.sent.lock().unwrap(), ["hello"]);
+    assert!(stub.attached.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text() {
+    let mut stub = Stub {
+        attaches: false,
+        ..attaching()
+    };
+    let mut events = typing("@ma ");
+    events.push(paste("/tmp/shot.png"));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "@ma /tmp/shot.png");
+    assert!(!shows(&screen, "src/main.rs"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn enter_before_the_paths_of_a_new_query_come_picks_no_path_of_the_old_one() {
+    let mut stub = Stub {
+        unanswered: vec!["src/"],
+        ..attaching()
+    };
+    let mut events = typing("@sr");
+    events.push(key(KeyCode::Tab));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(*stub.sent.lock().unwrap(), ["@src/"]);
+    assert!(stub.attached.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn paths_that_come_after_their_word_ended_are_not_listed_for_the_next() {
+    let mut stub = Stub {
+        unanswered: vec!["R"],
+        late: Some(("ma", Arc::default())),
+        ..attaching()
+    };
+    // The image read lets the paths of `ma` come, after the space.
+    let mut events = typing("@ma ");
+    events.push(paste("/tmp/shot.png"));
+    events.extend(typing("@R"));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@ma @R".to_string(), vec![png("/tmp/shot.png")])]
+    );
+}
+
+#[tokio::test]
+async fn an_at_sign_typed_again_after_escape_opens_the_list_again() {
+    let mut stub = attaching();
+    let mut events = typing("read @ma");
+    events.push(key(KeyCode::Esc));
+    events.extend([KeyCode::Backspace; 3].map(key));
+    events.extend(typing("@RE"));
+
+    let (_, screen) = attach_run(&mut stub, true, events).await;
+
+    assert!(shows(&screen, "❯ README.md"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn pasted_text_with_quotes_that_is_no_path_is_text() {
+    for text in [
+        "'hello' see shot.png",
+        "'/tmp/a.png' '/tmp/b.png'",
+        "'see shot.png'",
+        "'shot.png'",
+        "\"shot.png\"",
+    ] {
+        let mut stub = attaching();
+
+        let (app, screen) = attach_run(&mut stub, false, vec![paste(text)]).await;
+
+        assert_eq!(app.input.joined(), text);
+        assert!(!shows(&screen, "takes no images"), "{screen:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_short_screen_keeps_the_selected_attachment_in_sight() {
+    let mut app = App::new("s1");
+    app.attaches = true;
+    app.frame(capable(true));
+    for at in 1..=8 {
+        app.image_read("x", false, png("x"));
+        app.attached[at - 1].name = format!("{at}.png");
+        app.attached[at - 1].attachment = png(&format!("{at}"));
+    }
+    app.event(ctrl('r'));
+    for _ in 0..7 {
+        app.event(key(KeyCode::Down));
+    }
+
+    let screen = draw(&app, WIDTH, 10);
+
+    assert!(shows(&screen, "❯ image  8.png"), "{screen:#?}");
+}
+
+#[test]
+fn ctrl_v_attaches_nothing_while_a_permission_waits() {
+    let mut app = App::new("s1");
+    app.attaches = true;
+    let mut snapshot = snapshot(1, vec![running("t1", "Go", vec![permission()])]);
+    snapshot.session.prompt_capabilities.image = true;
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    typed(&mut app, "/tmp/shot.png");
+
+    assert_eq!(app.event(ctrl('v')), Action::None);
+}
+
+#[tokio::test]
+async fn tab_on_a_directory_with_a_space_lists_what_it_holds() {
+    let mut stub = Stub {
+        files: vec!["my dir/".into(), "my dir/note.md".into()],
+        ..attaching()
+    };
+    let mut events = typing("@my");
+    events.extend([KeyCode::Tab, KeyCode::Down, KeyCode::Enter].map(key));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@my dir/note.md ".to_string(), vec![file("my dir/note.md")])]
     );
 }

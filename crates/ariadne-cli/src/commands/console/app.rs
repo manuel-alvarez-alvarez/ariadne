@@ -10,6 +10,7 @@
 //! is the session's routes as its host.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -29,13 +30,14 @@ use ariadne_api::events::AgentEventDto;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
-    InputDelivery, QuestionDto, SessionDto, SetSessionConfigRequest,
+    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleFilesDto, ConsoleInputRequest,
+    ConsoleLoginRequest, InputAttachment, InputDelivery, MoveQueuedMessageRequest, QuestionDto,
+    SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
-    StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
-    TrajectoryStreamQuery,
+    QueuedMessageDto, StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery,
+    TrajectorySnapshotDto, TrajectoryStreamQuery,
 };
 use ariadne_client::{Client, SseStream};
 use ariadne_console::LinkBackend;
@@ -270,6 +272,19 @@ struct Posts<'a> {
 
 impl Host for Posts<'_> {
     async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
+        self.send_attached(text, Vec::new(), delivery).await
+    }
+
+    fn attaches(&self) -> bool {
+        true
+    }
+
+    async fn send_attached(
+        &self,
+        text: String,
+        attachments: Vec<InputAttachment>,
+        delivery: InputDelivery,
+    ) -> Result<(), String> {
         self.client
             .send_no_content(
                 http::Method::POST,
@@ -277,10 +292,69 @@ impl Host for Posts<'_> {
                 Some(&ConsoleInputRequest {
                     text,
                     delivery,
-                    attachments: Vec::new(),
+                    attachments,
                 }),
             )
             .await
+            .map_err(|e| e.human())
+    }
+
+    async fn files(&self, query: &str) -> Result<Vec<String>, String> {
+        let query = serde_urlencoded::to_string([("query", query)]).map_err(|e| e.to_string())?;
+        self.client
+            .get_json::<ConsoleFilesDto>(&format!("/v1/sessions/{}/console/files?{query}", self.id))
+            .await
+            .map(|files| files.paths)
+            .map_err(|e| e.human())
+    }
+
+    async fn image(&self, path: &str) -> Result<InputAttachment, String> {
+        image(path).await
+    }
+
+    async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
+        self.client
+            .request::<QueuedMessageDto, ()>(
+                http::Method::DELETE,
+                &format!("/v1/sessions/{}/console/queue/{id}", self.id),
+                None,
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn move_queued(&self, id: &str, position: usize) -> Result<(), String> {
+        self.client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/queue/{id}/move", self.id),
+                Some(&MoveQueuedMessageRequest { position }),
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn send_queued(&self, id: &str) -> Result<(), String> {
+        self.client
+            .send_no_content::<()>(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/queue/{id}/send", self.id),
+                None,
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn queued(&self) -> Result<Vec<QueuedMessageDto>, String> {
+        let query = TrajectoryQuery {
+            before: None,
+            limit: Some(1),
+            subagent: None,
+        };
+        self.client
+            .trajectory(self.id, &query)
+            .await
+            .map(|snapshot| snapshot.session.queued)
             .map_err(|e| e.human())
     }
 
@@ -446,6 +520,43 @@ impl Host for Posts<'_> {
         let _ = out.write_all(osc52(&text).as_bytes());
         let _ = out.flush();
     }
+}
+
+/// The largest image file: its base64 takes the 1 MiB the daemon accepts
+/// (008, rule 12a).
+const MAX_IMAGE: u64 = 768 * 1024;
+
+/// The image file at `path` on this machine, `~/` being the home of the user.
+async fn image(path: &str) -> Result<InputAttachment, String> {
+    let unread = |error: std::io::Error| format!("cannot read {path}: {error}");
+    let file = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
+    };
+    // A pipe or a device would hold the console for as long as it gives bytes.
+    let metadata = tokio::fs::metadata(&file).await.map_err(unread)?;
+    if !metadata.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    if metadata.len() > MAX_IMAGE {
+        return Err(format!("{path} is over 768 KiB, the largest image"));
+    }
+    let subtype = match file
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "jpeg",
+        Some("gif") => "gif",
+        Some("webp") => "webp",
+        _ => "png",
+    };
+    let bytes = tokio::fs::read(&file).await.map_err(unread)?;
+    Ok(InputAttachment::Image {
+        mime_type: format!("image/{subtype}"),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
 }
 
 /// The sequence that puts `text` on the terminal's clipboard: OSC 52, which
@@ -643,6 +754,31 @@ mod tests {
             },
             "turns": [], "has_older": false, "subagents": [], "plans": []
         })
+    }
+
+    #[tokio::test]
+    async fn an_image_file_is_read_as_an_image_attachment() {
+        let dir = std::env::temp_dir().join(format!("ariadne-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shot.JPG");
+        std::fs::write(&path, b"abc").unwrap();
+
+        let read = image(path.to_str().unwrap()).await;
+        let large = dir.join("large.png");
+        std::fs::write(&large, vec![0; 786_433]).unwrap();
+        let large = image(large.to_str().unwrap()).await;
+        let directory = image(dir.to_str().unwrap()).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(
+            read,
+            Ok(InputAttachment::Image {
+                mime_type: "image/jpeg".into(),
+                data: "YWJj".into(),
+            })
+        );
+        assert!(directory.is_err(), "{directory:?}");
+        assert!(large.is_err_and(|reason| reason.contains("over 768 KiB")));
     }
 
     #[tokio::test]

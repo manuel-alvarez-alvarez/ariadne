@@ -114,12 +114,19 @@ export function PromptBox({
   time,
   queued,
   fold,
+  children,
 }: {
   text: string
   actor?: "User" | "Developer"
   time?: string
   queued?: boolean
   fold?: { open: boolean; onToggle: () => void }
+  /** What shows under the text. */
+  children?: ReactNode
 }) {
-  return <MessageBox actor={actor} text={text} time={time} queued={queued} fold={fold} />
+  return (
+    <MessageBox actor={actor} text={text} time={time} queued={queued} fold={fold}>
+      {children}
+    </MessageBox>
+  )
 }

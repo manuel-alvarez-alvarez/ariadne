@@ -25,6 +25,7 @@
 
 import type {
   ContentBlockDto,
+  QueuedMessageDto,
   StepDto,
   TrajectorySnapshotDto,
   TrajectoryStepsDto,
@@ -54,6 +55,8 @@ interface QueuedPrompt {
   after: string
   /** Sent to the running turn, which can take it as a message of its own. */
   now: boolean
+  /** The names of what went with it. */
+  attachments: string[]
 }
 
 export interface TrajectoryState {
@@ -235,6 +238,11 @@ export function addStepPage(
   return { ...state, pages: { ...state.pages, [turnId]: { steps, earlier: page.earlier_steps } } }
 }
 
+/** Take the queue as a read of the daemon holds it. */
+export function setQueued(state: TrajectoryState, queued: QueuedMessageDto[]): TrajectoryState {
+  return state.session ? { ...state, session: { ...state.session, queued } } : state
+}
+
 /**
  * Show a sent prompt as queued. One sent `now` can reach the running turn as a
  * message of it: each message already there is another send's.
@@ -244,12 +252,13 @@ export function queuePrompt(
   text: string,
   id: string,
   now = false,
+  attachments: string[] = [],
 ): TrajectoryState {
   const after = state.turns.at(-1)?.id ?? ""
   const echoed = now
     ? [...new Set([...state.echoed, ...state.turns.flatMap(sentIntoTurn).map((step) => step.id)])]
     : state.echoed
-  return { ...state, queued: [...state.queued, { id, text, after, now }], echoed }
+  return { ...state, queued: [...state.queued, { id, text, after, now, attachments }], echoed }
 }
 
 /** The messages the user sent into a turn while it ran (021, rule 28), oldest first. */

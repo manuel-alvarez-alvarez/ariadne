@@ -20,7 +20,9 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use ariadne_api::events::AgentEventDto;
 use ariadne_api::sessions::{
     ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest, InputAttachment, InputDelivery,
+    MoveQueuedMessageRequest,
 };
+use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_store::StoreError;
 
 use super::AppState;
@@ -429,6 +431,100 @@ pub(super) async fn take_input(
         .launcher
         .acp
         .send_input(id, text, attachments, delivery)
+        .await
+        .map_err(|e| ApiError::conflict(e.to_string()))?;
+    state.store.clear_session_attention(id).await?;
+    state.notify_scheduler_session(id);
+    Ok(())
+}
+
+/// Take a queued console message back: the agent never gets it (021, rule
+/// 31). The answer holds its text, for a client that edits it.
+#[utoipa::path(delete, path = "/v1/sessions/{id}/console/queue/{message_id}", tag = "sessions",
+    operation_id = "console_queue_remove",
+    params(("id" = String, Path, description = "session id"),
+        ("message_id" = String, Path, description = "queued message id")),
+    responses((status = 200, body = QueuedMessageDto), (status = 404),
+        (status = 409, description = "the message already went out")))]
+pub(super) async fn remove_queued(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> ApiResult<axum::Json<QueuedMessageDto>> {
+    Ok(axum::Json(take_queued(&state, &id, &message_id).await?))
+}
+
+/// What `DELETE /console/queue/{message_id}` does, for the HTTP handler and
+/// the terminal console alike.
+pub(super) async fn take_queued(
+    state: &AppState,
+    id: &str,
+    message_id: &str,
+) -> ApiResult<QueuedMessageDto> {
+    state.store.get_session(id).await?;
+    state
+        .launcher
+        .acp
+        .remove_queued(id, message_id)
+        .await
+        .map_err(|e| ApiError::conflict(e.to_string()))
+}
+
+/// Move a queued console message among the queued ones (021, rule 31).
+#[utoipa::path(post, path = "/v1/sessions/{id}/console/queue/{message_id}/move",
+    tag = "sessions", operation_id = "console_queue_move",
+    request_body = MoveQueuedMessageRequest,
+    params(("id" = String, Path, description = "session id"),
+        ("message_id" = String, Path, description = "queued message id")),
+    responses((status = 204), (status = 404),
+        (status = 409, description = "the message already went out")))]
+pub(super) async fn move_queued(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+    Json(req): Json<MoveQueuedMessageRequest>,
+) -> ApiResult<StatusCode> {
+    move_queued_to(&state, &id, &message_id, req.position).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What `POST /console/queue/{message_id}/move` does.
+pub(super) async fn move_queued_to(
+    state: &AppState,
+    id: &str,
+    message_id: &str,
+    position: usize,
+) -> ApiResult<()> {
+    state.store.get_session(id).await?;
+    state
+        .launcher
+        .acp
+        .move_queued(id, message_id, position)
+        .await
+        .map_err(|e| ApiError::conflict(e.to_string()))
+}
+
+/// Send one queued console message now (021, rules 28 and 31).
+#[utoipa::path(post, path = "/v1/sessions/{id}/console/queue/{message_id}/send",
+    tag = "sessions", operation_id = "console_queue_send",
+    params(("id" = String, Path, description = "session id"),
+        ("message_id" = String, Path, description = "queued message id")),
+    responses((status = 204), (status = 404),
+        (status = 409, description = "the message already went out")))]
+pub(super) async fn send_queued(
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    send_queued_now(&state, &id, &message_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What `POST /console/queue/{message_id}/send` does. It is the user acting
+/// on the session, as console input is.
+pub(super) async fn send_queued_now(state: &AppState, id: &str, message_id: &str) -> ApiResult<()> {
+    state.store.get_session(id).await?;
+    state
+        .launcher
+        .acp
+        .send_queued_now(id, message_id)
         .await
         .map_err(|e| ApiError::conflict(e.to_string()))?;
     state.store.clear_session_attention(id).await?;
