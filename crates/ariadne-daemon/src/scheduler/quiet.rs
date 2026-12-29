@@ -117,10 +117,11 @@ impl super::Scheduler {
             }
             return self.relaunch_wedged(session, resume).await;
         }
-        // An idle agent that has had no nudge waits for a place to take its
-        // turn, and is not stalled while it does.
+        // An agent between turns that has had no nudge waits for a place to
+        // take its turn, and is not stalled while it does.
         if !done.nudged
-            && session.status() == SessionStatus::Idle
+            && !self.launcher.acp.at_work(&session.id).await
+            && self.between_turns(session).await
             && self.quiet_start_waits(session, Start::Turn).await?
         {
             return Ok(());

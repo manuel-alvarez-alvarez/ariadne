@@ -991,10 +991,12 @@ impl super::Scheduler {
             self.owner_rank(pull, owner).await?,
             Item::PullRequest(pull.id.clone()),
         );
+        let idle = session.status() == SessionStatus::Idle;
+        let due = idle && reason.is_some();
         let waits = self
-            .turn_held(&session, owner.map(|o| &o.task), place, reason.is_some())
+            .turn_held(&session, owner.map(|o| &o.task), place, due)
             .await?;
-        if session.status() == SessionStatus::Idle
+        if idle
             && !waits
             && let Some(reason) = reason
         {

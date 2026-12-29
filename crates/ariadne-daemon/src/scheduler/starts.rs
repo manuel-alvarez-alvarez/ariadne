@@ -255,7 +255,7 @@ impl super::Scheduler {
         Ok(true)
     }
 
-    /// Whether the idle agent of `session` waits for a place before it takes
+    /// Whether the agent of `session`, up with no turn, waits for a place before it takes
     /// the turn that is `due` to it. `task` says why, where one is given.
     pub(super) async fn turn_held(
         &mut self,
@@ -264,8 +264,9 @@ impl super::Scheduler {
         (rank, item): (Rank, Item),
         due: bool,
     ) -> anyhow::Result<bool> {
-        // An agent inside a turn takes the next one after it, in its place.
-        let due = due && session.status() == SessionStatus::Idle;
+        // An agent at work takes the next turn after its own, in its place. A
+        // revived one says running before it has a turn, so the runtime is asked.
+        let due = due && !self.launcher.acp.at_work(&session.id).await;
         let Some(task) = task else {
             return Ok(due
                 && self

@@ -2362,9 +2362,8 @@ async fn a_review_operation_waits_for_a_place_under_the_agent_limit() {
 
 /// The news of a request gives its idle agent a turn, which takes a place
 /// too: it waits while the host is at its limit, and goes out once.
-#[tokio::test]
-async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
-    use crate::agent_starts::{CALM, full_pass, hold_turns, sample, waits_for_limit};
+async fn the_news_waits_for_a_place(revived: bool) {
+    use crate::agent_starts::{CALM, full_pass, hold_turns, revive, sample, waits_for_limit};
     let stub = stub_forge_cli(json!([]));
     let (h, repo, head) = one_agent_at_a_time(&stub).await;
     let (id, task) = ask_for(&h, &repo, Seat::Keeper).await;
@@ -2380,6 +2379,9 @@ async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
             .any(|s| s.seat() == Some(Seat::Reviewer) && !h.prompts_to(s).is_empty())
     })
     .await;
+    if revived {
+        revive(&h, &keeper).await;
+    }
 
     stub.reprogram(script(&Shown {
         author: "dependabot[bot]",
@@ -2411,4 +2413,15 @@ async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
     })
     .await;
     assert_eq!(task_reason(&h, &task).await, "");
+}
+
+#[tokio::test]
+async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
+    the_news_waits_for_a_place(false).await;
+}
+
+/// A revived keeper says running and has no turn, so its news waits too.
+#[tokio::test]
+async fn the_news_for_a_revived_keeper_waits_for_a_place_under_the_agent_limit() {
+    the_news_waits_for_a_place(true).await;
 }

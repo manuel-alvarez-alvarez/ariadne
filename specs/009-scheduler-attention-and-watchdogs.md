@@ -365,9 +365,10 @@ the ACP runtime that takes a prompt (021).
     of the first builds can hold the last starts.
 54. A host has a limit on its agents at work (037, rule 147). An agent is at
     work while its session starts or owes a turn. An agent with an open
-    question owes its turn, so it counts. An idle agent does not count. Only
+    question owes its turn, so it counts. An idle agent does not count, and
+    neither does a revived agent that has no turn yet. Only
     the agent of a column, a reviewer and a keeper count.
-    At the limit, no start of rule 53 occurs. An idle agent gets no new turn
+    At the limit, no start of rule 53 occurs. An agent with no turn gets none
     from the scheduler: no column, no news of its request, no review round and
     no nudge. While it waits for a place, it is not flagged stalled.
     An agent that takes the place of its own earlier session needs no second
@@ -437,6 +438,9 @@ the ACP runtime that takes a prompt (021).
   and `pull_request_babysit::a_review_operation_waits_for_a_place_under_the_agent_limit`.
   A turn for an idle agent:
   `pull_request_babysit::the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit`.
+  A turn for a revived agent:
+  `pull_request_babysit::the_news_for_a_revived_keeper_waits_for_a_place_under_the_agent_limit`
+  and `agent_starts::the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit`.
 - Rule 55: `agent_starts::waiting_work_starts_with_the_next_column_and_then_the_oldest_task`,
   `agent_starts::a_new_task_that_wakes_the_scheduler_gives_way_to_one_that_waits`,
   `scheduler::starts::tests::work_under_way_ranks_before_older_new_work`,

@@ -12,7 +12,9 @@ use std::time::Duration;
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto};
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Actor, GoalStatus, Seat, SessionStatus, TaskStatus};
-use ariadne_daemon::scheduler::{QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET, SchedEvent};
+use ariadne_daemon::scheduler::{
+    QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET, SchedEvent,
+};
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
 use axum::http::StatusCode;
@@ -20,7 +22,8 @@ use serde_json::{Value, json};
 
 use crate::common::acp::script;
 use crate::common::{
-    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, put_json, sh, test_pin,
+    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, post, put_json, sh,
+    test_pin,
 };
 use crate::host_load::timeouts;
 
@@ -205,6 +208,21 @@ pub(crate) fn hold_turns(h: &Harness, marker: &str, file: &Path) {
     scripted["prompts"][0]["wait_for_prompt"] = json!(marker);
     scripted["prompts"][0]["wait_for"] = json!(file.display().to_string());
     h.agent.reprogram(scripted);
+}
+
+/// Kill the agent of `session` and revive it as a user does. The agent is up,
+/// its session says running, and it has no turn.
+pub(crate) async fn revive(h: &Harness, session: &AgentSession) {
+    for action in ["kill", "resume"] {
+        let _: Value = h
+            .json(
+                post(&format!("/v1/sessions/{}/{action}", session.id)),
+                StatusCode::OK,
+            )
+            .await;
+    }
+    assert!(h.launcher.acp.is_running(&session.id));
+    assert_eq!(h.session_status(session).await, SessionStatus::Running);
 }
 
 /// Complete the develop column of `task` with a commit.
@@ -489,6 +507,43 @@ async fn the_relaunch_of_a_quiet_agent_waits_for_the_pacing() {
         h.store.get_session(&agent.id).await.unwrap().launch_id,
         launch
     );
+}
+
+/// A revived agent says running and has no turn. Its nudge waits for a place
+/// under the limit, and it is not flagged stalled while it waits.
+#[tokio::test]
+async fn the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit() {
+    let h = paced_harness(Duration::ZERO).await;
+    push_agent_limit(&h, 1).await;
+    let release = h.at("release");
+    hold_turns(&h, "Task 2", &release);
+    let tasks = tasks(&h, 2).await;
+    sample(&h, CALM);
+    full_pass(&h).await;
+    let agent = idle(&h, &tasks[0]).await;
+    sample(&h, CALM);
+    full_pass(&h).await;
+    until_started(&h, &[&tasks[0], &tasks[1]]).await;
+
+    revive(&h, &agent).await;
+    let told = h.prompts_to(&agent).len();
+    let quiet_for = async |secs: i64| {
+        h.backdate(&["last_activity_at", "launched_at"], &agent, secs + 5)
+            .await;
+    };
+    for secs in [QUIET_FLAG_SECS, QUIET_NUDGE_SECS] {
+        quiet_for(secs).await;
+        full_pass(&h).await;
+        assert_eq!(h.prompts_to(&agent).len(), told, "quiet for {secs} s");
+        let session = h.store.get_session(&agent.id).await.unwrap();
+        assert_eq!(session.attention_reason(), None, "quiet for {secs} s");
+    }
+
+    std::fs::write(&release, "").unwrap();
+    eventually(TIMEOUT, "the nudge", async || {
+        h.prompts_to(&agent).len() == told + 1
+    })
+    .await;
 }
 
 /// The settings file holds the limit. Left out, it is not set.
