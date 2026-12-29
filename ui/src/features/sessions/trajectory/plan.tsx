@@ -41,7 +41,7 @@ function isOpen(plan: Plan): boolean {
 }
 
 /** The first line of a markdown plan with words, without its heading, quote and list marks. */
-export function planTitle(plan: Plan): string {
+function planTitle(plan: Plan): string {
   const line = (plan.markdown ?? "")
     .split("\n")
     .map((row) => row.replace(/^[#>*+\-\s]+/, "").trimEnd())
