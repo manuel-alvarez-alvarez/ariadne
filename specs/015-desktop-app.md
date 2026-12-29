@@ -3300,8 +3300,10 @@ content blocks that are not text.
        so and shows no text. Wrap, Raw and Expand stay: Raw shows the whole
        diff exactly as the daemon sent it, with no tree, and Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
-       picked. A request with no changed file shows the empty state and
-       cannot be expanded.
+       picked. The dialog has the size of the expanded console, whatever the
+       length of the file, so a move between files does not resize it. A
+       request with no changed file shows the empty state and cannot be
+       expanded.
      - The file on show stays on show when the toggle changes, and a change
        that empties leaves Raw and keeps the expanded dialog open with its
        Collapse button. Another task or request opens in its own default view.
@@ -4447,6 +4449,9 @@ content blocks that are not text.
   `::offers no tree in the raw view`,
   `::shows the empty state without a tree when the open expanded diff becomes empty`,
   `::shows the tree beside the file in the compact view too`).
+- The expanded diff fills the window less its margin for a short file and for a
+  long one, and the file scrolls inside it
+  (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
 - The pull request panel's Changes tab mounts the browser on the request,
   says the change shows while a session runs with Start review beside it,
   and reads nothing for a request Ariadne holds no row of
