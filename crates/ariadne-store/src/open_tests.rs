@@ -1,7 +1,7 @@
 //! What a start of `Store::open` checks, counted through its foreign key check.
 
+use std::cell::Cell;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection};
@@ -49,49 +49,86 @@ async fn database_one_migration_behind(path: &Path, dangling: bool) {
     connection.close().await.unwrap();
 }
 
+/// The checks that the current task's starts have run so far.
 fn checks() -> usize {
-    FOREIGN_KEY_CHECKS.load(Ordering::SeqCst)
+    FOREIGN_KEY_CHECKS.with(Cell::get)
 }
 
 #[tokio::test]
 async fn a_start_that_applies_no_migration_runs_no_foreign_key_check() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ariadne.db");
-    Store::open(&path).await.unwrap().close().await;
+    FOREIGN_KEY_CHECKS
+        .scope(Cell::new(0), async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ariadne.db");
+            Store::open(&path).await.unwrap().close().await;
+            assert_eq!(checks(), 1);
 
-    let before = checks();
-    Store::open(&path).await.unwrap().close().await;
+            Store::open(&path).await.unwrap().close().await;
 
-    assert_eq!(checks() - before, 0);
+            assert_eq!(checks(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn a_start_that_applies_a_migration_runs_one_foreign_key_check() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ariadne.db");
-    database_one_migration_behind(&path, false).await;
+    FOREIGN_KEY_CHECKS
+        .scope(Cell::new(0), async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ariadne.db");
+            database_one_migration_behind(&path, false).await;
 
-    let before = checks();
-    Store::open(&path).await.unwrap().close().await;
+            Store::open(&path).await.unwrap().close().await;
 
-    assert_eq!(checks() - before, 1);
+            assert_eq!(checks(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn a_start_that_applies_a_migration_fails_on_a_dangling_reference() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ariadne.db");
-    database_one_migration_behind(&path, true).await;
+    FOREIGN_KEY_CHECKS
+        .scope(Cell::new(0), async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ariadne.db");
+            database_one_migration_behind(&path, true).await;
 
-    let before = checks();
-    let err = Store::open(&path)
-        .await
-        .err()
-        .expect("a start must fail on a dangling reference");
+            let err = Store::open(&path)
+                .await
+                .err()
+                .expect("a start must fail on a dangling reference");
 
-    assert_eq!(checks() - before, 1);
-    assert!(
-        matches!(&err, StoreError::Invalid(message) if message == "migration left invalid references"),
-        "{err}"
-    );
+            assert_eq!(checks(), 1);
+            assert!(
+                matches!(&err, StoreError::Invalid(message) if message == "migration left invalid references"),
+                "{err}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_restart_after_a_failed_check_fails_again() {
+    FOREIGN_KEY_CHECKS
+        .scope(Cell::new(0), async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("ariadne.db");
+            database_one_migration_behind(&path, true).await;
+            Store::open(&path)
+                .await
+                .err()
+                .expect("the first start must fail on a dangling reference");
+
+            let err = Store::open(&path)
+                .await
+                .err()
+                .expect("a restart must fail on the same dangling reference");
+
+            assert_eq!(checks(), 2);
+            assert!(
+                matches!(&err, StoreError::Invalid(message) if message == "migration left invalid references"),
+                "{err}"
+            );
+        })
+        .await;
 }

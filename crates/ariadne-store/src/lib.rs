@@ -87,13 +87,11 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use sqlx::migrate::{Migrate, Migrator};
+use sqlx::migrate::Migrator;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
 use sqlx::{Pool, Sqlite};
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 use ariadne_core::TransitionError;
@@ -162,24 +160,36 @@ pub async fn pre_squash_database(path: impl AsRef<Path>) -> Option<String> {
     old.then(|| pre_squash_message(path))
 }
 
-/// How many migrations `_sqlx_migrations` records. It creates the table on a
-/// new database, as the migrator does before it reads the table.
-async fn recorded_migrations(connection: &mut SqliteConnection) -> Result<usize> {
-    connection
-        .ensure_migrations_table("_sqlx_migrations")
-        .await
-        .map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
-    let applied = connection
-        .list_applied_migrations("_sqlx_migrations")
-        .await
-        .map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
-    Ok(applied.len())
+/// The version of the newest migration this release ships. A database whose
+/// references have passed the check records this version.
+fn latest_version() -> i64 {
+    MIGRATIONS.iter().map(|m| m.version).max().unwrap_or(0)
+}
+
+/// The version recorded by the last passing foreign key check, kept in
+/// `PRAGMA user_version`. A new database reads 0.
+async fn checked_version(connection: &mut SqliteConnection) -> Result<i64> {
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(connection)
+        .await?;
+    Ok(version)
+}
+
+/// Records `version` as checked. The caller passes a number this binary
+/// computed, never input, so the statement can format it in.
+async fn record_checked_version(connection: &mut SqliteConnection, version: i64) -> Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {version}"
+    )))
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// Fails when `PRAGMA foreign_key_check` finds a reference with no row.
 async fn check_foreign_keys(connection: &mut SqliteConnection) -> Result<()> {
     #[cfg(test)]
-    FOREIGN_KEY_CHECKS.fetch_add(1, Ordering::SeqCst);
+    let _ = FOREIGN_KEY_CHECKS.try_with(|checks| checks.set(checks.get() + 1));
     let violations = sqlx::query("PRAGMA foreign_key_check")
         .fetch_all(connection)
         .await?;
@@ -191,10 +201,12 @@ async fn check_foreign_keys(connection: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-/// Checks that `Store::open` has run in this process. Each nextest test is
-/// its own process, so a test reads only the checks of its own starts.
 #[cfg(test)]
-static FOREIGN_KEY_CHECKS: AtomicUsize = AtomicUsize::new(0);
+tokio::task_local! {
+    /// Checks run by the `Store::open` that the current task awaits. A test
+    /// scopes its own counter, so parallel tests never share one.
+    static FOREIGN_KEY_CHECKS: std::cell::Cell<usize>;
+}
 
 /// Whether `_sqlx_migrations` records a migration this release does not ship —
 /// a later version of the squashed-away chain, or a version 1 whose checksum
@@ -301,7 +313,6 @@ impl Store {
         // Rebuilds preserve child rows only with foreign keys off outside
         // the migration transaction. Restore enforcement before any writer runs.
         let mut connection = write.acquire().await?;
-        let recorded_before = recorded_migrations(&mut connection).await?;
         sqlx::query("PRAGMA foreign_keys = OFF")
             .execute(&mut *connection)
             .await?;
@@ -310,11 +321,14 @@ impl Store {
             .execute(&mut *connection)
             .await?;
         migrated.map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
-        // Only a start that applied a migration checks references: the check
-        // guards the rebuilds that migrations do, and a start without one
-        // has nothing new to check.
-        if recorded_migrations(&mut connection).await? > recorded_before {
+        // The check runs until a pass records the newest shipped version. A
+        // new migration leaves an older version recorded, so its start checks.
+        // A check that failed leaves the version unrecorded, so the next start
+        // checks again rather than opening the broken database.
+        let latest = latest_version();
+        if checked_version(&mut connection).await? < latest {
             check_foreign_keys(&mut connection).await?;
+            record_checked_version(&mut connection, latest).await?;
         }
         drop(connection);
 
