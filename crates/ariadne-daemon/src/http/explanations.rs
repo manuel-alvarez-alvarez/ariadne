@@ -21,7 +21,7 @@ use super::caller::call_ctx;
 use super::channel::unresolved;
 use super::convert::explanation_dto;
 use super::error::{ApiError, ApiResult, Json};
-use super::pull_requests::{change_base, held_base, read_held, readable_head};
+use super::pull_requests::{change_base, held_base, proven_base, read_held, readable_head};
 use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
 
@@ -90,28 +90,27 @@ pub(super) async fn start_of_pull_request(
             break;
         }
     }
-    let worktree = found.as_ref().map(|(dir, _)| dir.clone());
-    let change = match found {
-        Some((dir, head)) => Subject {
-            base: change_base(&state, &dir, &pull).await?,
-            head,
-            dir,
-        },
+    let repo = state.store.get_repository(&pull.repository_id).await?;
+    let dir = PathBuf::from(&repo.path);
+    let (worktree, base, head) = match found {
+        Some((worktree, head)) => {
+            let base = change_base(&state, &dir, &pull).await?;
+            (Some(worktree), base, head)
+        }
         None => {
-            let repo = state.store.get_repository(&pull.repository_id).await?;
             state
                 .launcher
                 .fetch_request(&pull, &repo)
                 .await
                 .map_err(no_cut)?;
-            let dir = PathBuf::from(&repo.path);
-            Subject {
-                base: held_base(&state, &dir, &row, Some(&pull)).await?,
-                head: pull.head_sha.clone(),
-                dir,
-            }
+            let base = held_base(&state, &dir, &row, Some(&pull)).await;
+            (None, base.map_err(refused)?, pull.head_sha.clone())
         }
     };
+    let base = proven_base(&state, &dir, &row, &base, &head)
+        .await
+        .map_err(refused)?;
+    let change = Subject { dir, base, head };
     let about = [prompts::fence(&pull.url), prompts::fence(&pull.body)]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -228,6 +227,11 @@ pub(super) async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiR
         Some(_) => Err(ApiError::forbidden("only the user starts an explanation")),
         None => Ok(()),
     }
+}
+
+/// A start with no range to pin is refused as every other one is.
+fn refused(e: ApiError) -> ApiError {
+    ApiError::conflict(e.body.error.message)
 }
 
 fn no_cut(e: anyhow::Error) -> ApiError {

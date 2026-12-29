@@ -577,6 +577,19 @@ it("says that the repository holds no commit of the request, with Start review b
   expect(await screen.findByRole("dialog", { name: "Start an Ariadne review" })).toBeTruthy()
 })
 
+it("shows the daemon's reason for a range it cannot tell, not that no commit is held", async () => {
+  daemonBrowsing(pull, aWorktree({ refuse: 502 }))
+  renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=pull-42&tab=changes",
+  })
+
+  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  expect(await within(changes).findByText("Could not load the change")).toBeTruthy()
+  // The sentence that the stub gives for the daemon's.
+  expect(within(changes).getByText(/The task has no branch yet/)).toBeTruthy()
+  expect(within(changes).queryByText("The repository holds no commit of this request")).toBeNull()
+})
+
 it("reads no change of a request Ariadne does not work on, and says why", async () => {
   const asks: string[] = []
   daemon(() => ({ ...pull, id: null }))

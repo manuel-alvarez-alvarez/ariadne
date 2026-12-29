@@ -1025,8 +1025,41 @@ async fn a_request_whose_base_cannot_be_had_is_not_explained() {
     let uri = format!("/v1/pull-requests/{id}/explanations");
     let refusal = t.h.error(post(&uri), StatusCode::CONFLICT).await;
     let why = refusal.error.message;
-    assert!(why.contains("does not hold the base release"), "{why}");
+    assert!(why.contains("does not hold its base release"), "{why}");
     assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+    t.h.error(
+        get(&format!("/v1/pull-requests/{id}/explanation")),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
+/// A shallow checkout that does not hold where the head and the base parted
+/// has no range to pin, in the worktree of the task or in a cut.
+#[tokio::test]
+async fn a_request_with_no_common_commit_is_not_explained() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    sh(
+        &t.h.at("repo"),
+        &format!("git rev-parse main {head} > .git/shallow"),
+    );
+    for on_disk in [true, false] {
+        if !on_disk {
+            t.remove_worktree();
+        }
+        let refusal =
+            t.h.error(
+                post(&format!("/v1/pull-requests/{id}/explanations")),
+                StatusCode::CONFLICT,
+            )
+            .await;
+        let why = refusal.error.message;
+        assert!(why.contains("no common commit"), "{why}");
+        assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+    }
     t.h.error(
         get(&format!("/v1/pull-requests/{id}/explanation")),
         StatusCode::NOT_FOUND,

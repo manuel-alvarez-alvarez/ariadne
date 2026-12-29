@@ -3483,6 +3483,8 @@ content blocks that are not text.
        "The repository holds no commit of this request", with the panel's
        Start review action beside it:
        `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       Any other refusal, as the range error of 029 rule 12, shows the daemon's reason with a retry:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::shows the daemon's reason for a range it cannot tell, not that no commit is held`.
        The browser reads nothing for a request Ariadne holds no row of, and
        says that the change shows after a review or babysit session starts:
        `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.

@@ -280,7 +280,7 @@ pub(super) async fn file(
 /// The files at the head of a request's change, and the ones it deleted.
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/tree", tag = "pull-requests",
     params(("id" = String, Path, description = "pull request id")),
-    responses((status = 200, body = WorktreeTreeDto), (status = 403), (status = 404), (status = 409)))]
+    responses((status = 200, body = WorktreeTreeDto), (status = 403), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn pull_request_tree(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -293,7 +293,7 @@ pub(super) async fn pull_request_tree(
 /// One file at the head of a request's change.
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/files", tag = "pull-requests",
     params(("id" = String, Path, description = "pull request id"), FileQuery),
-    responses((status = 200, body = FileContentsDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
+    responses((status = 200, body = FileContentsDto), (status = 400), (status = 403), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn pull_request_file(
     State(state): State<AppState>,
     Path(id): Path<String>,

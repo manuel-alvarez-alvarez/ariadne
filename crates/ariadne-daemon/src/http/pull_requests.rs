@@ -25,7 +25,8 @@ use ariadne_core::models::ModelRank;
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
     AgentSession, ExplanationSubject, ForgeIntegration, PrOperationEnd, PullRequest,
-    PullRequestComment, PullRequestFilter, PullRequestRow, SessionFilter, StartPrOperation,
+    PullRequestComment, PullRequestFilter, PullRequestRow, Repository, SessionFilter,
+    StartPrOperation,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -991,7 +992,7 @@ fn is_sha(text: &str) -> bool {
 /// explainer reads the whole change as its explanation started on it (044).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/diff", tag = "pull-requests",
     params(("id" = String, Path), PullRequestDiffQuery),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
+    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn diff(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1041,12 +1042,13 @@ pub(super) async fn diff(
         .map_err(failed)
 }
 
-/// Where a read of a request's change takes its commits.
+/// Where a read of a request's change takes its commits: the repository
+/// itself, which holds what every worktree of it commits and outlives them.
 pub(super) struct ReadAt {
     pub(super) dir: PathBuf,
     /// A full commit sha.
     pub(super) head: String,
-    /// Whether a live session works in `dir`: its base is fetched first.
+    /// Whether the head is that of a live session: its base is fetched first.
     live: bool,
     /// Whether a session reads. One that works on the request is refused
     /// rather than shown the change against a base that is not the forge's.
@@ -1054,24 +1056,69 @@ pub(super) struct ReadAt {
 }
 
 impl ReadAt {
-    /// The base the change is read against: brought current from the remote
-    /// for a live session, else the one the repository holds.
+    /// The commit the change parted from its base at: a base brought current
+    /// from the remote for a live session, else the one the repository holds.
     pub(super) async fn base(&self, state: &AppState, row: &PullRequestRow) -> ApiResult<String> {
         let pull = match read_held(state, row.clone()).await {
             Ok(pull) => Some(pull),
-            Err(error) if self.live && self.by_session => return Err(error),
+            Err(error) if self.live && self.by_session => {
+                return Err(range_unknown(row, &error.body.error.message));
+            }
             Err(_) => None,
         };
-        if self.live
-            && let Some(pull) = &pull
-        {
-            match change_base(state, &self.dir, pull).await {
-                Err(_) if !self.by_session => {}
-                current => return current,
-            }
-        }
-        held_base(state, &self.dir, row, pull.as_ref()).await
+        let current = match &pull {
+            Some(pull) if self.live => match change_base(state, &self.dir, pull).await {
+                Ok(base) => Some(base),
+                Err(error) if self.by_session => {
+                    return Err(range_unknown(row, &error.body.error.message));
+                }
+                Err(_) => None,
+            },
+            _ => None,
+        };
+        let base = match current {
+            Some(base) => base,
+            None => held_base(state, &self.dir, row, pull.as_ref()).await?,
+        };
+        proven_base(state, &self.dir, row, &base, &self.head).await
     }
+}
+
+/// The commit range of a request cannot be told, though the request is there
+/// to read: no conflict, which says that no commit of it is held (029).
+fn range_unknown(row: &PullRequestRow, why: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_GATEWAY,
+        "range_unknown",
+        format!(
+            "the commit range of pull request {} is not known: {why}",
+            row.id
+        ),
+    )
+}
+
+/// The commit `head` parted from `base` at. A request always has one, so a
+/// checkout that shows none is shallow, and the whole tree is not the change.
+pub(super) async fn proven_base(
+    state: &AppState,
+    dir: &std::path::Path,
+    row: &PullRequestRow,
+    base: &str,
+    head: &str,
+) -> ApiResult<String> {
+    state
+        .launcher
+        .git
+        .merge_base(dir, base, head)
+        .await
+        .ok_or_else(|| {
+            range_unknown(
+                row,
+                &format!(
+                    "the repository holds no common commit of its head {head} and its base {base}"
+                ),
+            )
+        })
 }
 
 /// Where the request's change is read (029). A session that names the request
@@ -1096,17 +1143,16 @@ pub(super) async fn read_change(
         if let Some(dir) = session_worktree(session)
             && let Some(head) = readable_head(state, &dir).await
         {
-            found = Some((dir, head, session.status().is_live()));
+            found = Some((head, session.status().is_live()));
             break;
         }
     }
-    let (dir, head, live) = match found {
+    let repo = state.store.get_repository(&row.repository_id).await?;
+    let (head, live) = match found {
         Some(found) => found,
-        None => {
-            let (dir, head) = held_commits(state, row).await?;
-            (dir, head, false)
-        }
+        None => (held_commits(state, row, &repo).await?, false),
     };
+    let dir = PathBuf::from(&repo.path);
     Ok(ReadAt {
         dir,
         head,
@@ -1168,19 +1214,25 @@ async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<V
     Ok(sessions)
 }
 
-/// The repository of the request and the newest commit of it held there: its
+/// The newest commit of the request that `repo` holds: its
 /// head, else a head a session was told of or reviewed, else the branch of
 /// the task that opened it. A branch name alone proves no commit of the
 /// request: another change can have used it. The forge need not answer where
 /// Ariadne kept a commit. Nothing is fetched, except the head of a merged
 /// request of which the repository holds the merge: a squash and a rebase
 /// look the same there, so the merge does not say what range landed.
-async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<(PathBuf, String)> {
-    let repo = state.store.get_repository(&row.repository_id).await?;
+async fn held_commits(
+    state: &AppState,
+    row: &PullRequestRow,
+    repo: &Repository,
+) -> ApiResult<String> {
     let dir = PathBuf::from(&repo.path);
     let pull = read_held(state, row.clone()).await;
     let git = &state.launcher.git;
-    let mut why = format!("the repository holds no commit of pull request {}", row.id);
+    let mut none = ApiError::conflict(format!(
+        "the repository holds no commit of pull request {}",
+        row.id
+    ));
     if let Ok(pull) = &pull
         && let Some(merge) = &pull.merge_sha
         && !git
@@ -1188,11 +1240,11 @@ async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<(Path
             .await
             .map_err(unresolved)?
         && git.has_commit(&dir, merge).await.map_err(unresolved)?
-        && let Err(error) = state.launcher.fetch_merged_head(pull, &repo).await
+        && let Err(error) = state.launcher.fetch_merged_head(pull, repo).await
     {
-        why = format!(
-            "the repository holds the merge of pull request {} and not its head, so the commits that landed are not known: {error:#}",
-            row.id
+        none = range_unknown(
+            row,
+            &format!("the repository holds its merge and not its head: {error:#}"),
         );
     }
     let branch = match &row.origin_task_id {
@@ -1208,13 +1260,14 @@ async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<(Path
     ];
     for head in heads.into_iter().flatten() {
         if git.has_commit(&dir, &head).await.map_err(unresolved)? {
-            let head = git.commit_id(&dir, &head).await.map_err(unresolved)?;
-            return Ok((dir, head));
+            return git.commit_id(&dir, &head).await.map_err(unresolved);
         }
     }
-    // With no answer of the forge, its reason is why no commit is known.
-    pull?;
-    Err(ApiError::conflict(why))
+    // With no answer of the forge, no commit held can be told for its own.
+    Err(match pull {
+        Ok(_) => none,
+        Err(error) => range_unknown(row, &error.body.error.message),
+    })
 }
 
 /// The `path` of a diff query, where it is a path inside the repository:
@@ -1316,10 +1369,10 @@ pub(super) async fn held_base(
             state.store.get_task(id).await?.merge_commit,
         ),
         (None, None) => {
-            return Err(ApiError::conflict(format!(
-                "the base of pull request {} is not known: the forge does not answer for it",
-                row.id
-            )));
+            return Err(range_unknown(
+                row,
+                "the forge does not answer what its base is",
+            ));
         }
     };
     if let Some(merge) = merge
@@ -1343,10 +1396,10 @@ pub(super) async fn held_base(
         Ok(None) => format!("it has no remote {remote}"),
         Err(error) => format!("{error:#}"),
     };
-    Err(ApiError::conflict(format!(
-        "the repository does not hold the base {branch} of pull request {}, and cannot fetch it: {why}",
-        row.id
-    )))
+    Err(range_unknown(
+        row,
+        &format!("the repository does not hold its base {branch}, and cannot fetch it: {why}"),
+    ))
 }
 
 /// Post one round of a review of a request, in the user's name (029): only

@@ -50,7 +50,7 @@ comments, which an explanation never writes.
    A directory that is no Git checkout any more counts as absent.
    With neither on disk, the daemon fetches the head and the base of the request.
    It then cuts a detached worktree at that head, as it does for a task.
-   A start that cannot fetch the head, have the base (029 rule 12), or cut the worktree, answers `409` with the reason, and leaves no worktree.
+   A start that cannot fetch the head, tell the range (029 rule 12), or cut the worktree, answers `409` with the reason, and leaves no worktree.
 5. The model and effort are those of the agent on the task's first column.
    For a request that a task opened, they are that task's.
    For any other request, they are those of its review: the one asked, else its last review session.
@@ -141,7 +141,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rules 4, 5 and 18, a request whose review stopped:
   `a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row`.
   Rule 4, a worktree that is no checkout: `a_request_whose_worktree_lost_its_checkout_is_explained_in_a_cut`.
-  Rules 4 and 6, a base that cannot be had: `a_request_whose_base_cannot_be_had_is_not_explained`.
+  Rules 4 and 6, a range that is not known: `a_request_whose_base_cannot_be_had_is_not_explained`,
+  `a_request_with_no_common_commit_is_not_explained`.
   Rule 4, a request whose head cannot be fetched or cut: `a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none`.
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`.

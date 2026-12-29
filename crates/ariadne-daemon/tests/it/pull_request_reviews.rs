@@ -1083,7 +1083,7 @@ async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
 
 /// Where the remote cannot be fetched from, the diff reads the tracking ref
 /// the checkout already holds, not the local base branch; with no tracking
-/// ref, it is refused with 409.
+/// ref, it is refused, and not as a request with no commit is.
 #[tokio::test]
 async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
     let stub = stub_forge_cli(json!([]));
@@ -1107,8 +1107,10 @@ async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
     assert_eq!(String::from_utf8(body).unwrap(), "");
 
     sh(&path, "git update-ref -d refs/remotes/origin/main");
-    let (status, _) = h.send(get_as(&uri, &session.id)).await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    let refusal = h
+        .error(get_as(&uri, &session.id), StatusCode::BAD_GATEWAY)
+        .await;
+    assert_eq!(refusal.error.code, "range_unknown");
 }
 
 /// A review asking for changes runs the forge's review call with
@@ -3073,12 +3075,13 @@ impl Unkept {
     async fn refused(&self) -> String {
         let tree = self
             .h
-            .error(get(&self.uri("tree")), StatusCode::CONFLICT)
+            .error(get(&self.uri("tree")), StatusCode::BAD_GATEWAY)
             .await;
         let diff = self
             .h
-            .error(get(&self.uri("diff")), StatusCode::CONFLICT)
+            .error(get(&self.uri("diff")), StatusCode::BAD_GATEWAY)
             .await;
+        assert_eq!(tree.error.code, "range_unknown");
         assert_eq!(tree.error.message, diff.error.message);
         tree.error.message
     }
@@ -3235,10 +3238,7 @@ async fn a_merged_request_whose_head_is_gone_is_read_whole_or_refused() {
     });
 
     let why = u.refused().await;
-    assert!(
-        why.contains("the commits that landed are not known"),
-        "{why}"
-    );
+    assert!(why.contains("holds its merge and not its head"), "{why}");
 
     sh(
         &u.path,
@@ -3252,6 +3252,45 @@ async fn a_merged_request_whose_head_is_gone_is_read_whole_or_refused() {
         diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
         "{diff}"
     );
+}
+
+/// A shallow checkout can hold the head and the base and not where they
+/// parted. The whole tree is not the change, so the reads of it say why.
+#[tokio::test]
+async fn a_shallow_checkout_with_no_common_commit_shows_no_change() {
+    let u = Unkept::new().await;
+    sh(&u.path, "git rev-parse main fix > .git/shallow");
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let why = u.refused().await;
+        assert!(why.contains("no common commit"), "{why}");
+        let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+        assert_eq!(file["head_sha"], u.second);
+    }
+}
+
+/// A cleanup can take the worktree once its head is read: the fetch of the
+/// base, which comes next, removes it here. The commits outlive it.
+#[tokio::test]
+async fn a_worktree_that_goes_during_the_read_leaves_its_head_to_read() {
+    let u = Unkept::new().await;
+    for (seat, rest) in [(Seat::Reviewer, "tree"), (Seat::Keeper, "diff")] {
+        let session = u.session(seat, &u.first).await;
+        let worktree = session.worktree_path.unwrap();
+        sh(
+            &u.path,
+            &format!(
+                "git config remote.origin.uploadpack \"rm -rf '{worktree}'; git-upload-pack\""
+            ),
+        );
+        let (status, body) = u.h.send(get(&u.uri(rest))).await;
+        let body = String::from_utf8(body).unwrap();
+        assert!(!Path::new(&worktree).exists());
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("a.txt") && !body.contains("b.txt"), "{body}");
+    }
 }
 
 /// A directory that is no checkout any more is passed over: the next
@@ -3308,10 +3347,6 @@ async fn a_request_the_repository_holds_no_commit_of_is_refused() {
 #[tokio::test]
 async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
     let u = Unkept::new().await;
-    u.h.store
-        .set_pull_request_told_head(&u.pull.id, &u.second)
-        .await
-        .unwrap();
     let repo =
         u.h.store
             .get_repository(&u.pull.repository_id)
@@ -3335,6 +3370,16 @@ async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
         .unwrap();
     u.h.launcher.live.remove(&u.pull.id);
 
+    // With no kept head either, no commit can be told for the request's.
+    let why = u.refused().await;
+    assert!(why.contains("integration is off"), "{why}");
+    u.h.error(get(&u.uri("files?path=b.txt")), StatusCode::BAD_GATEWAY)
+        .await;
+
+    u.h.store
+        .set_pull_request_told_head(&u.pull.id, &u.second)
+        .await
+        .unwrap();
     let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
     assert_eq!(file["head_sha"], u.second);
     let why = u.refused().await;
@@ -3375,7 +3420,7 @@ async fn a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it() {
             u.session(Seat::Reviewer, &u.second).await;
         }
         let why = u.refused().await;
-        assert!(why.contains("does not hold the base release"), "{why}");
+        assert!(why.contains("does not hold its base release"), "{why}");
         let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
         assert_eq!(file["head_sha"], u.second);
     }

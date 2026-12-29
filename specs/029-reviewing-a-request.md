@@ -265,20 +265,26 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     fetched from the remote first (rule 4), so the diff matches the forge's
     base. A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
-    existing tracking ref stands. Where there is none, the call of a session fails:
+    existing tracking ref stands. Where there is none, the call of a session answers the range error below:
     `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
     A call with no session then reads as with no live session.
     With no live session, the read fetches nothing: the base is the tracking ref
     that the repository holds, else the local base branch. Only a repository that
     holds neither fetches the base. No other base stands in for it. Where that fetch
-    fails, the diff and the tree answer 409 and name the base:
+    fails, the diff and the tree answer the range error and name the base:
     `pull_request_reviews.rs::a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it`.
     Where the forge does not answer and the daemon holds no read of the request, a request
     that a task opened has the base branch of its repository:
     `explanations.rs::a_request_of_a_task_is_read_from_the_branch_of_the_task`.
     The base of any other request is then not known, because it is held in memory
-    alone (026 rule 4). The diff and the tree answer 409 and say so:
+    alone (026 rule 4). The diff and the tree answer the range error:
     `pull_request_reviews.rs::a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head`.
+    The change starts at the commit that the head and the base have in common. A
+    shallow checkout can lack it. The whole tree never stands in for the change:
+    the diff and the tree answer the range error:
+    `pull_request_reviews.rs::a_shallow_checkout_with_no_common_commit_shows_no_change`.
+    The range error is 502 with code `range_unknown` and the reason. It says that the range
+    of a request is not known. A 409 says that no commit of the request is held (rule 12a).
     The base of a merged request is the
     first parent of its merge commit, where the repository holds that commit:
     `pull_request_reviews.rs::a_merged_request_is_read_against_what_its_merge_landed_on`.
@@ -305,16 +311,19 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
       - The branch of the task that opened the request:
         `explanations.rs::a_request_of_a_task_is_read_from_the_branch_of_the_task`.
 
+    A worktree gives its head alone. The commits are then read in the
+    repository, so a worktree that goes during the read refuses nothing:
+    `pull_request_reviews.rs::a_worktree_that_goes_during_the_read_leaves_its_head_to_read`.
     A worktree directory that is no Git checkout any more is passed over:
     `pull_request_reviews.rs::a_worktree_that_lost_its_checkout_is_passed_over`.
     No head is fetched, with one exception: the repository holds the merge commit of
     the request and not its head. A squash and a rebase look the same there, so
     the merge does not prove the range that landed. The read then fetches
-    `refs/pull/<number>/head`. Where that fails and no older head is held, it answers 409 and says so:
+    `refs/pull/<number>/head`. Where that fails and no older head is held, it answers the range error:
     `pull_request_reviews.rs::a_merged_request_whose_head_is_gone_is_read_whole_or_refused`.
-    Where the forge does not answer, a file is read at a commit that Ariadne kept:
+    Where the forge does not answer, a file is read at a commit that Ariadne kept.
+    With no kept commit, the read answers the range error with the reason of the forge:
     `pull_request_reviews.rs::a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head`.
-    With no kept commit, the read answers the error of the forge.
     A tracking ref with the name of the head branch is not read: another change can have used that name.
 
     A repository that holds none of these commits answers 409 with
