@@ -660,12 +660,15 @@ Out: the daemon endpoints themselves (012).
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
-    calls `POST /v1/acp-agents/refresh` once on each selected host and on
-    `local`, which downloads the index and probes the agents again (043 rule
+    calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
+    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
-    control shows a pending state while the call runs, and a failed call is
-    toasted, leaving the screen as it was. Its tooltip also says how many
+    control shows a pending state until every host has answered, and only then
+    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
+    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
+    refresh ranks each unranked model when a default decision model is set.
+    It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
 30a. A tab's header lists what each selected host's discovery made of the
@@ -3878,9 +3881,16 @@ content blocks that are not text.
   one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
+- Refresh calls the hosts first and then `local`, and shows the ranks of
+  `local` where a host's refresh failed
+  (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
+  hosts, and shows its ranks where a host's refresh failed`), and the
+  tooltip names the ranking
+  (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
+  and puts the turned-off count in its hint`).
 - Refresh calls the reprobe endpoint once, reloads the agent configs, the ACP
   agents and the models, shows a pending state while it runs, and a failed
-  call leaves every tab as it was
+  call is toasted over tabs that keep what the daemons last listed
   (`ui/src/features/agents/agents-page.test.tsx::posts to the refresh
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,

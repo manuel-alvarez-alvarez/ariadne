@@ -200,6 +200,7 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
             DomainEvent::TaskCreated(_)
             | DomainEvent::TaskUpdated(_)
             | DomainEvent::TaskBranchUpdated(_)
+            | DomainEvent::ExplanationUpdated(_)
             | DomainEvent::SessionCreated(_)
             | DomainEvent::SessionUpdated(_) => match &event.task_id {
                 Some(id) => Scope::Task(source_of(&store, &mut sources, id).await),

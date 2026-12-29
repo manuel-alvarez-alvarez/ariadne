@@ -487,7 +487,17 @@ async fn route(
             Json(project(&state.store, &state.store.get_task(id).await?).await?).into_response(),
         );
     }
-    let body = response.body;
+    let mut body = response.body;
+    // The worker names the explainer by its own session id. The source holds
+    // no such session: it answers the `far~` id its session routes read (037).
+    if (200..300).contains(&response.status)
+        && matches!(suffix, "explanation" | "explanations")
+        && let Ok(mut explanation) = serde_json::from_slice::<Value>(&body)
+        && let Some(session) = explanation["session_id"].as_str()
+    {
+        explanation["session_id"] = format!("far~{id}~{session}").into();
+        body = serde_json::to_vec(&explanation).unwrap();
+    }
     let mut answer = (StatusCode::from_u16(response.status).unwrap(), body).into_response();
     if let Some(content_type) = response.content_type {
         answer
