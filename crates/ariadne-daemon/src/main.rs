@@ -219,6 +219,7 @@ async fn main() -> Result<()> {
         registry: agent_registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(events.clone()),
         live: ariadne_daemon::forge::live::LivePulls::default(),
+        placements: Default::default(),
     });
     launcher
         .acp
@@ -319,6 +320,7 @@ async fn main() -> Result<()> {
     state.launcher.remove_stale_explanation_cuts().await?;
     // Far tasks follow the hosts' status from the event bus (037).
     let far = ariadne_daemon::far::start(&state, ariadne_daemon::timeouts::Timeouts::default());
+    let placer = http::placer::start(&state);
     let acp_shutdown = state.launcher.acp.clone();
     let agents_shutdown = state.agent_registry.clone();
     let agents = state.agent_registry.clone();
@@ -334,6 +336,7 @@ async fn main() -> Result<()> {
         closing.cancel();
         tunnel.shutdown().await;
         agents.shutdown().await;
+        placer.shutdown().await;
         hosts.shutdown().await;
         far.shutdown().await;
         drop(webhook_listen);

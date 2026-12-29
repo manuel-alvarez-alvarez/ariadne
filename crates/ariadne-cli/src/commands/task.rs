@@ -56,9 +56,10 @@ const LS: &[Column] = &[
     col("branch", 40).rank(0),
 ];
 
-/// The columns of `task ls` when one task of the list runs on another host:
+/// The columns of `task ls` when one task of the list runs on another host,
+/// or has no host yet:
 /// [`LS`] with `HOST` after the title, which names the host of each task.
-const LS_FAR: &[Column] = &[
+const LS_HOST: &[Column] = &[
     col("id", UNCAPPED).id(),
     col("title", 48).title(),
     col("host", UNCAPPED).rank(5),
@@ -762,15 +763,15 @@ async fn listing(
     let tasks: Vec<TaskDto> = client.get_json(&path).await?;
     let tasks = visible(tasks, all, statuses, step);
     let now = chrono::Utc::now();
-    // A list with no far task keeps its columns: `HOST` appears only when a
-    // task of the list runs somewhere other than the daemon that answered.
-    let far = tasks.iter().any(|t| t.host != LOCAL_HOST);
+    // `HOST` appears only when a task of the list runs somewhere other than
+    // the daemon that answered, or has no host yet.
+    let hosts = tasks.iter().any(|t| t.host != LOCAL_HOST || t.host_pending);
     Listing::of(
         &tasks,
-        if far { LS_FAR } else { LS },
+        if hosts { LS_HOST } else { LS },
         |t| {
             let mut row = ls_row(t, now);
-            if far {
+            if hosts {
                 row.insert(2, host_cell(t));
             }
             row
@@ -786,8 +787,12 @@ async fn listing(
 }
 
 /// The host of a task in `task ls`. A host that cannot be reached is marked,
-/// so the row says why its state may be old.
+/// so the row says why its state may be old. A task whose host the daemon has
+/// still to choose says so.
 fn host_cell(t: &TaskDto) -> String {
+    if t.host_pending {
+        return "not chosen".into();
+    }
     match t.host_unreachable {
         true => format!("{} (unreachable)", t.host),
         false => t.host.clone(),
@@ -898,7 +903,7 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         ("created", Kv::meta(moment(&t.created_at))),
         ("description", format!("\n---\n{}", t.description).into()),
     ];
-    if t.host != LOCAL_HOST {
+    if t.host != LOCAL_HOST || t.host_pending {
         pairs.insert(3, ("host", host_cell(t).into()));
     }
     pairs
@@ -1150,6 +1155,17 @@ mod tests {
             cancel_question(&t, &subject),
             "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x)?"
         );
+    }
+
+    #[test]
+    fn a_task_with_no_host_yet_says_so() {
+        let t = TaskDto {
+            host_pending: true,
+            ..dto()
+        };
+        assert_eq!(host_cell(&t), "not chosen");
+        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        assert!(block.contains("not chosen"), "{block}");
     }
 
     /// `task inspect` types its id, its goal, its title and its status the

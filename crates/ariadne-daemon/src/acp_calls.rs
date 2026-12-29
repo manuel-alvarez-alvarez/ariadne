@@ -23,7 +23,7 @@ use serde_json::Value;
 #[serde(transparent)]
 pub(crate) struct PromptTurn(pub(crate) Value);
 
-/// `_session/steering`: a message for the turn that runs (021, rule 27).
+/// `_session/steering`: a message for the turn that runs (021, rule 28).
 ///
 /// An extension of the adapters, so the SDK has no type for it.
 #[derive(Debug, Clone, Serialize, Deserialize, agent_client_protocol::JsonRpcRequest)]

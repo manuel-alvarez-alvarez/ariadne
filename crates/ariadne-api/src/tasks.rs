@@ -78,6 +78,11 @@ pub struct TaskDto {
     /// Direct local and worker reads retain their established semantics.
     #[serde(default)]
     pub host_unreachable: bool,
+    /// True while the daemon has still to choose the host of a task that
+    /// names none. It chooses when the task can start, and `host` is `local`
+    /// until then.
+    #[serde(default)]
+    pub host_pending: bool,
 }
 
 /// The host of a task that names none: the goal's own daemon.
@@ -222,7 +227,7 @@ pub struct CreateTaskRequest {
     pub depends_on: Vec<String>,
     /// The host to run the task on: `local` for this daemon, else a `ready`
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-    /// best eligible host; a task with an `origin_task_id` stays on this
+    /// best eligible host when the task can start; a task with an `origin_task_id` stays on this
     /// daemon. New remote tasks become worker drafts during planning. The
     /// source authorizes execution after finalization and dependencies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -556,6 +561,6 @@ pub struct CreateStandaloneTaskRequest {
     pub agents: Vec<AgentAssignment>,
     /// The host to run the task on: `local` for this daemon, else a `ready`
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-    /// best eligible host.
+    /// best eligible host when the task can start.
     pub host: Option<String>,
 }

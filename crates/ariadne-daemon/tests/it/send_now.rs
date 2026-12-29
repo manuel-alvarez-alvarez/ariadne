@@ -1,4 +1,4 @@
-//! Console input with `delivery: "now"` (021, rule 27): a running turn takes
+//! Console input with `delivery: "now"` (021, rule 28): a running turn takes
 //! it where the agent steers, and elsewhere the turn is cancelled and the
 //! message is the next prompt.
 //!

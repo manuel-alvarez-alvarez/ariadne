@@ -142,7 +142,7 @@ Out:
     It is null when no tool in the main lane is active or the turn ended.
 15. `answer` is the content of the newest message of the session's own agent
     in the turn. `answer_step_id` names that message step, or is null.
-    A `user_message` (021, rule 27) is a `message` step of its turn with the
+    A `user_message` (021, rule 28) is a `message` step of its turn with the
     `source` `console`. It opens no turn and is never the answer. The
     agent's own messages carry no `source`
     (`send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
@@ -338,7 +338,7 @@ Out:
       reads it after it follows the console, so a change after that read
       reaches it live.
     - `send_now` is `steer` where the `steering` of the display state is
-      true, and `interrupt` everywhere else (021, rule 27;
+      true, and `interrupt` everywhere else (021, rule 28;
       `send_now.rs::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`).
     - A live `display_state_update` sets each field it carries, and a
       change is a `session_patch`.

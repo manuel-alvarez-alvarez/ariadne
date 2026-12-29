@@ -70,6 +70,7 @@ mod scheduler_attention;
 mod scheduler_dependencies;
 mod seat_brief;
 mod send_now;
+mod session_choices;
 mod session_list;
 mod shutdown;
 mod skill_documents;

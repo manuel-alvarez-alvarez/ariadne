@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/acp_items.rs
   - crates/ariadne-daemon/tests/it/acp_state.rs
+  - crates/ariadne-daemon/tests/it/session_choices.rs
   - crates/ariadne-daemon/src/http/classify.rs
   - crates/ariadne-daemon/tests/it/events.rs
   - crates/ariadne-daemon/tests/it/metrics.rs
@@ -461,7 +462,7 @@ it leaves nothing to delete.
    Everything the daemon says to the agent after the launch — a scheduler
    nudge, a review briefing, a post — is a `session/prompt`, sent
    at once between turns and queued in order behind a running one. Only
-   console input that asks for `now` leaves that order (rule 27). Console
+   console input that asks for `now` leaves that order (rule 28). Console
    input (008) arrives the same way, except that a pending permission question takes it as
    the answer (rule 9): only a person's input selects a console choice.
    The step briefing of a column with `session:` goes to the session of the
@@ -696,7 +697,7 @@ it leaves nothing to delete.
     - The session row keeps a display state, which
       `Store::session_display_state` reads:
       `{mode {current_id, available}, config_options, title,
-      cost {amount, currency}, commands, steering}`. Rule 27 sets
+      cost {amount, currency}, commands, steering}`. Rule 28 sets
       `steering`. Each mode, option and command is
       the ACP JSON. The state is in the store, so it survives a daemon
       restart. `Store::reported_display_state` reads it as none where the
@@ -766,7 +767,38 @@ it leaves nothing to delete.
     `409` during the wait.
     The source forwards the login request and trajectory state for a
     worker session.
-27. Console input with `delivery: "now"` (008 rule 12) reaches a turn that
+27. A user changes the mode and the config options of a live session with
+    `POST /v1/sessions/{id}/config`, body `{option_id, value}`. A null
+    `option_id` names the mode.
+    - Only the user may call it: an agent session gets `403`. A mode decides
+      which calls the agent approves by itself. The console of
+      `GET /v1/sessions/{id}/console/terminal` refuses the choice of an agent
+      session too, also through the source of a far task (037).
+    - The client advertises boolean config options. Such an option takes the
+      values `true` and `false`, and the agent gets a boolean value.
+    - The daemon answers `202`. A session with no running agent, an option
+      the agent does not offer, or a value it does not offer gets `409`.
+    - A choice of an option goes to the agent as
+      `session/set_config_option`. A mode goes the same way to the option of
+      category `mode` that offers the value. With no such option, it goes as
+      `session/set_mode`. An option, a value or a mode that the agent no longer
+      offers when the choice goes out is refused with that reason.
+    - A `config_option_update` that moves the option of category `mode` moves
+      `mode.current_id` too, where the modes hold the value.
+    - The choice waits in the queue of a model switch, ahead of the next
+      prompt. A choice made during a turn so goes out when the turn ends.
+    - The display state (rule 24) holds `choices`, each `{id, option_id,
+      value, error}`. A choice with no `error` is pending. A confirmed choice
+      leaves the list, and its value shows in `config_options` or `mode`. A
+      refused choice stays with the reason, and the old value stays. A new
+      choice of the same setting replaces it.
+    - A daemon that reconnects to a relay drops the pending choices, whose
+      queue went with the old daemon.
+    - A choice changes no pin and no staffing (011). The next launch runs on
+      the pin.
+    - A mode the user chose stays after `finalize_plan` (rule 22). A new model
+      reads the seat brief again, as after a switch.
+28. Console input with `delivery: "now"` (008 rule 12) reaches a turn that
     runs. The adapters take it through the extension `_session/steering`.
     - The runtime reads `_meta.steering.supported` from the `initialize`
       result. Only `true` turns steering on. The display state keeps the
@@ -809,23 +841,23 @@ it leaves nothing to delete.
 
 ## Acceptance criteria
 
-- Rule 27, steering: the capability, the request, one stored message in its
+- Rule 28, steering: the capability, the request, one stored message in its
   place and one turn
   (`crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
-- Rule 27, the other answers: `promptRequired`
+- Rule 28, the other answers: `promptRequired`
   (`::a_message_that_needs_a_prompt_is_sent_as_the_next_one`); a refusal and
   its notice (`::a_message_the_agent_refuses_heads_the_queue_with_a_notice`);
   `-32601` (`::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`);
   no answer (`::a_message_with_no_answer_heads_the_queue_after_the_turn`).
-- Rule 27, a message left at the end of its turn:
+- Rule 28, a message left at the end of its turn:
   `::a_message_left_when_its_turn_ends_leaves_the_next_turn_alone`;
   at a login wait (`::a_login_wait_keeps_the_messages_sent_now`).
-- Rule 27, interrupt: `::an_agent_without_steering_is_interrupted`.
-- Rule 27, what stays queued or normal:
+- Rule 28, interrupt: `::an_agent_without_steering_is_interrupted`.
+- Rule 28, what stays queued or normal:
   `::a_message_sent_now_between_turns_is_a_normal_prompt`,
   `::queued_input_and_daemon_prompts_never_steer`,
   `::text_sent_now_answers_a_pending_permission`.
-- Rule 27, a relay reconnect:
+- Rule 28, a relay reconnect:
   `::a_reconnect_keeps_a_steered_message_once_and_in_its_place`; a request of
   an earlier turn
   (`::a_reconnect_does_not_send_a_message_of_an_earlier_turn_again`); `-32601`
@@ -1318,7 +1350,6 @@ it leaves nothing to delete.
   `::cancelling_an_ended_subagent_is_refused`,
   `::cancelling_a_subagent_that_does_not_advertise_cancel_is_refused`,
   `ariadne-daemon::acp_subagents::tests::a_child_may_be_cancelled_only_while_running_and_advertising_it`).
-
 - Rule 26: `acp_console::login_holds_setup_for_attention_and_retries_after_authentication`
   proves discovery, the advertised methods, the wait, the refused switch,
   the failed login reason, and the same setup request after
@@ -1331,6 +1362,29 @@ it leaves nothing to delete.
   `far_tasks::source_references::source_console_reads_and_answers_the_worker_login`
   proves that the worker's login state and the source's request cross the
   daemon link.
+- Rule 27: a chosen option goes to the agent, shows once confirmed and
+  changes no pin and no staffing
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_chosen_option_goes_to_the_agent_and_shows_once_confirmed`). A mode
+  goes as `session/set_mode` or as `session/set_config_option`
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::an_agent_with_modes_only_takes_a_mode_as_set_mode`,
+  `::an_agent_with_a_mode_option_takes_a_mode_as_set_config_option`). A choice
+  during a turn is pending until the turn ends
+  (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A dropped option
+  sets no mode
+  (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), a
+  dropped value is not sent
+  (`::a_queued_value_the_option_no_longer_offers_is_refused`,
+  `::a_queued_choice_is_refused_where_the_agent_dropped_every_option`), and
+  a mode option moves the shown mode
+  (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
+  says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
+  user chooses, among what the agent offers
+  (`::only_the_user_chooses_and_only_what_the_agent_offers`). The terminal
+  refuses an agent's choice
+  (`crates/ariadne-daemon/tests/it/acp_terminal.rs::an_agent_cannot_choose_a_mode_through_the_terminal`,
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session`).
+  A boolean option takes a boolean value
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_boolean_option_is_listed_and_takes_a_boolean_value`).
 
 ## Known gap
 

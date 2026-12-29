@@ -77,6 +77,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         host: "local".into(),
         host_daemon_id: String::new(),
         host_unreachable: false,
+        host_pending: false,
     }
 }
 

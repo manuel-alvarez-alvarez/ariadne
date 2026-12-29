@@ -375,7 +375,7 @@ impl Resync {
 /// the agent is between turns, or queued, in order, behind whichever one is
 /// running and sent the moment it ends. With `delivery: "now"`, a turn that
 /// runs takes the text at once where the agent steers; elsewhere the turn is
-/// cancelled and the text goes out before each queued prompt (021, rule 27).
+/// cancelled and the text goes out before each queued prompt (021, rule 28).
 ///
 /// Both halves of "live" matter: the row's status, because a finished
 /// session takes no more input, and the runtime itself, which has no agent to
