@@ -33,11 +33,12 @@ const DIFF = [
 
 /** Tall cards, so a place that leaves one out is far off. */
 const PROSE = Array.from({ length: 12 }, () => "What the lines below do, and why.").join("\n\n")
-const STEPS = [1, 120, 121, 250].map((line, index) => ({
-  title: `Card ${index + 1}`,
+const aStep = (title: string, line: number, side: "old" | "new" = "new") => ({
+  title,
   body: PROSE,
-  anchors: [{ path: "src/big.ts", start_line: line, end_line: line + 1, side: "new" }],
-}))
+  anchors: [{ path: "src/big.ts", start_line: line, end_line: line, side }],
+})
+const STEPS = [1, 120, 121, 250].map((line, index) => aStep(`Card ${index + 1}`, line))
 const COMMENT = {
   id: "rc-1",
   pull_request_id: "pull-1",
@@ -61,11 +62,17 @@ function mount({
   open,
   width = 560,
   explained = false,
+  steps = STEPS,
+  diff = DIFF,
+  comments = async () => [COMMENT],
 }: {
   open?: WorktreeOpen
   width?: number
   /** The change is of one long file, with an explanation and a review thread. */
   explained?: boolean
+  steps?: ReturnType<typeof aStep>[]
+  diff?: string
+  comments?: () => Promise<unknown[]>
 }) {
   localStorage.clear()
   daemonFetch.mockImplementation(async (input) => {
@@ -89,16 +96,16 @@ function mount({
         head_sha: "a".repeat(40),
         session_id: "session-1",
         status: "done",
-        steps: STEPS,
+        steps,
         created_at: "2026-12-28T10:00:00Z",
       })
     }
     if (url.pathname === "/v1/pull-requests") {
       return json({ pull_requests: explained ? [{ id: "pull-1" }] : [], next_cursor: null })
     }
-    if (url.pathname.endsWith("/comments")) return json([COMMENT])
+    if (url.pathname.endsWith("/comments")) return json(await comments())
     if (url.pathname.endsWith("/diff")) {
-      return new Response(url.searchParams.has("stat") ? "" : DIFF, {
+      return new Response(url.searchParams.has("stat") ? "" : diff, {
         headers: { "content-type": "text/plain" },
       })
     }
@@ -209,17 +216,170 @@ it.each([
   },
 )
 
-it("shows no walkthrough beside the browser at 1000 px: the diff has the whole width", async () => {
+it("shows no walkthrough around the browser, in the panel and in the expanded view", async () => {
   mount({ explained: true, width: 1000 })
   await screen.findByRole("article", { name: "Card 1" })
+  const rect = (element: Element | null) => (element as Element).getBoundingClientRect()
+  const files = () => screen.getByRole("navigation", { name: "Files of the change" })
+  const toolbar = () => rect(screen.getByRole("group", { name: "Steps" }).closest(".flex-wrap"))
+  /** Every card and every title of a step is inside the editor. */
+  const strays = () =>
+    [...document.querySelectorAll("article, h3")].filter((each) => !each.closest(".cm-editor"))
 
-  const files = screen.getByRole("navigation", { name: "Files of the change" })
   const box = screen.getByTestId("box")
-  expect(files.offsetWidth).toBe(box.clientWidth)
+  expect(strays()).toEqual([])
+  expect(files().offsetWidth).toBe(box.clientWidth)
+  // The gap of the browser alone is between the toolbar and the files.
+  expect(rect(files()).top - toolbar().bottom).toBeLessThanOrEqual(24)
   const editor = document.querySelector(".cm-editor") as HTMLElement
   // The border of the file on each side.
   expect(editor.offsetWidth).toBe(box.clientWidth - 2)
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
+  const dialog = await screen.findByRole("dialog")
+  await within(dialog).findByRole("article", { name: "Card 1" })
+  await expect.poll(() => dialog.getAnimations().length).toBe(0)
+
+  expect(strays()).toEqual([])
+  const pane = rect(within(dialog).getByTestId("diff-scroll"))
+  expect(rect(files()).top - toolbar().bottom).toBeLessThanOrEqual(24)
+  expect(pane.top).toBe(rect(files()).top)
+  // The files and the diff take the width of the dialog, less its padding.
+  expect(rect(files()).left - rect(dialog).left).toBeLessThanOrEqual(24)
+  expect(rect(dialog).right - pane.right).toBeLessThanOrEqual(24)
+  expect(pane.left - rect(files()).right).toBeLessThanOrEqual(16)
 })
+
+/** Waits until the editor has measured and drawn: it does both in an animation frame. */
+async function frames(count = 4): Promise<void> {
+  for (let at = 0; at < count; at += 1) await new Promise(requestAnimationFrame)
+}
+
+/** The box of the line that starts with `text`, a deleted one included. */
+function lineBox(text: string): DOMRect {
+  const line = [...document.querySelectorAll(".cm-line, .cm-deletedLine")].find((each) =>
+    each.textContent?.startsWith(text),
+  )
+  if (!line) throw new Error(`no line ${text}`)
+  return line.getBoundingClientRect()
+}
+
+it("puts the card of a line that no hunk holds above the file, and brings it into view", async () => {
+  mount({ explained: true, steps: [aStep("Near", 200), aStep("Far", 900)] })
+  const far = await screen.findByRole("article", { name: "Far" })
+  const file = document.querySelector(".cm-editor")?.closest("section") as HTMLElement
+  expect(far.getBoundingClientRect().bottom).toBeLessThanOrEqual(file.getBoundingClientRect().top)
+  const box = screen.getByTestId("box")
+  const next = screen.getByRole("button", { name: "Next step" })
+  const offset = (name: string) => {
+    const card = screen.queryByRole("article", { name })
+    return card
+      ? Math.abs(card.getBoundingClientRect().top - box.getBoundingClientRect().top)
+      : Number.POSITIVE_INFINITY
+  }
+
+  fireEvent.click(next)
+  await expect.poll(() => offset("Near")).toBeLessThan(16)
+  fireEvent.click(next)
+  await expect.poll(() => offset("Far")).toBeLessThan(16)
+})
+
+it.each([
+  { where: "below the first line in view", lineOf: (first: number) => first + 2 },
+  { where: "just above the view", lineOf: (first: number) => first - 2 },
+  { where: "far above the view", lineOf: () => 3 },
+  { where: "above the file", lineOf: () => 900 },
+])("keeps the reader's place when a comment arrives late $where", async ({ lineOf }) => {
+  let answer: (comments: unknown[]) => void = () => {}
+  const comments = new Promise<unknown[]>((resolve) => {
+    answer = resolve
+  })
+  mount({ explained: true, steps: [aStep("Card", 1)], comments: () => comments })
+  await screen.findByRole("article", { name: "Card" })
+  const box = screen.getByTestId("box")
+  // A box is as far as its content lets it: the editor takes its height in a later frame.
+  await expect.poll(() => box.scrollHeight).toBeGreaterThan(4000)
+  await frames()
+  box.scrollTop = 2000
+  // The lines around the place are drawn, and the place is at rest.
+  const first = () => {
+    const top = box.getBoundingClientRect().top
+    return [...document.querySelectorAll(".cm-line")].find(
+      (line) => line.getBoundingClientRect().top >= top,
+    )
+  }
+  await expect.poll(() => first()?.textContent).toMatch(/^const line\d+ = /)
+  await frames()
+  const line = first() as Element
+  const text = line.textContent
+  const place = line.getBoundingClientRect().top
+  const at = Number(/^const line(\d+)/.exec(text ?? "")?.[1])
+
+  // Line 1 of the source is line 2 of the file.
+  const before = box.scrollHeight
+  answer([{ ...COMMENT, line: lineOf(at + 1) }])
+
+  // A thread far from the view takes its height with no element drawn.
+  await expect.poll(() => box.scrollHeight).toBeGreaterThan(before)
+  await frames()
+  expect(first()?.textContent).toBe(text)
+  expect(Math.abs((first()?.getBoundingClientRect().top ?? 0) - place)).toBeLessThanOrEqual(1)
+})
+
+it.each([{ wrap: true }, { wrap: false }])(
+  "puts a card between two deleted lines, each beside its number, with wrap $wrap",
+  async ({ wrap }) => {
+    const diff = [
+      "diff --git a/src/big.ts b/src/big.ts",
+      "--- a/src/big.ts",
+      "+++ b/src/big.ts",
+      "@@ -10,5 +10,3 @@",
+      " kept above",
+      `-gone one ${"long ".repeat(60)}`,
+      "-gone two",
+      "-gone three",
+      "+came instead",
+      " kept below",
+      "",
+    ].join("\n")
+    mount({
+      explained: true,
+      diff,
+      steps: [aStep("First", 11, "old"), aStep("Second", 12, "old")],
+      comments: async () => [],
+    })
+    const toggle = await screen.findByRole("button", { name: "Wrap" })
+    if (toggle.getAttribute("aria-pressed") !== String(wrap)) fireEvent.click(toggle)
+    await screen.findByRole("article", { name: "Second" })
+
+    const between = (name: string, before: string, after: string) => {
+      const card = screen.getByRole("article", { name }).getBoundingClientRect()
+      // The padding of the block alone is between the card and its line.
+      const gap = lineBox(after).top - card.bottom
+      return card.top >= lineBox(before).bottom && gap >= 0 && gap < 16
+    }
+    await expect.poll(() => between("First", "kept above", "gone one")).toBe(true)
+    await expect.poll(() => between("Second", "gone one", "gone two")).toBe(true)
+    const numberGaps = () =>
+      ["gone one", "gone two", "gone three"].map((text, index) => {
+        const number = document.querySelectorAll(".cm-deletedLineNumbers > div")[index]
+        return Math.abs((number?.getBoundingClientRect().top ?? 0) - lineBox(text).top) <= 1
+      })
+    await expect.poll(numberGaps).toEqual([true, true, true])
+
+    const box = screen.getByTestId("box")
+    const next = screen.getByRole("button", { name: "Next step" })
+    for (const name of ["First", "Second"]) {
+      fireEvent.click(next)
+      await expect
+        .poll(() => {
+          const top = screen.getByRole("article", { name }).getBoundingClientRect().top
+          return Math.abs(top - box.getBoundingClientRect().top)
+        })
+        .toBeLessThan(16)
+    }
+  },
+)
 
 it("fills the window with the expanded view, whatever the length of the file", async () => {
   mount({ open: { path: "src/small.ts" } })

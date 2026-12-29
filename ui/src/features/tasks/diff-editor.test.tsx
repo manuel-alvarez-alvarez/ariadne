@@ -136,14 +136,13 @@ it("draws a block above or below its line, on either side, and under the header 
   const blocks = [block("new", 10), block("new", 11), block("old", 10, "below"), block("old", 12)]
   const { container } = render(<DiffEditor file={fileOf(DIFF)} wrap={false} blocks={blocks} />)
 
-  // The merge view draws the lines deleted together as one widget: a block of one is above both.
   expect(drawn(container)).toEqual([
     "@@",
     "[above new 10]",
     "keep",
     "[below old 10]",
-    "[above old 12]",
     "gone",
+    "[above old 12]",
     "also gone",
     "[above new 11]",
     "added",
@@ -172,7 +171,7 @@ deleted file mode 100644
   expect(container.querySelectorAll(".cm-removedLine")).toHaveLength(3)
 })
 
-it("takes new blocks in the editor it has, which keeps the reader's place", () => {
+it("takes new blocks in the editor it has", () => {
   const file = fileOf(DIFF)
   const { container, rerender } = render(<DiffEditor file={file} wrap={false} />)
   const editor = container.querySelector(".cm-editor")
@@ -181,4 +180,61 @@ it("takes new blocks in the editor it has, which keeps the reader's place", () =
 
   expect(drawn(container).slice(-2)).toEqual(["more", "[below new 12]"])
   expect(container.querySelector(".cm-editor")).toBe(editor)
+})
+
+it("moves and removes the blocks among deleted lines, and leaves the lines", () => {
+  const file = fileOf(DIFF)
+  const lines = ["@@", "keep", "gone", "also gone", "added", "more"]
+  const { container, rerender } = render(
+    <DiffEditor file={file} wrap={false} blocks={[block("old", 11)]} />,
+  )
+  expect(drawn(container)).toEqual([...lines.slice(0, 2), "[above old 11]", ...lines.slice(2)])
+
+  rerender(<DiffEditor file={file} wrap={false} blocks={[block("old", 12, "below")]} />)
+  expect(drawn(container)).toEqual([...lines.slice(0, 4), "[below old 12]", ...lines.slice(4)])
+
+  rerender(<DiffEditor file={file} wrap={false} />)
+  expect(drawn(container)).toEqual(lines)
+})
+
+it("draws a block at a deleted line with nothing after it", () => {
+  const end = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1 @@
+ keep
+-gone
+-also gone
+`
+  const { container } = render(
+    <DiffEditor file={fileOf(end)} wrap={false} blocks={[block("old", 3)]} />,
+  )
+
+  const rows = drawn(container)
+  expect(rows.slice(rows.indexOf("gone"), rows.indexOf("also gone") + 1)).toEqual([
+    "gone",
+    "[above old 3]",
+    "also gone",
+  ])
+})
+
+it("keeps both sides of a change to or from one blank line", () => {
+  const change = (from: string, to: string) => `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-${from}
++${to}
+`
+  const blocks = [block("old", 1), block("new", 1)]
+  const emptied = render(
+    <DiffEditor file={fileOf(change("text", ""))} wrap={false} blocks={blocks} />,
+  )
+  expect(drawn(emptied.container)).toEqual(["@@", "[above old 1]", "text", "[above new 1]", ""])
+  emptied.unmount()
+
+  const filled = render(
+    <DiffEditor file={fileOf(change("", "text"))} wrap={false} blocks={blocks} />,
+  )
+  expect(drawn(filled.container)).toEqual(["@@", "[above old 1]", "", "[above new 1]", "text"])
 })

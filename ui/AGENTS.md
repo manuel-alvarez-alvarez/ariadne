@@ -247,7 +247,8 @@ src/
                    file's diff or contents beside it. The steps of an
                    explanation (`walkthrough.tsx`) and the forge's review
                    threads (`review-threads.tsx`) are inline blocks of the diff
-                   (`InlineBlock` in `diff-editor.tsx`)
+                   (`InlineBlock` in `diff-editor.tsx`), and `keep-place.tsx`
+                   keeps the reader's place as one arrives
     dashboard/     the Dashboards screen's data layer: the dashboard picker's list,
                    and the reset mutation — the iframe itself is `ui/dashboard/`
                    (see "The dashboard package")

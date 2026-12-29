@@ -91,16 +91,11 @@ function renderBrowser(stub: WorktreeStub, props: { open?: WorktreeOpen } = {}) 
 }
 
 function stubScroll() {
-  const scrolled = vi.fn()
-  Object.defineProperty(Element.prototype, "scrollIntoView", {
-    configurable: true,
-    value: scrolled,
-  })
-  return scrolled
+  return vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
 }
 
 beforeEach(() => forgetHosts())
-afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"))
+afterEach(() => void vi.restoreAllMocks())
 
 it("folds the entries by directory, marks each changed file and counts them", async () => {
   renderBrowser(worktree())
@@ -316,6 +311,36 @@ it("shows text that is no file diff as plain text, above the file where there is
 
   const text = await screen.findByText("warning: odd text")
   const line = await screen.findByText("added line")
+  expect(text.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+})
+
+it.each([
+  { what: "a header with no path", diff: "diff --git malformed\nstray text\n" },
+  { what: "a header and no hunk", diff: "diff --git a/src/a.ts b/src/a.ts\nstray text\n" },
+])("shows a response of $what as plain text, whole", async ({ diff }) => {
+  renderBrowser(
+    worktree({
+      entries: [{ path: "src/a.ts", kind: "file", change: "modified" }],
+      diffs: { "src/a.ts": diff },
+    }),
+  )
+
+  const text = await screen.findByText(/stray text/)
+  expect(text.tagName).toBe("PRE")
+  expect(text.textContent).toBe(diff.trimEnd())
+  expect(screen.queryByText(/metadata only/)).toBeNull()
+})
+
+it("shows the text after a hunk that is no part of it, above the lines of the file", async () => {
+  renderBrowser(
+    worktree({
+      entries: [{ path: "src/a.ts", kind: "file", change: "modified" }],
+      diffs: { "src/a.ts": `${MODIFIED}error: read failed\n` },
+    }),
+  )
+
+  const line = await screen.findByText("added line")
+  const text = screen.getByText("error: read failed")
   expect(text.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 })
 

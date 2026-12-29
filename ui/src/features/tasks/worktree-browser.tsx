@@ -52,6 +52,7 @@ import { languageForPath } from "@/lib/highlight"
 import { DiffEditor, type DiffFocus, type InlineBlock, LARGE_FILE_LINES } from "./diff-editor"
 import { type DiffFile, parseUnifiedDiff, showsLine } from "./diff-parse"
 import { useDiffWrap } from "./diff-prefs"
+import { KeepPlace } from "./keep-place"
 import { ThreadCard, threadsOf } from "./review-threads"
 import { ExplanationNotice, entryOf, StepBar, StepCard } from "./walkthrough"
 import {
@@ -366,15 +367,17 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   )
 
   const contentPane = (
-    <ContentPane
-      subject={subject}
-      entry={current}
-      empty={view === "changed" && none && !current}
-      unavailable={unavailable}
-      wrap={wrap}
-      focus={focus?.path === current?.path ? focus : null}
-      blocks={blocks}
-    />
+    <KeepPlace cards={blocks} ask={focus}>
+      <ContentPane
+        subject={subject}
+        entry={current}
+        empty={view === "changed" && none && !current}
+        unavailable={unavailable}
+        wrap={wrap}
+        focus={focus?.path === current?.path ? focus : null}
+        blocks={blocks}
+      />
+    </KeepPlace>
   )
 
   if (!expanded) {
@@ -784,9 +787,14 @@ function AboveFile({ blocks, focus }: { blocks: FileBlock[]; focus: WorktreeOpen
   // Brought into view for each ask, and not again as other cards arrive.
   useEffect(() => {
     if (!focus || asked === undefined) return
-    box.current
-      ?.querySelector(`[data-group="${CSS.escape(asked)}"]`)
-      ?.scrollIntoView?.({ block: "start" })
+    // The same ask makes a new editor below, and the browser moves the box as
+    // the old one goes: the next frame is after both.
+    const frame = requestAnimationFrame(() =>
+      box.current
+        ?.querySelector(`[data-group="${CSS.escape(asked)}"]`)
+        ?.scrollIntoView({ block: "start" }),
+    )
+    return () => cancelAnimationFrame(frame)
   }, [focus, asked])
 
   if (cards.length === 0) return null
@@ -879,6 +887,7 @@ function ChangedFile({
           ) : null}
         </header>
         {parsed.preamble ? <PlainText text={parsed.preamble} wrap={wrap} /> : null}
+        {file?.unread ? <PlainText text={file.unread} wrap={wrap} /> : null}
         {!file ? (
           parsed.preamble ? null : (
             <p className="px-3 py-2 text-sm text-muted-foreground">
@@ -931,9 +940,11 @@ function ChangedFileBody({
       {file.binary ? (
         <p className="px-3 py-2 text-sm text-muted-foreground">Binary file — no textual diff.</p>
       ) : file.hunks.length === 0 ? (
-        <p className="px-3 py-2 text-sm text-muted-foreground">
-          No content changes (metadata only).
-        </p>
+        file.unread ? null : (
+          <p className="px-3 py-2 text-sm text-muted-foreground">
+            No content changes (metadata only).
+          </p>
+        )
       ) : huge && !showAnyway ? (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
           {lineCount.toLocaleString()} changed lines — too large to render.

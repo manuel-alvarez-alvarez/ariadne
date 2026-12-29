@@ -6,7 +6,7 @@
  */
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import type { ExplanationDto } from "@/api"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
@@ -103,17 +103,11 @@ const above = (first: Element, second: Element) =>
 
 /** The element of each `scrollIntoView`, in order. */
 function stubScroll(): Element[] {
-  const scrolled: Element[] = []
-  Object.defineProperty(Element.prototype, "scrollIntoView", {
-    configurable: true,
-    value(this: Element) {
-      scrolled.push(this)
-    },
-  })
-  return scrolled
+  return vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {}).mock
+    .contexts as Element[]
 }
 
-afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"))
+afterEach(() => void vi.restoreAllMocks())
 
 it("starts an explanation of a task, then holds the action and links the explainer", async () => {
   const stub = worktree({ start: explanation({ status: "running", steps: [] }) })
@@ -361,4 +355,26 @@ it("says the change moved where the head is not the one explained, and explains 
   fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
 
   expect(await screen.findByText(/Explaining the change/)).toBeTruthy()
+})
+
+it("moves to a step on the one blank line that replaced the text of a file", async () => {
+  const scrolled = stubScroll()
+  const blank = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-all the text
++
+`
+  const anchors = [{ path: "src/a.ts", start_line: 1, end_line: 1, side: "new" as const }]
+  const steps = [{ title: "Emptied", body: "Nothing is left.", anchors }]
+  renderBrowser(worktree({ diffs: { "src/a.ts": blank }, explanation: explanation({ steps }) }))
+  const step = await card("Emptied")
+  expect(step.closest(".cm-editor")).toBeTruthy()
+  expect(above(screen.getByText("all the text"), step)).toBe(true)
+
+  fireEvent.click(button("Next step"))
+
+  await waitFor(() => expect(scrolled.at(-1)?.contains(step)).toBe(true))
+  expect(document.querySelectorAll(".cm-focusLine")).toHaveLength(1)
 })

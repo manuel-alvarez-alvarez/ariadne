@@ -3472,12 +3472,15 @@ content blocks that are not text.
        expanded.
      - A changed file of more than 3000 lines says so, and shows its diff as
        plain text behind its "Show anyway" button. Text that the parser
-       cannot read as a file diff shows as plain text above the file.
+       cannot read as a file diff shows as plain text above the file. A
+       response with such text and no hunk shows whole.
      - A card of the app can stand between two lines of a diff, above or below
        its line. It stays in view under a sideways scroll, as wide as the part
-       of the diff that shows. The lines deleted together are one block, so a
-       card of one of them stands above or below them all. The lines of a
-       deleted file are lines of their own. The cards of a file whose diff
+       of the diff that shows. A card of a deleted line stands between that
+       line and the one beside it, also inside a run of deleted lines, and
+       each number stays beside its line. A side of one blank line is a side.
+       A card that arrives late does not move the lines that the reader
+       reads. The cards of a file whose diff
        does not show their line, or that has no diff, stand above the file.
        Rules 133 and 138 draw such cards.
      - The file on show stays on show when the toggle changes, and a change
@@ -3632,7 +3635,10 @@ content blocks that are not text.
   `::shows the card of a step at each of its anchors`,
   `::shows the card above the file for a line the diff leaves out and a file with no diff`,
   `::shows a step of no file above the file on show while the bar is on it`,
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::shows no walkthrough beside the browser at 1000 px: the diff has the whole width`.
+  `::moves to a step on the one blank line that replaced the text of a file`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::shows no walkthrough around the browser, in the panel and in the expanded view`,
+  `::puts the card of a line that no hunk holds above the file, and brings it into view`,
+  `::puts a card between two deleted lines, each beside its number, with wrap $wrap`.
 - Rule 133, the navigation:
   `ui/src/features/tasks/walkthrough.test.tsx::moves from step to step with Previous and Next, stopping at each end`,
   `::counts one step in the singular`,
@@ -4686,13 +4692,19 @@ content blocks that are not text.
 - A file of more than 3000 lines and text that is no file diff show as plain
   text
   (`ui/src/features/tasks/worktree-browser.test.tsx::holds back a file of more than 3000 lines, and shows it as plain text on Show anyway`,
-  `::shows text that is no file diff as plain text, above the file where there is one`).
+  `::shows text that is no file diff as plain text, above the file where there is one`,
+  `::shows a response of $what as plain text, whole`,
+  `::shows the text after a hunk that is no part of it, above the lines of the file`).
 - A card stands at its line of the diff, as wide as the part that shows, and a
-  new one leaves the editor in place
+  new one leaves the editor and the reader's place as they are
   (`ui/src/features/tasks/diff-editor.test.tsx::draws a block above or below its line, on either side, and under the header of its hunk`,
   `::draws a block between two lines of a deleted file`,
-  `::takes new blocks in the editor it has, which keeps the reader's place`,
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps a card as wide as the diff that shows, at $width px with wrap $wrap`).
+  `::takes new blocks in the editor it has`,
+  `::moves and removes the blocks among deleted lines, and leaves the lines`,
+  `::draws a block at a deleted line with nothing after it`,
+  `::keeps both sides of a change to or from one blank line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the reader's place when a comment arrives late $where`,
+  `::keeps a card as wide as the diff that shows, at $width px with wrap $wrap`).
 - It opens a path at a line range on a side, marks it and scrolls it into
   view in the box that scrolls, and opens again for a new ask
   (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,

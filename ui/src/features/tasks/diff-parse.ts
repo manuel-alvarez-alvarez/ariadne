@@ -47,6 +47,8 @@ export interface DiffFile {
   hunks: DiffHunk[]
   /** Header lines worth showing verbatim (mode changes, binary notices, …). */
   notes: string[]
+  /** The text of the slice that is no part of a file diff; empty where all of it was read. */
+  unread: string
   /** This file's slice of the diff, unmodified. */
   raw: string
 }
@@ -73,6 +75,9 @@ const NOTABLE_HEADERS = [
   "copy to ",
   "GIT binary patch",
 ]
+
+/** Header lines that the parser reads, or that say nothing a reader needs. */
+const READ_HEADERS = [...NOTABLE_HEADERS, "index ", "\\"]
 
 export function parseUnifiedDiff(text: string): ParsedDiff {
   const files: DiffFile[] = []
@@ -110,6 +115,7 @@ function parseFile(lines: string[], index: number): DiffFile {
   let addedFile = false
   let binary = false
   const notes: string[] = []
+  const unread: string[] = []
   const hunks: DiffHunk[] = []
   let hunk: DiffHunk | null = null
 
@@ -155,6 +161,10 @@ function parseFile(lines: string[], index: number): DiffFile {
         continue
       }
       if (NOTABLE_HEADERS.some((prefix) => line.startsWith(prefix))) notes.push(line)
+      // What follows `GIT binary patch` is the patch, which is not for a reader.
+      else if (!binary && line.trim() && !READ_HEADERS.some((prefix) => line.startsWith(prefix))) {
+        unread.push(line)
+      }
       continue
     }
 
@@ -183,9 +193,12 @@ function parseFile(lines: string[], index: number): DiffFile {
       if (line.startsWith("Binary files ")) {
         binary = true
         notes.push(line)
-      }
+      } else unread.push(line)
     }
   }
+  // With no path or no hunk, the header is as unreadable as what is below it.
+  const nameless = oldGuess === null && newGuess === null && oldPath === null && newPath === null
+  const lost = nameless || (unread.length > 0 && hunks.length === 0)
 
   const additions = countLines(hunks, "add")
   const deletions = countLines(hunks, "del")
@@ -208,6 +221,7 @@ function parseFile(lines: string[], index: number): DiffFile {
     deletions,
     hunks,
     notes,
+    unread: lost ? lines.join("\n") : unread.join("\n"),
     raw: lines.join("\n"),
   }
 }
