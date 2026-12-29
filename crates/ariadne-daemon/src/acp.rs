@@ -53,6 +53,7 @@ use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
+use crate::trajectory::brief_of;
 use crate::transcript::{LaunchTranscript, TranscriptHomes};
 
 /// Live console events buffered per subscriber before it is told to resync.
@@ -2504,7 +2505,7 @@ impl AcpRuntime {
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
-                    rpc.seat_brief = seat_brief_in_turns(&launch.config.system_prompt);
+                    rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
@@ -3190,6 +3191,9 @@ struct Rpc {
     /// The seat text and skill index this launch sends in a turn (006).
     /// None for a session with no seat.
     seat_brief: Option<String>,
+    /// The brief `session/new` carried as the system prompt, until the first
+    /// prompt records it.
+    system_brief: Option<String>,
     /// Whether the last turn ended cancelled: the next daemon prompt then
     /// says the calls the cancel cut off were not refused (021).
     after_cancel: bool,
@@ -3235,6 +3239,7 @@ impl Rpc {
             reports,
             in_flight: MessageInFlight::default(),
             seat_brief: None,
+            system_brief: None,
             brief: None,
             after_cancel: false,
             reconnected: false,
@@ -4349,7 +4354,28 @@ async fn run_protocol(
             .collect(),
     });
     let cwd = &launch.cwd;
-    let mut setup = session_setup(rpc, cwd, config, &initialized).await?;
+    let capable = takes_system_prompt(&initialized);
+    // The first prompt that goes with a system prompt records it as the
+    // brief. A session with no record sends the brief of this launch.
+    let delivered = match capable {
+        true => recorded_brief(&rpc.sink).await?,
+        false => None,
+    };
+    // The system prompt of a reopened session is the one it got before.
+    let system_prompt = delivered
+        .clone()
+        .or_else(|| seat_brief_of(&config.system_prompt))
+        .filter(|_| capable);
+    let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
+    // Where the agent takes a system prompt, no turn carries the brief (006
+    // rule 2).
+    if capable {
+        if delivered.is_none() {
+            rpc.system_brief = system_prompt;
+        }
+        rpc.seat_brief = None;
+        rpc.brief = None;
+    }
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
     let (homes, internal, cwd_owned) = (
@@ -4825,10 +4851,15 @@ async fn session_setup(
     cwd: &Path,
     config: &LaunchConfig,
     initialized: &v1::InitializeResponse,
+    system_prompt: Option<&str>,
 ) -> Result<OpenedSession> {
     let mcp_servers = crate::acp_schema::mcp_servers(config);
+    let system_prompt = system_prompt
+        .map(|brief| v1::SystemPrompt::new(vec![v1::ContentBlock::from(brief.to_string())]));
     let Some(session_id) = &config.resume_session_id else {
-        let request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        let request = v1::NewSessionRequest::new(cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let opened = rpc.call("session/new", request).await?;
         return Ok(OpenedSession {
             session_id: opened.session_id.to_string(),
@@ -4845,12 +4876,15 @@ async fn session_setup(
     // Neither answer carries the id it reopened: it is the one that was
     // asked for, and every caller reads one off the result.
     let (config_options, modes) = if capabilities.session_capabilities.resume.is_some() {
-        let request =
-            v1::ResumeSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::ResumeSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let resumed = rpc.call("session/resume", request).await?;
         (resumed.config_options, resumed.modes)
     } else if capabilities.load_session {
-        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let loaded = rpc.call("session/load", request).await?;
         (loaded.config_options, loaded.modes)
     } else {
@@ -5303,15 +5337,35 @@ async fn enter_plan_mode(
     options
 }
 
-/// The seat brief a launch sends in a turn: its seat text and skill index,
-/// or None for a session with no seat text.
-///
-/// The MCP server's instructions carry the brief too, but no adapter is
-/// proven to keep them in its real system prompt through a compaction
-/// (006 rule 2). claude-agent-acp hands them to the model as a user-role
-/// attachment, and codex-acp and opencode show no such section. So every
-/// agent gets the brief in a turn.
-fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
+/// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
+/// and `session/load`.
+fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
+    let session = &initialized.agent_capabilities.session_capabilities;
+    session.system_prompt.is_some()
+}
+
+/// The brief that the first prompt of the session with one recorded. Only the
+/// prompt events are read, so no other payload is unpacked.
+async fn recorded_brief(sink: &EventSink) -> Result<Option<String>> {
+    let store = &sink.runtime.inner.store;
+    let ids: Vec<String> = store
+        .session_event_heads(&sink.session_id, None, None, &["user_prompt_submit"])
+        .await?
+        .into_iter()
+        .map(|head| head.id)
+        .collect();
+    let prompts = store.events_by_ids(&ids).await?;
+    Ok(prompts
+        .iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|payload| brief_of(&payload)))
+}
+
+/// The seat brief of a launch, None where it has none. The MCP server's
+/// instructions carry it too, but no adapter is proven to keep them in its
+/// real system prompt through a compaction (006 rule 2). So the daemon sends
+/// it itself.
+fn seat_brief_of(system_prompt: &str) -> Option<String> {
     (!system_prompt.is_empty()).then(|| system_prompt.to_string())
 }
 
@@ -5320,9 +5374,9 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// response is in, the last run stored, then the `stop`. A turn that fails
 /// stores its last run too, before the error ends the driver.
 ///
-/// A turn sends its own text alone. The first turn after a launch or a model
-/// switch carries the seat brief ahead of it; a slash command the agent
-/// offers never carries it.
+/// A turn sends its own text alone. For an agent that takes no system prompt,
+/// the first turn after a launch or a model switch carries the
+/// seat brief ahead of it; a slash command the agent offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
@@ -5397,6 +5451,8 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                     "text": prompt.text,
                     "source": prompt.source.as_str(),
                     "prompt_kind": prompt.kind.map(|kind| kind.as_str()),
+                    // The brief that `session/new` carried, for the trajectory.
+                    "brief": rpc.system_brief.take(),
                 }),
             )
             .await;

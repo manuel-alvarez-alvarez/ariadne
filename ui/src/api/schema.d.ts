@@ -6037,8 +6037,9 @@ export interface components {
         PressureLevel: "ok" | "warn" | "hold";
         PromptDto: {
             /**
-             * @description The seat brief that `content` carries ahead of `text`, for a prompt
-             *     that carried one; null for each other prompt.
+             * @description The seat brief of this prompt: the one `content` carries ahead of
+             *     `text`, or the one that went as the system prompt, on the first prompt
+             *     of the session. Null for each other prompt.
              */
             brief: string | null;
             content: components["schemas"]["ContentBlockDto"][];
@@ -6048,8 +6049,7 @@ export interface components {
             /** @description `console` or `daemon`. */
             source?: string | null;
             /**
-             * @description The text as it was submitted, without the seat brief that `content`
-             *     carries ahead of it on the first turn of a launch.
+             * @description The text as it was submitted, without the seat brief.
              */
             text?: string | null;
         };
