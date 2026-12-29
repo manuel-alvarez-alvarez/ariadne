@@ -24,6 +24,7 @@ tests:
   - crates/ariadne-daemon/src/acp_discovery.rs
   - crates/ariadne-daemon/src/acp_index.rs
   - crates/ariadne-daemon/tests/it/task_failure.rs
+  - crates/ariadne-daemon/tests/it/task_list.rs
   - crates/ariadne-daemon/src/http/classify.rs
   - crates/ariadne-daemon/src/config.rs
   - crates/ariadne-daemon/src/socket.rs
@@ -230,7 +231,11 @@ and the ACP runtime that reports the agent events (021).
     or in `GET /v1/goals`, is built from one batched read of every goal it
     answers (`Store::goal_parts`): its repositories, columns, seat usage and
     each task's agents, skills and usage, in a fixed number of queries
-    whatever the number of goals, tasks and agents.
+    whatever the number of goals, tasks and agents. A task's DTO, alone or
+    in `GET /v1/tasks`, is built the same way (`Store::task_list_parts`):
+    one batched read of every task it answers, in a fixed number of queries
+    whatever the number of tasks and agents. It reads the skill names and no
+    skill document.
 16. The ACP runtime takes a launch's usage from the transcript its agent
     writes, found by the session's ACP session id
     (`internal_session_id`), and names the running launch as the source:
@@ -723,6 +728,10 @@ Each route reads a head commit against a base.
   (`events.rs::a_session_that_has_reported_nothing_reads_as_zeros`), and
   usage goes with its session
   (`store.rs::usage_goes_when_the_session_it_belonged_to_does`).
+- Each row of `GET /v1/tasks` holds the parts of its own task
+  (`task_list.rs::each_row_of_the_list_holds_the_parts_of_its_own_task`), and
+  the list runs as many queries for many tasks as for few
+  (`task_list.rs::the_list_runs_as_many_queries_for_many_tasks_as_for_few`).
 - A context update changes the session DTO before its turn ends and carries no
   cost
   (`acp_console.rs::context_updates_keep_the_sessions_window_current_while_it_runs`).

@@ -84,6 +84,7 @@ mod switch;
 mod task_branches;
 mod task_browse;
 mod task_failure;
+mod task_list;
 mod task_moves;
 mod telemetry_query;
 mod trajectory;
