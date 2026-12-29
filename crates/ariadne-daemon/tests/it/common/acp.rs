@@ -13,6 +13,8 @@
 //! before the turn's answer (`close_stdin`), after which the agent reads
 //! nothing more and stays up until it is killed, or a pause
 //! (`wait_for`) a test holds the turn open on after its updates went out,
+//! only for a prompt that holds the text `wait_for_prompt` where the script
+//! gives one,
 //! during which a `session/cancel` ends the turn as `cancelled`, with the
 //! turn's usage, unless `ignore_cancel` says otherwise, and during which
 //! `updates_when` sends more updates once a file exists, `updates_on_trigger`

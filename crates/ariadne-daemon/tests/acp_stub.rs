@@ -842,9 +842,18 @@ impl StubState {
             .unwrap_or_default();
         send_updates(sid, &updates);
 
+        let held = turn
+            .get("wait_for_prompt")
+            .and_then(Value::as_str)
+            .is_none_or(|marker| {
+                request
+                    .pointer("/params/prompt")
+                    .is_some_and(|prompt| prompt.to_string().contains(marker))
+            });
         if let Some(wait_for) = turn
             .get("wait_for")
             .and_then(Value::as_str)
+            .filter(|_| held)
             .map(str::to_string)
         {
             std::fs::write(format!("{wait_for}.reached"), "1").expect("write wait_for.reached");

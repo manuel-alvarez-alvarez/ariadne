@@ -19,6 +19,7 @@ mod explanations;
 pub(crate) mod goals;
 mod pull_requests;
 mod quiet;
+mod starts;
 mod sweeps;
 mod tasks;
 
@@ -39,6 +40,8 @@ use crate::timeouts::Timeouts;
 use auto_switch::ExhaustedNotice;
 use coalesce::Coalesced;
 use quiet::Quiet;
+pub(crate) use starts::is_paced;
+use starts::{Item, Rank, Starts};
 pub(crate) use tasks::stacked_upstreams;
 
 /// Events that wake the scheduler for reconciliation.
@@ -61,6 +64,11 @@ pub enum SchedEvent {
     /// A pull request of the ledger changed: a fetch read it, a session
     /// reported on it, or it was closed with its integration (026).
     PullRequestChanged(String),
+    /// An agent ended a turn, or its process went: its place among the
+    /// agents at work can be free (009, rule 54).
+    AgentStopped,
+    /// Test support: wait this long between two starts from now on.
+    StartSettleForTest(Duration),
     /// Test support: reconcile every row, as the periodic tick does.
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
@@ -211,6 +219,8 @@ pub(crate) struct Scheduler {
     /// them, and a session already running them needs no backfill but the
     /// first pass that sees it (032).
     keeper_skills_applied: HashMap<String, Vec<String>>,
+    /// The work that waits for a start on this host, and in which order.
+    starts: Starts,
     /// Held while any session is live, so the machine does not idle-sleep
     /// out from under a working agent.
     sleep: SleepInhibitor,
@@ -239,6 +249,7 @@ pub fn start(
     // HTTP handlers poke after a write.
     launcher.acp.connect_scheduler(tx.clone());
     let mut held = launcher.cfg.load.subscribe();
+    let mut samples = launcher.cfg.load.subscribe_samples();
     let mut scheduler = Scheduler {
         store,
         launcher,
@@ -257,6 +268,7 @@ pub fn start(
         pull_request_read_retry: HashMap::new(),
         draft_marks: HashSet::new(),
         keeper_skills_applied: HashMap::new(),
+        starts: Starts::new(timeouts.agent_start_settle),
         sleep: SleepInhibitor::new(),
         prevent_sleep,
     };
@@ -290,11 +302,23 @@ pub fn start(
                         }
                     }
                     scheduler.settle_due(&mut wakes).await;
+                    scheduler.start_due().await;
                 }
                 _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
                 // The host's hold started or lifted (037): what it holds
                 // says why at once, and what it held starts at once.
                 Ok(()) = held.changed() => scheduler.reconcile_all().await,
+                // What the pacing holds back can start: the interval ended,
+                // or a newer load sample is in.
+                _ = window_end(scheduler.starts.interval_ends) => {
+                    scheduler.reconcile_all().await;
+                }
+                Ok(()) = samples.changed(), if scheduler.starts.needs_sample => {
+                    scheduler.reconcile_all().await;
+                }
+                _ = std::future::ready(()), if scheduler.starts.due => {
+                    scheduler.start_due().await;
+                }
                 _ = tick.tick() => {
                     let started = Instant::now();
                     scheduler.reconcile_all().await;
@@ -315,6 +339,8 @@ impl Scheduler {
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::AgentStopped => self.agent_stopped().await,
+            SchedEvent::StartSettleForTest(settle) => self.starts.set_settle(settle),
             SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
@@ -335,8 +361,16 @@ impl Scheduler {
                     self.reconcile_session(&id).await;
                     wakes.reconciled(&id, tokio::time::Instant::now());
                 }
+                self.start_due().await;
                 let _ = done.send(());
             }
+        }
+    }
+
+    /// A full pass where waiting work can start now.
+    async fn start_due(&mut self) {
+        if self.starts.due {
+            self.reconcile_all().await;
         }
     }
 
@@ -511,7 +545,11 @@ impl Scheduler {
     }
 
     /// Run every periodic pass, using `now` for pull-request retry waits.
+    ///
+    /// The goals go first. Then every task and request goes in the order of
+    /// its rank, so the work that waited first starts first (009, rule 55).
     async fn reconcile_all_at(&mut self, now: Instant) {
+        self.starts.begin_pass();
         // The sweep is the one place that sees every session, so its count
         // decides whether the machine stays awake. `None` means the store did
         // not answer: leave the inhibition as it is rather than guess.
@@ -522,18 +560,30 @@ impl Scheduler {
         self.exhausted_sweep().await;
         self.auto_retry_sweep().await;
         self.tell_exhausted_notices().await;
-        self.reconcile_entities().await;
-        self.reconcile_pull_requests_at(now).await;
+        self.queue_tasks().await;
+        self.queue_pull_requests(now).await;
+        while let Some(item) = self.starts.next_step() {
+            match item {
+                Item::Switch(id) => {
+                    if let Ok(session) = self.store.get_session(&id).await {
+                        self.auto_switch_exhausted(&session).await;
+                    }
+                }
+                Item::Task(id) => self.reconcile(Target::Task(&id)).await,
+                Item::PullRequest(id) => self.reconcile_pull_request_on_tick(&id, now).await,
+            }
+        }
         self.stale_attention_sweep().await;
         let _ = crate::attention::collect(&self.store, &self.launcher).await;
     }
 
-    /// Every goal, and every task of the active ones, reconciled in turn.
-    async fn reconcile_entities(&mut self) {
+    /// Reconcile every goal, and queue every task of the active ones for the
+    /// full pass.
+    async fn queue_tasks(&mut self) {
         match self.store.tasks_without_local_goals().await {
             Ok(tasks) => {
                 for task in tasks {
-                    self.reconcile(Target::Task(&task.id)).await;
+                    self.starts.queue(Rank::of_task(&task), Item::Task(task.id));
                 }
             }
             Err(error) => warn!(%error, "reconcile: listing tasks without local goals failed"),
@@ -579,7 +629,7 @@ impl Scheduler {
                     .collect();
                 for task in tasks {
                     if !task.status().is_terminal() || live_task_ids.contains(&task.id) {
-                        self.reconcile(Target::Task(&task.id)).await;
+                        self.starts.queue(Rank::of_task(&task), Item::Task(task.id));
                     }
                 }
             }

@@ -246,12 +246,29 @@ pub(crate) fn detail_of(
     }
     let acp = Value::Object(merged);
     let input = acp.get("rawInput").cloned().unwrap_or(Value::Null);
+    // A command's detail is its terminal; every other detail has it beside.
+    let execute = step.kind.as_deref() == Some("execute");
+    let terminal = (!execute && has_terminal(&acp)).then(|| {
+        let diff_or_blocks = !matches!(step.kind.as_deref(), Some("read" | "search" | "fetch"));
+        let output = terminal_output(&acp).or_else(|| {
+            // Their details show the raw output themselves.
+            diff_or_blocks.then(|| raw_output_text(&acp)).flatten()
+        });
+        command_of(&acp, &input, &step.title, output)
+    });
+    // Their text is what the call reports: the terminal shows its own.
+    let text_of = |acp: &Value| match terminal {
+        Some(_) => reported_output(acp),
+        None => output_of(acp),
+    };
     let detail = match step.kind.as_deref() {
-        Some("execute") => command_detail(&acp, &input, &step.title),
+        Some("execute") => {
+            ToolDetailDto::Command(command_of(&acp, &input, &step.title, command_output(&acp)))
+        }
         Some("edit") => ToolDetailDto::Diff(DiffDetailDto {
             files: diff_files(&acp),
         }),
-        Some("read") => file_detail(&acp, &input),
+        Some("read") => file_detail(&acp, &input, text_of(&acp)),
         Some("search") => ToolDetailDto::Search(SearchDetailDto {
             query: field(&input, &["pattern", "query", "regex"]).or_else(|| {
                 string_at(&acp, "/title")
@@ -259,11 +276,11 @@ pub(crate) fn detail_of(
                     .or(Some(step.title.as_str()))
                     .and_then(title_query)
             }),
-            text: output_of(&acp),
+            text: text_of(&acp),
         }),
         Some("fetch") => ToolDetailDto::Fetch(FetchDetailDto {
             url: field(&input, &["url"]),
-            text: output_of(&acp),
+            text: text_of(&acp),
         }),
         _ => ToolDetailDto::Generic(GenericDetailDto {
             content: call_blocks(&acp, session_id, &content_event),
@@ -278,6 +295,7 @@ pub(crate) fn detail_of(
         status: step.status,
         detail_rev,
         detail,
+        terminal,
         raw: raw.then(|| RawToolDto {
             title: events.iter().rev().find_map(|event| {
                 string_at(&event.payload, "/tool_name")
@@ -289,7 +307,31 @@ pub(crate) fn detail_of(
     })
 }
 
-fn command_detail(acp: &Value, input: &Value, title: &str) -> ToolDetailDto {
+/// What a command gave back. A terminal's output stands with the text of the
+/// content: both, or the longer one where one holds the other.
+fn command_output(acp: &Value) -> Option<String> {
+    let Some(terminal) = terminal_output(acp) else {
+        return reported_output(acp);
+    };
+    let Some(text) = content_text(acp) else {
+        return Some(terminal);
+    };
+    let (printed, said) = (
+        super::steps::clean_output(&terminal),
+        super::steps::clean_output(&text),
+    );
+    Some(if said.contains(printed.trim_end()) {
+        text
+    } else if printed.contains(said.trim_end()) {
+        terminal
+    } else {
+        let end = if terminal.ends_with('\n') { "" } else { "\n" };
+        format!("{terminal}{end}{text}")
+    })
+}
+
+/// A command with `output`, which keeps its end.
+fn command_of(acp: &Value, input: &Value, title: &str, output: Option<String>) -> CommandDetailDto {
     let command = match input.get("command") {
         Some(Value::String(command)) => Some(command.clone()),
         Some(Value::Array(parts)) => Some(
@@ -309,20 +351,44 @@ fn command_detail(acp: &Value, input: &Value, title: &str) -> ToolDetailDto {
             acp.pointer("/_meta/terminal_exit/exit_code")
                 .and_then(Value::as_i64)
         });
-    let (output, truncated) = match output_of(acp).map(|text| super::steps::clean_output(&text)) {
+    // What the runtime cut off the terminal's output counts where that
+    // output is shown.
+    let cut = acp.pointer("/_meta/terminal_output/truncated") == Some(&Value::Bool(true))
+        && output
+            .as_deref()
+            .zip(terminal_output(acp))
+            .is_some_and(|(shown, printed)| shown.starts_with(&printed));
+    let (output, truncated) = match output.map(|text| super::steps::clean_output(&text)) {
         Some(text) => {
             let (text, truncated) = tail(text, OUTPUT_BYTES);
-            (Some(text), truncated)
+            (Some(text), truncated || cut)
         }
         None => (None, false),
     };
-    ToolDetailDto::Command(CommandDetailDto {
+    CommandDetailDto {
         command: command.unwrap_or_else(|| title.to_string()),
-        cwd: field(input, &["cwd", "workdir", "working_directory"]),
+        cwd: field(input, &["cwd", "workdir", "working_directory"])
+            .or_else(|| string_at(acp, "/_meta/terminal_info/cwd")),
         output,
         exit_code,
+        signal: string_at(acp, "/_meta/terminal_exit/signal"),
         truncated,
-    })
+    }
+}
+
+/// Whether the call runs in a terminal: a `terminal` entry of its content,
+/// or what the agent says of one in `_meta`. A later content can replace the
+/// entry, and `_meta` still holds the terminal then.
+fn has_terminal(acp: &Value) -> bool {
+    entries(acp).any(|entry| string_at(entry, "/type").as_deref() == Some("terminal"))
+        || [
+            "terminal_info",
+            "terminal_output",
+            "terminal_output_delta",
+            "terminal_exit",
+        ]
+        .iter()
+        .any(|key| acp.get("_meta").and_then(|meta| meta.get(key)).is_some())
 }
 
 /// The last `limit` bytes of `text`, from a character boundary, and whether
@@ -410,12 +476,11 @@ fn patch_path(patch: &str) -> Option<String> {
     })
 }
 
-fn file_detail(acp: &Value, input: &Value) -> ToolDetailDto {
+fn file_detail(acp: &Value, input: &Value, output: Option<String>) -> ToolDetailDto {
     let locations = super::steps::locations_of(acp);
     let first = locations.first();
     let path = field(input, &["path", "file_path", "filePath", "file"])
         .or_else(|| first.map(|location| location.path.clone()));
-    let output = output_of(acp);
     let stripped = output.as_deref().and_then(numbered_text);
     let line = stripped
         .as_ref()
@@ -434,20 +499,47 @@ fn file_detail(acp: &Value, input: &Value) -> ToolDetailDto {
     })
 }
 
-/// The text of what a call gave back, read by its type alone: the text of
-/// its content, else its `rawOutput` where that is text, a stdout and
-/// stderr pair or an object with an output text, else the output of its
-/// terminal. A structure with none of these is raw data, which only
-/// `raw=true` gives; a detail never writes it out as JSON.
+/// The text of what a call gave back: what the call reports, else the output
+/// of its terminal.
 fn output_of(acp: &Value) -> Option<String> {
+    reported_output(acp).or_else(|| terminal_output(acp))
+}
+
+/// The output of the call's terminal. An empty one is none.
+fn terminal_output(acp: &Value) -> Option<String> {
+    [
+        "/_meta/terminal_output/data",
+        "/_meta/terminal_output_delta/data",
+    ]
+    .iter()
+    .find_map(|pointer| {
+        acp.pointer(pointer)?
+            .as_str()
+            .filter(|text| !text.is_empty())
+    })
+    .map(str::to_string)
+}
+
+/// What a call reports of itself, read by its type alone: the text of its
+/// content, else its `rawOutput` where that is text, a stdout and stderr pair
+/// or an object with an output text. A structure with none of these is raw
+/// data, which only `raw=true` gives; a detail never writes it out as JSON.
+fn reported_output(acp: &Value) -> Option<String> {
+    content_text(acp).or_else(|| raw_output_text(acp))
+}
+
+/// The text of the call's content entries.
+fn content_text(acp: &Value) -> Option<String> {
     let texts: Vec<String> = entries(acp)
         .filter(|entry| string_at(entry, "/type").as_deref() == Some("content"))
         .filter_map(|entry| string_at(entry, "/content/text"))
         .filter(|text| !text.is_empty())
         .collect();
-    if !texts.is_empty() {
-        return Some(texts.join("\n"));
-    }
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+/// The text of the call's `rawOutput`.
+fn raw_output_text(acp: &Value) -> Option<String> {
     let raw = acp.get("rawOutput").unwrap_or(&Value::Null);
     if let Some(text) = raw.as_str() {
         return Some(text.to_string());
@@ -468,13 +560,7 @@ fn output_of(acp: &Value) -> Option<String> {
             return Some(text.to_string());
         }
     }
-    [
-        "/_meta/terminal_output/data",
-        "/_meta/terminal_output_delta/data",
-    ]
-    .iter()
-    .find_map(|pointer| acp.pointer(pointer)?.as_str())
-    .map(str::to_string)
+    None
 }
 
 /// The query a search's title names, where its input names none: Codex

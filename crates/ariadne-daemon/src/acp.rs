@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,7 @@ use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
+use crate::trajectory::brief_of;
 use crate::transcript::{LaunchTranscript, TranscriptHomes};
 
 /// Live console events buffered per subscriber before it is told to resync.
@@ -372,6 +373,39 @@ struct Prompt {
     /// `prompt_kind` on `user_prompt_submit`.
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
+}
+
+/// A prompt on its way to the driver, and the place it takes among the
+/// agents at work until its turn is over.
+struct QueuedPrompt {
+    prompt: Prompt,
+    work: Work,
+}
+
+/// One prompt queued or in its turn. Its drop ends the work and tells the
+/// scheduler, whichever way the prompt went.
+struct Work {
+    pending: Arc<AtomicUsize>,
+    scheduler: Option<mpsc::UnboundedSender<SchedEvent>>,
+}
+
+impl Work {
+    fn new(pending: &Arc<AtomicUsize>, inner: &Inner) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self {
+            pending: pending.clone(),
+            scheduler: inner.scheduler.get().cloned(),
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::SeqCst);
+        if let Some(tx) = &self.scheduler {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
 }
 
 /// A value this build knows, or None for one it does not: a turn file
@@ -798,7 +832,9 @@ struct RunningAgent {
     /// Console input for this agent: each send becomes a `session/prompt`,
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
-    prompts: mpsc::UnboundedSender<Prompt>,
+    prompts: mpsc::UnboundedSender<QueuedPrompt>,
+    /// How many prompts are queued or in their turn ([`Work`]).
+    pending: Arc<AtomicUsize>,
     switches: mpsc::UnboundedSender<ConfigSwitch>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
@@ -1243,6 +1279,30 @@ impl AcpRuntime {
         Some(turn.running || turn.owed)
     }
 
+    /// Whether this session's agent is at work (009, rule 54): it owes a turn,
+    /// or a prompt waits for it. False where no agent is driven here.
+    pub(crate) async fn at_work(&self, session_id: &str) -> bool {
+        let (turn, pending) = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            let Some(agent) = running.get(session_id) else {
+                return false;
+            };
+            (agent.turn.clone(), agent.pending.clone())
+        };
+        if pending.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let turn = turn.lock().await;
+        turn.running || turn.owed
+    }
+
+    /// Tell the scheduler that an agent at work can have stopped.
+    fn agent_stopped(&self) {
+        if let Some(tx) = self.inner.scheduler.get() {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
+
     /// What resolves once the session's running turn stops, or once
     /// [`Timeouts::turn_end_grace`] runs out, whichever comes first. `None`
     /// where no turn runs here for the session: nothing is left to wait on.
@@ -1515,11 +1575,14 @@ impl AcpRuntime {
         {
             return Ok(());
         }
-        let sent = agent.prompts.send(Prompt {
-            text,
-            source: PromptSource::Daemon,
-            delivery,
-            kind,
+        let sent = agent.prompts.send(QueuedPrompt {
+            prompt: Prompt {
+                text,
+                source: PromptSource::Daemon,
+                delivery,
+                kind,
+            },
+            work: Work::new(&agent.pending, &self.inner),
         });
         if sent.is_err()
             && let Some(key) = &key
@@ -1633,13 +1696,17 @@ impl AcpRuntime {
     /// Errs where there is nobody here to hear it: no agent runs for this
     /// session.
     pub(crate) fn send_input(&self, session_id: &str, text: String) -> Result<()> {
-        let (prompts, permission) = {
+        let (prompts, pending, permission) = {
             let running = self.inner.running.lock().expect("acp registry lock");
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
             agent.outbound.refuse_during_login()?;
-            (agent.prompts.clone(), agent.permission.clone())
+            (
+                agent.prompts.clone(),
+                agent.pending.clone(),
+                agent.permission.clone(),
+            )
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
             return reply.send(text).map_err(|_| {
@@ -1647,11 +1714,14 @@ impl AcpRuntime {
             });
         }
         prompts
-            .send(Prompt {
-                text,
-                source: PromptSource::Console,
-                delivery: None,
-                kind: None,
+            .send(QueuedPrompt {
+                prompt: Prompt {
+                    text,
+                    source: PromptSource::Console,
+                    delivery: None,
+                    kind: None,
+                },
+                work: Work::new(&pending, &self.inner),
             })
             .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
     }
@@ -2005,6 +2075,7 @@ impl AcpRuntime {
                     launch_id: launch.launch_id.clone(),
                     stop,
                     prompts,
+                    pending: Arc::default(),
                     switches,
                     queued_messages: HashSet::new(),
                     permission: permission.clone(),
@@ -2296,6 +2367,7 @@ impl AcpRuntime {
             .entry(session_id.to_string())
             .or_default()
             .push((agent.launch_id, agent.ended));
+        self.agent_stopped();
     }
 
     /// What resolves once every agent taken down for this session is reaped.
@@ -2357,7 +2429,7 @@ impl AcpRuntime {
         mut child: Option<Child>,
         io: DriverIo,
         stopped: oneshot::Receiver<()>,
-        prompts: mpsc::UnboundedReceiver<Prompt>,
+        prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
         switches: mpsc::UnboundedReceiver<ConfigSwitch>,
     ) {
         let active_turn = io
@@ -2504,7 +2576,7 @@ impl AcpRuntime {
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
-                    rpc.seat_brief = seat_brief_in_turns(&launch.config.system_prompt);
+                    rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
@@ -2753,6 +2825,7 @@ impl AcpRuntime {
                 session_id: launch.session_id.clone(),
                 launch_id: launch.launch_id.clone(),
             });
+            let _ = tx.send(SchedEvent::AgentStopped);
         }
     }
 }
@@ -3190,6 +3263,9 @@ struct Rpc {
     /// The seat text and skill index this launch sends in a turn (006).
     /// None for a session with no seat.
     seat_brief: Option<String>,
+    /// The brief `session/new` carried as the system prompt, until the first
+    /// prompt records it.
+    system_brief: Option<String>,
     /// Whether the last turn ended cancelled: the next daemon prompt then
     /// says the calls the cancel cut off were not refused (021).
     after_cancel: bool,
@@ -3235,6 +3311,7 @@ impl Rpc {
             reports,
             in_flight: MessageInFlight::default(),
             seat_brief: None,
+            system_brief: None,
             brief: None,
             after_cancel: false,
             reconnected: false,
@@ -3622,7 +3699,11 @@ impl RuntimeIncoming {
             // its progress twice.
             Some("tool_call") => {
                 self.end_text().await;
-                let (id, call) = tool_call_of(&update);
+                let (id, mut call) = tool_call_of(&update);
+                // A call can open with its whole output: that is cut too.
+                if let Some(meta) = call.get_mut("_meta") {
+                    *meta = merge_meta(Value::Null, meta.take());
+                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink
@@ -4322,7 +4403,7 @@ async fn run_protocol(
     rpc: &mut Rpc,
     launch: &AcpLaunch,
     config: &LaunchConfig,
-    prompts: mpsc::UnboundedReceiver<Prompt>,
+    prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
     switches: mpsc::UnboundedReceiver<ConfigSwitch>,
 ) -> Result<()> {
     if rpc.effects.is_some() {
@@ -4345,7 +4426,28 @@ async fn run_protocol(
             .collect(),
     });
     let cwd = &launch.cwd;
-    let mut setup = session_setup(rpc, cwd, config, &initialized).await?;
+    let capable = takes_system_prompt(&initialized);
+    // The first prompt that goes with a system prompt records it as the
+    // brief. A session with no record sends the brief of this launch.
+    let delivered = match capable {
+        true => recorded_brief(&rpc.sink).await?,
+        false => None,
+    };
+    // The system prompt of a reopened session is the one it got before.
+    let system_prompt = delivered
+        .clone()
+        .or_else(|| seat_brief_of(&config.system_prompt))
+        .filter(|_| capable);
+    let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
+    // Where the agent takes a system prompt, no turn carries the brief (006
+    // rule 2).
+    if capable {
+        if delivered.is_none() {
+            rpc.system_brief = system_prompt;
+        }
+        rpc.seat_brief = None;
+        rpc.brief = None;
+    }
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
     let (homes, internal, cwd_owned) = (
@@ -4500,7 +4602,7 @@ async fn run_protocol(
 async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
-    mut prompts: mpsc::UnboundedReceiver<Prompt>,
+    mut prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
     mut switches: mpsc::UnboundedReceiver<ConfigSwitch>,
     mut options: Vec<v1::SessionConfigOption>,
 ) -> Result<()> {
@@ -4548,7 +4650,7 @@ async fn serve_with_input(
             }
             prompt = prompts.recv(), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
-                    Some(prompt) => {
+                    Some(QueuedPrompt { prompt, work: _work }) => {
                         if !claim_message(rpc, &prompt).await {
                             continue;
                         }
@@ -4821,10 +4923,15 @@ async fn session_setup(
     cwd: &Path,
     config: &LaunchConfig,
     initialized: &v1::InitializeResponse,
+    system_prompt: Option<&str>,
 ) -> Result<OpenedSession> {
     let mcp_servers = crate::acp_schema::mcp_servers(config);
+    let system_prompt = system_prompt
+        .map(|brief| v1::SystemPrompt::new(vec![v1::ContentBlock::from(brief.to_string())]));
     let Some(session_id) = &config.resume_session_id else {
-        let request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        let request = v1::NewSessionRequest::new(cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let opened = rpc.call("session/new", request).await?;
         return Ok(OpenedSession {
             session_id: opened.session_id.to_string(),
@@ -4841,12 +4948,15 @@ async fn session_setup(
     // Neither answer carries the id it reopened: it is the one that was
     // asked for, and every caller reads one off the result.
     let (config_options, modes) = if capabilities.session_capabilities.resume.is_some() {
-        let request =
-            v1::ResumeSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::ResumeSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let resumed = rpc.call("session/resume", request).await?;
         (resumed.config_options, resumed.modes)
     } else if capabilities.load_session {
-        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let loaded = rpc.call("session/load", request).await?;
         (loaded.config_options, loaded.modes)
     } else {
@@ -5299,15 +5409,35 @@ async fn enter_plan_mode(
     options
 }
 
-/// The seat brief a launch sends in a turn: its seat text and skill index,
-/// or None for a session with no seat text.
-///
-/// The MCP server's instructions carry the brief too, but no adapter is
-/// proven to keep them in its real system prompt through a compaction
-/// (006 rule 2). claude-agent-acp hands them to the model as a user-role
-/// attachment, and codex-acp and opencode show no such section. So every
-/// agent gets the brief in a turn.
-fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
+/// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
+/// and `session/load`.
+fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
+    let session = &initialized.agent_capabilities.session_capabilities;
+    session.system_prompt.is_some()
+}
+
+/// The brief that the first prompt of the session with one recorded. Only the
+/// prompt events are read, so no other payload is unpacked.
+async fn recorded_brief(sink: &EventSink) -> Result<Option<String>> {
+    let store = &sink.runtime.inner.store;
+    let ids: Vec<String> = store
+        .session_event_heads(&sink.session_id, None, None, &["user_prompt_submit"])
+        .await?
+        .into_iter()
+        .map(|head| head.id)
+        .collect();
+    let prompts = store.events_by_ids(&ids).await?;
+    Ok(prompts
+        .iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|payload| brief_of(&payload)))
+}
+
+/// The seat brief of a launch, None where it has none. The MCP server's
+/// instructions carry it too, but no adapter is proven to keep them in its
+/// real system prompt through a compaction (006 rule 2). So the daemon sends
+/// it itself.
+fn seat_brief_of(system_prompt: &str) -> Option<String> {
     (!system_prompt.is_empty()).then(|| system_prompt.to_string())
 }
 
@@ -5316,9 +5446,9 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// response is in, the last run stored, then the `stop`. A turn that fails
 /// stores its last run too, before the error ends the driver.
 ///
-/// A turn sends its own text alone. The first turn after a launch or a model
-/// switch carries the seat brief ahead of it; a slash command the agent
-/// offers never carries it.
+/// A turn sends its own text alone. For an agent that takes no system prompt,
+/// the first turn after a launch or a model switch carries the
+/// seat brief ahead of it; a slash command the agent offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
@@ -5393,6 +5523,8 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                     "text": prompt.text,
                     "source": prompt.source.as_str(),
                     "prompt_kind": prompt.kind.map(|kind| kind.as_str()),
+                    // The brief that `session/new` carried, for the trajectory.
+                    "brief": rpc.system_brief.take(),
                 }),
             )
             .await;
@@ -5577,6 +5709,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
 
     rpc.turn.lock().await.owed = false;
+    rpc.sink.runtime.agent_stopped();
     rpc.turn_ended.notify_waiters();
     report(&rpc.reports, TurnReport::TurnEnded);
     Ok(())
@@ -5715,10 +5848,63 @@ fn merge_tool_call(call: &mut Value, update: &Value) {
         return;
     };
     for (key, value) in update {
-        if !value.is_null() {
+        if value.is_null() {
+            continue;
+        }
+        if key == "_meta" {
+            let held = call.remove(key).unwrap_or_default();
+            call.insert(key.clone(), merge_meta(held, value.clone()));
+        } else {
             call.insert(key.clone(), value.clone());
         }
     }
+}
+
+/// The `_meta` of a call after an update's. It replaces the one on record,
+/// except for the terminal of the call: an agent sends its directory, each
+/// piece of its output and its exit in updates of their own. The pieces
+/// join under `terminal_output`, which keeps their end up to
+/// [`MAX_STORED_BLOCK`] and says `truncated` once some was cut.
+fn merge_meta(held: Value, mut meta: Value) -> Value {
+    let Some(next) = meta.as_object_mut() else {
+        return meta;
+    };
+    let mut output = held
+        .get("terminal_output")
+        .or_else(|| held.get("terminal_output_delta"))
+        .cloned();
+    for key in ["terminal_info", "terminal_exit"] {
+        if !next.contains_key(key)
+            && let Some(value) = held.get(key)
+        {
+            next.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["terminal_output_delta", "terminal_output"] {
+        let Some(piece) = next.remove(key) else {
+            continue;
+        };
+        let Some(data) = piece["data"].as_str() else {
+            continue;
+        };
+        let held = output.take().unwrap_or_default();
+        let mut joined = held["data"].as_str().unwrap_or_default().to_string();
+        joined.push_str(data);
+        let mut start = joined.len().saturating_sub(MAX_STORED_BLOCK);
+        while !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        let truncated = start > 0 || held["truncated"] == true;
+        output = Some(json!({
+            "terminal_id": piece["terminal_id"],
+            "data": joined.split_off(start),
+            "truncated": truncated,
+        }));
+    }
+    if let Some(output) = output {
+        next.insert("terminal_output".into(), output);
+    }
+    meta
 }
 
 fn tool_payload(session_id: Value, call: &Value) -> Value {

@@ -74,6 +74,7 @@ impl Config {
                 .collect(),
             agent_flags: BTreeMap::new(),
             host_limits: self.host_limits,
+            host_agent_limit: self.host_agent_limit,
             ai_failure_diagnosis: self.ai_failure_diagnosis,
         }
     }
@@ -515,6 +516,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
     cfg.telemetry_rollups_days = saved.telemetry_rollups_days;
     cfg.acp_registry_url = saved.acp_registry_url;
     cfg.host_limits = saved.host_limits;
+    cfg.host_agent_limit = saved.host_agent_limit;
     let managed = crate::sync_digest::Managed::load(&cfg.root);
     let worker_agents = std::mem::take(&mut cfg.acp_agents);
     cfg.acp_agents = saved

@@ -24,6 +24,7 @@ tests:
   - crates/ariadne-daemon/tests/it/tunnel.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/tests/it/agent_starts.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/src/host_load.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
@@ -921,7 +922,7 @@ picker, the Hosts screen and one stream per host — is spec
      `memory_used_percent` (`100 × (total − available) / total`),
      `memory_total_bytes`, `memory_available_bytes`, `swap_used_bytes`, and
      `disk_free_bytes` and `disk_total_bytes` of the volume that holds the
-     Ariadne home.
+     Ariadne home. After a sample that fails, the next check samples again.
 113. `GET /v1/health` gives the latest sample in `stats`, and its levels in
      `pressure`. Both are null before the first sample, and absent from a
      daemon of an older version.
@@ -955,7 +956,8 @@ picker, the Hosts screen and one stream per host — is spec
      `ok`, `warn` or `hold`, and `level`, the worst of them. A metric at `hold`
      stays at `hold` until it has been below its hold level for
      `Timeouts::host_hold_settle` (60 seconds). A return to its hold level
-     starts that wait again.
+     starts that wait again. The daemon logs each start and each lift of a
+     hold, with the settings key of the metric, its value and its hold level.
 116. `HostDto.stats` and `HostDto.pressure` are what the host reported last:
      for `local` the latest sample, and for another host the `stats` and
      `pressure` of its last good health answer (rule 30). Both are null for
@@ -969,6 +971,21 @@ picker, the Hosts screen and one stream per host — is spec
 117. A host that is held starts no new task and no next column (spec 009,
      rules 46 to 49). This includes the session of a review or babysit
      operation (029, 032). Each worker applies its own hold to the work it starts.
+     After a lift, the waiting work starts one agent at a time (spec 009, rule 53).
+147. The settings key `host_agent_limit` is the most agents at work on one
+     host (spec 009, rule 54). 0 is no limit. Without the key, each host uses
+     half of its logical cores, and at least 2: 16 cores give 8. A host with
+     no load sample has no default limit.
+     One build of one agent can use every core. On a machine with 16 cores,
+     7 sessions gave no overload, and 10 worktrees that compiled at once
+     raised the load above 130. At least 2 lets a small machine run two
+     tasks side by side.
+     The daemon pushes the key to each host in
+     `PortableConfigDto.host_agent_limit` with the other settings (rule 64).
+     A push sends the field only where the key is set. So a worker of an
+     older version accepts the push without the key. It refuses a set limit,
+     and the host shows `failed`, as for the limits of rule 114. A push
+     without the field gives the default.
 118. `ariadne host ls` has the columns `cpu`, `load`, `memory`, `swap`, `disk`,
      `pressure` (the worst level) and `held` (the hold reason). A host with no
      stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
@@ -1109,6 +1126,12 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts::sync::tests::a_push_sends_the_default_host_limits` and
   `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
+  The log: `host_load::tests::each_start_and_lift_of_a_hold_is_logged_with_its_metric_and_value`.
+- Rule 147: `host_load::tests::the_default_agent_limit_is_half_of_the_cores_and_at_least_2`,
+  `agent_starts::the_default_limit_follows_the_cores_and_0_is_no_limit` and
+  `agent_starts::the_settings_file_holds_the_agent_limit`.
+  The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits` and
+  `hosts::sync::tests::an_older_worker_accepts_a_push_with_the_default_agent_limit`.
 - Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,
   `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
   `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also

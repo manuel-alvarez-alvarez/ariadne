@@ -14,6 +14,7 @@ use crate::agents::prompts;
 use crate::launcher;
 
 use super::SPAWN_RETRY_BUDGET;
+use super::starts::{Item, Rank, Start};
 
 /// Why a task starts on the branches of its unfinished upstreams (001 rule
 /// 10): each one by title and branch.
@@ -106,6 +107,7 @@ impl super::Scheduler {
     /// owes.
     async fn reconcile_steps(&mut self, mut task: Task) -> anyhow::Result<()> {
         if task.status().is_terminal() {
+            self.starts.forget(&task.id);
             self.store.set_task_wait(&task.id, None).await?;
         }
         match task.status() {
@@ -226,11 +228,12 @@ impl super::Scheduler {
             return Ok(());
         }
         if task.status() == TaskStatus::Ready {
-            let _admission = self.launcher.cfg.portable.admission.read().await;
+            let portable = self.launcher.cfg.portable.clone();
+            let _admission = portable.admission.read().await;
             if !self.launcher.cfg.portable.allows_task(&task.id) {
                 return Ok(());
             }
-            if self.held_back(&task, true).await? {
+            if self.task_held(&task, true, None).await? {
                 return Ok(());
             }
             // A task starts on its first column and walks every one of them,
@@ -347,9 +350,19 @@ impl super::Scheduler {
         });
         // A column that has no agent up, or whose agent has not had its
         // briefing yet, starts here: a held host starts it once the hold
-        // lifts. An agent at work on its column goes on.
-        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
-        if self.held_back(&task, starts).await? {
+        // lifts. An agent at work on its column goes on, and so does one
+        // that has its briefing in its queue.
+        let starts = match live {
+            Some(session) => {
+                !self.starts.has_entry(&task.id, &entry.id, session)
+                    && !self.store.step_briefed(&entry.id).await?
+            }
+            None => true,
+        };
+        if self
+            .task_held(&task, starts, live.map(|s| s.id.as_str()))
+            .await?
+        {
             return Ok(());
         }
         let launched = live.is_none();
@@ -413,11 +426,7 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            let handed = self
-                .launcher
-                .acp
-                .send_step(&session.id, &entry.id, briefing);
-            self.handed(&session, handed);
+            self.hand_entry(&task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
         let resume =
@@ -480,8 +489,17 @@ impl super::Scheduler {
         let live = sessions.iter().rev().find(|s| {
             s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
         });
-        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
-        if self.held_back(task, starts).await? {
+        let starts = match live {
+            Some(session) => {
+                !self.starts.has_entry(&task.id, &entry.id, session)
+                    && !self.store.step_briefed(&entry.id).await?
+            }
+            None => true,
+        };
+        if self
+            .task_held(task, starts, live.map(|s| s.id.as_str()))
+            .await?
+        {
             return Ok(());
         }
         let launched = live.is_none();
@@ -526,11 +544,7 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            let handed = self
-                .launcher
-                .acp
-                .send_step(&session.id, &entry.id, briefing);
-            self.handed(&session, handed);
+            self.hand_entry(task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
         let resume = prompts::task_resume(task);
@@ -557,25 +571,41 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// Hold back a task that `starts` work while this host is over a hold
-    /// limit (037): keep why it waits, and answer true. Nothing is spent of
-    /// its launch budget and no watchdog runs for it, since nothing of it is
-    /// at work. Otherwise clear the wait and answer false.
-    pub(super) async fn held_back(&self, task: &Task, starts: bool) -> anyhow::Result<bool> {
-        let reason = self
-            .launcher
-            .cfg
-            .load
-            .held_reason()
-            .filter(|_| starts)
-            .map(|held| crate::host_load::waiting_reason(&held));
-        self.store
-            .set_task_wait(&task.id, reason.as_deref())
-            .await?;
-        if let Some(reason) = &reason {
-            debug!(task = %task.id, %reason, "the host holds new work, the task waits");
+    /// [`Self::held_back`] for a task that `starts` work on its column, in
+    /// the session `live` where its agent is up.
+    async fn task_held(
+        &mut self,
+        task: &Task,
+        starts: bool,
+        live: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let place = (Rank::of_task(task), Item::Task(task.id.clone()));
+        self.held_back(task, place, starts.then_some(Start::Work), live)
+            .await
+    }
+
+    /// Hand the agent of a column the briefing of the entry `entry`. A column
+    /// that an agent already up starts paces the next start, as the launch of
+    /// an agent does.
+    fn hand_entry(
+        &mut self,
+        task: &Task,
+        session: &AgentSession,
+        entry: &str,
+        briefing: String,
+        launched: bool,
+    ) {
+        let handed = self.launcher.acp.send_step(&session.id, entry, briefing);
+        if !self.handed(session, handed) || self.starts.has_entry(&task.id, entry, session) {
+            return;
         }
-        Ok(reason.is_some())
+        self.starts.entry_handed(&task.id, entry, session);
+        if !launched {
+            self.launcher
+                .cfg
+                .load
+                .agent_started(tokio::time::Instant::now());
+        }
     }
 
     /// Count an attempt at giving this task an agent that came to nothing, and
