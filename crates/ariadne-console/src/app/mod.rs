@@ -57,6 +57,7 @@ mod draw;
 mod form;
 mod history;
 mod input;
+mod login;
 mod reads;
 mod runs;
 mod scroll;
@@ -71,6 +72,8 @@ use form::FormState;
 pub use history::{PAGE as HISTORY_PAGE, reach_back};
 use history::{from_console, prompt_text, typed};
 use input::Input;
+use login::LoginView;
+pub use login::{LoginReport, login_report};
 use scroll::{Anchor, Blocks};
 pub use status::session_name;
 use tabs::Place;
@@ -113,6 +116,17 @@ pub trait Host {
         question_id: &str,
         answer: AnswerQuestionRequest,
     ) -> impl Future<Output = Result<(), String>> + Send;
+
+    /// Start the login method `method_id` of the agent, or retry the blocked
+    /// action with no method (021). The error is what the console says about
+    /// a login that the daemon refused.
+    fn login(&self, method_id: Option<String>) -> impl Future<Output = Result<(), String>> + Send;
+
+    /// The newest report that the session needs a login, which holds why
+    /// the last attempt failed. A host that cannot read it gives none.
+    fn login_report(&self) -> impl Future<Output = Result<Option<LoginReport>, String>> + Send {
+        std::future::ready(Ok(None))
+    }
 
     /// Cancel the running turn. A turn that ended between the key and the
     /// post has nothing to cancel, and that is not a failure.
@@ -221,6 +235,8 @@ pub enum Action {
         question_id: String,
         answer: AnswerQuestionRequest,
     },
+    /// Start this login method, or retry with none.
+    Login(Option<String>),
     /// Cancel the running turn.
     Cancel,
     /// Cancel the subagent of this id, which the open tab shows.
@@ -288,6 +304,8 @@ enum Choice {
     /// The option at this index of the pending permission with this id, and
     /// whether the bar showed its whole call.
     Permission(String, usize, bool),
+    /// The option at this index of the login view.
+    Login(usize),
 }
 
 /// A row of an open turn: one step, at its depth, or a group of consecutive
@@ -509,6 +527,8 @@ pub struct App {
     reveal_item: Cell<bool>,
     /// The lane and the step of a live item shown before its lane was read.
     unread_reveal: Option<(Lane, String)>,
+    /// What the console holds about the login the session waits for.
+    login: LoginView,
     /// The forms of the open questions, by question id.
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
@@ -597,6 +617,7 @@ impl App {
             live_item: None,
             reveal_item: Cell::new(false),
             unread_reveal: None,
+            login: LoginView::default(),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
             answered_questions: HashSet::new(),
@@ -727,6 +748,7 @@ impl App {
     /// steps to show asks the host for them.
     fn settle(&mut self) {
         self.settle_runs();
+        self.settle_login();
         // The tab of a subagent the session no longer lists goes back to
         // main.
         if self.tab.is_some() && self.shown_subagent().is_none() {
@@ -1611,6 +1633,10 @@ impl App {
             }
         }
 
+        if let Some(action) = self.login_key(key) {
+            return action;
+        }
+
         if let Some(action) = self.suggest_key(key) {
             return action;
         }
@@ -1999,6 +2025,7 @@ impl App {
                 self.permission_sent(sent)
             }
             Choice::Question(id, at) => self.form_click(id, at),
+            Choice::Login(at) => self.login_pick(at),
         }
     }
 
@@ -2216,6 +2243,12 @@ where
                     if let Err(reason) = host.answer(&question_id, answer).await {
                         app.answer_refused(&question_id);
                         app.failed(&reason);
+                    }
+                }
+                Action::Login(method_id) => {
+                    app.login_sent();
+                    if let Err(reason) = host.login(method_id).await {
+                        app.login_refused(&reason);
                     }
                 }
                 Action::Cancel => host.cancel().await,

@@ -483,7 +483,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The tail of each row is in one column at the right edge: the permission mark (rule 56), the diff counts, then the duration.
 60. The right side of row 1 shows `? keys`, which ends in the last column. It drops after the cost, the model and the context where row 1 shows them, and before the count of the subagents, the clock, the state word and the mark.
     `reconnecting` and `ctrl-c again to leave` replace the left side of row 1 while they apply, and `? keys` drops after them.
-61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a question, the transcript, the tabs, and the keys of every zone.
+61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a login (rule 71), a question, the transcript, the tabs, and the keys of every zone.
     It opens in the transcript zone and in an empty input box. `?` in a box that holds text types the character.
     Ctrl-B does nothing, and the overlay does not list it.
     The first row names the close and all keyboard scroll keys. Up, Down, `j`, `k`, PgUp, PgDn, Home and End scroll the list where it is taller than the screen, so every key shows on a 60 by 24 terminal.
@@ -595,6 +595,30 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Proof: `ariadne-console::app::tests::ctrl_x_in_a_subagent_tab_cancels_that_subagent_only`, `::ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel`, `::ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn`, `::ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel`, `::help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel`.
     The daemon terminal console sends the same cancel: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal`.
 
+71. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
+    Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event of the session.
+    The console reads the reason from `GET /v1/events` (012) about each second while the view shows.
+    Each terminal method shows its name, its description, the host of the session and its whole command. No key and no click runs it.
+    The numbered options are the last rows: each agent method, then `Retry`. The first option is picked at the start.
+    While the input box is empty, Up, Down and a number pick an option, and Enter starts it. A click on an option starts it.
+    With text in the box, the keys keep their input meaning. A pending permission or a question takes its keys first.
+    A key acts only while the picked option is in view. Else the key only returns the transcript to its end.
+    An agent method sends `POST /v1/sessions/{id}/console/login` with its `method_id`. `Retry` sends a null `method_id`.
+    After a request, the view says `the login request is sent` until a newer report comes.
+    A failed login shows the new reason, and a refused request shows its error as a notice. The methods stay on the screen.
+    The view closes when the session state has no login.
+    The CLI console and the daemon terminal console both show it.
+    Proof:
+    - The methods, the host and the command: `ariadne-console::app::tests::a_session_that_waits_for_a_login_shows_the_methods_of_the_agent`.
+    - A pick of an agent method: `::a_pick_of_an_agent_method_sends_the_login_request_for_it`, `::a_click_on_an_agent_method_sends_the_login_request_for_it`.
+    - A terminal method is no option: `::a_terminal_method_is_no_option_and_no_key_starts_it`.
+    - The retry: `::retry_sends_the_login_request_with_no_method`.
+    - Typed text: `::enter_with_typed_text_sends_the_prompt_and_starts_no_login`.
+    - A key out of view: `::a_key_acts_on_no_login_option_out_of_view`.
+    - A failure: `::a_failed_login_shows_the_reason_and_keeps_the_methods`, `::a_refused_login_shows_the_reason_and_keeps_the_methods`.
+    - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
+    - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.
+
 ## Acceptance criteria
 
 - Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
@@ -699,6 +723,8 @@ Number selection and question navigation use
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
+56. Rule 71: the tests that the rule names.
+
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 
 ## Sources
@@ -711,6 +737,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
 - crates/ariadne-console/src/app/detail.rs
 - crates/ariadne-console/src/app/status.rs
 - crates/ariadne-console/src/app/tabs.rs
+- crates/ariadne-console/src/app/login.rs
 - crates/ariadne-console/src/app/select.rs
 - crates/ariadne-console/src/link.rs
 - crates/ariadne-console/src/usage.rs

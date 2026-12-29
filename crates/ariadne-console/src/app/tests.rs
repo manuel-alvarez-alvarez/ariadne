@@ -15,7 +15,7 @@ use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionAction, QuestionDto};
-use ariadne_api::trajectory::{StepDto, ToolCallDetailDto};
+use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TrajectorySnapshotDto};
 
 use super::*;
 use crate::ansi::{AnsiBackend, Window};
@@ -234,6 +234,10 @@ struct Stub {
     /// Each read of a detail: the step id and whether it asked for raw.
     detail_reads: Arc<Mutex<Vec<(String, bool)>>>,
     questions: Vec<QuestionDto>,
+    /// The method of each login request.
+    logins: Arc<Mutex<Vec<Option<String>>>>,
+    /// The reason that the next login attempt fails with.
+    login_fails: Option<String>,
     refuses: bool,
     /// Whether a read that asks for raw fails.
     raw_fails: bool,
@@ -254,6 +258,28 @@ impl Host for Stub {
             .unwrap()
             .push((question_id.to_string(), answer));
         Ok(())
+    }
+
+    async fn login(&self, method_id: Option<String>) -> Result<(), String> {
+        self.logins.lock().unwrap().push(method_id);
+        match self.refuses {
+            true => Err("a login attempt is in progress".into()),
+            false => Ok(()),
+        }
+    }
+
+    async fn login_report(&self) -> Result<Option<LoginReport>, String> {
+        let attempted = !self.logins.lock().unwrap().is_empty();
+        Ok(match (&self.login_fails, attempted) {
+            (Some(reason), true) => Some(LoginReport {
+                id: "e2".into(),
+                reason: reason.clone(),
+            }),
+            _ => Some(LoginReport {
+                id: "e1".into(),
+                reason: "Authentication required".into(),
+            }),
+        })
     }
 
     async fn cancel(&self) {
@@ -4182,6 +4208,10 @@ impl Host for Bare {
 
     async fn cancel_subagent(&self, _subagent_id: &str) {}
 
+    async fn login(&self, _: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(self.0.clone())
     }
@@ -6938,6 +6968,10 @@ impl Host for Held {
 
     async fn cancel_subagent(&self, _subagent_id: &str) {}
 
+    async fn login(&self, _: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         std::future::pending().await
     }
@@ -7147,6 +7181,10 @@ impl Host for Late {
 
     async fn cancel_subagent(&self, _subagent_id: &str) {}
 
+    async fn login(&self, _: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         let release = self.release.lock().unwrap().take();
         let title = match release {
@@ -7229,6 +7267,10 @@ impl Host for Racing {
     async fn cancel(&self) {}
 
     async fn cancel_subagent(&self, _subagent_id: &str) {}
+
+    async fn login(&self, _: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
 
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(vec![
@@ -10703,4 +10745,198 @@ async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "◇ permission waiting"), 0, "{screen:#?}");
     assert!(count(&screen, "Later text") > 0, "{screen:#?}");
+}
+
+/// A session that waits for a login on the host `build-box`: a terminal
+/// method between two agent methods.
+fn login_snapshot() -> TrajectorySnapshotDto {
+    let mut snapshot = snapshot(1, Vec::new());
+    snapshot.session.host = "build-box".into();
+    snapshot.session.login = serde_json::from_value(json!({"methods": [
+        {"id": "browser", "name": "Browser", "description": "Open a browser",
+         "kind": "agent", "command": null},
+        {"id": "shell", "name": "Shell login", "description": null,
+         "kind": "terminal", "command": "agent --login"},
+        {"id": "key", "name": "API key", "description": null,
+         "kind": "agent", "command": null},
+    ]}))
+    .unwrap();
+    snapshot
+}
+
+fn waiting_for_login() -> Frame {
+    Frame::Snapshot(Box::new(login_snapshot()), None)
+}
+
+async fn login_screen(stub: &mut Stub, events: Vec<TermEvent>) -> Vec<String> {
+    let mut app = App::new("s1");
+    run(&mut app, stub, vec![waiting_for_login()], events).await
+}
+
+#[test]
+fn a_session_that_waits_for_a_login_shows_the_methods_of_the_agent() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("─ ◇ login ─"))
+        .unwrap_or_else(|| panic!("{screen:#?}"));
+    assert_eq!(
+        screen[rule + 1..rule + 9],
+        [
+            "  The agent needs you to log in.",
+            "  Shell login",
+            "    run on host build-box, then retry:",
+            "      agent --login",
+            "  ❯ 1. Browser",
+            "       Open a browser",
+            "    2. API key",
+            "    3. Retry · after you log in",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_pick_of_an_agent_method_sends_the_login_request_for_it() {
+    let mut stub = Stub::default();
+    login_screen(&mut stub, vec![key(KeyCode::Down), key(KeyCode::Enter)]).await;
+    assert_eq!(*stub.logins.lock().unwrap(), [Some("key".to_string())]);
+    assert!(stub.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_click_on_an_agent_method_sends_the_login_request_for_it() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    let row = row_of(&draw(&app, WIDTH, HEIGHT), "2. API key");
+    assert_eq!(
+        clicked(&mut app, click(row)),
+        Action::Login(Some("key".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_terminal_method_is_no_option_and_no_key_starts_it() {
+    let mut stub = Stub::default();
+    let events = ['1', '2', '3', '4']
+        .into_iter()
+        .flat_map(|digit| [key(KeyCode::Char(digit)), key(KeyCode::Enter)])
+        .collect();
+    login_screen(&mut stub, events).await;
+    let logins = stub.logins.lock().unwrap();
+    // The fourth digit names no option, so Enter keeps the third one.
+    assert_eq!(
+        *logins,
+        [Some("browser".into()), Some("key".into()), None, None]
+    );
+}
+
+#[tokio::test]
+async fn retry_sends_the_login_request_with_no_method() {
+    let mut stub = Stub::default();
+    login_screen(
+        &mut stub,
+        vec![key(KeyCode::Char('3')), key(KeyCode::Enter)],
+    )
+    .await;
+    assert_eq!(*stub.logins.lock().unwrap(), [None]);
+}
+
+#[tokio::test]
+async fn enter_with_typed_text_sends_the_prompt_and_starts_no_login() {
+    let mut stub = Stub::default();
+    let events = vec![key(KeyCode::Char('h')), key(KeyCode::Enter)];
+    login_screen(&mut stub, events).await;
+    assert!(stub.logins.lock().unwrap().is_empty());
+    assert_eq!(*stub.sent.lock().unwrap(), ["h"]);
+}
+
+/// Drive the console until the stub has been asked for the report again
+/// after the login, and give back the screen.
+async fn after_a_login(stub: &mut Stub) -> Vec<String> {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    let (source, events) = after_frames(vec![waiting_for_login()], Vec::new());
+    drop(events);
+    let events = stream::once(tokio::time::sleep(TICK * 2))
+        .map(|()| key(KeyCode::Enter))
+        .chain(
+            stream::once(tokio::time::sleep(TICK * 12))
+                .flat_map(|()| stream::iter([ctrl('c'), ctrl('c')])),
+        )
+        .map(Ok);
+    drive(&mut terminal, source, stub, Box::pin(events), &mut app)
+        .await
+        .unwrap();
+    unmargined(&app, rows(terminal.backend().buffer()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_login_shows_the_reason_and_keeps_the_methods() {
+    let mut stub = Stub {
+        login_fails: Some("Login was declined".into()),
+        ..Stub::default()
+    };
+    let screen = after_a_login(&mut stub).await;
+    assert_eq!(count(&screen, "Login was declined"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "1. Browser"), 1, "{screen:#?}");
+    assert_eq!(
+        count(&screen, "the login request is sent"),
+        0,
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_login_shows_the_reason_and_keeps_the_methods() {
+    let mut stub = Stub {
+        refuses: true,
+        ..Stub::default()
+    };
+    let screen = login_screen(&mut stub, vec![key(KeyCode::Enter)]).await;
+    assert_eq!(
+        count(&screen, "a login attempt is in progress"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "1. Browser"), 1, "{screen:#?}");
+}
+
+#[test]
+fn the_login_view_closes_when_the_session_state_has_no_login() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "◇ login"), 1);
+    let mut session = login_snapshot().session;
+    session.login = None;
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "session_patch", "session": session}]),
+    )));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    for gone in ["◇ login", "Browser", "agent --login"] {
+        assert_eq!(count(&screen, gone), 0, "{screen:#?}");
+    }
+    assert_eq!(app.event(key(KeyCode::Enter)), Action::None);
+}
+
+#[test]
+fn a_key_acts_on_no_login_option_out_of_view() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    draw(&app, WIDTH, HEIGHT);
+    // A short screen, held at its first rows, shows no option.
+    draw(&app, WIDTH, 9);
+    for _ in 0..3 {
+        app.event(key(KeyCode::PageUp));
+        draw(&app, WIDTH, 9);
+    }
+    let screen = draw(&app, WIDTH, 9);
+    assert_eq!(count(&screen, "1. Browser"), 0, "{screen:#?}");
+
+    assert_eq!(app.event(key(KeyCode::Enter)), Action::None);
+
+    let screen = draw(&app, WIDTH, 9);
+    assert_eq!(count(&screen, "3. Retry"), 1, "{screen:#?}");
 }
