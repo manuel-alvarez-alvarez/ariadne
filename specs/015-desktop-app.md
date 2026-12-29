@@ -787,7 +787,8 @@ Out: the daemon endpoints themselves (012).
     the enabled switch, and "Test a request" as an icon-only button,
     `variant="outline"` and `size="icon"`, with a tooltip and an `aria-label`
     carrying its full text. One line below the header says what the state
-    means: the model is off, the model and the gateway that answer, or that
+    means: the model is off, the model and the gateway that answer (and that
+    they are the default decision model, where they are), or that
     requests go to the console, with the daemon's reason. The switch is
     labelled "Enable the AI permission model" by its own `aria-label` rather
     than by visible text. A Model section holds the Gateway and Model selects
@@ -796,7 +797,12 @@ Out: the daemon endpoints themselves (012).
     select offers only the decision models of that gateway, and a pick sends
     the model alone. Each select shows a Skeleton until its list arrives
     (rule 113), keeps a selection that its list does not have, and says below
-    it why it offers nothing. A Thresholds section
+    it why it offers nothing. The selects show the own selection. Below them,
+    one line names the model in use and says when it is the default, or says
+    that no model is in use. The "Use the default" button beside it sends a
+    null gateway and a null model, and is disabled where both are null. The
+    card of another host names that host's model in use, with "(default)" for
+    the default. A Thresholds section
     holds the allow and deny thresholds as one range control, a two-handle
     slider from 0 to 1 in steps of 0.01 whose track is cut into a green Allow
     zone, an amber Ask zone and a red Deny zone the handles cannot cross,
@@ -4197,6 +4203,16 @@ content blocks that are not text.
   says why the gateway lists none`,
   `::the gateway and model pickers > says that a gateway lists no decision
   model`).
+- The card names the model in use, and "Use the default" clears the own
+  selection
+  (`ui/src/features/permissions/permissions-page.test.tsx::the default
+  decision model > names the model in use and says that it is the default`,
+  `::the default decision model > names its own model, and clears the
+  selection on Use the default`,
+  `::the default decision model > says that no model is in use without a
+  selection and a default`,
+  `ui/src/features/permissions/permissions-hosts.test.tsx::shows each host's
+  own state and choice, with the settings on local's card alone`).
 - The switch sends `enabled` alone, and a refusal leaves it off
   (`ui/src/features/permissions/permissions-page.test.tsx::the enabled
   switch > sends enabled: true the moment it is turned on`,
