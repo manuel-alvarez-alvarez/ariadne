@@ -709,7 +709,7 @@ Number selection and question navigation use
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 56. Rule 70, the empty box: `ariadne-console::app::tests::ctrl_x_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again`.
-    Rule 70, the key: `ariadne-console::app::tests::ctrl_x_sends_the_draft_now_and_enter_queues_it`, `::ctrl_x_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_x_between_turns_sends_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint`, `::ctrl_x_answers_an_open_question_as_enter_does_and_shows_no_hint`.
+    Rule 70, the key: `ariadne-console::app::tests::ctrl_x_sends_the_draft_now_and_enter_queues_it`, `::ctrl_x_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_x_between_turns_sends_as_enter_does`, `::ctrl_x_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint`, `::ctrl_x_answers_an_open_question_as_enter_does_and_shows_no_hint`.
     The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_sends_the_typed_message_into_the_running_turn`.
     The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_x_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.
     The transcript: `::a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued`.

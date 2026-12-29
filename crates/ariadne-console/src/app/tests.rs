@@ -654,6 +654,21 @@ fn footer(screen: &[String]) -> &str {
 }
 
 #[test]
+fn ctrl_x_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does() {
+    let queued_after = |press: TermEvent| {
+        let mut app = app_with(vec![done("t1", "First", "a")]);
+        typed(&mut app, "Again");
+        app.event(key(KeyCode::Enter));
+        typed(&mut app, "Again");
+        app.event(press);
+        count(&draw(&app, WIDTH, HEIGHT), "○ queued")
+    };
+
+    assert_eq!(queued_after(key(KeyCode::Enter)), 2);
+    assert_eq!(queued_after(ctrl('x')), 2);
+}
+
+#[test]
 fn the_footer_names_what_ctrl_x_does_while_a_turn_runs() {
     let steer = draw(&busy("steer"), WIDTH, HEIGHT);
     let interrupt = draw(&busy("interrupt"), WIDTH, HEIGHT);
