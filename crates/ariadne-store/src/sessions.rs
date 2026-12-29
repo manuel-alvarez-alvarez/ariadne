@@ -129,7 +129,7 @@ impl Store {
     pub async fn delete_ended_relay_outputs(&self) -> Result<()> {
         let ended: Vec<String> = sqlx::query_scalar(
             "SELECT id FROM agent_sessions WHERE status IN ('exited', 'failed')
-                AND EXISTS (SELECT 1 FROM relay_outputs WHERE session_id = agent_sessions.id)",
+                AND EXISTS (SELECT 1 FROM relay_outputs WHERE session_id = agent_sessions.id AND processed = 1)",
         )
         .fetch_all(self.r())
         .await?;

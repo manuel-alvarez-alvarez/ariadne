@@ -844,7 +844,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
     Rule 75, pastes, keys and rows: `ariadne-console::app::tests::pasted_text_with_quotes_that_is_no_path_is_text`, `::ctrl_v_attaches_nothing_while_a_permission_waits`, `::a_short_screen_keeps_the_selected_attachment_in_sight`, `::tab_on_a_directory_with_a_space_lists_what_it_holds`.
     Rule 75, the terminal of rule 15: `ariadne-console::app::tests::a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text`.
 61. Rule 76, the end: `crates/ariadne-store/tests/relay_outputs.rs::the_end_of_a_session_deletes_its_processed_frames_and_no_other`, `::a_session_that_stays_live_keeps_its_processed_frames`, `::an_unprocessed_frame_of_an_ended_session_stays_until_it_is_processed`, and `crates/ariadne-daemon/tests/it/acp_runtime.rs::an_ended_session_keeps_no_processed_relay_frame_and_the_same_turns`.
-    Rule 76, the start: `crates/ariadne-store/tests/relay_outputs.rs::the_cleanup_deletes_the_processed_frames_of_sessions_that_ended_before` proves the deletion over more than one batch, and `crates/ariadne-daemon/tests/it/acp_recovery.rs::a_daemon_start_deletes_the_processed_frames_of_sessions_that_ended_before` proves that a start makes it.
+    Rule 76, the start: `crates/ariadne-store/tests/relay_outputs.rs::the_cleanup_deletes_the_processed_frames_of_sessions_that_ended_before` proves the deletion over more than one batch, `::the_cleanup_writes_nothing_where_ended_sessions_keep_only_unprocessed_frames` proves that a cleaned session causes no write, and `crates/ariadne-daemon/tests/it/acp_recovery.rs::a_daemon_start_deletes_the_processed_frames_of_sessions_that_ended_before` proves that a start makes it.
 
 ## Sources
 

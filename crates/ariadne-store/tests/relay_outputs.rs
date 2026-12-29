@@ -155,3 +155,28 @@ async fn the_cleanup_deletes_the_processed_frames_of_sessions_that_ended_before(
     assert_eq!(kept(&store, &failed).await, [(450, false)]);
     assert_eq!(kept(&store, &live).await, [(1, true), (2, false)]);
 }
+
+/// An ended session keeps its unprocessed frames for good. Another connection
+/// holds the write lock here, so a cleanup that writes for such a session
+/// fails.
+#[tokio::test]
+async fn the_cleanup_writes_nothing_where_ended_sessions_keep_only_unprocessed_frames() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("store.db");
+    let store = Store::open(&path).await.unwrap();
+    let id = session(&store).await;
+    save(&store, &id, 1).await;
+    store
+        .set_session_status(&id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let writer = raw.begin_with("BEGIN IMMEDIATE").await.unwrap();
+
+    store.delete_ended_relay_outputs().await.unwrap();
+
+    writer.rollback().await.unwrap();
+    assert_eq!(kept(&store, &id).await, [(1, false)]);
+}
