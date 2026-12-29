@@ -1798,9 +1798,9 @@ fn models_show_takes_a_model_in_the_spelling_dash_dash_model_takes() {
     assert!(err.to_string().contains("names no agent"), "{err}");
 }
 
-/// `models rank` takes each of the four ranks, and `--clear` in place of one.
+/// `models rank` takes each of the ranks, and `--clear` in place of one.
 #[test]
-fn models_rank_takes_each_of_the_four_ranks_or_clears_it() {
+fn models_rank_takes_each_of_the_ranks_or_clears_it() {
     let rank = |argv: &[&str]| {
         let Command::Models {
             command: ModelsCommand::Rank { rank, clear, .. },
@@ -1810,7 +1810,7 @@ fn models_rank_takes_each_of_the_four_ranks_or_clears_it() {
         };
         (rank, clear)
     };
-    for word in ["frontier", "balanced", "fast", "local"] {
+    for word in ["flagship", "frontier", "balanced", "fast", "local"] {
         let (parsed, clear) = rank(&["ariadne", "models", "rank", "codex-acp:o3", word]);
         assert_eq!(
             parsed.map(|r| r.as_str().to_string()).as_deref(),
@@ -1823,16 +1823,16 @@ fn models_rank_takes_each_of_the_four_ranks_or_clears_it() {
     assert!(clear);
 }
 
-/// A rank word that is none of the four is refused by name, and the refusal
+/// A rank word that is not a rank is refused by name, and the refusal
 /// lists what would have worked. Naming neither a rank nor `--clear` is
 /// refused too: there is nothing to set the model to.
 #[test]
 fn models_rank_refuses_an_unknown_word_and_naming_neither_rank_nor_clear() {
     let Err(err) = try_parse(&["ariadne", "models", "rank", "codex-acp:o3", "urgent"]) else {
-        panic!("not one of the four ranks");
+        panic!("not one of the ranks");
     };
     let err = err.to_string();
-    for word in ["frontier", "balanced", "fast", "local"] {
+    for word in ["flagship", "frontier", "balanced", "fast", "local"] {
         assert!(err.contains(word), "{err}");
     }
 

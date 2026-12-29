@@ -2,11 +2,13 @@
  * The content blocks of a message or of a call that are not text. An image
  * shows inline. An audio block, a resource and a resource link show as a
  * labelled row with a link. A block with bytes carries a `blob` path of the
- * daemon (040), which the host's address makes whole.
+ * daemon (040), which the host's address makes whole. The packaged app's
+ * policy loads no image from there, so it reads the bytes into a `blob:` URL.
  */
 
+import { isTauri } from "@tauri-apps/api/core"
 import { FileAudioIcon, FileIcon, LinkIcon } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { type ContentBlockDto, type Host, hostBaseUrl } from "@/api"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
@@ -36,7 +38,12 @@ function MediaBlock({ host, block }: { host: Host; block: ContentBlockDto }) {
     case "image": {
       const src = block.blob ? blobUrl(host, block.blob) : block.uri
       if (!src) return <LinkRow icon="file" label="Image" detail={block.mime_type} />
-      return <ImageView src={src} alt={block.uri ? `Image ${block.uri}` : "Image"} />
+      const alt = block.uri ? `Image ${block.uri}` : "Image"
+      return block.blob && isTauri() ? (
+        <FetchedImage url={src} alt={alt} />
+      ) : (
+        <ImageView src={src} alt={alt} />
+      )
     }
     case "audio":
       return (
@@ -66,6 +73,35 @@ function MediaBlock({ host, block }: { host: Host; block: ContentBlockDto }) {
         />
       )
   }
+}
+
+/** A daemon image as a `blob:` URL, which lives as long as the image shows. */
+function FetchedImage({ url, alt }: { url: string; alt: string }) {
+  const [src, setSrc] = useState<string>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    let made: string | undefined
+    setSrc(undefined)
+    setFailed(false)
+    fetch(url, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const bytes = await response.blob()
+        if (controller.signal.aborted) return
+        made = URL.createObjectURL(bytes)
+        setSrc(made)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true)
+      })
+    return () => {
+      controller.abort()
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [url])
+  if (failed) return <LinkRow icon="file" label="Image" detail="could not be read" />
+  return src ? <ImageView src={src} alt={alt} /> : null
 }
 
 function ImageView({ src, alt }: { src: string; alt: string }) {

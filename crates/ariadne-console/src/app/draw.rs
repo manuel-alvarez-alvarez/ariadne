@@ -189,6 +189,17 @@ impl App {
         ));
         let choice_rows = choices.len() as u16;
         let below = below + choice_rows;
+        let mut queued = self.queue_lines(width);
+        queued.truncate(usize::from(
+            area.height.saturating_sub(below + plan_rows + 1),
+        ));
+        let queue_rows = queued.len() as u16;
+        let below = below + queue_rows;
+        let room = usize::from(area.height.saturating_sub(below + plan_rows + 1));
+        let mut attached = self.attached_lines(width, room);
+        attached.truncate(room);
+        let attached_rows = attached.len() as u16;
+        let below = below + attached_rows;
         let room = area
             .height
             .saturating_sub(below + plan_rows)
@@ -215,6 +226,8 @@ impl App {
         let strip_area = next(strip_rows);
         let plan_area = next(plan_rows);
         let choices_area = next(choice_rows);
+        let queue_area = next(queue_rows);
+        let attached_area = next(attached_rows);
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
@@ -249,6 +262,8 @@ impl App {
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
         frame.render_widget(Paragraph::new(Text::from(choices)), choices_area);
+        frame.render_widget(Paragraph::new(Text::from(queued)), queue_area);
+        frame.render_widget(Paragraph::new(Text::from(attached)), attached_area);
         self.draw_suggestions(frame, suggestions_area);
         self.input.draw(
             frame,
@@ -468,9 +483,7 @@ impl App {
             self.login_rows(width, &mut rows);
             return rows;
         }
-        let queued = self.queued().iter().map(|message| &message.text);
-        let queued: Vec<&String> = queued.chain(&self.pending).collect();
-        if self.turns().is_empty() && queued.is_empty() && self.login().is_none() {
+        if self.turns().is_empty() && self.pending.is_empty() && self.login().is_none() {
             for line in EMPTY {
                 rows.push(Row::of(Line::styled(wrap::clip(line, width), DIM), None));
             }
@@ -478,7 +491,8 @@ impl App {
         for turn in self.turns() {
             self.turn_rows(turn, width, &mut rows);
         }
-        for prompt in queued {
+        // The daemon's queue has its own list, above the input box.
+        for prompt in &self.pending {
             self.message_rows(&theme::USER_ACTOR, prompt, width, &mut rows);
             rows.push(Row::of(
                 Line::styled(format!("  {} {}", theme::CALL_PENDING, theme::QUEUED), DIM),
@@ -1352,6 +1366,9 @@ impl App {
         {
             tabs.push(("ctrl-x", "in a subagent tab, cancel it"));
         }
+        if self.attaches {
+            keys.insert(2, ("Attachments", self.attach_keys()));
+        }
         let groups = keys
             .iter()
             .map(|(zone, keys)| {
@@ -1525,6 +1542,14 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-u", "delete to the start of the line"),
             ("ctrl-k", "delete to the end of the line"),
             ("ctrl-w", "delete the word before the cursor"),
+        ],
+    ),
+    (
+        "Queue",
+        &[
+            ("ctrl-q", "the queued messages, and back"),
+            ("enter d", "edit or remove one"),
+            ("shift-↑ ↓", "move it; ctrl-s sends it now"),
         ],
     ),
     (

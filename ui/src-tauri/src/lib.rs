@@ -6,6 +6,7 @@
 
 mod cli;
 mod console;
+mod terminal;
 mod update;
 
 /// WebKitGTK's DMA-BUF renderer aborts on some Linux systems with
@@ -49,6 +50,8 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             console::open_console,
+            terminal::set_terminal,
+            terminal::terminal_settings,
             update::release_update
         ])
         .plugin(tauri_plugin_opener::init())

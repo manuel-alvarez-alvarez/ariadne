@@ -39,7 +39,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, useRef } from "react"
+import { type RefObject, useEffect, useRef } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
@@ -118,11 +118,13 @@ const DEFAULT_VALUES: CreateGoalForm = {
 
 export function CreateGoalDialog({
   open,
+  finalFocus,
   onOpenChange,
   onCreated,
   initial,
 }: {
   open: boolean
+  finalFocus?: RefObject<HTMLButtonElement | null>
   onOpenChange: (open: boolean) => void
   /** The created goal, and the host it lives on. */
   onCreated?: (goal: HostRow<GoalDto>) => void
@@ -268,6 +270,7 @@ export function CreateGoalDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={form.formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         className="sm:max-w-2xl"
         title="New goal"
         description="The orchestrator reads the description, then proposes the tasks in the goal thread."

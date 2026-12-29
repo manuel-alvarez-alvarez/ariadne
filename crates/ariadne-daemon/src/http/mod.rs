@@ -56,7 +56,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::StreamExt;
@@ -70,7 +70,7 @@ use ariadne_api::{HealthResponse, SESSION_HEADER, VersionResponse};
 use ariadne_store::Store;
 
 use crate::acp_discovery::AgentRegistry;
-pub(crate) use catalog::models::add_ranks as add_model_ranks;
+pub(crate) use catalog::models::add_rank as add_model_rank;
 use catalog::{acp_agents, agents, models};
 
 use crate::ai_permissions::AiPermissions;
@@ -113,6 +113,9 @@ pub struct AppState {
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
+    /// The recent fetches of base branches that the reads of pull requests
+    /// share (026).
+    pub base_fetches: crate::base_fetch::BaseFetches,
     /// Held from the choice of a task's host until the task has it, so each
     /// choice counts the tasks placed before it (037).
     pub placement: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -126,6 +129,8 @@ pub struct AppState {
     pub closing: tokio_util::sync::CancellationToken,
     /// The trajectory hub of each session that someone follows (040).
     pub trajectories: trajectory::Trajectories,
+    /// The ranking of the unranked models that a refresh starts (011).
+    pub model_ranking: crate::model_ranking::ModelRanking,
 }
 
 impl AppState {
@@ -216,6 +221,7 @@ impl AppState {
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
         sessions::set_config,
         console::input, console::cancel, console::login, attachments::files,
+        console::remove_queued, console::move_queued, console::send_queued,
         questions::list, questions::answer,
         trajectory::snapshot, trajectory::stream, trajectory::steps,
         trajectory::item, trajectory::blob,
@@ -225,6 +231,7 @@ impl AppState {
         models::set_enabled,
         models::set_rank,
         models::batch,
+        models::ranking,
         models::sync,
         logs::snapshot, logs::stream,
         attention::list,
@@ -255,6 +262,7 @@ impl AppState {
         ariadne_api::attention::AttentionSubjectDto,
         ariadne_api::attention::AttentionSubjectKind, ariadne_api::attention::AttentionTarget,
         ariadne_api::sessions::QuestionDto, ariadne_api::sessions::QuestionAction,
+        ariadne_api::sessions::MoveQueuedMessageRequest,
         ariadne_api::sessions::AnswerQuestionRequest,
         ariadne_api::sessions::TerminalClientMessage, ariadne_api::sessions::TerminalKey,
         ariadne_api::sessions::TerminalModifier, ariadne_api::sessions::TerminalMouse,
@@ -573,6 +581,18 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/sessions/{id}/console/files", get(attachments::files))
         .route("/v1/sessions/{id}/console/login", post(console::login))
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}",
+            delete(console::remove_queued),
+        )
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}/move",
+            post(console::move_queued),
+        )
+        .route(
+            "/v1/sessions/{id}/console/queue/{message_id}/send",
+            post(console::send_queued),
+        )
         .route("/v1/sessions/{id}/questions", get(questions::list))
         .route("/v1/sessions/{id}/trajectory", get(trajectory::snapshot))
         .route(
@@ -604,6 +624,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models", get(models::list))
         .route("/v1/models/enabled", put(models::set_enabled))
         .route("/v1/models/rank", put(models::set_rank))
+        .route("/v1/models/ranking", get(models::ranking))
         .route("/v1/models/batch", put(models::batch))
         .route("/v1/models/sync", put(models::sync))
         // daemon logs

@@ -26,6 +26,7 @@
  */
 
 import {
+  type ComponentProps,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -137,6 +138,7 @@ export function FormDialogContent({
   cancelLabel = "Cancel",
   className,
   onKeyDown,
+  finalFocus,
   children,
 }: {
   title: ReactNode
@@ -167,12 +169,13 @@ export function FormDialogContent({
    * the disabled submit button the way a click does.
    */
   onKeyDown?: (event: KeyboardEvent<HTMLFormElement>) => void
+  finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"]
   children: ReactNode
 }) {
   const reasonId = useId()
   const disabled = submitDisabled || !!disabledReason
   return (
-    <DialogContent className={className}>
+    <DialogContent className={className} finalFocus={finalFocus}>
       <form
         onSubmit={onSubmit}
         onKeyDown={pending || disabled ? undefined : onKeyDown}

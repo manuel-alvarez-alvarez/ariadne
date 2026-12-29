@@ -22,13 +22,13 @@ workflow develop-review-merge
   develop[Develop]
     Build the task on its branch and commit it.
     skills: coding
-    ranks: fast, balanced, frontier
+    ranks: fast, balanced, frontier, flagship
     gate: committed
   review[Review]
     Judge the change against the task and the repository rules.
     Fail the step with the changes to make.
     skills: code-review
-    ranks: balanced, frontier
+    ranks: balanced, frontier, flagship
   merge[Merge]
     Rebase onto the base branch, squash, fast-forward and push.
     skills: merge
@@ -44,10 +44,10 @@ workflow develop-review-merge
 4. A body line names a key or adds to the column's description:
    - `skills: a, b` names the column's skills, comma-separated.
    - `ranks: a, b` names the column's capability band: one or more of
-     `fast`, `balanced`, `frontier` or `local`, comma-separated and
-     unordered (see [the four ranks](cli.md#work-with-tasks)). Planning may
+     `fast`, `balanced`, `frontier`, `flagship` or `local`, comma-separated and
+     unordered (see [the ranks](cli.md#work-with-tasks)). Planning may
      staff the column on any rank it names; a blank list, a rank repeated
-     in the list, or a word none of the four answers to is refused. `rank:`
+     in the list, or a word that is no rank is refused. `rank:`
      (singular) is not a stand-in for it — it is read as a plain
      description line.
    - `session: <column id>` names the earlier column whose session this
@@ -84,13 +84,13 @@ workflow develop-review-pr
   develop[Develop]
     Build the task on its branch and commit it.
     skills: coding
-    ranks: fast, balanced, frontier
+    ranks: fast, balanced, frontier, flagship
     gate: committed
   review[Review]
     Judge the change against the task and the repository rules.
     Fail the step with the changes to make.
     skills: code-review
-    ranks: balanced, frontier
+    ranks: balanced, frontier, flagship
   pr[Pull request]
     Push the branch, open the request and keep it until it merges or closes.
     skills: pr-babysit
@@ -111,8 +111,8 @@ agent, on one column that Ariadne fixes:
 
 | Operation | Column | Skill | Ranks | Gate |
 | --- | --- | --- | --- | --- |
-| Review | `review` | `pr-reviewer` | `balanced`, `frontier` | `request-merged` |
-| Babysit | `babysit` | `pr-babysit` | `balanced`, `frontier` | `request-merged` |
+| Review | `review` | `pr-reviewer` | `balanced`, `frontier`, `flagship` | `request-merged` |
+| Babysit | `babysit` | `pr-babysit` | `balanced`, `frontier`, `flagship` | `request-merged` |
 
 The review agent reviews the request and each later push. The babysit agent
 keeps the request open: it answers comments and fixes checks in its own
@@ -169,8 +169,9 @@ request it keeps.
 ## Capability bands
 
 A column's `ranks` says how capable a model its agent may run on: `fast` is
-quick and cheap, `balanced` is an everyday model, `frontier` is the most
-capable one, and `local` runs on your own machine. A column may name more
+quick and cheap, `balanced` is an everyday model, `frontier` is a highly
+capable one for hard work, `flagship` is a vendor's most capable and most
+costly model, for the hardest work only, and `local` runs on your own machine. A column may name more
 than one, and planning may staff it on any rank it names — `ranks: balanced,
 frontier` lets either answer. `ariadne models rank` sets which model answers
 to each rank — see [Using the CLI](cli.md#work-with-tasks). A column with no

@@ -119,9 +119,9 @@ and the ACP runtime that reports the agent events (021).
 8. A session is read and driven over HTTP through its row, its kill,
    resume and switch (`POST /v1/sessions/{id}/switch`, body
    `SwitchSessionRequest`, answer the new `SessionDto` with `switched_from`,
-   008), and its console input, cancel and file paths
-   (`/v1/sessions/{id}/console/input`, `/console/cancel` and
-   `/console/files`, 008, 021), and its trajectory
+   008), and its console input, cancel, file paths and queue
+   (`/v1/sessions/{id}/console/input`, `/console/cancel`,
+   `/console/files` and `/console/queue/{message_id}`, 008, 021), and its trajectory
    (`GET /v1/sessions/{id}/trajectory`, `/trajectory/stream`,
    `/trajectory/turns/{turn_id}/steps`, `/trajectory/items/{item_id}` and
    `/trajectory/blobs/{event_id}/{index}`, 040). The one WebSocket,

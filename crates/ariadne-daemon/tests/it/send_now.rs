@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use axum::body::Body;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -16,8 +17,8 @@ use ariadne_store::AgentSession;
 
 use crate::common::acp::{StubAcpAgent, registry_home, script, stub_acp_agent};
 use crate::common::{
-    Harness, RUNS_OUT, RelayCleanup, TIMEOUT, as_session, eventually, eventually_some, harness,
-    post_json,
+    Harness, RUNS_OUT, RelayCleanup, TIMEOUT, as_session, delete, eventually, eventually_some,
+    expect_sse, get, harness, post_json,
 };
 
 /// A session whose first turn the stub holds open until [`Held::finish`].
@@ -831,4 +832,244 @@ async fn a_reconnect_reports_a_queued_message_with_the_text_of_a_taken_one() {
     assert_eq!(queued(&held).await, Vec::<String>::new());
     held.finish();
     runtime.kill_and_wait(&held.session.id).await;
+}
+
+impl Held {
+    /// The queued messages of the session state, each as its id and text.
+    async fn queued(&self) -> Vec<(String, String)> {
+        self.trajectory().await["session"]["queued"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| {
+                (
+                    message["id"].as_str().unwrap().to_string(),
+                    message["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    async fn queued_texts(&self) -> Vec<String> {
+        self.queued().await.into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// The id of the queued message `text`.
+    async fn id_of(&self, text: &str) -> String {
+        let queued = self.queued().await;
+        let found = queued.into_iter().find(|(_, queued)| queued == text);
+        found.expect("the message is queued").0
+    }
+
+    fn queue_uri(&self, id: &str) -> String {
+        format!("/v1/sessions/{}/console/queue/{id}", self.session.id)
+    }
+
+    async fn remove(&self, id: &str) -> (StatusCode, Value) {
+        let (status, body) = self.h.send(delete(&self.queue_uri(id))).await;
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    async fn move_to(&self, id: &str, position: usize) -> StatusCode {
+        let uri = format!("{}/move", self.queue_uri(id));
+        let body = json!({"position": position});
+        self.h.send(post_json(&uri, body)).await.0
+    }
+
+    async fn send_queued(&self, id: &str) -> StatusCode {
+        let uri = format!("{}/send", self.queue_uri(id));
+        self.h.send(post_json(&uri, json!({}))).await.0
+    }
+}
+
+/// The user's messages are listed, moved and removed. A post keeps its place
+/// in the queue and is not listed (021, rule 31).
+#[tokio::test]
+async fn the_queue_lists_moves_and_removes_the_users_messages_alone() {
+    let held = Held::start(script()).await;
+    held.queue("one").await;
+    held.queue("two").await;
+    held.h
+        .launcher
+        .acp
+        .send_prompt(&held.session.id, "from the scheduler".into())
+        .unwrap();
+    held.queue("three").await;
+    assert_eq!(held.queued_texts().await, ["one", "two", "three"]);
+
+    let three = held.id_of("three").await;
+    assert_eq!(held.move_to(&three, 0).await, StatusCode::NO_CONTENT);
+    assert_eq!(held.queued_texts().await, ["three", "one", "two"]);
+
+    let one = held.id_of("one").await;
+    let (status, removed) = held.remove(&one).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed, json!({"id": one, "text": "one"}));
+    assert_eq!(held.queued_texts().await, ["three", "two"]);
+
+    held.finish();
+    // The move passes the user's messages over the scheduler's prompt, which
+    // keeps the place it had behind one of them.
+    assert_eq!(
+        held.later_prompts(3).await,
+        ["three", "from the scheduler", "two"]
+    );
+    assert!(held.queued().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_message_sent_now_is_steered_into_the_turn_once() {
+    let held = Held::start(steering(json!([{"result": {"outcome": "injected"}}]))).await;
+    held.queue("first").await;
+    held.queue("second").await;
+
+    let second = held.id_of("second").await;
+    assert_eq!(held.send_queued(&second).await, StatusCode::NO_CONTENT);
+
+    held.steers(1).await;
+    assert_eq!(held.queued_texts().await, ["first"]);
+    assert_eq!(held.send_queued(&second).await, StatusCode::CONFLICT);
+    held.finish();
+    assert_eq!(held.later_prompts(1).await, ["first"]);
+    assert_eq!(held.stub.calls_of("_session/steering").len(), 1);
+}
+
+#[tokio::test]
+async fn a_queued_message_sent_now_interrupts_and_goes_out_once() {
+    let held = Held::start(script()).await;
+    held.queue("first").await;
+    held.queue("second").await;
+
+    let second = held.id_of("second").await;
+    assert_eq!(held.send_queued(&second).await, StatusCode::NO_CONTENT);
+
+    assert_eq!(held.later_prompts(2).await, ["second", "first"]);
+    assert_eq!(held.stub.calls_of("session/cancel").len(), 1);
+}
+
+#[tokio::test]
+async fn a_queued_message_sent_now_that_the_session_loses_is_reported() {
+    // A steering request with no answer, so the message has not gone out.
+    let held = Held::start(steering(json!([{}]))).await;
+    held.queue("lost").await;
+    let id = held.id_of("lost").await;
+    assert_eq!(held.send_queued(&id).await, StatusCode::NO_CONTENT);
+    held.steers(1).await;
+    assert!(held.queued().await.is_empty());
+
+    held.h.launcher.acp.kill_and_wait(&held.session.id).await;
+
+    let notices = held.stored("notice").await;
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice["title"] == "A queued message was not sent"
+                && notice["description"] == "lost"),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_message_sent_now_into_a_running_turn_is_not_listed() {
+    // A steering request with no answer, so the message has not gone out.
+    let held = Held::start(steering(json!([{}]))).await;
+    held.queue("waits").await;
+    held.now("steered").await;
+    held.steers(1).await;
+
+    assert_eq!(held.queued_texts().await, ["waits"]);
+}
+
+/// The steering request of the turn keeps its own entry, and not the one of a
+/// queued message with its text. No console lists it.
+#[tokio::test]
+async fn a_reconnect_does_not_list_a_steered_message_as_queued() {
+    let held = Held::start_on_relay(steering(json!([{}])), Timeouts::default()).await;
+    held.queue("same").await;
+    held.now("same").await;
+    held.steers(1).await;
+
+    let runtime = held.restart().await;
+
+    assert!(held.queued().await.is_empty());
+    let notices = held.stored("notice").await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["description"], "same");
+    held.finish();
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// The old daemon can end after it steers a queued message and before it
+/// marks the entry.
+#[tokio::test]
+async fn a_reconnect_marks_the_entry_of_a_steered_message() {
+    let held = Held::start_on_relay(steering(json!([{}])), Timeouts::default()).await;
+    held.now("steered").await;
+    held.steers(1).await;
+    let launch = held.h.store.get_session(&held.session.id).await.unwrap();
+    held.h
+        .store
+        .update_session_display_state(
+            &held.session.id,
+            launch.launch_id.as_deref().unwrap(),
+            |state| state.queued[0].sent_now = false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(held.queued_texts().await, ["steered"]);
+
+    let runtime = held.restart().await;
+
+    assert!(held.queued().await.is_empty());
+    assert!(held.stored("notice").await.is_empty());
+    held.finish();
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+#[tokio::test]
+async fn a_change_to_a_message_that_went_out_is_refused() {
+    let held = Held::start(script()).await;
+    held.queue("gone").await;
+    let id = held.id_of("gone").await;
+    held.finish();
+    assert_eq!(held.later_prompts(1).await, ["gone"]);
+
+    assert_eq!(held.remove(&id).await.0, StatusCode::CONFLICT);
+    assert_eq!(held.move_to(&id, 0).await, StatusCode::CONFLICT);
+    assert_eq!(held.send_queued(&id).await, StatusCode::CONFLICT);
+}
+
+/// A follower of the trajectory hears each change of the queue.
+#[tokio::test]
+async fn the_trajectory_stream_carries_each_change_of_the_queue() {
+    let held = Held::start(script()).await;
+    let mut body = held
+        .h
+        .stream(get(&format!(
+            "/v1/sessions/{}/trajectory/stream",
+            held.session.id
+        )))
+        .await;
+    let snapshot = expect_sse(&mut body, "snapshot").await;
+    assert_eq!(snapshot["session"]["queued"], json!([]));
+
+    held.queue("waits").await;
+    let queued = next_queue(&mut body).await;
+    assert_eq!(queued[0]["text"], "waits", "{queued}");
+
+    let id = queued[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(held.remove(&id).await.0, StatusCode::OK);
+    assert_eq!(next_queue(&mut body).await, json!([]));
+}
+
+/// The queue of the next session patch that changes it.
+async fn next_queue(body: &mut Body) -> Value {
+    loop {
+        let update = expect_sse(body, "update").await;
+        for op in update["ops"].as_array().unwrap() {
+            if op["op"] == "session_patch" {
+                return op["session"]["queued"].clone();
+            }
+        }
+    }
 }

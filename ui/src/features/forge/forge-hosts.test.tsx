@@ -682,7 +682,7 @@ it("shows one row for an issue two hosts list, with its newest facts", async () 
 
   await screen.findByRole("link", { name: /new$/ })
   await waitFor(() =>
-    expect(screen.getAllByRole("button", { name: "Create goal" })).toHaveLength(1),
+    expect(screen.getAllByRole("button", { name: /^Actions for #/ })).toHaveLength(1),
   )
   expect(screen.queryByRole("link", { name: /old$/ })).toBeNull()
 })
@@ -718,11 +718,11 @@ it.each([
 
     await screen.findByRole("link", { name: /issue$/ })
     await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "Create goal" })).toHaveLength(1),
+      expect(screen.getAllByRole("button", { name: /^Actions for #/ })).toHaveLength(1),
     )
-    await userEvent
-      .setup({ delay: null })
-      .click(screen.getByRole("button", { name: "Create goal" }))
+    const user = userEvent.setup({ delay: null })
+    await user.click(screen.getByRole("button", { name: /^Actions for #/ }))
+    await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
     const dialog = await screen.findByRole("dialog")
     expect(
       within(dialog).getByRole("button", { name: "Orchestrator runs on" }).textContent,

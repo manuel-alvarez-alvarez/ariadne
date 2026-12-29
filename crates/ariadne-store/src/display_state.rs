@@ -49,6 +49,10 @@ pub struct SessionDisplayState {
 pub struct SessionQueuedMessage {
     pub id: String,
     pub text: String,
+    /// The user sent it into the running turn (021 rule 31): no console lists
+    /// it, and it stays here until it goes out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sent_now: bool,
 }
 
 /// The `promptCapabilities` of an agent that the daemon uses.

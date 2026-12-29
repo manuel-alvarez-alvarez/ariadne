@@ -409,10 +409,10 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The terminal of rule 15 does the same.
     The slash commands are the commands of the session in the trajectory.
     A sent prompt shows `○ queued` under it until a new console turn holds its text, or a message of a turn that the user sent (rule 73).
-    A message of the daemon's queue shows the same way, also in a console that did not send it, and only once (021 rule 30).
+    A message of the daemon's queue shows as a `○ queued` row above the input box, also in a console that did not send it (021 rule 30). Its pending block then shows no more (rule 74).
     A transcript with no turn says what the box does and where the keys are, in two dim rows.
     The box that has the keys shows the accent colour on its top rule and its prompt `❯`. The box without them is dim.
-    A refused prompt leaves the queue, and the console shows the refusal under the transcript.
+    A refused prompt leaves the queue and goes back to the input box, and the console shows the refusal under the transcript.
     One Ctrl-C arms the leave and row 1 says so (rule 60). A second Ctrl-C leaves. Ctrl-D leaves only with an empty input box. Escape dismisses error notices before its other actions.
 50. On leaving, the console keeps the existing printed format, distinct from the interactive transcript of rules 41 and 42.
     It prints the turns that this attach showed, folded, as `ariadne session logs` prints them.
@@ -661,13 +661,44 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
     - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.
 73. Enter during a turn queues the prompt. Ctrl-S sends it now, with `delivery: "now"` (rule 12), from both zones.
-    With an empty input box, and no permission or question waiting, Ctrl-S sends no input and cancels no turn, whatever `send_now` is. It never sends a queued prompt again.
+    With an empty input box, and no permission or question waiting, Ctrl-S sends the first queued message now (rule 74). With no queued message, it sends no input and cancels no turn.
     Ctrl-S does all that Enter does in the input zone. A pending permission and an open question take it as they take Enter. The login view of rule 72 is the exception: Ctrl-S starts no login.
     Between turns it sends as Enter does.
     While a turn runs, the bottom rule of the input box names the action at its right end: `ctrl-s steer` where the `send_now` of the session is `steer`, else `ctrl-s interrupt and send`.
     The hint does not show between turns, while the stream is down, or while a permission or a question waits. A rule with no room for the whole hint shows none of it.
     A `message` step with the `source` `console` (040 rule 15) draws as a user message at its place in the turn. Its pending prompt then shows no more.
     The key list names Ctrl-S.
+74. The console lists the queued messages of the user (021 rule 31) above the input box, in order, one row each.
+    The list shows at most 5 rows, then a row that names Ctrl-Q.
+    Ctrl-Q gives the list the keys, and gives them back. Ctrl-Q does nothing with an empty queue.
+    In the list, Up, Down, `j` and `k` select a message. Shift+Up, Shift+Down, `K` and `J` move it.
+    Enter or `e` takes it back into the input box, ahead of a draft. The message leaves the queue.
+    `d`, Delete or Backspace removes it. Ctrl-S sends it now. Escape or Tab gives the keys back to the input.
+    A refused change shows the reason under the transcript, and the console reads the queue again.
+    The terminal of rule 15 and `ariadne attach` have the same keys.
+75. `ariadne attach` adds images and files to the draft. The terminal of rule 15 adds none: there `@`, a paste and Ctrl-V act as in a plain box.
+    A `@` word at the cursor opens a list of the paths of the files route (rule 12b), with the text after `@` as the query.
+    The list stays closed while a permission or a question waits, and Ctrl-V then does nothing.
+    The list shows only the paths of the query in the box. Before they come, Enter sends the box.
+    Up and Down select a path. Escape closes the list until the cursor leaves the `@` word or its `@` goes.
+    Enter attaches the path as a file and writes `@<path> ` in the box. Tab does the same for a file, and writes a directory in the box to list what it holds.
+    Tab writes each space of that directory with a backslash before it, and such a space does not end the `@` word.
+    A list with no path says `no matching path`, and Enter then sends the box.
+    A paste that is only the path of a `png`, `jpg`, `jpeg`, `gif` or `webp` file attaches that image and writes no text.
+    Such a path has a backslash before each space, or is quoted and starts with `/` or `~`, as a terminal writes a dragged file.
+    Quotes count only at both ends, with no quote of that kind between them.
+    Ctrl-V attaches the image whose path ends at the cursor, and takes the path out of the box.
+    The console refuses an image file over 768 KiB.
+    The console reads the image from the machine of the terminal. A paste that it cannot read is text, and the console shows the reason.
+    Where `prompt_capabilities.image` is false, a pasted image path is text, and Ctrl-V attaches nothing. Both show `the agent of this session takes no images`.
+    The key list then shows no Ctrl-V, and says that the agent takes no images.
+    Each attachment of the draft has a row above the input box, `image <name>` or `file <path>`.
+    Where the screen does not hold every row, a row says how many more there are, and the selected one stays in sight.
+    Ctrl-R gives the rows the keys, and gives them back. Up and Down select one, and `d`, Delete or Backspace removes it. Escape or Tab gives the keys back to the input.
+    A prompt with attachments needs text. Enter on attachments with no text sends nothing and says so.
+    A prompt with attachments goes with its `attachments` (rule 12a). A prompt without them goes as before.
+    A refused prompt goes back to the input box with its attachments, and the console shows the reason.
+    A queued message that the user takes back (rule 74) brings no attachment.
 
 ## Acceptance criteria
 
@@ -790,12 +821,19 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
 56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
     `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
     `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
-58. Rule 73, the empty box: `ariadne-console::app::tests::ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again`, `::ctrl_s_on_an_empty_box_starts_no_login`.
+58. Rule 73, the empty box: `ariadne-console::app::tests::ctrl_s_on_an_empty_box_sends_the_first_queued_message`, `::ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing`, `::ctrl_s_sends_no_queued_message_while_a_question_or_a_permission_waits`, `::ctrl_s_on_an_empty_box_starts_no_login`.
     Rule 73, the key: `ariadne-console::app::tests::ctrl_s_sends_the_draft_now_and_enter_queues_it`, `::ctrl_s_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_s_between_turns_sends_as_enter_does`, `::ctrl_s_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_s_answers_a_pending_permission_as_enter_does_and_shows_no_hint`, `::ctrl_s_answers_an_open_question_as_enter_does_and_shows_no_hint`.
     The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_s_sends_the_typed_message_into_the_running_turn`.
     The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_s_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.
     The transcript: `::a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued`.
     The key list: `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal`, `::a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone`.
+59. Rule 74: `ariadne-console::app::tests::the_queued_messages_stand_above_the_input_box_in_order`, `::ctrl_q_gives_the_queue_the_keys_to_edit_remove_move_and_send`, `::ctrl_q_with_an_empty_queue_leaves_the_keys_in_the_box`, `::a_message_edited_from_the_queue_goes_back_to_the_box_ahead_of_the_draft`, `::a_refused_change_is_said_and_the_queue_is_read_again`, `::the_daemons_queue_shows_queued_to_a_console_that_did_not_send_it`, `::a_sent_prompt_that_the_daemon_queues_shows_once`.
+60. Rule 75, `@`: `ariadne-console::app::tests::an_at_sign_lists_the_paths_of_the_working_directory`, `::a_picked_path_goes_with_the_message_as_a_file`, `::tab_on_a_directory_completes_into_it`.
+    Rule 75, images: `ariadne-console::app::tests::a_pasted_or_typed_image_path_goes_with_the_message_as_an_image`, `::a_session_without_images_offers_no_image_action_and_says_why`, `ariadne-cli::commands::console::app::tests::an_image_file_is_read_as_an_image_attachment`.
+    Rule 75, the draft: `ariadne-console::app::tests::the_draft_shows_each_attachment_and_one_can_be_removed`, `::a_refused_message_keeps_its_text_and_attachments`, `::enter_on_attachments_without_text_asks_for_text`, `::a_message_without_attachments_is_sent_as_before`.
+    Rule 75, the list: `ariadne-console::app::tests::enter_before_the_paths_of_a_new_query_come_picks_no_path_of_the_old_one`, `::paths_that_come_after_their_word_ended_are_not_listed_for_the_next`, `::an_at_sign_typed_again_after_escape_opens_the_list_again`.
+    Rule 75, pastes, keys and rows: `ariadne-console::app::tests::pasted_text_with_quotes_that_is_no_path_is_text`, `::ctrl_v_attaches_nothing_while_a_permission_waits`, `::a_short_screen_keeps_the_selected_attachment_in_sight`, `::tab_on_a_directory_with_a_space_lists_what_it_holds`.
+    Rule 75, the terminal of rule 15: `ariadne-console::app::tests::a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text`.
 
 ## Sources
 
@@ -803,6 +841,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
 - crates/ariadne-console/src/app/draw.rs
 - crates/ariadne-console/src/app/runs.rs
 - crates/ariadne-console/src/app/reads.rs
+- crates/ariadne-console/src/app/attach.rs
 - crates/ariadne-console/src/markdown.rs
 - crates/ariadne-console/src/app/detail.rs
 - crates/ariadne-console/src/app/status.rs

@@ -30,6 +30,7 @@
  * tab's header says per host.
  */
 
+import { useQuery } from "@tanstack/react-query"
 import { PencilIcon, RefreshCwIcon } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -55,7 +56,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { mergeModels } from "@/features/models/merge-models"
 import { ModelTable } from "@/features/models/model-table"
-import { modelsQueryOptions } from "@/features/models/queries"
+import { modelRankingQueryOptions, modelsQueryOptions } from "@/features/models/queries"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { describeError, plural } from "@/lib/format"
@@ -71,7 +72,7 @@ import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } 
  * button's tooltip and nowhere else, since there is no dialog to put it in.
  */
 const REFRESH_HINT =
-  "The daemon downloads the registry index and reprobes every agent. It installs nothing. With a default decision model, it ranks each unranked model."
+  "The daemon downloads the registry index and reprobes every agent. It installs nothing. With a default decision model, it ranks each unranked model in the background."
 
 /** A host's read, from the hosts the reader selected only. */
 function selectedOf<T extends { host: Host }>(rows: readonly T[], hosts: readonly Host[]): T[] {
@@ -282,7 +283,8 @@ function AgentTabs({
       : undefined
 
   const actions = (
-    <div className="flex gap-2">
+    <div className="flex items-center gap-2">
+      <RankingNote />
       <Button variant="outline" onClick={onAdd}>
         Add agent
       </Button>
@@ -387,6 +389,35 @@ function AgentTabs({
         </TabsContent>
       ))}
     </Tabs>
+  )
+}
+
+/**
+ * How far the ranking that the last refresh started is, and how many models
+ * it left unranked. Only `local` ranks, so it is `local`'s. Nothing while no
+ * ranking runs and none failed.
+ */
+function RankingNote() {
+  const { data: ranking } = useQuery(modelRankingQueryOptions(LOCAL_HOST))
+  if (!ranking) return null
+  if (ranking.running) {
+    return (
+      <span role="status" className="text-muted-foreground text-xs">
+        Ranking models: {ranking.ranked + ranking.failed.length} of {ranking.total}
+      </span>
+    )
+  }
+  if (ranking.failed.length === 0) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span role="status" className="text-destructive text-xs" />}>
+        {ranking.failed.length} of {plural(ranking.total, "model")} got no rank
+      </TooltipTrigger>
+      <TooltipContent>
+        The default decision model failed, gave an invalid answer or took too long for:{" "}
+        {ranking.failed.join(", ")}. Refresh to ask again, or set the rank yourself.
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

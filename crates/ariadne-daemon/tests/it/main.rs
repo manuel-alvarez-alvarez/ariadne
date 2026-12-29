@@ -93,6 +93,7 @@ mod workflows;
 
 mod kept_requests;
 mod pull_request_babysit;
+mod pull_request_base_fetch;
 mod pull_request_detail_skip;
 mod pull_request_keep_retry;
 mod pull_request_lists;

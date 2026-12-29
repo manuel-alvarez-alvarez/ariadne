@@ -6,6 +6,7 @@ areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
   - ui/src/components/release-updates.test.tsx
+  - ui/src/components/terminal-settings.test.tsx
   - ui/src/features/**/*.test.tsx
   - ui/src/features/**/*.browser.test.tsx
   - ui/src/features/**/*.test.ts
@@ -159,7 +160,7 @@ Out: the daemon endpoints themselves (012).
    `ranks:` in a column with `session:`, `session:` in a column with
    `ranks:`, and `session:` where no earlier column can be named. It offers
    no value on a line of a key it would not offer. After `ranks:`, or after a comma in its
-   capability band, it offers each eligible `fast`, `balanced`, `frontier` or
+   capability band, it offers each eligible `fast`, `balanced`, `frontier`, `flagship` or
    `local` rank that the line does not already name. A capability band has no
    preference order. After `gate:` it offers `committed`, `pushed`, `merged`
    and `request-merged`. After `session:` it offers the id of each earlier
@@ -254,24 +255,27 @@ Out: the daemon endpoints themselves (012).
    Development event payload debug lines are outside telemetry.
 7. Query keys follow one convention, so an event knows which caches it
    invalidates.
-7. The Tauri shell holds only two commands, `release_update` and
-   `open_console`, and `ui/src-tauri` is excluded from the cargo workspace, so
-   a workspace build never builds the app. Both find the CLI that the installer
-   recorded (`cli.rs`).
+7. The Tauri shell holds only four commands, `release_update`, `open_console`,
+   `terminal_settings` and `set_terminal`, and `ui/src-tauri` is excluded from
+   the cargo workspace, so a workspace build never builds the app. The first
+   two find the CLI that the installer recorded (`cli.rs`).
    `open_console(id, host)` opens a terminal on this machine that runs
    `<cli> attach <id>`, with `--host <host>` when `host` is set (`null` is the
    local host). It refuses an empty `id` or `host`, or one with a character
    outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, and the error names the bad
    argument. It passes each argument as one process argument and never builds a
-   shell string; on macOS the arguments reach AppleScript as `argv`. The OS
-   picks the terminal, with no setting: macOS runs Terminal.app through
-   `osascript`; Linux tries `$TERMINAL`, `x-terminal-emulator`,
+   shell string; on macOS the arguments reach AppleScript as `argv`. The
+   user picks the terminal in Settings (rule 7a). With the default,
+   Automatic, the OS picks it: macOS runs, through `osascript`,
+   Ghostty when it is the default app for `.command` files, then
+   Terminal.app, which is also the choice when any other app is the default;
+   Linux tries `$TERMINAL`, `x-terminal-emulator`,
    gnome-terminal, konsole, kitty, alacritty, then xterm; Windows tries `wt`,
    then `cmd /c start`. The choice is a pure function of the OS, the
-   environment and a probe for each binary. A terminal counts as started
+   environment, that default app and a probe for each binary. A terminal counts as started
    when it has exited with success or is still running after 300 ms; one that
    exits with a failure in that time (no display, or `osascript` cannot reach
-   Terminal) hands over to the next. The command returns at that point at the
+   the terminal) hands over to the next. The command returns at that point at the
    latest, and never waits for the terminal to close. When none starts, it
    returns an error that names the terminals it tried, including `Terminal.app`
    on macOS. On Windows the arguments are never joined into a `cmd`
@@ -280,6 +284,26 @@ Out: the daemon endpoints themselves (012).
    attach <id>` starts in the CLI's directory and names only the file, so
    `&`, `^`, `%` and `;` in the directory are never parsed by `cmd`. The capabilities file
    grants it nothing extra, and the shell has no shell plugin.
+   7a. Settings has a Terminal field, in the desktop app only. It offers
+   Automatic, each known terminal installed on this machine, and Custom
+   command. macOS knows Terminal.app, Ghostty, iTerm2, kitty, Alacritty and
+   WezTerm; Linux knows Ghostty, GNOME Terminal, Konsole, kitty, Alacritty,
+   WezTerm and xterm; Windows knows Windows Terminal, Command Prompt,
+   Alacritty and WezTerm. Automatic or a known terminal is saved when picked,
+   and a custom command on Enter or its Save command button. A custom command
+   is a program, by name or full path, and arguments. Exactly one argument is
+   `{command}`, which becomes the separate arguments of the attach command.
+   Quotes group a word and a backslash escapes a character (not on Windows);
+   no shell reads the line. The native side validates the choice and keeps it
+   in `terminal.json` in the app's configuration directory of this machine,
+   never in the daemon. `open_console` reads it there and takes no program
+   from its caller. A picked terminal that is gone or does not start is an
+   error that names it, and no other terminal opens. A picked terminal that is
+   gone stays in the list, marked "not installed". A file that cannot be read,
+   or whose choice is not valid on this OS, is an error in Settings and on
+   "Open console" until a new choice is saved. Settings then selects no
+   terminal, so each choice, Automatic included, can be saved. Settings looks
+   for the installed terminals again each time it opens.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
    renderer aborts with `EGL_BAD_PARAMETER` on some systems; this stops that
@@ -452,8 +476,8 @@ Out: the daemon endpoints themselves (012).
 22b. The composer (`console/composer.tsx`) starts at one line and grows with
     newlines and pasted text to six lines, then scrolls inside. Send is an icon
     button with a tooltip at its right edge, aligned with its last line and never
-    wrapping under it, disabled while the draft is blank or the session is not
-    live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
+    wrapping under it, disabled while the draft is blank with no attachment (rule
+    22j) or the session is not live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
@@ -464,7 +488,8 @@ Out: the daemon endpoints themselves (012).
     of any newer draft, and gives the composer the keyboard. Refused messages are
     retained with the console's state (rule 99g), so Expand, Collapse and a
     change of tab keep them, and a send that fails after the pane was
-    replaced shows in the pane now mounted.
+    replaced shows in the pane now mounted. A refused message with attachments
+    goes back to the composer instead (rule 22m).
 22e. A plus menu beside the composer searches, by name and description, the
     agent's commands (rule 23c) and these actions: Switch agent/model, where
     the session's goal is not cancelled; Resume, only while the session is
@@ -550,8 +575,9 @@ Out: the daemon endpoints themselves (012).
     `interrupt`. Its title names the action and the chord. In a narrow console
     its words are cut, and the input and each control stay inside
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
-    and the chord sends as Enter does. With a blank draft, neither sends
-    anything, and no queued message goes again. While a permission waits, the
+    and the chord sends as Enter does. With a blank draft, the button sends
+    nothing, and the chord sends the first queued message now (rule 22i).
+    With no queued message, it sends nothing. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
     completes the command as Enter does (rule 23c). The Retry of a refused
     message (rule 22d) queues it
@@ -573,6 +599,75 @@ Out: the daemon endpoints themselves (012).
     `::leaves a steered message with no text out of the prompt history`,
     `::recalls each prompt once after one sent now overtakes a queued one`,
     `::keeps the answer of a turn of no segments that holds a steered message`).
+22i. The queued messages of the user (021, rule 31) show in a list over the
+    composer, in order, and not in the transcript. A prompt that the daemon
+    does not list yet shows in the transcript (rule 95). Each row has the
+    buttons Send now, Edit, Move up, Move down and Remove. Tab reaches a row.
+    On a row, Enter takes the message back into the composer, ahead of a
+    draft. Delete or Backspace removes it, Alt+Up and Alt+Down move it, and
+    ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
+    change shows a toast, and the console reads the queue again. A later change
+    of the queue takes no focus from another control. A message with no text
+    shows `(attachments only)`. Edit gives back no attachment, so it is
+    disabled on that row, and Enter leaves the row in the queue
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::leaves a queued message of attachments alone in the queue on Edit`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::names a queued message of attachments alone`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
+    `::removes, moves and sends a queued message from the keyboard`,
+    `::takes a queued message back into the composer ahead of the draft`,
+    `::sends the first queued message on Ctrl+Enter from an empty composer`,
+    `::sends the draft now on Ctrl+Enter, and leaves the queue as it is`,
+    `::shows a prompt typed during a turn only where the daemon lists it`,
+    `::reads the queue again when a change is refused`,
+    `::leaves the keyboard in the composer when the queue changes after a move`).
+22j. A message can carry attachments (rule 22 posts them as `attachments`, 012):
+    images, and paths of the session's working directory. The composer shows
+    each attachment of the draft by name, with a button that removes it. Send
+    takes a message of attachments alone. A message with no attachment has no
+    `attachments` field. The console's state keeps the attachments with the
+    draft (rule 99g). A draft with an attachment is not an empty input: Enter
+    sends it, and answers no permission
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::answers no permission with Enter from a draft of attachments alone`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::attaches the images chosen in the file dialog, and removes one`,
+    `::keeps the attachments of the draft when the console is mounted again`,
+    `ui/src/features/sessions/console/composer.test.tsx::sends with Enter and the Send control, and keeps a newline, a composition and a paste`).
+22k. While the cursor is in a word that starts with `@`, a list shows the paths
+    that `GET /v1/sessions/{id}/console/files?query=` gives for the rest of the
+    word, or says "no matching file". The keys and the click are those of rule
+    23c. A picked path completes the word to `@path` and becomes a file
+    attachment. Removing the attachment leaves the text as it is. While the
+    paths of the word are read, Enter picks nothing and sends nothing. A long
+    list scrolls inside itself. The caret stays on the line of the picked path
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the caret on the line of a path completed before a newline`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::scrolls a long list of paths inside itself, and keeps the console in place`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::picks no path of an older query while the new one is read`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
+    `::completes a path on a click, and says where no file matches`).
+22l. An image attaches by a paste in the composer, by a drop on the console, or
+    from the file dialog of the `Attach image` button, inside the message box.
+    A paste that also holds text pastes the text too. A dropped or chosen file
+    that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
+    false, the button is disabled with the reason "This agent takes no images.",
+    and a paste or a drop says the same, also for a drop with other files. The Tauri window leaves drops to the
+    webview (`dragDropEnabled: false`)
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::lets the text beside a pasted image paste`,
+    `::attaches a dropped image, and says why it takes no other file`,
+    `::says why a chosen file that is no image is refused`,
+    `::says that the agent takes no images when a drop mixes them with other files`,
+    `::disables the image control with a reason where the agent takes no image`,
+    `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
+22m. A refused input shows its reason over the message box. It keeps the draft
+    and its attachments: a refused message with attachments goes back to the
+    composer, in front of any newer draft, with each path once
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the draft and its attachments when the input is refused, and shows the reason`,
+    `::puts a refused message in front of the newer draft, with each path once`).
+22n. The transcript shows the images and the file rows of a sent message under
+    its text. In the packaged app, an image of the daemon shows from a `blob:`
+    URL, since rule 46 permits no image from the daemon's address
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::shows the attachments of a sent message in the transcript`,
+    `ui/src/features/sessions/trajectory/content-blocks.test.tsx::shows a daemon image of the packaged app from a blob: URL, which it frees after`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream
@@ -674,7 +769,8 @@ Out: the daemon endpoints themselves (012).
     keyboard. The
     held ⌘ chords (⌘K, ⌘,) are not: they fire from a field or a session's
     console too, the same as every browser's own ⌘K, but neither fires
-    while a dialog or a menu is up.
+    while a dialog or a menu is up. A focused trigger for a closed row menu
+    passes these chords to the window.
 30. The agents screen has one tab per agent of the selected hosts, named by its
     agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents` reports
     on any of them, the configs first in the daemons' order. 043 rule 50 says
@@ -691,13 +787,20 @@ Out: the daemon endpoints themselves (012).
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
     calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
-    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
+    `local`, so that the ranking it starts reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
     control shows a pending state until every host has answered, and only then
-    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
-    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
-    refresh ranks each unranked model when a default decision model is set.
+    are the three reloaded, also where a call failed. A failed call is toasted.
+    The ranking that `local` starts (011, rule 17a) goes on after that: a note
+    beside the control, from `GET /v1/models/ranking` of `local` and
+    `model_ranking_updated`, says "Ranking models: N of M" while it runs, with
+    N the questions that ended. Each such event reloads the models of `local`,
+    so a rank shows when its answer arrives. Once it ends, the note says how
+    many models got no rank, and its tooltip names them; it shows nothing
+    where none failed. Its tooltip says that the
+    refresh ranks each unranked model in the background when a default
+    decision model is set.
     It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
@@ -716,9 +819,11 @@ Out: the daemon endpoints themselves (012).
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
     or both beside a host whose copy is not `local`'s yet. A model `local` does
-    not list has no difference to show.
+    not list has no difference to show. A `host_updated` of `local`'s stream
+    whose `sync.last_in_sync_at` moved reloads the models of that host, so the
+    note goes when the push of `local`'s rank has landed.
 30c. A filter bar above the table narrows its rows on the client: a text search
-    over the id and the description, Rank (All, Frontier, Balanced, Fast, Local,
+    over the id and the description, Rank (All, Flagship, Frontier, Balanced, Fast, Local,
     Unranked), Available (All, Available, Off) and, where several hosts are
     selected, Host. Every control must agree for a row to stay. Clear filters
     shows while one is on and resets them all, and the table says no model
@@ -731,7 +836,7 @@ Out: the daemon endpoints themselves (012).
     A row a filter hides is let go. The selection belongs to the open tab and
     ends when the tab changes.
 30e. Selecting a row shows a bulk bar with the count of selected models, a
-    Rank control (Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
+    Rank control (Flagship, Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
     row order: `rank` as its lowercase word or `null`, or `enabled`. A single
@@ -801,8 +906,8 @@ Out: the daemon endpoints themselves (012).
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
 33. Beside each model's switch, a picker shows its `rank` from `GET
-    /v1/models`: `frontier`, `balanced`, `fast`, `local`, or unranked where it
-    is `null`. Picking one of the four, or Unranked to clear it, sends `PUT
+    /v1/models`: `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
+    is `null`. Picking one of the five, or Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
     `:` and, for opencode's, `/`. The picker's own list says what each rank
@@ -1282,6 +1387,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     from the app itself (`frame-src 'self'`), which is what lets the Dashboards
     screen's iframe (rule 37) open at all. It permits no objects, bases,
     embedded ancestors or evaluated script.
+46a. A file dropped where nothing takes it does not open in the webview
+    (`ui/src/hooks/use-ignore-file-drops.test.tsx::keeps the webview from opening a dropped file, and leaves a dragged text alone`).
 47. A click on an external `<a>`, anywhere in the app, opens it in the
     system's default browser instead of the webview, which otherwise ignores
     `target="_blank"` and has no opener wired in. The handler permits only
@@ -1994,7 +2101,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
 
-81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
+81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics, the terminal (rule 7a) and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
 81a. In the packaged app, Settings offers release checks for this machine, the
     connected daemon, and named hosts. Settings identifies the target and
     version before install and shows progress, failures, and relaunch guidance.
@@ -2375,9 +2482,9 @@ history and the `?` overlay (rules 120 to 124).
     prompt's `text` as it was submitted (040), which leaves out the seat
     brief, else its content where a daemon sends no `text`. A prompt that
     only ends with the same text holds another text. Each turn takes one
-    queued prompt, once. A message of the daemon's queue shows as `queued`
-    in any console, and takes the place of the sent prompt of the same text
-    (021 rule 30). A refused prompt stays with Retry and Edit, and where the
+    queued prompt, once. A message of the daemon's queue shows in the list
+    of rule 22i in any console, and takes the place of the sent prompt of the
+    same text (021 rule 30). A refused prompt stays with Retry and Edit, and where the
     echo of an identical send took its entry, the refusal clears the entry
     that echo left behind (rule 95). Stop and Escape post the cancel, and
     ⌘Escape moves the keyboard to the pane's Close button and closes
@@ -3387,9 +3494,13 @@ content blocks that are not text.
        panel's Start review action beside it, and reads nothing for a request
        Ariadne holds no row of. Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
-       refresh the tree, the open file's diff and the files read, and a
-       pull request's reads follow its detail key, so a session that starts
-       ends the `409`. The keys are `tasks.tree`, `tasks.file`,
+       refresh the tree, the open file's diff and the files read of a task.
+     - A pull request reads its tree, stat, diff and files again when its tab
+       opens, and when the `head_sha` or the base branch of its details
+       changes. No event reads them again: `session_created`,
+       `session_updated` and `pull_requests_changed` read the details, the
+       lists and the explanation. A read that failed is read again on these
+       events, so a session that starts ends the `409`. The keys are `tasks.tree`, `tasks.file`,
        `tasks.diff`, and the same under `pullRequests`, each under the
        detail key.
 133. Explanations (044). The worktree browser of rule 132 explains its change.
@@ -3464,7 +3575,43 @@ content blocks that are not text.
     - The attention list shows the console item of 031 rule 11b, with a link to
       the console.
 
+138. Application tables use the shared `DataTable` for the rounded border,
+    small muted column headings, base text size, cell spacing, top alignment,
+    row hover, and loading, empty and error states. Screens supply the columns
+    and their content. A folding table stacks its rows below 60rem. A scrolling
+    table can keep its last column pinned with opaque cells.
+    - The last column is named **Actions** for screen readers. A shared
+      `RowMenu` puts all row actions behind one vertical ellipsis button with
+      the accessible name “Actions for” followed by the row name.
+    - The keyboard opens the menu, moves through its items, and dismisses it.
+      Focus returns to the trigger after dismissing the menu or closing its
+      dialog. Menu and dialog interactions stay separate from row activation.
+      Items can show a disabled reason or pending state. Destructive items
+      use the destructive style.
+    - The Forge tabs fold without horizontal scrolling down to 33.9rem.
+      Pull requests open their panel from the row or the first menu item,
+      **Open**. Closing a panel opened from the menu returns focus to the
+      trigger. The first menu opening loads the request's actions. The Issues
+      menu offers **Create goal** with the existing issue prefill. Rows already
+      shown keep their open menu or dialog opener when another host's read
+      completes.
+
 ## Acceptance criteria
+
+- Rule 138:
+  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
+  `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::loads request actions on first open and returns keyboard focus after the menu or its dialog`,
+  `::returns focus to the issue actions after dismissing Create goal`,
+  `::lets global shortcuts reach the window from a closed row menu`,
+  `::returns focus from a request panel opened through the row menu by %s`,
+  `::keeps the issue action opener when another host $result with the $surface open`,
+  `ui/src/components/data-table.browser.test.tsx::pins the opaque final header, loading cells and row cells while the table scrolls`,
+  `::keeps the loading and empty rows inside the folded table frame and shows a retry on failure`,
+  `ui/src/features/pull-requests/pull-requests-page.test.tsx::opens the same request panel from the first menu item`,
+  `::shows action progress, blocks another submission, and reports errors on the row`,
+  and `ui/src/features/issues/issues-page.test.tsx::lists forge issues with their facts and fills the goal dialog from a chosen issue`.
 
 - Rule 135: `ui/src/features/sessions/trajectory/console-state.test.tsx::opens the summary of a finished compaction from its line, and keeps a line with no summary plain`,
   `::keeps the line of a compaction with no summary plain, with no button`,
@@ -3973,7 +4120,15 @@ content blocks that are not text.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
   `local` where a host's refresh failed
   (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
-  hosts, and shows its ranks where a host's refresh failed`), and the
+  hosts, and shows its ranks where a host's refresh failed`), the note
+  follows the ranking
+  (`ui/src/features/agents/agents-hosts.test.tsx::shows how far the ranking
+  is, then how many models it left unranked`,
+  `ui/src/events/dispatch.test.ts::keeps the ranking and reads the models
+  again on model_ranking_updated`), a host's models are read again when its
+  sync ends
+  (`ui/src/events/dispatch.test.ts::reads a host's models again when
+  host_updated says its sync ended`), and the
   tooltip names the ranking
   (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
   and puts the turned-off count in its hint`).
@@ -3985,7 +4140,7 @@ content blocks that are not text.
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
 - Each model's rank picker shows its rank or Unranked, names what each of the
-  four ranks means in its own list, sends each pick as its lowercase word and
+  ranks means in its own list, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
@@ -4568,8 +4723,19 @@ content blocks that are not text.
   `::refetches an open unchanged file when the branch head moves`,
   `ui/src/events/dispatch.test.ts::refetches the diff of one file, the tree and each file read when the head moves`,
   `::refetches the diff when the task lands, because it then diffs the merge commit`,
-  `::reads every request again on pull_requests_changed, which carries none`,
-  `::refetches the request a session watches when that session starts or moves, for its session_id`).
+  `::reads every request again on pull_requests_changed, and no worktree`).
+- A session event of a pull request reads its details, the lists and the
+  explanation again, and `pull_requests_changed` reads every one; neither
+  reads a tree, stat, diff or file that has its answer, but each reads a
+  failed one again
+  (`ui/src/events/dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
+  `::reads every request again on pull_requests_changed, and no worktree`,
+  `::reads again a worktree read that failed`).
+- A pull request's Changes tab reads the tree, stat, diff and files again when
+  it opens and when the head or the base moves, and not while both stay
+  (`ui/src/features/pull-requests/pull-request-panel.test.tsx::reads the change once, and not again while its head and base stay`,
+  `::reads the tree, stat, diff and files again when the %s moves`,
+  `::reads the change again when its tab opens again`).
 - The expanded diff carries the tree beside the file, with the filter, each
   file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
   raw view, and one that becomes empty while expanded stays in the dialog
@@ -4590,6 +4756,26 @@ content blocks that are not text.
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
   `::says the change shows while a session runs, with Start review beside it`,
   `::reads no change of a request Ariadne does not work on, and says why`).
+- The Terminal setting starts what the user picked and nothing else, with each
+  argument whole
+  (`ui/src-tauri/src/terminal.rs::tests::automatic_leaves_the_choice_to_the_os`,
+  `::every_known_terminal_gets_the_command_as_whole_arguments`,
+  `::known_terminals_start_the_way_each_one_takes_a_command`,
+  `::a_known_terminal_that_is_gone_is_an_error_and_stays_listed`,
+  `::a_custom_command_expands_the_placeholder_into_separate_arguments`,
+  `::a_custom_command_is_never_read_by_a_shell`,
+  `::a_custom_command_splits_quotes_and_backslashes_by_os`,
+  `::refuses_a_custom_command_without_one_program_and_one_placeholder`,
+  `::a_custom_program_that_is_not_there_is_named`,
+  `::the_choice_survives_a_restart_and_a_broken_file_is_reported`);
+  Settings shows and saves it
+  (`ui/src/components/terminal-settings.test.tsx::shows nothing in a browser tab`,
+  `::saves a known terminal as soon as it is picked`,
+  `::saves a custom command on Enter without submitting the form around it`,
+  `::shows why a command was refused and keeps what was typed`,
+  `::names a saved terminal that is gone`,
+  `::selects nothing for a setting it cannot read, so Automatic can be saved`,
+  `::looks for installed terminals again each time it opens`).
 - The `open_console` command is registered with `id` and `host`
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the
@@ -4599,6 +4785,9 @@ content blocks that are not text.
   (`::builds_attach_with_the_host_only_when_set`); it keeps each argument whole
   on every OS (`::keeps_each_argument_whole_on_every_os`); it picks the
   terminal by OS (`::macos_runs_terminal_app_through_osascript`,
+  `::macos_tries_ghostty_first_when_it_opens_command_files`,
+  `::macos_keeps_terminal_app_when_another_app_opens_command_files`,
+  `::macos_reads_the_app_that_opens_command_files`,
   `::linux_tries_terminal_variable_then_the_fixed_list_in_order`,
   `::linux_skips_a_terminal_that_is_not_installed`,
   `::windows_tries_wt_then_cmd_start`); it returns without waiting for the

@@ -446,14 +446,20 @@ agent list.
 
 On `local`, with a [default decision
 model](ai-gateways.md#choose-the-default-decision-model), the refresh then
-ranks each model that has no rank:
+starts to rank each model that has no rank. It does not wait for the ranking,
+which runs in the background:
 
 - It asks about the models of `local` and of each ready host.
-- The answer is `fast`, `balanced` or `frontier`. Only you can set `local`.
-- A model stays unranked when the call fails or the answer is invalid.
-- The ranking stops after 10 seconds, and the refresh still succeeds.
+- The answer is `fast`, `balanced` or `frontier`. Only you can set `flagship`
+  and `local`.
+- Three questions run at a time, and each has 60 seconds to answer.
+- A model stays unranked when its call fails, its answer is invalid or its
+  time runs out. Refresh again to ask about it once more.
+- Each rank is stored as soon as its answer arrives.
 
-The hosts receive the new ranks. A new rank replaces a host's own rank that
+`GET /v1/models/ranking` says how far the ranking is and which models got no
+rank, and the Agents page of the desktop app shows the same beside
+**Refresh**. The hosts receive the new ranks. A new rank replaces a host's own rank that
 `local` could not read. A refresh on another host and a daemon start rank
 nothing.
 

@@ -37,6 +37,8 @@ function resetViewStates() {
       runReads: {},
       anchor: undefined,
       failed: [],
+      attachments: [],
+      refusal: null,
     })
   }
 }
