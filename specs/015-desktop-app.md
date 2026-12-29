@@ -3738,7 +3738,9 @@ content blocks that are not text.
 
 - Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
   `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
-  `::frees the place of a read that fails`, `::drops a read that is cancelled while it waits`,
+  `::frees the place of a read when %s`, `::drops a read that is cancelled while it waits`,
+  `::never runs a read that is cancelled before it starts`,
+  `::leaves no listener on the signal of a read that ended`,
   `::frees the place of a read that is cancelled in flight`,
   `::never sends %s whose query is cancelled while it waits` and
   `::never sends the review comments that close while they wait`.

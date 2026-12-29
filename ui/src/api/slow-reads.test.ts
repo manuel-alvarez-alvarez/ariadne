@@ -25,11 +25,13 @@ import { daemonFetch } from "@/test/setup"
 
 import { api, DEFAULT_BASE_URL, setApiBaseUrl, unwrap } from "./client"
 import { rememberHosts } from "./hosts"
+import { createSlowReadQueue } from "./slow-reads"
 
 /** A request the daemon has received and not yet answered. */
 interface Sent {
   path: string
   answer: (response?: Response) => void
+  fail: () => void
 }
 
 /** A daemon that answers only when the test says so. */
@@ -37,11 +39,12 @@ function heldDaemon() {
   const sent: Sent[] = []
   daemonFetch.mockImplementation(
     (request: Request) =>
-      new Promise<Response>((resolve) => {
+      new Promise<Response>((resolve, reject) => {
         const url = new URL(request.url)
         sent.push({
           path: url.host === "box.test:7676" ? `box:${url.pathname}` : url.pathname,
           answer: (response = Response.json([])) => resolve(response),
+          fail: () => reject(new TypeError("Failed to fetch")),
         })
       }),
   )
@@ -54,13 +57,17 @@ function heldDaemon() {
       expect(paths().filter((path) => path === "/v1/attention")).toHaveLength(before + 1),
     )
   }
-  const answer = (path: string, response?: Response) => {
-    const request = sent.find((each) => each.path === path)
-    if (!request) throw new Error(`the daemon has no ${path}`)
-    request.answer(response)
+  const request = (path: string) => {
+    const found = sent.find((each) => each.path === path)
+    if (!found) throw new Error(`the daemon has no ${path}`)
+    return found
   }
-  return { sent, paths, fastRead, answer }
+  const answer = (path: string, response?: Response) => request(path).answer(response)
+  const fail = (path: string) => request(path).fail()
+  return { sent, paths, fastRead, answer, fail }
 }
+
+type Daemon = ReturnType<typeof heldDaemon>
 
 const diffPath = (id: string) => `/v1/tasks/${id}/diff`
 
@@ -143,13 +150,23 @@ describe("the slow reads of a host", () => {
     await vi.waitFor(() => expect(daemon.paths()).toContain(diffPath("3")))
   })
 
-  it("frees the place of a read that fails", async () => {
+  it.each([
+    ["its request fails", (daemon: Daemon) => daemon.fail(diffPath("1"))],
+    [
+      "its body breaks off",
+      (daemon: Daemon) =>
+        daemon.answer(
+          diffPath("1"),
+          new Response(new ReadableStream({ start: (body) => body.error(new Error("reset")) })),
+        ),
+    ],
+  ])("frees the place of a read when %s", async (_, breakFirst) => {
     const daemon = heldDaemon()
     const first = diff("1")
     for (const id of ["2", "3"]) void diff(id)
     await daemon.fastRead()
 
-    daemon.answer(diffPath("1"), Response.error())
+    breakFirst(daemon)
     await expect(first).rejects.toThrow()
     await vi.waitFor(() => expect(daemon.paths()).toContain(diffPath("3")))
   })
@@ -180,6 +197,32 @@ describe("the slow reads of a host", () => {
     cancel.abort()
     await expect(first).rejects.toThrow()
     await vi.waitFor(() => expect(daemon.paths()).toContain(diffPath("3")))
+  })
+
+  it("never runs a read that is cancelled before it starts", async () => {
+    const run = createSlowReadQueue()
+    const cancel = new AbortController()
+    const read = vi.fn(async () => {})
+
+    const cancelled = run(cancel.signal, read)
+    cancel.abort()
+
+    await expect(cancelled).rejects.toThrow()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it("leaves no listener on the signal of a read that ended", async () => {
+    const run = createSlowReadQueue()
+    const { signal } = new AbortController()
+    const added = vi.spyOn(signal, "addEventListener")
+    const removed = vi.spyOn(signal, "removeEventListener")
+
+    await run(signal, async () => {})
+    await expect(run(signal, () => Promise.reject(new Error("no")))).rejects.toThrow("no")
+
+    expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
+      added.mock.calls.map(([, listener]) => listener),
+    )
   })
 
   const task = { kind: "task", id: "t", host: "local" } as const

@@ -39,13 +39,6 @@ export function isSlowRead(method: string, route: string): boolean {
 
 const AT_A_TIME = 2
 
-function aborted(signal: AbortSignal): Promise<never> {
-  return new Promise((_, reject) => {
-    if (signal.aborted) reject(signal.reason)
-    else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-  })
-}
-
 /**
  * The queue of one host. It runs no more than {@link AT_A_TIME} reads at once
  * and the others in the order they came. A read whose `signal` aborts while it
@@ -77,10 +70,18 @@ export function createSlowReadQueue() {
 
   return async function run<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
     await turn(signal)
+    let leave: (() => void) | undefined
     try {
+      // The signal can abort after the turn came and before the read starts.
+      if (signal.aborted) throw signal.reason
       // A cancelled read frees its place at once, whenever `read` settles.
-      return await Promise.race([read(), aborted(signal)])
+      const cancelled = new Promise<never>((_, reject) => {
+        leave = () => reject(signal.reason)
+        signal.addEventListener("abort", leave, { once: true })
+      })
+      return await Promise.race([read(), cancelled])
     } finally {
+      if (leave) signal.removeEventListener("abort", leave)
       // The place passes straight to the next one, so `running` holds.
       const next = waiting.shift()
       if (next) next()
