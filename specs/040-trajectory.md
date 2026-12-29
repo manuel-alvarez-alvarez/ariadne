@@ -998,13 +998,10 @@ their calls.
     proves each read path. `fold.rs::a_streamed_message_takes_its_place_at_its_whole`
     proves a streamed message against a replay. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
     proves older hosts. The committed API pair test proves the schema.
-104. A turn that stops for `refusal`, `max_tokens` or `max_turn_requests` is
-    `completed` and keeps that reason in `stop_reason`, as rule 11 states. The
-    consoles show the reason (008, rule 41; 015, rule 90). The scheduler does
-    not change what it does after such a turn.
-    `fold.rs::a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason`
-    proves the state and the reason. `ariadne-console::app::tests::a_turn_that_stopped_for_a_reason_other_than_end_turn_says_why_on_its_divider`
-    proves the transcript.
+104. Rule 11's reason for a `refusal`, `max_tokens` or `max_turn_requests`
+    stop: `fold.rs::a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason`
+    proves the state and the kept reason. The consoles show it as 008 rule 41
+    and 015 rule 90 give.
 
 ## Known gap
 
