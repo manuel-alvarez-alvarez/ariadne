@@ -331,7 +331,7 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
     assert_eq!(reopened.task_steps(&saved).await.unwrap()[0].id, "develop");
     assert!(
         reopened
-            .tasks_without_local_goals()
+            .tasks_without_local_goals(Default::default())
             .await
             .unwrap()
             .iter()
