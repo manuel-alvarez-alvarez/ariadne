@@ -149,11 +149,13 @@ Regenerating the API types after a daemon change is covered in
 
 In a session's console, Enter sends and Shift+Enter adds a line; the composer
 grows to six lines and then scrolls. Enter during a turn queues the message.
-`⌘Enter` / `Ctrl+Enter` sends it now, as the **steer** or **interrupt and
-send** button does: the button names what your agent does. Escape cancels a
+`⌘Enter` / `Ctrl+Enter` sends it now. The send button opens the same
+choices during a turn: **Queue**, then **Steer** or **Interrupt and send**, as
+your agent does, and **Stop the turn**. Escape cancels a
 running turn, and `⌘Esc` leaves the console. Up, Down and the number keys pick an option of the pending
-permission that waits first, from an empty input, and Enter answers it. The plus menu beside the composer searches the
-agent's slash commands and offers Switch agent/model, Resume once the session
+permission that waits first, from an empty input, and Enter answers it. The plus menu beside the composer holds
+Attach image, the mode, the model and the other options of the agent, and its
+slash commands, with a search over them all. It also offers Switch agent/model, Resume once the session
 has ended, and Copy loaded transcript, which copies the prompt and the answer
 of each turn the console has loaded. A command from the menu
 or the suggestion list goes into the composer for you to edit; it is not sent.

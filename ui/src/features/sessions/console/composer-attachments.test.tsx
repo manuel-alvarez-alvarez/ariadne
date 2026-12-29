@@ -7,7 +7,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { TrajectorySnapshotDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
@@ -60,6 +60,8 @@ beforeEach(() => {
     return jsonResponse([])
   })
 })
+
+afterEach(() => vi.restoreAllMocks())
 
 function mount(image = true, snapshot: TrajectorySnapshotDto = aSnapshot([])) {
   snapshot.session.prompt_capabilities = { image, embedded_context: true }
@@ -167,12 +169,30 @@ it("attaches the images chosen in the file dialog, and removes one", async () =>
   expect(attached()).toEqual(["two.png"])
 })
 
-it("disables the image control with a reason where the agent takes no image", () => {
-  mount(false)
+async function openPlus() {
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Commands and session actions" }))
+}
 
-  const button = screen.getByRole("button", { name: "Attach image" }) as HTMLButtonElement
-  expect(button.disabled).toBe(true)
-  expect(button.parentElement?.title).toBe("This agent takes no images.")
+it("opens the image file dialog from the plus menu", async () => {
+  mount()
+  const dialog = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {})
+  await openPlus()
+
+  fireEvent.click(screen.getByRole("button", { name: "Attach image" }))
+
+  expect(dialog.mock.contexts).toEqual([screen.getByLabelText("Image files")])
+  expect(screen.queryByRole("textbox", { name: "Search commands and actions" })).toBeNull()
+})
+
+it("disables the image entry with a reason where the agent takes no image", async () => {
+  mount(false)
+  await openPlus()
+
+  const entry = screen.getByRole("button", { name: /^Attach image/ }) as HTMLButtonElement
+  expect(entry.disabled).toBe(true)
+  expect(entry.textContent).toContain("This agent takes no images.")
   paste([png()])
 
   expect(screen.getByRole("alert").textContent).toBe("This agent takes no images.")
