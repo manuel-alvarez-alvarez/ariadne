@@ -2375,7 +2375,9 @@ history and the `?` overlay (rules 120 to 124).
     prompt's `text` as it was submitted (040), which leaves out the seat
     brief, else its content where a daemon sends no `text`. A prompt that
     only ends with the same text holds another text. Each turn takes one
-    queued prompt, once. A refused prompt stays with Retry and Edit, and where the
+    queued prompt, once. A message of the daemon's queue shows as `queued`
+    in any console, and takes the place of the sent prompt of the same text
+    (021 rule 30). A refused prompt stays with Retry and Edit, and where the
     echo of an identical send took its entry, the refusal clears the entry
     that echo left behind (rule 95). Stop and Escape post the cancel, and
     ⌘Escape moves the keyboard to the pane's Close button and closes
@@ -2386,6 +2388,8 @@ history and the `?` overlay (rules 120 to 124).
     session that sent it
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::sends a prompt as queued, and drops the queued block once a turn holds it`,
     `::keeps a refused prompt with Retry and Edit`,
+    `::shows the daemon's queued message to a console that did not send it`,
+    `::shows a sent prompt once when the daemon queues it`,
     `::keeps the draft and the refused prompts apart for each session`,
     `::cancels a running turn with Stop and with Escape`,
     `::moves the keyboard to the pane's Close button on ⌘Escape, and closes nothing`,

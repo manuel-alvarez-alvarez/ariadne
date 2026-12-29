@@ -6368,6 +6368,11 @@ export interface components {
             state: components["schemas"]["QuestionState"];
             turn_id: string;
         };
+        /** @description A console message that waits for its turn. */
+        QueuedMessageDto: {
+            id: string;
+            text: string;
+        };
         /** @description A call's raw input and raw output, as the agent sent them. */
         RawToolDto: {
             input?: unknown;
@@ -6806,6 +6811,8 @@ export interface components {
             model: string | null;
             /** @description What console input can attach for the agent. */
             prompt_capabilities: components["schemas"]["PromptCapabilitiesDto"];
+            /** @description The console messages that wait behind a turn, oldest first. */
+            queued: components["schemas"]["QueuedMessageDto"][];
             /** @description The turn that runs now, if one does. */
             running_turn_id?: string | null;
             seat: components["schemas"]["Seat"] | null;

@@ -74,7 +74,10 @@ export interface TrajectoryState {
    * turn holds them, and an open subagent step shows their live version.
    */
   children: Record<string, StepDto>
+  /** The prompts sent that neither a turn nor the daemon's queue holds yet. */
   queued: QueuedPrompt[]
+  /** The entries of the daemon's queue seen: each takes one prompt away, once. */
+  adopted: string[]
   /** The turns and messages that took a queued prompt away: each echo takes one prompt, once. */
   echoed: string[]
 }
@@ -89,6 +92,7 @@ export function emptyTrajectory(): TrajectoryState {
     pages: {},
     children: {},
     queued: [],
+    adopted: [],
     echoed: [],
   }
 }
@@ -128,6 +132,7 @@ export function applySnapshot(
     pages: {},
     children: {},
     queued: state.queued,
+    adopted: state.adopted,
     echoed: state.echoed,
   })
 }
@@ -336,6 +341,25 @@ export function openQuestions(state: TrajectoryState) {
   )
 }
 
+function settle(state: TrajectoryState): TrajectoryState {
+  return echo(adopt(state))
+}
+
+/**
+ * Let the daemon's queue stand for each prompt it lists, so that the prompt
+ * shows once.
+ */
+function adopt(state: TrajectoryState): TrajectoryState {
+  const listed = state.session?.queued?.filter((one) => !state.adopted.includes(one.id)) ?? []
+  if (listed.length === 0) return state
+  const queued = [...state.queued]
+  for (const message of listed) {
+    const at = queued.findIndex((one) => one.text === message.text)
+    if (at !== -1) queued.splice(at, 1)
+  }
+  return { ...state, queued, adopted: [...state.adopted, ...listed.map((one) => one.id)] }
+}
+
 /**
  * A queued prompt leaves the queue once a newer console turn holds its text:
  * the text as it was submitted, else the prompt's content where a daemon
@@ -344,7 +368,7 @@ export function openQuestions(state: TrajectoryState) {
  * prompt, once: the ones that took one are kept, so a later revision does not
  * take a second prompt of the same text with them.
  */
-function settle(state: TrajectoryState): TrajectoryState {
+function echo(state: TrajectoryState): TrajectoryState {
   if (state.queued.length === 0) return state
   const taken = new Set(state.echoed)
   const echoed = [...state.echoed]

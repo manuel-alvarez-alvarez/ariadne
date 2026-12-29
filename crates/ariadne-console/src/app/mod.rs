@@ -42,7 +42,7 @@ use tokio::time::interval;
 use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
-    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
+    QuestionStepDto, QueuedMessageDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
     TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnSegmentDto, TurnState,
 };
 
@@ -564,8 +564,12 @@ pub struct App {
     /// The permissions whose answer the console sent, with the option sent.
     answered_permissions: HashMap<String, String>,
     question_failures: u8,
-    /// The prompts sent that no turn holds yet, oldest first.
+    /// The prompts sent that neither a turn nor the daemon's queue holds
+    /// yet, oldest first.
     pending: VecDeque<String>,
+    /// The entries of the daemon's queue seen: each takes one pending prompt
+    /// away, once.
+    adopted: HashSet<String>,
     /// The turns the console has seen: only a turn new to it takes a pending
     /// prompt away.
     known: HashSet<String>,
@@ -653,6 +657,7 @@ impl App {
             answered_permissions: HashMap::new(),
             question_failures: 0,
             pending: VecDeque::new(),
+            adopted: HashSet::new(),
             known: HashSet::new(),
             notices: Vec::new(),
             shown: BTreeMap::new(),
@@ -754,6 +759,7 @@ impl App {
             }
             Frame::Dropped => self.live = false,
         }
+        self.adopt_queued();
         self.settle();
         self.has_ended()
     }
@@ -775,6 +781,26 @@ impl App {
             self.saw_message(step);
         }
         self.shown.insert(turn.id.clone(), turn);
+    }
+
+    /// The messages that wait behind a turn, as the daemon lists them.
+    fn queued(&self) -> &[QueuedMessageDto] {
+        self.view
+            .as_ref()
+            .map_or(&[], |view| &view.session().queued)
+    }
+
+    /// Let the daemon's queue stand for each prompt it lists, so that the
+    /// prompt shows once.
+    fn adopt_queued(&mut self) {
+        let Some(view) = &self.view else { return };
+        for message in &view.session().queued {
+            if self.adopted.insert(message.id.clone())
+                && let Some(at) = self.pending.iter().position(|text| *text == message.text)
+            {
+                self.pending.remove(at);
+            }
+        }
     }
 
     /// A message sent into a turn takes its pending prompt away, when it is

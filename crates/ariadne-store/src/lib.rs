@@ -52,6 +52,7 @@ pub use change::Change;
 pub use dashboards::NewDashboard;
 pub use display_state::{
     PromptCapabilities, SessionChoice, SessionCost, SessionDisplayState, SessionModes,
+    SessionQueuedMessage,
 };
 pub use entities::*;
 pub use events::{EventFilter, EventHead, EventOrder, NewAgentEvent};
