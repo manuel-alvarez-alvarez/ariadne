@@ -997,3 +997,44 @@ async fn the_terminal_endpoint_and_its_messages_are_in_the_openapi_document() {
         assert!(kinds.contains(kind), "{kind}: {kinds}");
     }
 }
+
+/// Ctrl-x in a subagent tab of the terminal console cancels that subagent
+/// with its own session id, and the session stays alive (008, rule 70).
+#[tokio::test]
+async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": [{
+        "sessionUpdate": "subagent_spawned", "subagentSessionId": "c1",
+        "name": "explorer", "task": "Look around", "capabilities": {"cancel": {}},
+    }]}]);
+    let agent_dir = tempfile::tempdir().unwrap();
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+
+    let mut client = Client::open(address, &session.id, 120, 40).await;
+    client
+        .read_until("the subagent to show in the strip", |screen| {
+            screen.contains("explorer")
+        })
+        .await;
+    client.ctrl('n').await;
+    client
+        .read_until("the tab of the subagent", |screen| {
+            screen.contains("Look around")
+        })
+        .await;
+    client.ctrl('x').await;
+
+    eventually(TIMEOUT, "the agent to read the cancel", || async {
+        !stub.calls_of("session/cancel").is_empty()
+    })
+    .await;
+    assert_eq!(
+        stub.calls_of("session/cancel"),
+        vec![json!({"sessionId": "c1"})]
+    );
+    assert_eq!(h.session_status(&session).await, SessionStatus::Idle);
+}

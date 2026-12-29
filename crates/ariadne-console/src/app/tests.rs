@@ -806,6 +806,13 @@ fn one_running_subagent(can_cancel: bool) -> Frame {
     with_subagents(1, vec![done("t1", "Fix it", "Fixed.")], &[explore])
 }
 
+/// The running subagent `sub1` of turn `t1`, which permits cancel.
+fn cancellable_running_subagent() -> Value {
+    let mut explore = subagent("sub1", "t1", "Explore", "running", "2026-11-27T10:00:00Z");
+    explore["can_cancel"] = json!(true);
+    explore
+}
+
 #[tokio::test]
 async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_only() {
     let mut app = App::new("s1");
@@ -910,13 +917,7 @@ async fn ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn() 
         vec![with_subagents(
             1,
             vec![running("t1", "Work", vec![])],
-            &[subagent(
-                "sub1",
-                "t1",
-                "Explore",
-                "running",
-                "2026-11-27T10:00:00Z",
-            )],
+            &[cancellable_running_subagent()],
         )],
         vec![ctrl('x'), key(KeyCode::Esc)],
     )
@@ -4057,6 +4058,8 @@ impl Host for Bare {
 
     async fn cancel(&self) {}
 
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(self.0.clone())
     }
@@ -6787,6 +6790,8 @@ impl Host for Held {
 
     async fn cancel(&self) {}
 
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         std::future::pending().await
     }
@@ -6994,6 +6999,8 @@ impl Host for Late {
 
     async fn cancel(&self) {}
 
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         let release = self.release.lock().unwrap().take();
         let title = match release {
@@ -7074,6 +7081,8 @@ impl Host for Racing {
     }
 
     async fn cancel(&self) {}
+
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
 
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(vec![

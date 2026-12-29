@@ -119,12 +119,10 @@ pub trait Host {
     fn cancel(&self) -> impl Future<Output = ()> + Send;
 
     /// Cancel the subagent `subagent_id` of the session, and leave the
-    /// session's own turn as it is (021). A host that cannot cancel one says
-    /// nothing, and the key does nothing.
-    fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send {
-        let _ = subagent_id;
-        std::future::ready(())
-    }
+    /// session's own turn as it is (021). A host must cancel it, or say why it
+    /// cannot: the key that asks for it is offered wherever this host shows
+    /// subagent tabs.
+    fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send;
 
     /// Every step of a closed turn, oldest first: the view holds the steps
     /// of the running turn alone.

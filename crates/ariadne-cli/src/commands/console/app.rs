@@ -573,6 +573,8 @@ mod tests {
 
         async fn cancel(&self) {}
 
+        async fn cancel_subagent(&self, _subagent_id: &str) {}
+
         async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
             Ok(Vec::new())
         }
