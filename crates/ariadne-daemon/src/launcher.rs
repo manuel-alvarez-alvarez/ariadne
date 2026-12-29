@@ -371,6 +371,7 @@ impl Launcher {
                 program,
                 agent_id: agent_id.to_string(),
                 args,
+                agent_env: launched.env.clone(),
                 // What Ariadne sets comes last, over the same name.
                 env: launched.env.into_iter().chain(plan.env).collect(),
                 cwd: plan.cwd,

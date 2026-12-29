@@ -14,7 +14,7 @@
 //! vocabulary, which is what moves a session's status, attention and internal
 //! id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -174,6 +174,10 @@ pub struct AcpLaunch {
     pub agent_id: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The part of `env` the registry gives the agent, which its terminal
+    /// login needs too. A launch retained by an earlier release has none.
+    #[serde(default)]
+    pub agent_env: BTreeMap<String, String>,
     pub cwd: PathBuf,
     pub config: LaunchConfig,
     /// Repository this session works in. Learned approvals are scoped here.
@@ -856,6 +860,14 @@ struct LoginWait {
 }
 
 impl Outbound {
+    /// Err while the driver waits for login, where it reads nothing else.
+    fn refuse_during_login(&self) -> Result<()> {
+        if self.login.lock().expect("ACP login lock").is_some() {
+            bail!("the agent is waiting for login");
+        }
+        Ok(())
+    }
+
     /// Cancel whichever turn `turn` says is running. Answers whether a
     /// cancel went out, which is false when the agent is not connected yet
     /// or is between turns.
@@ -1306,6 +1318,7 @@ impl AcpRuntime {
 
     /// Queue an option change ahead of the next prompt. A running turn does
     /// not hold up the caller; between turns the caller receives the result.
+    /// Errs while the agent waits for login: its driver reads no change then.
     pub(crate) async fn switch_pin(
         &self,
         session_id: &str,
@@ -1317,6 +1330,7 @@ impl AcpRuntime {
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            agent.outbound.refuse_during_login()?;
             (agent.switches.clone(), agent.turn.clone())
         };
         let (done, result) = oneshot::channel();
@@ -1624,15 +1638,7 @@ impl AcpRuntime {
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
-            if agent
-                .outbound
-                .login
-                .lock()
-                .expect("ACP login lock")
-                .is_some()
-            {
-                bail!("the agent is waiting for login");
-            }
+            agent.outbound.refuse_during_login()?;
             (agent.prompts.clone(), agent.permission.clone())
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
@@ -4727,9 +4733,11 @@ fn login_method(method: &v1::AuthMethod, launch: &AcpLaunch) -> Option<LoginMeth
                     .chain(&launch.args)
                     .chain(&method.args)
                     .map(|arg| shell_quote(arg)),
-                method
-                    .env
+                // The method's own value wins over the same name.
+                launch
+                    .agent_env
                     .iter()
+                    .chain(&method.env)
                     .map(|(key, value)| (key.as_str(), value.as_str())),
             )),
         ),
@@ -4778,8 +4786,7 @@ fn login_command<'a>(
 ) -> String {
     use crate::launcher::shell_quote;
 
-    let mut env: Vec<_> = env.into_iter().collect();
-    env.sort_unstable();
+    let env: BTreeMap<_, _> = env.into_iter().collect();
     let mut command = Vec::new();
     if !env.is_empty() {
         command.push("env --".into());
@@ -6581,6 +6588,7 @@ mod tests {
                     agent_id: "stub".into(),
                     args: vec![],
                     env: vec![],
+                    agent_env: Default::default(),
                     cwd: dir.path().to_path_buf(),
                     config: ariadne_core::acp::LaunchConfig {
                         version: 1,
@@ -6738,6 +6746,7 @@ mod tests {
             agent_id: "claude-acp".into(),
             args: Vec::new(),
             env: Vec::new(),
+            agent_env: Default::default(),
             cwd: "/".into(),
             config: ariadne_core::acp::LaunchConfig {
                 version: 1,

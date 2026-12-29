@@ -2517,6 +2517,17 @@ async fn check_login(action: &str, terminal: bool) {
         h.response(post_login(Some("unknown"))).await.status(),
         StatusCode::CONFLICT
     );
+    let input = post_console_input(&session.id, "hello");
+    assert_eq!(h.response(input).await.status(), StatusCode::CONFLICT);
+    // A switch on the same agent needs the driver, which the login holds.
+    let switch = post_json(
+        &format!("/v1/sessions/{}/switch", session.id),
+        json!({"model": session.model}),
+    );
+    let refused = tokio::time::timeout(TIMEOUT, h.response(switch))
+        .await
+        .expect("a switch answers during the login wait");
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
     assert!(stub.calls_of("authenticate").is_empty());
     assert!(!marker.exists());
     let before = stub.calls_of(action).len();
