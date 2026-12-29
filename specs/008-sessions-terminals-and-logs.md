@@ -61,7 +61,6 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     `now` delivers the text to the turn that runs, or cancels that turn and sends the text next. See 021 rule 26.
     The `send_now` of the trajectory's session (040 rule 33) says which: `steer` or `interrupt`.
     Between turns, `now` acts as `queue`.
-    A `now` input whose text equals a queued console message moves that message (021 rule 26).
     A pending permission request takes the text as its answer, whatever the `delivery`.
 13. A finished or unavailable session refuses console input with `409`.
 14. `POST /v1/sessions/{id}/console/cancel` cancels a running turn and refuses a session without a running turn with `409`.
@@ -593,8 +592,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A resume and a model switch of it are refused.
 
 70. Enter during a turn queues the prompt. Ctrl-X sends it now, with `delivery: "now"` (rule 12), from both zones.
-    With an empty input box, Ctrl-X during a turn sends the oldest prompt that shows `○ queued` and was not sent now.
-    The queued message moves (021 rule 26), so the agent gets it once.
+    With an empty input box, Ctrl-X sends no input and cancels no turn, whatever `send_now` is. It never sends a queued prompt again.
     Ctrl-X does all that Enter does in the input zone. A pending permission and an open question take it as they take Enter.
     Between turns it sends as Enter does.
     While a turn runs, the bottom rule of the input box names the action at its right end: `ctrl-x steer` where the `send_now` of the session is `steer`, else `ctrl-x interrupt and send`.
@@ -710,7 +708,7 @@ Number selection and question navigation use
     Existing run tests prove compatibility with hosts that omit `place`.
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
-56. Rule 70, the queued prompt: `ariadne-console::app::tests::ctrl_x_on_an_empty_box_sends_each_queued_message_now_once_oldest_first`, `::a_queued_message_typed_again_and_sent_now_is_queued_once`, `::ctrl_x_on_an_empty_box_between_turns_does_nothing_as_enter_does`.
+56. Rule 70, the empty box: `ariadne-console::app::tests::ctrl_x_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again`.
     Rule 70, the key: `ariadne-console::app::tests::ctrl_x_sends_the_draft_now_and_enter_queues_it`, `::ctrl_x_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_x_between_turns_sends_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint`.
     The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_sends_the_typed_message_into_the_running_turn`.
     The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_x_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.

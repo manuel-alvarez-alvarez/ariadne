@@ -368,25 +368,6 @@ struct Prompt {
     /// `prompt_kind` on `user_prompt_submit`.
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
-    #[serde(skip)]
-    ticket: Ticket,
-}
-
-/// The one right to send a queued prompt. The driver takes it as the prompt
-/// goes out, and console input sent now takes it first to move the message
-/// (021, rule 26).
-#[derive(Clone, Default)]
-struct Ticket(Arc<AtomicBool>);
-
-impl Ticket {
-    /// Take the right. False where it is taken already.
-    fn take(&self) -> bool {
-        !self.0.swap(true, Ordering::SeqCst)
-    }
-
-    fn taken(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
 }
 
 /// A value this build knows, or None for one it does not: a turn file
@@ -816,8 +797,6 @@ struct RunningAgent {
     prompts: mpsc::UnboundedSender<Prompt>,
     /// Console input to deliver to the turn that runs (021, rule 26).
     now: mpsc::UnboundedSender<Prompt>,
-    /// The console input in `prompts`, which input sent now can move out.
-    waiting: Vec<(String, Ticket)>,
     switches: mpsc::UnboundedSender<ConfigSwitch>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
@@ -1525,7 +1504,6 @@ impl AcpRuntime {
             source: PromptSource::Daemon,
             delivery,
             kind,
-            ticket: Ticket::default(),
         });
         if sent.is_err()
             && let Some(key) = &key
@@ -1618,11 +1596,17 @@ impl AcpRuntime {
         text: String,
         delivery: InputDelivery,
     ) -> Result<()> {
-        let gone = || anyhow!("no ACP agent is running for session {session_id}");
-        let (turn, permission) = {
+        let (prompts, now, turn, permission) = {
             let running = self.inner.running.lock().expect("acp registry lock");
-            let agent = running.get(session_id).ok_or_else(gone)?;
-            (agent.turn.clone(), agent.permission.clone())
+            let agent = running
+                .get(session_id)
+                .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            (
+                agent.prompts.clone(),
+                agent.now.clone(),
+                agent.turn.clone(),
+                agent.permission.clone(),
+            )
         };
         let reply = permission.lock().expect("ACP permission lock").take();
         if let Some(reply) = reply {
@@ -1633,34 +1617,14 @@ impl AcpRuntime {
         // A turn that ends before the driver takes the message leaves it to
         // go out as the next prompt.
         let to_turn = delivery == InputDelivery::Now && turn.lock().await.running;
-        let mut running = self.inner.running.lock().expect("acp registry lock");
-        let agent = running.get_mut(session_id).ok_or_else(gone)?;
-        agent.waiting.retain(|(_, ticket)| !ticket.taken());
-        let queued = agent.waiting.iter().position(|(held, _)| *held == text);
-        if let (InputDelivery::Now, Some(at)) = (delivery, queued) {
-            // Sent now, a queued message moves: the agent gets it once. It
-            // stays where it is between turns, as it goes out next, and
-            // where the driver takes it first.
-            if !to_turn || !agent.waiting[at].1.take() {
-                return Ok(());
-            }
-            agent.waiting.remove(at);
-        }
-        let prompt = Prompt {
-            text,
-            source: PromptSource::Console,
-            delivery: None,
-            kind: None,
-            ticket: Ticket::default(),
-        };
-        if !to_turn {
-            agent
-                .waiting
-                .push((prompt.text.clone(), prompt.ticket.clone()));
-        }
-        let queue = if to_turn { &agent.now } else { &agent.prompts };
+        let queue = if to_turn { now } else { prompts };
         queue
-            .send(prompt)
+            .send(Prompt {
+                text,
+                source: PromptSource::Console,
+                delivery: None,
+                kind: None,
+            })
             .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
     }
 
@@ -2015,7 +1979,6 @@ impl AcpRuntime {
                     stop,
                     prompts,
                     now,
-                    waiting: Vec::new(),
                     switches,
                     queued_messages: HashSet::new(),
                     permission: permission.clone(),
@@ -3313,11 +3276,6 @@ impl Rpc {
     /// [`Self::settle_steering`]. Any other agent has its turn cancelled, and
     /// the message is the next prompt.
     async fn deliver_now(&mut self, session_id: &str, prompt: Prompt) -> Result<Option<Steering>> {
-        // A message that no turn took waits here: sent now again, it moves.
-        let held = self.first.iter().position(|held| held.text == prompt.text);
-        if let Some(at) = held {
-            self.first.remove(at);
-        }
         if !self.steering {
             self.interrupt_for(prompt).await?;
             return Ok(None);
@@ -4693,7 +4651,6 @@ async fn run_protocol(
                 source: PromptSource::Daemon,
                 delivery: None,
                 kind: None,
-                ticket: Ticket::default(),
             });
         if let Some(delivery) = &prompt.delivery {
             rpc.in_flight.claim(delivery.clone());
@@ -4768,8 +4725,7 @@ async fn serve_with_input(
             prompt = Rpc::next_prompt(&mut rpc.first, &mut rpc.now, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
                     Some(prompt) => {
-                        // Input sent now moved this message out of the queue.
-                        if !prompt.ticket.take() || !claim_message(rpc, &prompt).await {
+                        if !claim_message(rpc, &prompt).await {
                             continue;
                         }
                         // A failed turn leaves its claim to the driver, which
@@ -5565,7 +5521,6 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                 source: PromptSource::Console,
                 delivery: None,
                 kind: None,
-                ticket: Ticket::default(),
             })?);
         }
         let closing = rpc.closing.clone();

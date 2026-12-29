@@ -608,52 +608,22 @@ fn ctrl_x_sends_the_draft_now_and_enter_queues_it() {
     assert_eq!(queued, Action::Send("Later".into()));
     assert_eq!(now, Action::SendNow("Now".into()));
     assert!(app.input.is_empty());
-    assert_eq!(empty, Action::SendNow("Later".into()));
+    assert_ne!(empty, Action::SendNow(String::new()));
 }
 
 #[test]
-fn ctrl_x_on_an_empty_box_sends_each_queued_message_now_once_oldest_first() {
-    let mut app = busy("steer");
-    for text in ["one", "two"] {
-        typed(&mut app, text);
+fn ctrl_x_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
+    for send_now in ["steer", "interrupt"] {
+        let mut app = busy(send_now);
+        typed(&mut app, "one");
         app.event(key(KeyCode::Enter));
+
+        let sent = app.event(ctrl('x'));
+        let screen = draw(&app, WIDTH, HEIGHT);
+
+        assert_eq!(sent, Action::None, "{send_now}");
+        assert_eq!(count(&screen, "○ queued"), 1, "{send_now}: {screen:#?}");
     }
-
-    let sent = [(); 3].map(|()| app.event(ctrl('x')));
-    let screen = draw(&app, WIDTH, HEIGHT);
-
-    assert_eq!(
-        sent,
-        [
-            Action::SendNow("one".into()),
-            Action::SendNow("two".into()),
-            Action::None
-        ]
-    );
-    assert_eq!(count(&screen, "○ queued"), 2, "{screen:#?}");
-}
-
-#[test]
-fn a_queued_message_typed_again_and_sent_now_is_queued_once() {
-    let mut app = busy("steer");
-    typed(&mut app, "one");
-    app.event(key(KeyCode::Enter));
-    typed(&mut app, "one");
-
-    let sent = app.event(ctrl('x'));
-    let screen = draw(&app, WIDTH, HEIGHT);
-
-    assert_eq!(sent, Action::SendNow("one".into()));
-    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
-}
-
-#[test]
-fn ctrl_x_on_an_empty_box_between_turns_does_nothing_as_enter_does() {
-    let mut app = app_with(vec![done("t1", "First", "a")]);
-    typed(&mut app, "Second");
-    app.event(key(KeyCode::Enter));
-
-    assert_eq!(app.event(ctrl('x')), Action::None);
 }
 
 #[test]

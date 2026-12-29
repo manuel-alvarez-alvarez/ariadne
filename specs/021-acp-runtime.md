@@ -746,9 +746,6 @@ it leaves nothing to delete.
     - To interrupt, the runtime cancels the turn (rule 8) and makes the
       message the next prompt. An agent without steering is always
       interrupted.
-    - A `now` input whose text equals a queued console message, or one that
-      waits as the next prompt, moves that message. It adds no copy. Between
-      turns a queued message stays, because it goes out next.
     - A message that waits as the next prompt goes out before every queued
       prompt. Several such messages keep the order they were sent in.
     - A turn that ends with a request still out waits for its answer up to
@@ -774,9 +771,6 @@ it leaves nothing to delete.
   `-32601` (`::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`);
   no answer (`::a_message_with_no_answer_heads_the_queue_after_the_turn`).
 - Rule 26, interrupt: `::an_agent_without_steering_is_interrupted`.
-- Rule 26, a message that moves: `::a_queued_message_sent_now_moves_into_the_turn`,
-  `::a_queued_message_sent_now_goes_out_first_and_once` and
-  `::a_refused_message_sent_now_again_is_not_sent_twice`.
 - Rule 26, what stays queued or normal:
   `::a_message_sent_now_between_turns_is_a_normal_prompt`,
   `::queued_input_and_daemon_prompts_never_steer`,

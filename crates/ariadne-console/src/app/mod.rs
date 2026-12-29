@@ -405,13 +405,6 @@ type DetailLoad = (String, bool);
 /// A subagent of a turn: the turn id and the subagent id.
 type Lane = (String, String);
 
-/// A prompt sent that no turn holds yet.
-struct Pending {
-    text: String,
-    /// Whether it was sent now, so it waits in the queue no more.
-    now: bool,
-}
-
 /// Everything the full-screen console shows, and everything a key changes.
 ///
 /// No terminal in here: [`App::render`] draws it into a ratatui frame, which
@@ -526,7 +519,7 @@ pub struct App {
     answered_permissions: HashMap<String, String>,
     question_failures: u8,
     /// The prompts sent that no turn holds yet, oldest first.
-    pending: VecDeque<Pending>,
+    pending: VecDeque<String>,
     /// The turns the console has seen: only a turn new to it takes a pending
     /// prompt away.
     known: HashSet<String>,
@@ -743,7 +736,7 @@ impl App {
 
     /// A turn holds `text`: its oldest pending prompt is pending no more.
     fn held(&mut self, text: &str) {
-        if let Some(at) = self.pending.iter().position(|pending| pending.text == text) {
+        if let Some(at) = self.pending.iter().position(|pending| pending == text) {
             self.pending.remove(at);
         }
     }
@@ -980,11 +973,7 @@ impl App {
     /// The post of `sent` was refused: a prompt it was is no longer pending.
     fn refused(&mut self, sent: &str, reason: &str) {
         self.answered_permissions.retain(|_, option| option != sent);
-        if let Some(at) = self
-            .pending
-            .iter()
-            .rposition(|pending| pending.text == sent)
-        {
+        if let Some(at) = self.pending.iter().rposition(|pending| pending == sent) {
             self.pending.remove(at);
         }
         self.failed(reason);
@@ -1660,22 +1649,11 @@ impl App {
             }
             KeyCode::Enter => match self.input.take() {
                 Some(text) => {
+                    self.pending.push_back(text.clone());
                     self.follow();
-                    if now {
-                        self.send_now(text)
-                    } else {
-                        self.pending.push_back(Pending {
-                            text: text.clone(),
-                            now,
-                        });
-                        Action::Send(text)
-                    }
-                }
-                // An empty box sends the oldest queued prompt now.
-                None if now && self.running() => {
-                    match self.pending.iter().find(|pending| !pending.now) {
-                        Some(queued) => self.send_now(queued.text.clone()),
-                        None => Action::None,
+                    match now {
+                        true => Action::SendNow(text),
+                        false => Action::Send(text),
                     }
                 }
                 None => Action::None,
@@ -1687,23 +1665,6 @@ impl App {
         };
         self.edited();
         action
-    }
-
-    /// Send `text` now. A queued prompt of the same text moves, as the
-    /// daemon moves it (021, rule 26), so it is pending once.
-    fn send_now(&mut self, text: String) -> Action {
-        let queued = self
-            .pending
-            .iter_mut()
-            .find(|pending| !pending.now && pending.text == text);
-        match queued {
-            Some(queued) => queued.now = true,
-            None => self.pending.push_back(Pending {
-                text: text.clone(),
-                now: true,
-            }),
-        }
-        Action::SendNow(text)
     }
 
     /// Give the keys to the transcript, its cursor on the newest turn where

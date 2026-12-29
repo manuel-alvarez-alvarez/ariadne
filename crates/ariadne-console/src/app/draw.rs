@@ -464,7 +464,7 @@ impl App {
             self.turn_rows(turn, width, &mut rows);
         }
         for prompt in &self.pending {
-            self.message_rows(&theme::USER_ACTOR, &prompt.text, width, &mut rows);
+            self.message_rows(&theme::USER_ACTOR, prompt, width, &mut rows);
             rows.push(Row::of(
                 Line::styled(format!("  {} {}", theme::CALL_PENDING, theme::QUEUED), DIM),
                 None,
