@@ -19,6 +19,7 @@ tests:
   - crates/ariadne-daemon/src/scheduler/tasks.rs
   - crates/ariadne-daemon/tests/it/pull_requests.rs
   - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
+  - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
   - crates/ariadne-daemon/tests/it/pull_request_detail_skip.rs
   - crates/ariadne-daemon/tests/it/pull_request_lists.rs
   - crates/ariadne-daemon/tests/it/pull_request_panel.rs
@@ -179,6 +180,9 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
 10. A comment is the forge's, and its id is the forge's: `rc-<n>`, `ic-<n>`, `rv-<n>` or `note-<n>`.
     `kind` is `review_comment`, `issue_comment` or `review`. A review with no body is no comment.
     Comments on the conversation and review bodies share one thread, `conversation`.
+    A review comment has a `path`, a `line` and a `side`: `old` for a line before the change (GitHub's `LEFT`), `new` for one after it (`RIGHT`), and null where the forge names none.
+    `outdated` is true for a review comment on a line that the forge answers with no current line. Its `line` is then the line it was written on (`original_line`).
+    A comment on the whole file (GitHub's `subject_type` `file`) never has a current line, so it is not `outdated` for that.
     `answered` holds where a later comment in the thread is the integration login's own side's.
     What the database keeps of one is a mark (`pull_request_comment_marks`): `told_at`, once its session was told of it, `from_review`, once an Ariadne review posted it (029), and `escalated_at`, `escalation_reason` and `escalated_after`, once the keeping agent escalated its thread (rule 15, migration `0010_escalated_comments.sql`). Reviewer reply delivery uses a separate `reviewer_told_at` mark (029 rule 8). The marks go with their row.
     What Ariadne posts itself is held beside the last read until the next fetch reads it back.
@@ -328,6 +332,8 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     Reads at the same time wait for one fetch, and each gets its answer.
     A read that goes away does not stop that fetch.
     Each read takes the head from the worktree, so a new commit shows in the next read.
+    A diff or a tree read with no live session needs a fetch only where the repository has no copy of the base (029 rule 12).
+    That fetch, and the one for an explanation in a cut worktree (044 rule 4), are shared too.
 
 ## HTTP
 
@@ -686,6 +692,9 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `kept_requests.rs::the_pr_agent_replies_once_to_a_conversation_comment_of_the_other_side`.
 - The posting API exposes no supervision controls or pending-post routes:
   `kept_requests.rs::the_posting_api_has_no_supervision_controls`.
+- A review comment names its side, and an outdated one says so and keeps its original line, and one on the whole file is not outdated (rule 10):
+  `forge/github/details.rs::tests::a_review_comment_keeps_its_side_and_says_when_it_is_outdated`,
+  `pull_requests.rs::the_comments_route_names_the_side_of_a_line_and_an_outdated_comment`.
 - A user's unsubmitted review stays outside the comments and agent news:
   `forge/github/details.rs::tests::a_pending_reviews_body_comments_and_replies_are_dropped`,
   `kept_requests.rs::a_pending_reviews_comments_give_no_live_view_comment_and_no_news`.
@@ -786,6 +795,8 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - Rule 27, a failed fetch stands too, and the read takes the refs on disk:
   `pull_request_base_fetch.rs::a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk`,
   `base_fetch.rs::tests::a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time`.
+- Rule 27, reads and starts with no worktree:
+  `pull_request_reviews.rs::reads_with_no_worktree_share_one_fetch_of_the_base`.
 - A checkout with no such remote reads the refs on disk:
   `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
 

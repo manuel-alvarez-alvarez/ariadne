@@ -102,9 +102,13 @@ fn main() {
             "ariadne_session": std::env::var("ARIADNE_SESSION_ID").ok(),
             "codex_mode": std::env::var("INITIAL_AGENT_MODE").ok(),
             "codex_config": std::env::var("CODEX_CONFIG").ok(),
+            "claude": claude_environment(),
             "argv": agent_args,
         }),
     );
+    if let Some(line) = script.get("stderr").and_then(Value::as_str) {
+        eprintln!("{line}");
+    }
 
     let writer = if script
         .get("writer_child")
@@ -988,6 +992,21 @@ impl StubState {
         }
         Ok(Value::Object(response))
     }
+}
+
+/// The variables that point Claude Code at a gateway, as this process got them.
+fn claude_environment() -> Map<String, Value> {
+    std::env::vars()
+        .filter(|(name, _)| {
+            name.starts_with("ANTHROPIC_")
+                || name == "API_TIMEOUT_MS"
+                || name == "CLAUDE_CODE_SUBAGENT_MODEL"
+                || name == "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+                || name == "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+                || name == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+        })
+        .map(|(name, value)| (name, Value::String(value)))
+        .collect()
 }
 
 /// Format JSON with sorted object keys and Python's `, ` / `: ` separators so

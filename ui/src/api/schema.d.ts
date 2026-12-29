@@ -212,12 +212,34 @@ export interface paths {
         };
         get: operations["ai-gateways_get"];
         /**
-         * Write the whole gateway, and add it where no gateway has the name. An
-         *     absent `api_key` keeps the stored key, and an empty one clears it.
+         * Write the address and the key of a gateway, and add it where no gateway has
+         *     the name. An absent `api_key` keeps the stored key, and an empty one clears
+         *     it. The coding models stay.
          */
         put: operations["ai-gateways_update"];
         post?: never;
         delete: operations["ai-gateways_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai-gateways/{name}/coding-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the coding models of a gateway: the models that a coding agent can
+         *     run on. The gateway must list each model that is new to the list as a chat
+         *     model. A list that takes models away reads no gateway.
+         */
+        put: operations["ai-gateways_set_coding_models"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2414,11 +2436,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The change under review, read in the reviewer session's worktree (029):
-         *     `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
-         *     given. The base is the remote's copy of the base branch where the
-         *     checkout holds one, else the local branch. The request's explainer reads
-         *     the whole change as its explanation started on it (044).
+         * The change of the request (029): `git diff <base>...<head>`, or
+         *     `git diff <since>..<head>` where `since` is given, read where
+         *     [`read_change`] finds it. The base is the remote's copy of the base branch
+         *     where the checkout holds one, else the local branch. The request's
+         *     explainer reads the whole change as its explanation started on it (044).
          */
         get: operations["pull-requests_diff"];
         put?: never;
@@ -2457,7 +2479,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the request's change: a fresh explainer session
-         *     in the worktree of its live reviewer, or of the task that opened it.
+         *     in the worktree of its reviewer, or of the task that opened it, or in one
+         *     cut at the head of the request.
          */
         post: operations["explanations_start_of_pull_request"];
         delete?: never;
@@ -4109,6 +4132,8 @@ export interface components {
             api_key_set: boolean;
             /** @description The address the API paths are added to, with no trailing slash. */
             base_url: string;
+            /** @description The ids of the models selected as coding models, in stored order. */
+            coding_models: string[];
             created_at: string;
             name: string;
             updated_at: string;
@@ -5944,6 +5969,8 @@ export interface components {
              *     where it is shown as off and refused as a pin.
              */
             enabled: boolean;
+            /** @description The AI gateway that serves the model (042). Absent on every other row. */
+            gateway?: string | null;
             /** @example claude-acp:claude-opus-5 */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
@@ -6296,10 +6323,16 @@ export interface components {
             kind: string;
             /** Format: int64 */
             line?: number | null;
+            /**
+             * @description A review comment the forge no longer places on a line of the change:
+             *     `line` is then the one it was written on.
+             */
+            outdated?: boolean;
             path?: string | null;
             pull_request_id: string;
             /** @description The forge reports the thread resolved. */
             resolved: boolean;
+            side?: components["schemas"]["AnchorSide"] | null;
             /**
              * @description The forge's thread or discussion; the conversation of the request
              *     is one thread.
@@ -6946,6 +6979,15 @@ export interface components {
          * @enum {string}
          */
         SessionStatus: "starting" | "running" | "idle" | "exited" | "failed";
+        /** @description Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list. */
+        SetCodingModelsRequest: {
+            models: string[];
+            /**
+             * @description Store the list without a read of the gateway. A daemon sets it on the
+             *     list that it pushes to its hosts, because it checked the list itself.
+             */
+            synced?: boolean;
+        };
         /**
          * @description Body of `PUT /v1/models/enabled`: one model of the catalog, turned on or
          *     off.
@@ -8548,6 +8590,58 @@ export interface operations {
             };
             /** @description no gateway has the name */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_set_coding_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCodingModelsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description a model is not a chat model of the gateway; the message names it */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description no gateway has the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the gateway did not answer or refused; the message says why */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10241,7 +10335,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description it would leave no enabled model in the local catalog */
+            /** @description it would leave no enabled model in the local catalog, or `model_rank_fixed`: it ranks a model of an AI gateway */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10317,6 +10411,13 @@ export interface operations {
             };
             /** @description no such model on this daemon or any ready host */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `model_rank_fixed`: a model of an AI gateway always has the rank local */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10995,6 +11096,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     explanations_of_pull_request: {
@@ -11057,7 +11164,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no worktree or model */
+            /** @description one runs already, there is no model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11114,6 +11221,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11209,6 +11322,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
