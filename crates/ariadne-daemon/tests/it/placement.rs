@@ -212,14 +212,11 @@ async fn a_task_that_waits_for_dependencies_does_not_count_on_its_host() {
     assert_eq!(create_placed(&p, &goal, "Now").await, "far");
 }
 
-/// A task whose upstream passed its review starts on the upstream's branch,
-/// which is on this daemon, though `far` has less work.
-#[tokio::test]
-async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
-    let p = pair_on(true).await;
-    let (repo, _) = both(&p).await;
-    let goal: GoalDto = p
-        .local
+/// A goal of `p` whose tasks start on the branches of upstreams that keep a
+/// request.
+async fn stacked_goal(p: &Pair) -> GoalDto {
+    let (repo, _) = both(p).await;
+    p.local
         .json(
             post_json(
                 "/v1/goals",
@@ -231,7 +228,26 @@ async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
             ),
             StatusCode::CREATED,
         )
-        .await;
+        .await
+}
+
+/// Move `upstream` to its request column: it passed its review.
+async fn pass_review(p: &Pair, goal: &GoalDto, upstream: &TaskDto) {
+    for step in &goal.steps[1..] {
+        p.local
+            .store
+            .move_step(&upstream.id, &step.id, Actor::Daemon, "done", None)
+            .await
+            .unwrap();
+    }
+}
+
+/// A task whose upstream passed its review starts on the upstream's branch,
+/// which is on this daemon, though `far` has less work.
+#[tokio::test]
+async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
+    let p = pair_on(true).await;
+    let goal = stacked_goal(&p).await;
     activate(&p.local, &goal).await;
     let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
     let task = create(&p, &goal, "Stacked", json!({"depends_on": [upstream.id]})).await;
@@ -240,15 +256,115 @@ async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
     })
     .await;
     assert!(self::task(&p.local, &task.id).await.host_pending);
-    for step in &goal.steps[1..] {
-        p.local
-            .store
-            .move_step(&upstream.id, &step.id, Actor::Daemon, "done", None)
-            .await
-            .unwrap();
-    }
+    pass_review(&p, &goal, &upstream).await;
     p.local.notify(&upstream.id);
     assert_eq!(placed(&p, &task).await, LOCAL_HOST);
+}
+
+/// A pair, an upstream in its request column, and a task that is ready to
+/// start on the upstream's branch but waits, since `local` turned its model
+/// off. Only an event wakes the scheduler: its own pass comes too late.
+async fn stacked_and_waiting() -> (Pair, GoalDto, TaskDto, TaskDto) {
+    let timeouts = Timeouts {
+        full_reconcile: TIMEOUT * 4,
+        ..pair_timeouts()
+    };
+    let p = pair_timed(true, None, timeouts).await;
+    let goal = stacked_goal(&p).await;
+    activate(&p.local, &goal).await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    p.local.notify(&upstream.id);
+    eventually(TIMEOUT, "the upstream runs", async || {
+        self::task(&p.local, &upstream.id).await.status == TaskStatus::InProgress
+    })
+    .await;
+    let task = create(&p, &goal, "Stacked", json!({"depends_on": [upstream.id]})).await;
+    local_model(&p, false).await;
+    pass_review(&p, &goal, &upstream).await;
+    p.local.notify(&upstream.id);
+    eventually(TIMEOUT, "the task waits for local", async || {
+        let now = self::task(&p.local, &task.id).await;
+        now.status == TaskStatus::Ready
+            && now.host_pending
+            && now
+                .reason
+                .is_some_and(|reason| reason.starts_with("Waiting:"))
+    })
+    .await;
+    (p, goal, upstream, task)
+}
+
+/// Turn the model of the pair on or off on the goal's daemon.
+async fn local_model(p: &Pair, enabled: bool) {
+    p.local
+        .store
+        .set_model_enabled(&p.model, enabled)
+        .await
+        .unwrap();
+}
+
+/// A task that waits for its host fails with its upstream, and never gets one.
+#[tokio::test]
+async fn a_task_that_waits_for_its_host_fails_when_its_upstream_is_cancelled() {
+    let (p, _, upstream, task) = stacked_and_waiting().await;
+    let _: TaskDto = p
+        .local
+        .json(
+            post(&format!("/v1/tasks/{}/cancel", upstream.id)),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the task fails", async || {
+        self::task(&p.local, &task.id).await.status == TaskStatus::Failed
+    })
+    .await;
+    assert!(self::task(&p.local, &task.id).await.host_pending);
+}
+
+/// A task that waits for `local`, where its upstream's branch is, can go to
+/// any host once the upstream finished.
+#[tokio::test]
+async fn a_task_that_waits_for_its_host_looks_again_when_its_upstream_finishes() {
+    let (p, _, upstream, task) = stacked_and_waiting().await;
+    p.local
+        .store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    p.local.notify(&upstream.id);
+    assert_eq!(placed(&p, &task).await, "far");
+}
+
+/// An upstream that left its request column takes the start of the task with
+/// it: a host that is free then does not get the task.
+#[tokio::test]
+async fn a_task_whose_upstream_went_back_waits_again_and_gets_no_host() {
+    let (p, goal, upstream, task) = stacked_and_waiting().await;
+    p.local
+        .store
+        .move_step(
+            &upstream.id,
+            &goal.steps[goal.steps.len() - 2].id,
+            Actor::Daemon,
+            "again",
+            None,
+        )
+        .await
+        .unwrap();
+    local_model(&p, true).await;
+    // The news of a free host wakes the placement, and not the scheduler.
+    p.local.bus.host_updated(host(&p.local, "far").await);
+    eventually(TIMEOUT, "the task waits for its upstream", async || {
+        self::task(&p.local, &task.id).await.status == TaskStatus::Pending
+    })
+    .await;
+    assert!(self::task(&p.local, &task.id).await.host_pending);
 }
 
 /// A move names the host of a task that has none yet.

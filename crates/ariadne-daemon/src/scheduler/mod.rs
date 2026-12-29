@@ -39,6 +39,7 @@ use crate::timeouts::Timeouts;
 use auto_switch::ExhaustedNotice;
 use coalesce::Coalesced;
 use quiet::Quiet;
+pub(crate) use tasks::stacked_upstreams;
 
 /// Events that wake the scheduler for reconciliation.
 pub enum SchedEvent {

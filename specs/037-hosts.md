@@ -1223,7 +1223,9 @@ picker, the Hosts screen and one stream per host — is spec
        its id and branch. A host that does not take it is left out, and the next best one is
        tried.
      - A task that starts on the branches of its unfinished upstreams (001 rule 10) is placed
-       on `local` only, where those branches are.
+       on `local` only, where those branches are. While it waits for `local`, an upstream that
+       fails or is cancelled fails it, an upstream that leaves its request column returns it to
+       `pending`, and once every upstream finished it can go to any host.
      - Once a task has its host, a retry does not choose again. Rule 135 moves it.
      - An edit of the staffing gets the checks of rule 132 while the task has no host. An edit
        and a placement run one at a time. An edit that waits while the task goes to a far host
@@ -1441,7 +1443,10 @@ picker, the Hosts screen and one stream per host — is spec
   `::creates_that_arrive_together_spread_over_the_hosts`,
   `::an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_host`,
   `::an_edit_that_meets_the_send_of_its_task_never_changes_one_copy_alone`,
-  `::an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again`.
+  `::an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again`,
+  `::a_task_that_waits_for_its_host_fails_when_its_upstream_is_cancelled`,
+  `::a_task_that_waits_for_its_host_looks_again_when_its_upstream_finishes`,
+  `::a_task_whose_upstream_went_back_waits_again_and_gets_no_host`.
 - Rule 129: `placement.rs::a_held_host_gets_no_task`,
   `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,

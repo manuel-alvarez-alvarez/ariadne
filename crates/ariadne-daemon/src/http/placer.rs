@@ -20,6 +20,7 @@ use tracing::{info, warn};
 
 use super::AppState;
 use super::placement::{Refusal, place_task, reasons};
+use crate::scheduler::stacked_upstreams;
 
 /// The tasks that can start and have no host yet, by id. The ids sort by
 /// their creation, so the oldest task gets its host first.
@@ -134,6 +135,11 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
     // branches are (001 rule 10).
     let mut exclude: Vec<String> = if state.store.task_dependencies_merged(id).await? {
         Vec::new()
+    } else if stacked_upstreams(&state.store, &task).await?.is_none() {
+        // An upstream ended or went back since the task was ready: the task
+        // cannot start now, and the scheduler takes it from here.
+        state.notify_scheduler(id);
+        return Ok(Placed::Done);
     } else {
         let hosts = state.hosts.list().into_iter().map(|host| host.name);
         hosts.filter(|host| host != LOCAL_HOST).collect()

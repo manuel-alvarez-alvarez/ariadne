@@ -334,10 +334,11 @@ pub(super) async fn create(
         (None, None) if unplaced => (state.store.create_unplaced_task(new).await?, true),
         (None, None) => (state.store.create_task(new).await?, true),
     };
-    if created && (unplaced || goal.origin_goal_id.is_some()) {
-        state.notify_scheduler(&task.id);
-    }
+    // The answer is the task as it was made: the wake can give it a host.
     let dto = task_dto_of(&state.store, task).await?;
+    if created && (unplaced || goal.origin_goal_id.is_some()) {
+        state.notify_scheduler(&dto.id);
+    }
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -890,9 +891,8 @@ pub(super) async fn create_standalone(
             .create_standalone_task(repo, title, description, workflow, agents)
             .await?
     };
-    state.notify_scheduler(&task.id);
-    Ok((
-        StatusCode::CREATED,
-        Json(task_dto_of(&state.store, task).await?),
-    ))
+    // The answer is the task as it was made: the wake can give it a host.
+    let dto = task_dto_of(&state.store, task).await?;
+    state.notify_scheduler(&dto.id);
+    Ok((StatusCode::CREATED, Json(dto)))
 }
