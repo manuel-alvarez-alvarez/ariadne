@@ -2091,10 +2091,6 @@ async fn source_console_attaches_the_files_of_the_worker() {
             .local
             .get(&format!("/v1/sessions/{alias}/trajectory"))
             .await;
-        eprintln!(
-            "DBG {} {}",
-            snapshot["session"], snapshot["turns"][0]["state"]
-        );
         snapshot["session"]["prompt_capabilities"]
             == json!({"image": true, "embedded_context": true})
     })
