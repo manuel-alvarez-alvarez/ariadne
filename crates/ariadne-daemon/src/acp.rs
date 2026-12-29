@@ -4223,29 +4223,22 @@ async fn run_protocol(
         bail!("ACP agent did not negotiate protocol version 1");
     }
 
+    let capable = takes_system_prompt(&initialized);
     // A session has its brief once a prompt of it recorded one. A slash
     // command records none, so the brief is then still to be delivered.
-    let events = rpc
-        .sink
-        .runtime
-        .inner
-        .store
-        .list_session_events(&rpc.sink.session_id)
-        .await?;
-    let delivered = events
-        .iter()
-        .filter(|event| event.kind == "user_prompt_submit")
-        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
-        .find_map(|payload| brief_of(&payload));
+    let delivered = match capable {
+        true => recorded_brief(&rpc.sink).await?,
+        false => None,
+    };
     // The system prompt of a reopened session is the one it got before.
     let system_prompt = delivered
         .clone()
-        .or_else(|| seat_brief_of(&config.system_prompt));
-    let system_prompt = system_prompt.filter(|_| takes_system_prompt(&initialized));
+        .or_else(|| seat_brief_of(&config.system_prompt))
+        .filter(|_| capable);
     let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
     // Where the agent takes a system prompt, no turn carries the brief (006
     // rule 2).
-    if takes_system_prompt(&initialized) {
+    if capable {
         if delivered.is_none() {
             rpc.system_brief = system_prompt;
         }
@@ -5130,13 +5123,28 @@ async fn enter_plan_mode(
     options
 }
 
-/// The seat brief a launch sends in a turn: its seat text and skill index,
-/// or None for a session with no seat text.
-///
-/// Whether the agent accepts `systemPrompt` on `session/new`.
+/// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
+/// and `session/load`.
 fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
     let session = &initialized.agent_capabilities.session_capabilities;
     session.system_prompt.is_some()
+}
+
+/// The brief that the first prompt of the session with one recorded. Only the
+/// prompt events are read, so no other payload is unpacked.
+async fn recorded_brief(sink: &EventSink) -> Result<Option<String>> {
+    let store = &sink.runtime.inner.store;
+    let ids: Vec<String> = store
+        .session_event_heads(&sink.session_id, None, None, &["user_prompt_submit"])
+        .await?
+        .into_iter()
+        .map(|head| head.id)
+        .collect();
+    let prompts = store.events_by_ids(&ids).await?;
+    Ok(prompts
+        .iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|payload| brief_of(&payload)))
 }
 
 /// The seat brief of a launch, None where it has none. The MCP server's
