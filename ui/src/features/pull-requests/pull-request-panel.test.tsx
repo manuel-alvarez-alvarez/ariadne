@@ -561,7 +561,7 @@ it("browses the change of a request a session works on, one file at a time", asy
   expect(asked(stub, "files")).toEqual(["src/b.ts"])
 })
 
-it("says the change shows while a session runs, with Start review beside it", async () => {
+it("says that the repository holds no commit of the request, with Start review beside it", async () => {
   const user = userEvent.setup({ delay: null })
   daemonBrowsing(pull, aWorktree({ refuse: 409 }))
   renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
@@ -570,7 +570,7 @@ it("says the change shows while a session runs, with Start review beside it", as
 
   const changes = await screen.findByRole("tabpanel", { name: "Changes" })
   expect(
-    await within(changes).findByText("The change shows while a review or babysit session runs"),
+    await within(changes).findByText("The repository holds no commit of this request"),
   ).toBeTruthy()
   await user.click(within(changes).getByRole("button", { name: "Start review" }))
 
@@ -591,7 +591,7 @@ it("reads no change of a request Ariadne does not work on, and says why", async 
 
   const changes = await screen.findByRole("tabpanel", { name: "Changes" })
   expect(
-    await within(changes).findByText("The change shows while a review or babysit session runs"),
+    await within(changes).findByText("The change shows after a review or babysit session starts"),
   ).toBeTruthy()
   expect(asks.filter((path) => path.endsWith("/tree"))).toEqual([])
 })

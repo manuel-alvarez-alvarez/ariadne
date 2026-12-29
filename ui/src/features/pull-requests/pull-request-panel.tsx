@@ -257,9 +257,10 @@ function PullRequestBody({
 }
 
 /**
- * The change of the request, one file at a time. The daemon reads it in the
- * worktree of a review or a babysit session, so it has nothing to show until
- * one runs, and the empty state offers Start review beside that sentence.
+ * The change of the request, one file at a time. The daemon reads it in a
+ * worktree of the request, else from the commits its repository holds. With
+ * no commit there it has nothing to show, and the empty state offers Start
+ * review, which fetches them, beside that sentence.
  */
 function PullRequestChanges({
   pull,
@@ -277,7 +278,11 @@ function PullRequestChanges({
     <>
       <EmptyState
         emphasis="quiet"
-        title="The change shows while a review or babysit session runs"
+        title={
+          pull.id
+            ? "The repository holds no commit of this request"
+            : "The change shows after a review or babysit session starts"
+        }
         action={
           pull.state === "open" && canStart ? (
             <Button size="sm" onClick={() => setStarting(true)}>
@@ -297,7 +302,7 @@ function PullRequestChanges({
       />
     </>
   )
-  // A request Ariadne does not work on has no row to read a worktree for.
+  // A request Ariadne does not work on has no row to read a change for.
   if (!pull.id) return unavailable
   return (
     <WorktreeBrowser

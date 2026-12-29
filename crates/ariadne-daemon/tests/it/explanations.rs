@@ -824,7 +824,7 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
     let (h, _stub, _, repo, id) = a_request().await;
     let uri = format!("/v1/pull-requests/{id}/explanations");
     let refusal = h.error(post(&uri), StatusCode::CONFLICT).await;
-    assert!(refusal.error.message.contains("worktree"));
+    assert!(refusal.error.message.contains("no model"));
     let newest = format!("/v1/pull-requests/{id}/explanation");
     h.error(get(&newest), StatusCode::NOT_FOUND).await;
 
@@ -871,28 +871,147 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
     assert_eq!(h.get::<Value>(&newest).await["status"], "done");
 }
 
-/// The session-less reads of a request take its reviewer's or keeper's
-/// worktree (029). An explainer that outlives its reviewer lends none.
+/// A task whose request is open on the forge at `head`, and that request.
+async fn opened(t: &Changed, stub: &StubForgeCli, head: &str) -> String {
+    let repo = t.h.store.get_repository(&t.task.repo_id).await.unwrap();
+    crate::common::with_forge(&t.h, &repo).await;
+    // The clone URL that the forge names is the remote on disk.
+    sh(
+        &t.h.at("repo"),
+        "git push -qf origin main && git config \
+         \"url.$(git remote get-url origin).insteadOf\" https://github.com/acme/widgets.git",
+    );
+    let (row, _) =
+        t.h.store
+            .upsert_pull_request(NewPullRequest {
+                repository_id: repo.id.clone(),
+                number: 1,
+                url: "https://github.com/acme/widgets/pull/1".into(),
+                role: "author".into(),
+                origin_task_id: Some(t.task.id.clone()),
+            })
+            .await
+            .unwrap();
+    shows(stub, head);
+    row.id
+}
+
+fn shows(stub: &StubForgeCli, head: &str) {
+    stub.reprogram(script(&Shown {
+        author: "me",
+        ..Shown::open(head)
+    }));
+}
+
+/// With no worktree on disk, the explainer of a request reads in one cut at
+/// the head of the request, which goes with the explanation.
+#[tokio::test]
+async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().scheduler().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let base = sh(&t.h.at("repo"), "git rev-parse main");
+    let id = opened(&t, &stub, &head).await;
+    t.remove_worktree();
+
+    let uri = format!("/v1/pull-requests/{id}/explanations");
+    let (explanation, session) = started(&t.h, &uri).await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert_eq!(t.cuts(), vec![cut.clone()]);
+    assert_eq!(explanation.head_sha, head);
+    assert_eq!(sh(&cut, "git rev-parse HEAD"), head);
+    assert_eq!(sh(&cut, "git rev-parse --abbrev-ref HEAD"), "HEAD");
+    let briefing = t.h.prompted(&session);
+    assert!(briefing.contains(&cut.display().to_string()), "{briefing}");
+    assert!(briefing.contains(&base), "{briefing}");
+
+    // A second start is refused, and leaves the one cut that runs.
+    t.h.error(post(&uri), StatusCode::CONFLICT).await;
+    assert_eq!(t.cuts(), vec![cut.clone()]);
+
+    let steps = json!([step(json!([anchor("new.txt", 1, 4, "new")]))]);
+    t.h.json::<Value>(
+        submission(&explanation.id, &session.id, steps),
+        StatusCode::OK,
+    )
+    .await;
+    release(&t.h);
+    ended(&t.h, &session).await;
+    removed(&t.h, &cut).await;
+}
+
+/// The head of a request that only the remote holds is fetched for the cut.
+/// One that cannot be fetched, or cut, starts nothing and leaves nothing.
+#[tokio::test]
+async fn a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let id = opened(&t, &stub, &"d".repeat(40)).await;
+    t.remove_worktree();
+    let uri = format!("/v1/pull-requests/{id}/explanations");
+    let refused = async |why: &str| {
+        let refusal = t.h.error(post(&uri), StatusCode::CONFLICT).await;
+        let message = refusal.error.message;
+        assert!(message.contains("cannot cut a worktree"), "{message}");
+        assert!(message.contains(why), "{message}");
+        assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+    };
+    refused("fetching the head").await;
+
+    let clone = t.h.at("elsewhere");
+    sh(
+        &t.h.at("repo"),
+        &format!(
+            "git clone -q \"$(git remote get-url origin)\" '{0}' && cd '{0}' && \
+             git checkout -q -b fix && echo far > far.txt && git add . && {COMMIT} far && \
+             git push -q origin fix",
+            clone.display()
+        ),
+    );
+    let head = sh(&clone, "git rev-parse HEAD");
+    shows(&stub, &head);
+    // Drop the read held of the head the forge no longer shows.
+    t.h.launcher.live.remove(&id);
+
+    let hook = t.h.at("repo").join(".git/hooks/post-checkout");
+    sh(
+        &t.h.at("repo"),
+        &format!(
+            "printf '#!/bin/sh\necho refused-by-hook >&2\nexit 1\n' > '{0}' && chmod +x '{0}'",
+            hook.display()
+        ),
+    );
+    refused("refused-by-hook").await;
+    std::fs::remove_file(&hook).unwrap();
+
+    let (explanation, _) = started(&t.h, &uri).await;
+    assert_eq!(explanation.head_sha, head);
+}
+
+/// The session-less reads of a request never take an explainer's worktree
+/// (029): a commit made in the cut is not the change of the request.
 #[tokio::test]
 async fn an_explainer_lends_no_worktree_to_the_reads_of_its_request() {
-    let (h, _stub, _, repo, id) = a_request().await;
-    ask_review(&h, &id, &repo, 1, PIN).await;
-    let reviewer = idle_session(&h, &id).await;
-    h.agent.reprogram(held(&h));
-    let (_, session) = started(&h, &format!("/v1/pull-requests/{id}/explanations")).await;
-    h.store
-        .set_session_status(&reviewer.id, SessionStatus::Exited)
-        .await
-        .unwrap();
-    assert!(h.session_status(&session).await.is_live());
-    for rest in ["tree", "files?path=b.txt", "diff"] {
-        h.error(
-            get(&format!("/v1/pull-requests/{id}/{rest}")),
-            StatusCode::CONFLICT,
-        )
-        .await;
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    t.remove_worktree();
+    let (_, session) = started(&t.h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    sh(
+        &cut,
+        &format!("echo stray > stray.txt && git add . && {COMMIT} stray"),
+    );
+    assert!(t.h.session_status(&session).await.is_live());
+
+    for rest in ["tree", "files?path=new.txt"] {
+        let read: Value = t.h.get(&format!("/v1/pull-requests/{id}/{rest}")).await;
+        assert_eq!(read["head_sha"], head, "{rest}");
     }
-    release(&h);
+    let (status, diff) = t.h.send(get(&format!("/v1/pull-requests/{id}/diff"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8(diff).unwrap().contains("stray.txt"));
 }
 
 /// The row goes with its explanation, and the explainer goes with both.

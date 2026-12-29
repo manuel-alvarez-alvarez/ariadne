@@ -3480,9 +3480,13 @@ content blocks that are not text.
        The walkthrough of rule 133 uses this hook.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
-       that the change shows while a review or babysit session runs, with the
-       panel's Start review action beside it, and reads nothing for a request
-       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+       "The repository holds no commit of this request", with the panel's
+       Start review action beside it:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       The browser reads nothing for a request Ariadne holds no row of, and
+       says that the change shows after a review or babysit session starts:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.
+       Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
        refresh the tree, the open file's diff and the files read, and a
        pull request's reads follow its detail key, so a session that starts

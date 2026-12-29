@@ -4,6 +4,7 @@
 use super::{
     AppState,
     caller::call_ctx,
+    channel::unresolved,
     convert::{forge_pull_dto, pull_request_comment_dto, pull_request_dto_of},
     error::{ApiError, ApiResult, Json},
     explanations::pinned_diff,
@@ -35,6 +36,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use utoipa::IntoParams;
 
@@ -982,11 +984,11 @@ fn is_sha(text: &str) -> bool {
     (4..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The change under review, read in the reviewer session's worktree (029):
-/// `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
-/// given. The base is the remote's copy of the base branch where the
-/// checkout holds one, else the local branch. The request's explainer reads
-/// the whole change as its explanation started on it (044).
+/// The change of the request (029): `git diff <base>...<head>`, or
+/// `git diff <since>..<head>` where `since` is given, read where
+/// [`read_change`] finds it. The base is the remote's copy of the base branch
+/// where the checkout holds one, else the local branch. The request's
+/// explainer reads the whole change as its explanation started on it (044).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/diff", tag = "pull-requests",
     params(("id" = String, Path), PullRequestDiffQuery),
     responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
@@ -1005,7 +1007,7 @@ pub(super) async fn diff(
     if let Some(diff) = pinned_diff(&state, &headers, &subject, &explained).await? {
         return Ok(diff);
     }
-    let worktree = read_worktree(&state, &headers, &row).await?;
+    let read = read_change(&state, &headers, &row).await?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
@@ -1014,13 +1016,13 @@ pub(super) async fn diff(
         quoted: false,
     };
     if let Some(since) = q.since.as_deref() {
-        if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
+        if !is_sha(since) || !git.has_commit(&read.dir, since).await.map_err(failed)? {
             return Err(ApiError::bad_request(format!(
-                "{since} names no commit of the worktree"
+                "{since} names no commit of the repository"
             )));
         }
         if !git
-            .is_ancestor(&worktree, since, "HEAD")
+            .is_ancestor(&read.dir, since, &read.head)
             .await
             .map_err(failed)?
         {
@@ -1028,75 +1030,166 @@ pub(super) async fn diff(
                 "{since} is not an ancestor of the current head: review the full diff"
             )));
         }
-        return git.diff_since(&worktree, since, view).await.map_err(failed);
+        return git
+            .diff_since(&read.dir, since, &read.head, view)
+            .await
+            .map_err(failed);
     }
     let pull = read_held(&state, row).await?;
-    change_diff(&state, &worktree, &pull, view).await
+    let base = read.base(&state, &pull).await?;
+    git.diff_view(&read.dir, &base, &read.head, view)
+        .await
+        .map_err(failed)
 }
 
-/// The worktree a read of the request's change takes. A session that names
-/// the request reads its own worktree, and a call with no session reads the
-/// worktree of the request's live reviewer, else its keeper. A session of
-/// another request is refused. With no such worktree the read answers 409.
-pub(super) async fn read_worktree(
+/// Where a read of a request's change takes its commits.
+pub(super) struct ReadAt {
+    pub(super) dir: PathBuf,
+    /// A full commit sha.
+    pub(super) head: String,
+    /// Whether a live session works in `dir`: its base is fetched first.
+    live: bool,
+}
+
+impl ReadAt {
+    /// The base the change is read against: brought current from the remote
+    /// for a live session, else the one the repository holds.
+    pub(super) async fn base(&self, state: &AppState, pull: &PullRequest) -> ApiResult<String> {
+        match self.live {
+            true => change_base(state, &self.dir, pull).await,
+            false => held_base(state, &self.dir, pull).await,
+        }
+    }
+}
+
+/// Where the request's change is read (029). A session that names the request
+/// reads its own worktree, and a session of another request is refused. A
+/// call with no session reads the worktree of the live reviewer, else of the
+/// live keeper, else one that an ended session left on disk. With no such
+/// worktree the commits of the request are read in the repository itself.
+pub(super) async fn read_change(
     state: &AppState,
     headers: &HeaderMap,
     row: &PullRequestRow,
-) -> ApiResult<std::path::PathBuf> {
+) -> ApiResult<ReadAt> {
     refuse_other_sessions(state, headers, row).await?;
-    let live_worktree = |session: &AgentSession| {
-        session
-            .status()
-            .is_live()
-            .then(|| session_worktree(session))
-            .flatten()
+    let sessions = match call_ctx(&state.store, headers).await?.session {
+        Some(session) => vec![session],
+        None => request_sessions(state, row).await?,
     };
-    let own = match call_ctx(&state.store, headers).await?.session {
-        Some(session) => live_worktree(&session),
-        None => {
-            // The reviewer or keeper session of the request, and the agent of
-            // the task that opened it, which keeps it with no request of its own (030).
-            let mut sessions = state
-                .store
-                .list_sessions(SessionFilter {
-                    pull_request_id: Some(row.id.clone()),
-                    live_only: true,
-                    ..Default::default()
-                })
-                .await?;
-            if row.role == "author"
-                && let Some(task_id) = row.origin_task_id.clone()
-            {
-                let task = state.store.get_task(&task_id).await?;
-                let current = state.store.current_column_agent(&task).await?;
-                let task_sessions = state
-                    .store
-                    .list_sessions(SessionFilter {
-                        task_id: Some(task_id),
-                        live_only: true,
-                        ..Default::default()
-                    })
-                    .await?;
-                // Only the agent of the current column keeps it (030), not a
-                // live session of an earlier column.
-                sessions.extend(task_sessions.into_iter().filter(|session| {
-                    session.seat() == Some(Seat::Agent)
-                        && session.task_agent_id.is_some()
-                        && session.task_agent_id.as_deref()
-                            == current.as_ref().map(|a| a.id.as_str())
-                }));
-            }
-            // An explainer reads the change and keeps nothing (044).
-            sessions.retain(|session| session.seat() != Some(Seat::Explainer));
-            sessions.sort_by_key(|session| session.seat() != Some(Seat::Reviewer));
-            sessions.iter().find_map(live_worktree)
+    let found = sessions
+        .iter()
+        .find_map(|session| Some((session_worktree(session)?, session.status().is_live())));
+    let Some((dir, live)) = found else {
+        return held_commits(state, row).await;
+    };
+    let head = state
+        .launcher
+        .git
+        .checkout_head(&dir)
+        .await
+        .map_err(unresolved)?;
+    Ok(ReadAt { dir, head, live })
+}
+
+/// The sessions whose worktree shows the request's change, the first one to
+/// read first: live before ended, and the reviewer before the keeper.
+async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<Vec<AgentSession>> {
+    // The reviewer or keeper session of the request, and the agent of the
+    // task that opened it, which keeps it with no request of its own (030).
+    let mut sessions = state
+        .store
+        .list_sessions(SessionFilter {
+            pull_request_id: Some(row.id.clone()),
+            ..Default::default()
+        })
+        .await?;
+    if row.role == "author"
+        && let Some(task_id) = row.origin_task_id.clone()
+    {
+        let task = state.store.get_task(&task_id).await?;
+        let current = state.store.current_column_agent(&task).await?;
+        let task_sessions = state
+            .store
+            .list_sessions(SessionFilter {
+                task_id: Some(task_id),
+                ..Default::default()
+            })
+            .await?;
+        // Only the agent of the current column keeps it (030), not a
+        // session of an earlier column.
+        sessions.extend(task_sessions.into_iter().filter(|session| {
+            session.seat() == Some(Seat::Agent)
+                && session.task_agent_id.is_some()
+                && session.task_agent_id.as_deref() == current.as_ref().map(|a| a.id.as_str())
+        }));
+    }
+    // An explainer reads the change and keeps nothing (044).
+    sessions.retain(|session| session.seat() != Some(Seat::Explainer));
+    sessions.sort_by_key(|session| {
+        (
+            !session.status().is_live(),
+            session.seat() != Some(Seat::Reviewer),
+        )
+    });
+    Ok(sessions)
+}
+
+/// The newest commit of the request that the repository holds: its head, else
+/// a head a session was told of or reviewed, else the remote's copy of its
+/// branch. Nothing is fetched. With none of them the read answers 409.
+async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<ReadAt> {
+    let repo = state.store.get_repository(&row.repository_id).await?;
+    let dir = PathBuf::from(&repo.path);
+    let pull = read_held(state, row.clone()).await?;
+    let mut heads = vec![pull.head_sha.clone()];
+    heads.extend(
+        [
+            &row.told_head_sha,
+            &row.told_keeper_head_sha,
+            &row.reviewed_sha,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned(),
+    );
+    // A closed request can leave its branch name to another change, and the
+    // branch of a fork is not the remote's branch of the same name.
+    if pull.state == "open"
+        && let Some(forge) = &repo.forge
+        && pull
+            .head_repo
+            .as_deref()
+            .is_none_or(|head| forge_holds(forge, head))
+    {
+        heads.push(format!(
+            "refs/remotes/{}/{}",
+            forge.remote, pull.head_branch
+        ));
+    }
+    let git = &state.launcher.git;
+    for head in heads {
+        if git.has_commit(&dir, &head).await.map_err(unresolved)? {
+            let head = git.commit_id(&dir, &head).await.map_err(unresolved)?;
+            return Ok(ReadAt {
+                dir,
+                head,
+                live: false,
+            });
         }
-    };
-    own.ok_or_else(|| {
-        ApiError::conflict(format!(
-            "pull request {} has no live reviewer or keeper worktree to read",
-            row.id
-        ))
+    }
+    Err(ApiError::conflict(format!(
+        "the repository holds no commit of pull request {}",
+        row.id
+    )))
+}
+
+/// Whether the clone URL `head` names the repository of `forge`.
+fn forge_holds(forge: &ForgeIntegration, head: &str) -> bool {
+    crate::forge::Remote::parse(head).is_some_and(|head| {
+        head.host.eq_ignore_ascii_case(&forge.host)
+            && head.owner.eq_ignore_ascii_case(&forge.owner)
+            && head.name.eq_ignore_ascii_case(&forge.name)
     })
 }
 
@@ -1142,6 +1235,17 @@ async fn change_diff(
         .map_err(failed)
 }
 
+/// The remote-tracking ref of the base branch of `pull`, and its remote. The
+/// full ref: a local branch named `<remote>/<base>` would win the short name.
+async fn tracking_base(state: &AppState, pull: &PullRequest) -> ApiResult<(String, String)> {
+    let repo = state.store.get_repository(&pull.repository_id).await?;
+    let remote = repo
+        .forge
+        .map_or_else(|| "origin".to_string(), |forge| forge.remote);
+    let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
+    Ok((tracking, remote))
+}
+
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
 /// branch.
@@ -1152,13 +1256,7 @@ pub(super) async fn change_base(
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
-    let repo = state.store.get_repository(&pull.repository_id).await?;
-    let remote = repo
-        .forge
-        .as_ref()
-        .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
-    // The full ref: a local branch named `<remote>/<base>` would win the short name.
-    let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
+    let (tracking, remote) = tracking_base(state, pull).await?;
     Ok(
         match git
             .fetch_remote_base(worktree, &remote, &pull.base_branch)
@@ -1175,6 +1273,31 @@ pub(super) async fn change_base(
             },
         },
     )
+}
+
+/// The base of [`change_base`] as the repository at `dir` holds it, with no
+/// fetch. A base branch that holds the merge of the request holds its head
+/// too, so a merged request is read against what its merge landed on. A
+/// repository with no copy of the base branch has to fetch one.
+pub(super) async fn held_base(
+    state: &AppState,
+    dir: &std::path::Path,
+    pull: &PullRequest,
+) -> ApiResult<String> {
+    let git = &state.launcher.git;
+    if let Some(merge) = &pull.merge_sha
+        && git.has_commit(dir, merge).await.map_err(unresolved)?
+    {
+        return Ok(git.first_parent(dir, merge).await);
+    }
+    let (tracking, _) = tracking_base(state, pull).await?;
+    let local = format!("refs/heads/{}", pull.base_branch);
+    for base in [tracking, local] {
+        if git.has_commit(dir, &base).await.map_err(unresolved)? {
+            return Ok(base);
+        }
+    }
+    change_base(state, dir, pull).await
 }
 
 /// Post one round of a review of a request, in the user's name (029): only

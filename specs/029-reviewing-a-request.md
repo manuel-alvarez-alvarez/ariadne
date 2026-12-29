@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -259,14 +259,20 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `kept_requests.rs::the_review_session_escalates_only_a_comment_the_review_posted`,
     `attention.rs::a_review_sessions_escalation_raises_the_same_item_as_a_keepers`,
     `mcp.rs::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`.
-12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...HEAD`
-    in the session's worktree, or `git diff <since>..HEAD` only where `since`
-    is an ancestor of the current head. The base is `<remote>/<base_branch>`,
+12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...<head>`
+    where rule 12a reads the change, or `git diff <since>..<head>` only where `since`
+    is an ancestor of that head. For a live session, the base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
     base. A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
-    existing tracking ref stands, and the call fails where there is none. A `since` that is
-    not a hex sha of a commit in the worktree, or is not an ancestor, answers
+    existing tracking ref stands, and the call fails where there is none.
+    With no live session, the read fetches nothing: the base is the tracking ref
+    that the repository holds, else the local base branch. Only a repository that
+    holds neither fetches the base. The base of a merged request is the
+    first parent of its merge commit, where the repository holds that commit:
+    `pull_request_reviews.rs::a_merged_request_is_read_against_what_its_merge_landed_on`.
+    A `since` that is
+    not a hex sha of a commit in the repository, or is not an ancestor, answers
     400 so rewritten history receives the full diff. `stat=true` adds
     `--stat`, and `path` adds the path after `--`, so a leading `-` is data,
     to either diff; a large diff is read as its stat and then file by file.
@@ -274,19 +280,28 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     absolute or has a `..` part answers 400.
 12a. `GET /v1/pull-requests/{id}/tree` answers `WorktreeTreeDto` and
     `GET /v1/pull-requests/{id}/files?path=` answers `FileContentsDto`, with
-    the limits of the task reads (012). Both read the head of the worktree
-    of the request's live reviewer session, else its live keeper: a keeper
-    session of the request, or the current agent of the task that opened it
-    (030). A session that has ended is not read, though its worktree is left.
-    A live explainer (044) lends no worktree to these reads:
+    the limits of the task reads (012). These routes and the diff read the
+    first of these that exists:
+    - The worktree of the request's live reviewer session, else of its live keeper: a
+      keeper session of the request, or the current agent of the task that opened it (030).
+    - The worktree that an ended session of the same kind left on disk, the
+      reviewer's first:
+      `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_read`.
+    - The commits of the request in the repository: the forge's head, else a head
+      that a session was told of or reviewed. For an open request
+      that is not from a fork, the tracking ref of its head branch is the last one. No head is fetched:
+      `pull_request_reviews.rs::a_request_with_no_worktree_is_read_from_its_commits`.
+
+    A repository that holds none of these commits answers 409 with
+    `the repository holds no commit of pull request <id>`:
+    `pull_request_reviews.rs::a_request_the_repository_holds_no_commit_of_is_refused`.
+    A session that names the request reads its own worktree, else the commits.
+    An explainer (044) lends no worktree to these reads:
     `explanations.rs::an_explainer_lends_no_worktree_to_the_reads_of_its_request`.
-    There is no copy of the task's reads: `head_sha` is that head, and the base is the
-    one rule 12 picks. The file read needs no base: it reads no forge and
-    fetches no remote. A request with no such worktree answers 409 with
-    `no live reviewer or keeper worktree to read`, on these routes and on the
-    diff:
+    There is no copy of the task's reads: `head_sha` is the head read, and the base is the
+    one rule 12 picks. The file read needs no base. In a worktree it reads no forge and
+    fetches no remote:
     `pull_request_reviews.rs::the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree`,
-    `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_not_read`,
     `pull_request_reviews.rs::the_reads_of_a_task_kept_request_use_its_current_agents_worktree`,
     `pull_request_reviews.rs::a_file_read_needs_no_base_and_no_forge`.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and

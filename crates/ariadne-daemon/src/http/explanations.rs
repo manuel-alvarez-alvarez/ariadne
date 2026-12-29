@@ -20,7 +20,7 @@ use super::caller::call_ctx;
 use super::channel::unresolved;
 use super::convert::explanation_dto;
 use super::error::{ApiError, ApiResult, Json};
-use super::pull_requests::{change_base, read_held};
+use super::pull_requests::{change_base, held_base, read_held};
 use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
 
@@ -42,44 +42,25 @@ pub(super) async fn start_of_task(
     let pin = first_column_pin(&state, &task)
         .await?
         .ok_or_else(|| no_model("the task has no agent on its first column"))?;
-    // The task row never names a cut worktree: it is the explanation's own.
-    let (worktree, cut) = match task_worktree(&task) {
-        Some(worktree) => (worktree, None),
-        None => {
-            let cut = state
-                .launcher
-                .cut_explanation_worktree(&change.dir, &change.head)
-                .await
-                .map_err(|e| {
-                    ApiError::conflict(format!(
-                        "cannot cut a worktree to read the change in: {e:#}"
-                    ))
-                })?;
-            (cut.clone(), Some(cut))
-        }
-    };
-    let started = start(
+    start(
         &state,
-        ExplanationSubject::Task(task.id),
+        ExplanationSubject::Task(task.id.clone()),
         change,
-        worktree,
+        task_worktree(&task),
         pin,
         &task.title,
         &task.description,
     )
-    .await;
-    if let (Err(_), Some(cut)) = (&started, &cut) {
-        state.launcher.remove_explanation_cut(cut).await;
-    }
-    started
+    .await
 }
 
 /// Start an explanation of the request's change: a fresh explainer session
-/// in the worktree of its live reviewer, or of the task that opened it.
+/// in the worktree of its reviewer, or of the task that opened it, or in one
+/// cut at the head of the request.
 #[utoipa::path(post, path = "/v1/pull-requests/{id}/explanations", tag = "explanations",
     params(("id" = String, Path, description = "pull request id")),
     responses((status = 202, body = ExplanationDto), (status = 403), (status = 404),
-        (status = 409, description = "one runs already, or there is no worktree or model"), (status = 502)))]
+        (status = 409, description = "one runs already, there is no model, or no worktree can be cut"), (status = 502)))]
 pub(super) async fn start_of_pull_request(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -96,17 +77,36 @@ pub(super) async fn start_of_pull_request(
         },
         None => None,
     };
+    let pin = pull_request_pin(&state, &pull, origin.as_ref()).await?;
     let worktree = state
         .launcher
         .pull_request_worktree(&pull.id)
-        .or_else(|| origin.as_ref().and_then(task_worktree))
-        .ok_or_else(|| ApiError::conflict("no worktree holds the change of the request"))?;
-    let pin = pull_request_pin(&state, &pull, origin.as_ref()).await?;
-    let git = &state.launcher.git;
-    let change = Subject {
-        base: change_base(&state, &worktree, &pull).await?,
-        head: git.commit_id(&worktree, "HEAD").await.map_err(unresolved)?,
-        dir: worktree.clone(),
+        .or_else(|| origin.as_ref().and_then(task_worktree));
+    let change = match &worktree {
+        Some(worktree) => Subject {
+            base: change_base(&state, worktree, &pull).await?,
+            head: state
+                .launcher
+                .git
+                .commit_id(worktree, "HEAD")
+                .await
+                .map_err(unresolved)?,
+            dir: worktree.clone(),
+        },
+        None => {
+            let repo = state.store.get_repository(&pull.repository_id).await?;
+            state
+                .launcher
+                .fetch_request(&pull, &repo)
+                .await
+                .map_err(no_cut)?;
+            let dir = PathBuf::from(&repo.path);
+            Subject {
+                base: held_base(&state, &dir, &pull).await?,
+                head: pull.head_sha.clone(),
+                dir,
+            }
+        }
     };
     let about = [prompts::fence(&pull.url), prompts::fence(&pull.body)]
         .into_iter()
@@ -226,7 +226,40 @@ pub(super) async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiR
     }
 }
 
+fn no_cut(e: anyhow::Error) -> ApiError {
+    ApiError::conflict(format!(
+        "cannot cut a worktree to read the change in: {e:#}"
+    ))
+}
+
+/// Start the explainer in `worktree`, or, with none, in one cut at the head
+/// of the change: the explanation's own, which no task or request row names.
+/// A start that fails leaves no cut.
 async fn start(
+    state: &AppState,
+    subject: ExplanationSubject,
+    change: Subject,
+    worktree: Option<PathBuf>,
+    pin: AgentPin,
+    title: &str,
+    about: &str,
+) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
+    let Some(worktree) = worktree else {
+        let cut = state
+            .launcher
+            .cut_explanation_worktree(&change.dir, &change.head)
+            .await
+            .map_err(no_cut)?;
+        let started = start_in(state, subject, change, cut.clone(), pin, title, about).await;
+        if started.is_err() {
+            state.launcher.remove_explanation_cut(&cut).await;
+        }
+        return started;
+    };
+    start_in(state, subject, change, worktree, pin, title, about).await
+}
+
+async fn start_in(
     state: &AppState,
     subject: ExplanationSubject,
     change: Subject,

@@ -1654,19 +1654,12 @@ impl Launcher {
         format!("ariadne/keep-{pull_request_id}")
     }
 
-    /// The worktree of a request the user reviews (029), detached at the
-    /// request's head: created on the first spawn, and moved to the head on
-    /// every later call. A head the checkout lacks is fetched into
-    /// `FETCH_HEAD` alone, from the head repository of a fork, else from the
-    /// repository's own remote: the head branch may share its name with a
-    /// branch of the checkout. The base branch is fetched into its
-    /// remote-tracking ref alone.
-    pub(crate) async fn review_worktree(
-        &self,
-        pull: &PullRequest,
-        repo: &Repository,
-    ) -> Result<PathBuf> {
-        let worktree = self.pull_request_worktree_path(&pull.id);
+    /// Bring the commits of a request into the checkout. A head the checkout
+    /// lacks is fetched into `FETCH_HEAD` alone, from the head repository of
+    /// a fork, else from the repository's own remote: the head branch may
+    /// share its name with a branch of the checkout. The base branch is
+    /// fetched into its remote-tracking ref alone.
+    pub(crate) async fn fetch_request(&self, pull: &PullRequest, repo: &Repository) -> Result<()> {
         let repo_path = PathBuf::from(&repo.path);
         let remote = repo
             .forge
@@ -1705,6 +1698,20 @@ impl Launcher {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// The worktree of a request the user reviews (029), detached at the
+    /// request's head: created on the first spawn, and moved to the head on
+    /// every later call.
+    pub(crate) async fn review_worktree(
+        &self,
+        pull: &PullRequest,
+        repo: &Repository,
+    ) -> Result<PathBuf> {
+        let worktree = self.pull_request_worktree_path(&pull.id);
+        let repo_path = PathBuf::from(&repo.path);
+        self.fetch_request(pull, repo).await?;
         if worktree.is_dir() {
             self.git
                 .checkout_detached(&worktree, &pull.head_sha)
@@ -2373,8 +2380,8 @@ impl Launcher {
             .map_err(Into::into)
     }
 
-    /// Cut a detached worktree at `head` for an explanation of a task whose
-    /// own worktree is not on disk. A cut that fails leaves nothing behind.
+    /// Cut a detached worktree at `head` for an explanation of a change that
+    /// has no worktree of its own on disk. A cut that fails leaves nothing behind.
     pub(crate) async fn cut_explanation_worktree(
         &self,
         repo: &Path,

@@ -18,7 +18,7 @@ use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
 use super::explanations::pinned_diff;
-use super::pull_requests::{change_base, diff_path, read_held, read_worktree};
+use super::pull_requests::{diff_path, read_change, read_held};
 use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
 /// The largest file whose text is served.
@@ -74,9 +74,9 @@ pub(super) async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subjec
     Ok(Subject { dir, base, head })
 }
 
-/// The change of a request: the head of its live reviewer or keeper
-/// worktree against the base its diff reads (029). A read of one file needs
-/// no base, so it takes `with_base` false and never fetches the remote.
+/// The change of a request, read where [`read_change`] finds it, against the
+/// base its diff reads (029). A read of one file needs no base, so it takes
+/// `with_base` false and never fetches the remote.
 async fn pull_subject(
     state: &AppState,
     headers: &HeaderMap,
@@ -84,21 +84,19 @@ async fn pull_subject(
     with_base: bool,
 ) -> ApiResult<Subject> {
     let row = state.store.get_pull_request(id).await?;
-    let dir = read_worktree(state, headers, &row).await?;
-    let head = state
-        .launcher
-        .git
-        .checkout_head(&dir)
-        .await
-        .map_err(unresolved)?;
+    let read = read_change(state, headers, &row).await?;
     let base = match with_base {
         true => {
             let pull = read_held(state, row).await?;
-            change_base(state, &dir, &pull).await?
+            read.base(state, &pull).await?
         }
         false => String::new(),
     };
-    Ok(Subject { dir, base, head })
+    Ok(Subject {
+        dir: read.dir,
+        base,
+        head: read.head,
+    })
 }
 
 impl Subject {
