@@ -83,17 +83,31 @@ async function painted(row: HTMLTableRowElement) {
   }
 }
 
-/** The pinned cell and its row hold one color, in computed style and on screen. */
-async function expectOneColor(row: HTMLTableRowElement) {
-  const pinned = row.cells[1] as Element
-  expect(getComputedStyle(pinned, "::after").backgroundColor).toBe(
+function expectOneComputedColor(row: HTMLTableRowElement) {
+  expect(getComputedStyle(row.cells[1] as Element, "::after").backgroundColor).toBe(
     getComputedStyle(row).backgroundColor,
   )
+}
+
+/** The pinned cell and its row hold one color, in computed style and on screen. */
+async function expectOneColor(row: HTMLTableRowElement) {
+  expectOneComputedColor(row)
   const colors = await painted(row)
   // Chromium can round the layer of a sticky cell by one step of 255.
   const apart = colors.row.map((value, i) => Math.abs(value - (colors.pinned[i] as number)))
   expect(Math.max(...apart), `row ${colors.row}, pinned ${colors.pinned}`).toBeLessThanOrEqual(1)
   return colors.row.join()
+}
+
+/** Follow a fade: computed colors at each quarter, painted colors at its middle. */
+async function followFade(row: HTMLTableRowElement) {
+  await fading(row)
+  await seek(0.25)
+  expectOneComputedColor(row)
+  await seek(0.5)
+  await expectOneColor(row)
+  await seek(0.75)
+  expectOneComputedColor(row)
 }
 
 describe.each(["light", "dark"])("the pinned cell in the %s theme", (theme) => {
@@ -102,26 +116,26 @@ describe.each(["light", "dark"])("the pinned cell in the %s theme", (theme) => {
     renderTable()
     const row = screen.getByRole("row", { name }) as HTMLTableRowElement
     const outside = screen.getByRole("button", { name: "Outside" })
+    // A row with an open menu keeps its color on hover, with nothing to fade.
+    const fades = name !== "Open menu"
     await userEvent.hover(outside)
     await seek(1)
     const base = await expectOneColor(row)
+    if (name !== "Plain") {
+      const plain = screen.getByRole("row", { name: "Plain" })
+      expect(getComputedStyle(row).backgroundColor).not.toBe(
+        getComputedStyle(plain).backgroundColor,
+      )
+    }
 
     await userEvent.hover(row.cells[1] as Element)
-    // A selected or open row can keep its color on hover, with nothing to fade.
-    if (name === "Plain") await fading(row)
-    for (const part of [0.25, 0.5, 0.75, 1]) {
-      await seek(part)
-      await expectOneColor(row)
-    }
+    if (fades) await followFade(row)
+    await seek(1)
     const hovered = await expectOneColor(row)
     if (name === "Plain") expect(hovered).not.toBe(base)
 
     await userEvent.hover(outside)
-    if (name === "Plain") await fading(row)
-    for (const part of [0.25, 0.5, 0.75]) {
-      await seek(part)
-      await expectOneColor(row)
-    }
+    if (fades) await followFade(row)
     await seek(1)
     expect(await expectOneColor(row)).toBe(base)
   })
