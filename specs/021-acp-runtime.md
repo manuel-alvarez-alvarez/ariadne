@@ -729,6 +729,8 @@ it leaves nothing to delete.
       which calls the agent approves by itself. The console of
       `GET /v1/sessions/{id}/console/terminal` refuses the choice of an agent
       session too, also through the source of a far task (037).
+    - The client advertises boolean config options. Such an option takes the
+      values `true` and `false`, and the agent gets a boolean value.
     - The daemon answers `202`. A session with no running agent, an option
       the agent does not offer, or a value it does not offer gets `409`.
     - A choice of an option goes to the agent as
@@ -1256,6 +1258,8 @@ it leaves nothing to delete.
   refuses an agent's choice
   (`crates/ariadne-daemon/tests/it/acp_terminal.rs::an_agent_cannot_choose_a_mode_through_the_terminal`,
   `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session`).
+  A boolean option takes a boolean value
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_boolean_option_is_listed_and_takes_a_boolean_value`).
 
 ## Known gap
 

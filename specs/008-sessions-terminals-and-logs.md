@@ -588,7 +588,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     (021, rule 26), over the screen.
     - It lists the mode first, then each option that has values, each with
       its current value. The mode takes its values from the option of
-      category `mode`, else from the ACP session modes.
+      category `mode`, else from the ACP session modes. A boolean option
+      takes the values On and Off.
     - `↑↓` and `j k` move. Enter opens the values of a setting, and Enter on a
       value chooses it and closes the picker. Escape goes back, then closes.
     - A row above the input shows each pending choice, and each refused one

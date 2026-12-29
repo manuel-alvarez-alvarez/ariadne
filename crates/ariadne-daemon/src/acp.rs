@@ -1363,7 +1363,7 @@ impl AcpRuntime {
         let state = self.inner.store.session_display_state(session_id).await?;
         let options = reported_options(&state);
         let offered = match chosen_option(&options, option_id.as_deref(), &value) {
-            Some(option) => select_values(option).contains(&value.as_str()),
+            Some(option) => offered_values(option).contains(&value.as_str()),
             None => option_id.is_none() && offers_mode(&state, &value),
         };
         if !offered {
@@ -4599,24 +4599,31 @@ async fn apply_choice(
         *options = reported;
     }
     let value = choice.value.clone();
-    let option = chosen_option(options, choice.option_id.as_deref(), &value)
-        .map(|option| (option.id.clone(), option.category.clone()));
+    let option = chosen_option(options, choice.option_id.as_deref(), &value).map(|option| {
+        let asked = match option.kind {
+            v1::SessionConfigKind::Boolean(_) => {
+                v1::SessionConfigOptionValue::boolean(value == "true")
+            }
+            _ => v1::SessionConfigOptionValue::value_id(value.clone()),
+        };
+        (option.id.clone(), option.category.clone(), asked)
+    });
     let is_mode = choice.option_id.is_none()
         || matches!(
             option,
-            Some((_, Some(v1::SessionConfigOptionCategory::Mode)))
+            Some((_, Some(v1::SessionConfigOptionCategory::Mode), _))
         );
     let is_model = matches!(
         option,
-        Some((_, Some(v1::SessionConfigOptionCategory::Model)))
+        Some((_, Some(v1::SessionConfigOptionCategory::Model), _))
     );
     let mut answered = None;
     let result = match option {
-        Some((config_id, _)) => {
+        Some((config_id, _, asked)) => {
             let request = v1::SetSessionConfigOptionRequest::new(
                 session_id.to_string(),
                 config_id.clone(),
-                v1::SessionConfigOptionValue::value_id(value.clone()),
+                asked,
             );
             match rpc.call("session/set_config_option", request).await {
                 Ok(response) => {
@@ -4625,7 +4632,7 @@ async fn apply_choice(
                         *options = response.config_options;
                     }
                     let held = options.iter().find(|held| held.id == config_id);
-                    match held.and_then(|held| Some((held, current_value(held)?))) {
+                    match held.and_then(|held| Some((held, settled_value(held)?))) {
                         Some((held, settled))
                             if settled != value && !respelled(held, &value, settled) =>
                         {
@@ -4819,7 +4826,10 @@ fn initialize() -> RawInitialize {
         .terminal(false)
         .session(
             v1::ClientSessionCapabilities::new()
-                .config_options(v1::SessionConfigOptionsCapabilities::new())
+                .config_options(
+                    v1::SessionConfigOptionsCapabilities::new()
+                        .boolean(v1::BooleanConfigOptionCapabilities::new()),
+                )
                 .notices(v1::NoticeCapabilities::new())
                 .compaction(v1::CompactionCapabilities::new()),
         )
@@ -5062,6 +5072,27 @@ fn select_values(option: &v1::SessionConfigOption) -> Vec<&str> {
             .map(|o| o.value.0.as_ref())
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Every value a user may choose for an option: a boolean one takes `true`
+/// and `false`.
+fn offered_values(option: &v1::SessionConfigOption) -> Vec<&str> {
+    match option.kind {
+        v1::SessionConfigKind::Boolean(_) => vec!["true", "false"],
+        _ => select_values(option),
+    }
+}
+
+/// What an option is set to, a boolean one as `true` or `false`.
+fn settled_value(option: &v1::SessionConfigOption) -> Option<&str> {
+    match &option.kind {
+        v1::SessionConfigKind::Boolean(boolean) => Some(if boolean.current_value {
+            "true"
+        } else {
+            "false"
+        }),
+        _ => current_value(option),
     }
 }
 

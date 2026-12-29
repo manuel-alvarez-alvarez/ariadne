@@ -308,3 +308,34 @@ async fn a_mode_option_the_agent_reports_moves_the_shown_mode() {
 
     assert_eq!(state(&h, &session).await["mode"]["current_id"], "ask");
 }
+
+#[tokio::test]
+async fn a_boolean_option_is_listed_and_takes_a_boolean_value() {
+    let (_dir, stub, h, session) = started(json!({
+        "config_options": [
+            {"id": "fast-id", "name": "Fast", "type": "boolean", "currentValue": false},
+        ],
+    }))
+    .await;
+    let held = state(&h, &session).await["config_options"][0].clone();
+    assert_eq!(
+        held["values"],
+        json!([
+            {"value": "true", "name": "On", "description": null},
+            {"value": "false", "name": "Off", "description": null},
+        ])
+    );
+
+    choose(&h, &session, json!("fast-id"), "true").await;
+    eventually(TIMEOUT, "the confirmed value", || async {
+        let state = state(&h, &session).await;
+        value_of(&state, "fast-id") == "true" && state["choices"] == json!([])
+    })
+    .await;
+
+    let call = stub.calls_of("session/set_config_option").pop().unwrap();
+    assert_eq!(
+        (&call["type"], &call["value"]),
+        (&json!("boolean"), &json!(true))
+    );
+}
