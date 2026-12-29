@@ -8,6 +8,7 @@ use super::{
     error::{ApiError, ApiResult, Json},
     explanations::pinned_diff,
 };
+use crate::base_fetch::BaseBranch;
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
@@ -1144,7 +1145,7 @@ async fn change_diff(
 
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
-/// branch.
+/// branch. The remote is fetched first, unless a recent read did (026).
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
@@ -1159,22 +1160,27 @@ pub(super) async fn change_base(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    Ok(
-        match git
-            .fetch_remote_base(worktree, &remote, &pull.base_branch)
-            .await
-        {
-            Ok(Some(_)) => tracking,
-            Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => pull.base_branch.clone(),
-            },
-            Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => return Err(failed(e)),
-            },
+    let branch = BaseBranch {
+        repository_id: pull.repository_id.clone(),
+        remote: remote.clone(),
+        base: pull.base_branch.clone(),
+    };
+    let fetch = {
+        let (git, worktree) = (git.clone(), worktree.to_path_buf());
+        let (remote, base) = (remote, pull.base_branch.clone());
+        async move { git.fetch_remote_base(&worktree, &remote, &base).await }
+    };
+    Ok(match state.base_fetches.get(branch, fetch).await {
+        Ok(Some(_)) => tracking,
+        Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => pull.base_branch.clone(),
         },
-    )
+        Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => return Err(failed(e)),
+        },
+    })
 }
 
 /// Post one round of a review of a request, in the user's name (029): only

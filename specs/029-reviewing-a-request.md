@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -263,7 +263,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     in the session's worktree, or `git diff <since>..HEAD` only where `since`
     is an ancestor of the current head. The base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
-    base. A checkout with no such remote uses the tracking ref it holds, else
+    base. A recent fetch stands for a new one (026 rule 27). A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
     existing tracking ref stands, and the call fails where there is none. A `since` that is
     not a hex sha of a commit in the worktree, or is not an ancestor, answers
@@ -318,7 +318,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines. A comment on a line the change does not show answers 400 too,
     naming the path and the line, before anything reaches the forge: the
     lines are those `get_diff` shows on its new side, read from the same
-    diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
+    diff (`ShownLines`) against the same base (026 rule 27), since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
     half held. `ShownLines` reads a path that `git diff` quotes in C style
     (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.

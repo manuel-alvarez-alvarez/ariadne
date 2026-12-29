@@ -15,6 +15,7 @@ pub mod agents;
 mod ai_gateways;
 pub mod ai_permissions;
 pub mod attention;
+pub mod base_fetch;
 pub mod branch;
 pub mod build;
 pub mod bus;

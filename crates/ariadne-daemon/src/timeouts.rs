@@ -103,6 +103,9 @@ pub struct Timeouts {
     /// How long one detail fetch of a pull request may take: its comments,
     /// checks and base, read off the forge after a repository fetch (026).
     pub forge_details: Duration,
+    /// How long the reads of a pull request reuse one fetch of its base
+    /// branch, a failed one too (026).
+    pub base_fetch_reuse: Duration,
     /// How long a repository's poll worker pauses once a fetch answers that
     /// the forge's rate limit was hit, where the forge's own reset time
     /// could not be read (`ForgeClient::rate_limit_reset`).
@@ -298,6 +301,7 @@ impl Default for Timeouts {
             worker_maintenance: Duration::from_millis(100),
             branch_debounce: Duration::from_millis(50),
             forge_details: Duration::from_secs(30),
+            base_fetch_reuse: Duration::from_secs(30),
             forge_rate_limit_pause: Duration::from_secs(900),
             forge_poll_backoff_cap: Duration::from_secs(3600),
             forge_wake_debounce: Duration::from_secs(5),
