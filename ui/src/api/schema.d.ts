@@ -3398,7 +3398,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, on the pin of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the pin
+         *     of the task's first column.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -5931,6 +5932,14 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
+            /**
+             * Format: int32
+             * @description The most agents at work on one host for tasks and requests. 0 is no
+             *     limit. Left out, each host uses half of its logical cores, and at
+             *     least 2. A worker of an older version refuses the field, so it is
+             *     sent only where it is set.
+             */
+            host_agent_limit?: number | null;
             /** @description The host limits. Always sent; the defaults where left out. */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;
@@ -12678,7 +12687,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no change, worktree or model */
+            /** @description one runs already, there is no change or model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;

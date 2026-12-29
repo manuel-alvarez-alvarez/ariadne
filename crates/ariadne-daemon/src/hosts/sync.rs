@@ -2705,6 +2705,60 @@ mod tests {
         assert_eq!(sent["host_limits"]["cpu_percent"]["hold"], 90.0);
     }
 
+    /// The settings `PortableConfigDto` of a worker of an older version, which
+    /// refuses a field it does not know.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OlderConfig {
+        delete_merged_branches: bool,
+        delete_merged_worktrees: bool,
+        auto_switch: bool,
+        exhausted_patterns: Vec<String>,
+        log_filter: String,
+        telemetry_samples_days: i64,
+        telemetry_logs_days: i64,
+        telemetry_rollups_days: i64,
+        acp_registry_url: String,
+        acp_agents: Vec<serde_json::Value>,
+        agent_flags: std::collections::BTreeMap<String, Vec<String>>,
+        host_limits: HostLimitsDto,
+        ai_failure_diagnosis: bool,
+    }
+
+    /// A push names the agent limit only where it is set, so a worker of an
+    /// older version takes the push of a daemon that keeps the default. It
+    /// refuses a set limit, which it cannot apply, by its name.
+    #[test]
+    fn an_older_worker_accepts_a_push_with_the_default_agent_limit() {
+        let mut config = ariadne_api::hosts::PortableConfigDto {
+            delete_merged_branches: true,
+            delete_merged_worktrees: true,
+            auto_switch: true,
+            exhausted_patterns: Vec::new(),
+            log_filter: "info".into(),
+            telemetry_samples_days: 1,
+            telemetry_logs_days: 1,
+            telemetry_rollups_days: 1,
+            acp_registry_url: String::new(),
+            acp_agents: Vec::new(),
+            agent_flags: Default::default(),
+            host_limits: HostLimitsDto::default(),
+            host_agent_limit: None,
+            ai_failure_diagnosis: false,
+        };
+        let push = |config: &PortableConfigDto| {
+            serde_json::from_str::<OlderConfig>(&serde_json::to_string(config).unwrap())
+        };
+        assert!(push(&config).is_ok());
+        config.host_agent_limit = Some(3);
+        let refused = push(&config).err().unwrap().to_string();
+        assert!(
+            refused.contains("unknown field `host_agent_limit`"),
+            "{refused}"
+        );
+    }
+
     /// Only the refusal of an older worker that does not know `host_limits`
     /// sends the default limits again without them. Custom limits fail.
     #[test]

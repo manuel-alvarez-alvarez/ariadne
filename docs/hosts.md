@@ -185,8 +185,11 @@ that waits on a held host says so in its reason, for example "Waiting: host
 malvarez is over capacity (memory 92 %)". The task starts by itself when the
 load drops. No action from you is necessary.
 
+A host starts one agent at a time, and it has a limit on the agents at work.
+A task that waits for one of these says so in its reason too.
+
 The levels are in the `[host_limits]` section of the local daemon's
-`config.toml`. The local daemon pushes them to each host. See
+`config.toml`, and the agent limit is its `host_agent_limit` key. The local daemon pushes them to each host. See
 [Host limits](configuration.md#host-limits).
 
 ## What a host knows of the fleet

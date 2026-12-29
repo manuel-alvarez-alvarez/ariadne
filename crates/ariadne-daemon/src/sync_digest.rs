@@ -378,6 +378,7 @@ mod tests {
             acp_agents: agents,
             agent_flags: BTreeMap::new(),
             host_limits: HostLimitsDto::default(),
+            host_agent_limit: None,
             ai_failure_diagnosis: false,
         }
     }

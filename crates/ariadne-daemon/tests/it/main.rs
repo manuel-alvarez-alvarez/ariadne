@@ -19,6 +19,7 @@ mod acp_terminal;
 mod adapters;
 mod agent_install;
 mod agent_set_sync;
+mod agent_starts;
 mod agents;
 mod ai_gateways;
 mod ai_permissions;

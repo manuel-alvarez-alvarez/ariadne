@@ -46,6 +46,7 @@ pub(crate) fn timeouts() -> Timeouts {
     Timeouts {
         host_check: RUNS_OUT / 10,
         host_hold_settle: RUNS_OUT / 3,
+        agent_start_settle: RUNS_OUT / 10,
         full_reconcile: TIMEOUT * 2,
         cancel_grace: RUNS_OUT,
         turn_end_grace: RUNS_OUT,
@@ -559,7 +560,11 @@ async fn a_host_reports_its_stats_and_holds_on_the_pushed_limits() {
         ),
     )
     .unwrap();
-    std::fs::write(home.join("config.toml"), format!("[host_limits]\n{FULL}")).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("host_agent_limit = 3\n[host_limits]\n{FULL}"),
+    )
+    .unwrap();
     let source = harness()
         .home(home)
         .timeouts(Timeouts {
@@ -576,6 +581,11 @@ async fn a_host_reports_its_stats_and_holds_on_the_pushed_limits() {
     })
     .await;
     assert_eq!(pushed["load_per_core"], json!({"warn": null, "hold": null}));
+    assert_eq!(
+        far.launcher.cfg.live_settings().host_agent_limit,
+        Some(3),
+        "the agent limit goes with the same push"
+    );
     let far_host = eventually_some(TIMEOUT, "the far host held", || async {
         let host = listed(&source).await;
         host.held.then_some(host)

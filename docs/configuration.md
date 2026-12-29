@@ -58,6 +58,9 @@ ai_failure_diagnosis = true        # ask the AI permission model, on its
                                     # failed session's error (default false).
                                     # Never changes auto_switch or
                                     # exhausted_patterns; see Failure diagnosis.
+host_agent_limit = 8               # the most agents at work on one host; 0 is no
+                                   # limit (default: half the logical cores of
+                                   # each host, at least 2); see Host limits
 gh_bin = "/opt/homebrew/bin/gh"    # the `gh` the GitHub integration runs
                                    # (default: gh on this daemon's PATH)
 ssh_bin = "/usr/bin/ssh"           # the `ssh` each ssh:// host's forward runs
@@ -122,7 +125,27 @@ While a metric is at its hold level, the host is held:
   capacity (memory 92 %)".
 
 A metric leaves `hold` only after it stays below its hold level for 60
-seconds. The waiting work then starts by itself.
+seconds. The waiting work then starts by itself, one agent at a time.
+
+After each start of an agent, a host waits 30 seconds and takes a new load
+sample before it starts the next one. So the load of the first agents can
+hold the later starts. This applies to every start, not only to those after
+a hold. A task that waits for this says "Waiting: host malvarez starts one
+agent at a time".
+
+`host_agent_limit` sets the most agents at work on one host. An agent that is
+idle does not count, and neither do orchestrators. The default is half of the
+logical cores of each host, and at least 2, because one build can use every
+core. Set it to `0` for no limit. A task that waits for a place says
+"Waiting: host malvarez is at its agent limit (8)". It starts when an agent
+stops work. An agent that already runs is never stopped or paused.
+
+A turn that you give an idle agent does not wait, so it can bring a host
+above the limit.
+
+Waiting work starts in one order: first the next column of a task under way,
+then new tasks. In each group, the oldest starts first. The rules are in
+[the scheduler spec](../specs/009-scheduler-attention-and-watchdogs.md).
 
 The local daemon pushes its limits to each host with the other settings
 below. So one set of limits applies to every machine, and each machine holds
@@ -357,7 +380,8 @@ item when it becomes `ready`. The rules are in
 [spec 041, part B](../specs/041-daemon-link.md).
 
 The daemon also sends portable configuration from its `config.toml` and explicit agent flags.
-This includes `[host_limits]` and `ai_failure_diagnosis`.
+This includes `[host_limits]`, `host_agent_limit` and `ai_failure_diagnosis`.
+A host of an older version refuses a `host_agent_limit` that you set, and its sync shows `failed`. Update that host, or remove the key.
 Host checks detect later changes automatically.
 Cleanup policies, model switching, logging, and telemetry retention update on the worker immediately.
 An existing retention job uses the new cutoff on its next pass.

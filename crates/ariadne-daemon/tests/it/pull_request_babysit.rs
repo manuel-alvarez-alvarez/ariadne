@@ -2256,3 +2256,159 @@ async fn a_held_host_starts_no_keeper_until_the_hold_lifts() {
 async fn a_held_host_starts_no_reviewer_until_the_hold_lifts() {
     a_held_host_starts_the_operation_when_the_hold_lifts(Seat::Reviewer).await;
 }
+
+/// A harness that runs one agent at a time, with a calm sample in and no wait
+/// between two starts but for a newer sample (009, rules 53 and 54), and the
+/// request that the stub forge shows.
+async fn one_agent_at_a_time(stub: &StubForgeCli) -> (Harness, String, String) {
+    use crate::agent_starts::{CALM, push_agent_limit, sample};
+    let h = harness()
+        .timeouts(Timeouts {
+            cancel_grace: RUNS_OUT / 10,
+            forge_wake_debounce: RUNS_OUT / 100,
+            agent_start_settle: Duration::ZERO,
+            ..crate::host_load::timeouts()
+        })
+        .scheduler()
+        .forge_cli(stub)
+        .await;
+    push_agent_limit(&h, 1).await;
+    sample(&h, CALM);
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown {
+        author: "dependabot[bot]",
+        ..Shown::open(&head)
+    }));
+    let repo = repository(&h, &path).await;
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
+    (h, repo, head)
+}
+
+/// Ask for `seat` on the request. Answers the request and the task of the
+/// operation.
+async fn ask_for(h: &Harness, repo: &str, seat: Seat) -> (String, String) {
+    let body = json!({"asked": true, "model": PIN});
+    let asked: Value = h
+        .json(put_json(&ask_route(repo, seat), body), StatusCode::OK)
+        .await;
+    let id = asked["id"].as_str().unwrap().to_string();
+    let kind = match seat {
+        Seat::Keeper => "babysit",
+        _ => "review",
+    };
+    let row: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    let task = row["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|operation| operation["operation"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} operation: {row}"))["task_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (id, task)
+}
+
+async fn task_reason(h: &Harness, task: &str) -> String {
+    let dto: Value = h.get(&format!("/v1/tasks/{task}")).await;
+    dto["reason"].as_str().unwrap_or_default().to_string()
+}
+
+/// While the agent of one operation is at work, the operation of the other
+/// seat waits for the limit and spends no launch. It starts when that agent
+/// ends its turn.
+async fn an_operation_waits_for_a_place(at_work: Seat, waits: Seat) {
+    use crate::agent_starts::{CALM, full_pass, hold_turns, sample, waits_for_limit};
+    let stub = stub_forge_cli(json!([]));
+    let (h, repo, _) = one_agent_at_a_time(&stub).await;
+    let release = h.at("release");
+    hold_turns(&h, "", &release);
+    let (id, _) = ask_for(&h, &repo, at_work).await;
+    let of = async |seat: Seat| {
+        let mut all = sessions(&h, &id).await;
+        all.retain(|s| s.seat() == Some(seat));
+        all
+    };
+    eventually(TIMEOUT, "the first operation at work", async || {
+        of(at_work)
+            .await
+            .iter()
+            .any(|s| !h.prompts_to(s).is_empty())
+    })
+    .await;
+    sample(&h, CALM);
+    let (_, task) = ask_for(&h, &repo, waits).await;
+    for _ in 0..=SPAWN_RETRY_BUDGET {
+        full_pass(&h).await;
+    }
+    assert!(of(waits).await.is_empty());
+    let reason = task_reason(&h, &task).await;
+    assert!(waits_for_limit(&reason, 1), "{reason}");
+
+    std::fs::write(&release, "").unwrap();
+    idle_seat(&h, &id, waits, &[]).await;
+    assert_eq!(task_reason(&h, &task).await, "");
+}
+
+#[tokio::test]
+async fn a_babysit_operation_waits_for_a_place_under_the_agent_limit() {
+    an_operation_waits_for_a_place(Seat::Reviewer, Seat::Keeper).await;
+}
+
+#[tokio::test]
+async fn a_review_operation_waits_for_a_place_under_the_agent_limit() {
+    an_operation_waits_for_a_place(Seat::Keeper, Seat::Reviewer).await;
+}
+
+/// The news of a request gives its idle agent a turn, which takes a place
+/// too: it waits while the host is at its limit, and goes out once.
+#[tokio::test]
+async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
+    use crate::agent_starts::{CALM, full_pass, hold_turns, sample, waits_for_limit};
+    let stub = stub_forge_cli(json!([]));
+    let (h, repo, head) = one_agent_at_a_time(&stub).await;
+    let (id, task) = ask_for(&h, &repo, Seat::Keeper).await;
+    let keeper = idle_keeper(&h, &id).await;
+    let release = h.at("release");
+    hold_turns(&h, "", &release);
+    sample(&h, CALM);
+    ask_for(&h, &repo, Seat::Reviewer).await;
+    eventually(TIMEOUT, "the reviewer at work", async || {
+        sessions(&h, &id)
+            .await
+            .iter()
+            .any(|s| s.seat() == Some(Seat::Reviewer) && !h.prompts_to(s).is_empty())
+    })
+    .await;
+
+    stub.reprogram(script(&Shown {
+        author: "dependabot[bot]",
+        updated_at: "2026-10-02T00:00:00Z",
+        comments: json!([
+            {"id": 301, "user": {"login": "alice"}, "body": "One nit.",
+             "created_at": "2099-10-02T00:00:00Z"}
+        ]),
+        ..Shown::open(&head)
+    }));
+    let told = |id: &str| {
+        h.prompts_to(&keeper)
+            .iter()
+            .filter(|prompt| prompt.contains(id))
+            .count()
+    };
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the news to wait", async || {
+        waits_for_limit(&task_reason(&h, &task).await, 1)
+    })
+    .await;
+    full_pass(&h).await;
+    assert_eq!(told("ic-301"), 0);
+    assert!(waits_for_limit(&task_reason(&h, &task).await, 1));
+
+    std::fs::write(&release, "").unwrap();
+    eventually(TIMEOUT, "the news to reach the keeper", async || {
+        told("ic-301") == 1
+    })
+    .await;
+    assert_eq!(task_reason(&h, &task).await, "");
+}

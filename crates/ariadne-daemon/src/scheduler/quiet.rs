@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use ariadne_core::{AttentionReason, PromptKind, Seat, SessionStatus};
 use ariadne_store::{AgentSession, Store};
 
+use super::starts::{Item, Rank, Start, is_paced};
 use super::{QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET};
 
 /// What the watchdog has already done about one session's silence.
@@ -111,8 +112,20 @@ impl super::Scheduler {
             if self.launcher.cfg.load.held_reason().is_some() {
                 return Ok(());
             }
+            if self.quiet_start_waits(session, Start::Work).await? {
+                return Ok(());
+            }
             return self.relaunch_wedged(session, resume).await;
         }
+        // An idle agent that has had no nudge waits for a place to take its
+        // turn, and is not stalled while it does.
+        if !done.nudged
+            && session.status() == SessionStatus::Idle
+            && self.quiet_start_waits(session, Start::Turn).await?
+        {
+            return Ok(());
+        }
+        let done = self.quiet.entry(session.id.clone()).or_default();
         if quiet_secs >= QUIET_FLAG_SECS {
             // A flag raised for the user is left where it is: what
             // `waiting_user` says — a message written to them, a request that
@@ -151,6 +164,30 @@ impl super::Scheduler {
             None => self.hand_prompt(session, resume.to_string()),
         };
         Ok(())
+    }
+
+    /// Whether the relaunch or the nudge of a quiet agent waits as other
+    /// starts do. An orchestrator's never does.
+    async fn quiet_start_waits(
+        &mut self,
+        session: &AgentSession,
+        start: Start,
+    ) -> anyhow::Result<bool> {
+        if !is_paced(session) {
+            return Ok(false);
+        }
+        let (id, item) = match (&session.pull_request_id, &session.task_id) {
+            (Some(pull), task) => (
+                task.as_ref().unwrap_or(pull),
+                Item::PullRequest(pull.clone()),
+            ),
+            (None, Some(task)) => (task, Item::Task(task.clone())),
+            (None, None) => return Ok(false),
+        };
+        Ok(self
+            .blocked(Rank::under_way(id), item, start, Some(&session.id))
+            .await?
+            .is_some())
     }
 
     /// Whether the agent is between turns. The row says running from the

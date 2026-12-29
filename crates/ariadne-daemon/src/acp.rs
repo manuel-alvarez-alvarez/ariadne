@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -367,6 +367,39 @@ struct Prompt {
     /// `prompt_kind` on `user_prompt_submit`.
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
+}
+
+/// A prompt on its way to the driver, and the place it takes among the
+/// agents at work until its turn is over.
+struct QueuedPrompt {
+    prompt: Prompt,
+    work: Work,
+}
+
+/// One prompt queued or in its turn. Its drop ends the work and tells the
+/// scheduler, whichever way the prompt went.
+struct Work {
+    pending: Arc<AtomicUsize>,
+    scheduler: Option<mpsc::UnboundedSender<SchedEvent>>,
+}
+
+impl Work {
+    fn new(pending: &Arc<AtomicUsize>, inner: &Inner) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self {
+            pending: pending.clone(),
+            scheduler: inner.scheduler.get().cloned(),
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::SeqCst);
+        if let Some(tx) = &self.scheduler {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
 }
 
 /// A value this build knows, or None for one it does not: a turn file
@@ -793,7 +826,9 @@ struct RunningAgent {
     /// Console input for this agent: each send becomes a `session/prompt`,
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
-    prompts: mpsc::UnboundedSender<Prompt>,
+    prompts: mpsc::UnboundedSender<QueuedPrompt>,
+    /// How many prompts are queued or in their turn ([`Work`]).
+    pending: Arc<AtomicUsize>,
     switches: mpsc::UnboundedSender<ConfigSwitch>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
@@ -1224,6 +1259,30 @@ impl AcpRuntime {
         Some(turn.running || turn.owed)
     }
 
+    /// Whether this session's agent is at work (009, rule 54): it owes a turn,
+    /// or a prompt waits for it. False where no agent is driven here.
+    pub(crate) async fn at_work(&self, session_id: &str) -> bool {
+        let (turn, pending) = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            let Some(agent) = running.get(session_id) else {
+                return false;
+            };
+            (agent.turn.clone(), agent.pending.clone())
+        };
+        if pending.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let turn = turn.lock().await;
+        turn.running || turn.owed
+    }
+
+    /// Tell the scheduler that an agent at work can have stopped.
+    fn agent_stopped(&self) {
+        if let Some(tx) = self.inner.scheduler.get() {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
+
     /// What resolves once the session's running turn stops, or once
     /// [`Timeouts::turn_end_grace`] runs out, whichever comes first. `None`
     /// where no turn runs here for the session: nothing is left to wait on.
@@ -1494,11 +1553,14 @@ impl AcpRuntime {
         {
             return Ok(());
         }
-        let sent = agent.prompts.send(Prompt {
-            text,
-            source: PromptSource::Daemon,
-            delivery,
-            kind,
+        let sent = agent.prompts.send(QueuedPrompt {
+            prompt: Prompt {
+                text,
+                source: PromptSource::Daemon,
+                delivery,
+                kind,
+            },
+            work: Work::new(&agent.pending, &self.inner),
         });
         if sent.is_err()
             && let Some(key) = &key
@@ -1584,12 +1646,16 @@ impl AcpRuntime {
     /// Errs where there is nobody here to hear it: no agent runs for this
     /// session.
     pub(crate) fn send_input(&self, session_id: &str, text: String) -> Result<()> {
-        let (prompts, permission) = {
+        let (prompts, pending, permission) = {
             let running = self.inner.running.lock().expect("acp registry lock");
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
-            (agent.prompts.clone(), agent.permission.clone())
+            (
+                agent.prompts.clone(),
+                agent.pending.clone(),
+                agent.permission.clone(),
+            )
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
             return reply.send(text).map_err(|_| {
@@ -1597,11 +1663,14 @@ impl AcpRuntime {
             });
         }
         prompts
-            .send(Prompt {
-                text,
-                source: PromptSource::Console,
-                delivery: None,
-                kind: None,
+            .send(QueuedPrompt {
+                prompt: Prompt {
+                    text,
+                    source: PromptSource::Console,
+                    delivery: None,
+                    kind: None,
+                },
+                work: Work::new(&pending, &self.inner),
             })
             .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
     }
@@ -1955,6 +2024,7 @@ impl AcpRuntime {
                     launch_id: launch.launch_id.clone(),
                     stop,
                     prompts,
+                    pending: Arc::default(),
                     switches,
                     queued_messages: HashSet::new(),
                     permission: permission.clone(),
@@ -2246,6 +2316,7 @@ impl AcpRuntime {
             .entry(session_id.to_string())
             .or_default()
             .push((agent.launch_id, agent.ended));
+        self.agent_stopped();
     }
 
     /// What resolves once every agent taken down for this session is reaped.
@@ -2307,7 +2378,7 @@ impl AcpRuntime {
         mut child: Option<Child>,
         io: DriverIo,
         stopped: oneshot::Receiver<()>,
-        prompts: mpsc::UnboundedReceiver<Prompt>,
+        prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
         switches: mpsc::UnboundedReceiver<ConfigSwitch>,
     ) {
         let active_turn = io
@@ -2692,6 +2763,7 @@ impl AcpRuntime {
                 session_id: launch.session_id.clone(),
                 launch_id: launch.launch_id.clone(),
             });
+            let _ = tx.send(SchedEvent::AgentStopped);
         }
     }
 }
@@ -4203,7 +4275,7 @@ async fn run_protocol(
     rpc: &mut Rpc,
     cwd: &Path,
     config: &LaunchConfig,
-    prompts: mpsc::UnboundedReceiver<Prompt>,
+    prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
     switches: mpsc::UnboundedReceiver<ConfigSwitch>,
 ) -> Result<()> {
     if rpc.effects.is_some() {
@@ -4373,7 +4445,7 @@ async fn run_protocol(
 async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
-    mut prompts: mpsc::UnboundedReceiver<Prompt>,
+    mut prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
     mut switches: mpsc::UnboundedReceiver<ConfigSwitch>,
     mut options: Vec<v1::SessionConfigOption>,
 ) -> Result<()> {
@@ -4421,7 +4493,7 @@ async fn serve_with_input(
             }
             prompt = prompts.recv(), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
-                    Some(prompt) => {
+                    Some(QueuedPrompt { prompt, work: _work }) => {
                         if !claim_message(rpc, &prompt).await {
                             continue;
                         }
@@ -5357,6 +5429,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
 
     rpc.turn.lock().await.owed = false;
+    rpc.sink.runtime.agent_stopped();
     rpc.turn_ended.notify_waiters();
     report(&rpc.reports, TurnReport::TurnEnded);
     Ok(())

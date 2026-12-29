@@ -6709,7 +6709,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, on the pin of the task's first column.",
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the pin\nof the task's first column.",
         "operationId": "start_of_task",
         "parameters": [
           {
@@ -6735,7 +6735,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or there is no change, worktree or model"
+            "description": "one runs already, there is no change or model, or no worktree can be cut"
           }
         }
       }
@@ -13210,6 +13210,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "host_agent_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most agents at work on one host for tasks and requests. 0 is no\nlimit. Left out, each host uses half of its logical cores, and at\nleast 2. A worker of an older version refuses the field, so it is\nsent only where it is set.",
+            "minimum": 0
           },
           "host_limits": {
             "$ref": "#/components/schemas/HostLimitsDto",

@@ -29,6 +29,7 @@ use crate::forge::{
     poll::{wants_babysit_session, wants_session},
 };
 
+use super::starts::{Item, Rank, Start};
 use super::{QUIET_NUDGE_SECS, SPAWN_RETRY_BUDGET};
 
 /// How long the tick waits before it retries a failed cleanup or reads an
@@ -41,8 +42,9 @@ const CLEANUP_RETRY: Duration = Duration::from_secs(60);
 const SITUATION: &str = "pull_request";
 
 impl super::Scheduler {
-    /// Reconcile every request from the periodic tick at `now`.
-    pub(super) async fn reconcile_pull_requests_at(&mut self, now: Instant) {
+    /// Queue every request for the full pass at `now`: once for each task it
+    /// has work for, at the rank of that task, so its starts keep their order.
+    pub(super) async fn queue_pull_requests(&mut self, now: Instant) {
         let rows = match self
             .store
             .list_pull_requests(PullRequestFilter::default())
@@ -62,8 +64,41 @@ impl super::Scheduler {
             {
                 continue;
             }
-            self.reconcile_pull_request_on_tick(&row.id, now).await;
+            for rank in self.pull_request_ranks(&row).await {
+                self.starts.queue(rank, Item::PullRequest(row.id.clone()));
+            }
         }
+    }
+
+    /// The rank of each task that `row` has work for, or of the request
+    /// itself where it has none.
+    async fn pull_request_ranks(&self, row: &ariadne_store::PullRequestRow) -> Vec<Rank> {
+        let mut ranks: Vec<Rank> = row
+            .origin_task_id
+            .iter()
+            .map(|id| Rank::under_way(id))
+            .collect();
+        for (asked, operation) in [
+            (row.review_asked, PrOperation::Review),
+            (row.babysit_asked, PrOperation::Babysit),
+        ] {
+            if !asked {
+                continue;
+            }
+            let task = self
+                .store
+                .active_pr_task(&row.repository_id, row.number, operation)
+                .await;
+            if let Ok(Some(task)) = task
+                && let Ok(rank) = self.operation_rank(&task).await
+            {
+                ranks.push(rank);
+            }
+        }
+        if ranks.is_empty() {
+            ranks.push(Rank::new_work(&row.id));
+        }
+        ranks
     }
 
     /// One request reconciled, with nowhere to hand an error but the log.
@@ -72,7 +107,7 @@ impl super::Scheduler {
     }
 
     /// One request reconciled from the periodic tick at `now`.
-    async fn reconcile_pull_request_on_tick(&mut self, id: &str, now: Instant) {
+    pub(super) async fn reconcile_pull_request_on_tick(&mut self, id: &str, now: Instant) {
         self.reconcile_pull_request_at(id, Some(now)).await;
     }
 
@@ -520,7 +555,14 @@ impl super::Scheduler {
             return Ok(());
         };
         let login = integration.login.clone().unwrap_or_default();
-        self.tell_pull_request(&keeper, pull, &login).await?;
+        self.tell_pull_request(
+            &keeper,
+            pull,
+            &login,
+            Some(&task),
+            Rank::under_way(&task.id),
+        )
+        .await?;
         Ok(())
     }
 
@@ -738,6 +780,8 @@ impl super::Scheduler {
         session: &AgentSession,
         pull: &PullRequest,
         login: &str,
+        task: Option<&Task>,
+        rank: Rank,
     ) -> anyhow::Result<bool> {
         if !matches!(
             session.status(),
@@ -768,6 +812,15 @@ impl super::Scheduler {
             self.store
                 .set_pull_request_told(&pull.id, recovered)
                 .await?;
+        }
+        let due = forced || !news.is_empty();
+        let place = (rank, Item::PullRequest(pull.id.clone()));
+        if self.turn_held(session, task, place, due).await? {
+            // The turn is still owed once the agent has a place.
+            if forced {
+                self.launcher.live.ask_keeper_turn(&pull.id);
+            }
+            return Ok(false);
         }
         if news.is_empty() {
             if !forced {
@@ -861,7 +914,12 @@ impl super::Scheduler {
         // A held host starts no review session, and keeps the one at work
         // (037): the operation's task says why it waits.
         if self
-            .pull_request_held(owner, running.is_none() || restarts)
+            .pull_request_held(
+                pull,
+                owner,
+                running.is_none() || restarts,
+                running.as_ref().map(|s| s.id.as_str()),
+            )
             .await?
         {
             return Ok(());
@@ -929,7 +987,15 @@ impl super::Scheduler {
             .map(|(_, reason)| reason)
             .or_else(|| pushed.then_some("new head"))
             .or_else(|| (!round.is_empty()).then_some("thread reply"));
+        let place = (
+            self.owner_rank(pull, owner).await?,
+            Item::PullRequest(pull.id.clone()),
+        );
+        let waits = self
+            .turn_held(&session, owner.map(|o| &o.task), place, reason.is_some())
+            .await?;
         if session.status() == SessionStatus::Idle
+            && !waits
             && let Some(reason) = reason
         {
             let repo = self.store.get_repository(&pull.repository_id).await?;
@@ -1051,7 +1117,12 @@ impl super::Scheduler {
                 || owner.is_some_and(|o| session.task_id.as_deref() != Some(o.task.id.as_str()))
         });
         if self
-            .pull_request_held(owner, running.is_none() || restarts)
+            .pull_request_held(
+                pull,
+                owner,
+                running.is_none() || restarts,
+                running.as_ref().map(|s| s.id.as_str()),
+            )
             .await?
         {
             return Ok(());
@@ -1089,7 +1160,9 @@ impl super::Scheduler {
             session.status(),
             SessionStatus::Running | SessionStatus::Idle
         ) {
-            self.tell_pull_request(&session, pull, &login).await?;
+            let rank = self.owner_rank(pull, owner).await?;
+            self.tell_pull_request(&session, pull, &login, owner.map(|o| &o.task), rank)
+                .await?;
         }
         if session.status() == SessionStatus::Running {
             let repo = self.store.get_repository(&pull.repository_id).await?;
@@ -1105,17 +1178,43 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// Whether a held host holds back a session that `starts` for a
-    /// request (037). The operation's task, where there is one, keeps why
-    /// it waits, and the wait clears once nothing is held back.
+    /// Whether a session that `starts` for a request waits (009): for the
+    /// hold of the host, the agent limit or the pacing. The operation's
+    /// task, where there is one, keeps why it waits, and the wait clears once
+    /// nothing is held back. `session` is the one the start replaces.
     async fn pull_request_held(
-        &self,
+        &mut self,
+        pull: &PullRequest,
         owner: Option<&PrOperationOwner>,
         starts: bool,
+        session: Option<&str>,
     ) -> anyhow::Result<bool> {
+        let start = starts.then_some(Start::Work);
+        let item = Item::PullRequest(pull.id.clone());
+        let rank = self.owner_rank(pull, owner).await?;
         match owner {
-            Some(owner) => self.held_back(&owner.task, starts).await,
-            None => Ok(starts && self.launcher.cfg.load.held_reason().is_some()),
+            Some(owner) => {
+                self.held_back(&owner.task, (rank, item), start, session)
+                    .await
+            }
+            None => Ok(starts
+                && self
+                    .blocked(rank, item, Start::Work, session)
+                    .await?
+                    .is_some()),
+        }
+    }
+
+    /// The rank of the operation `owner` runs on `pull`, or of the request
+    /// where no operation task stands behind the ask.
+    async fn owner_rank(
+        &self,
+        pull: &PullRequest,
+        owner: Option<&PrOperationOwner>,
+    ) -> anyhow::Result<Rank> {
+        match owner {
+            Some(owner) => self.operation_rank(&owner.task).await,
+            None => Ok(Rank::new_work(&pull.id)),
         }
     }
 

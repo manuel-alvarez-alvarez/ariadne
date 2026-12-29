@@ -152,7 +152,7 @@ impl super::Scheduler {
 /// under its own id, and `launched_at` for the launch itself. A row none of
 /// them dates recently has been starting for longer than the window, whatever
 /// wrote it.
-fn starting_up(session: &AgentSession) -> bool {
+pub(super) fn starting_up(session: &AgentSession) -> bool {
     if session.status() != SessionStatus::Starting {
         return false;
     }

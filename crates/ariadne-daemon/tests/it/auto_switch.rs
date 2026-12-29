@@ -549,3 +549,33 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
         .count();
     assert_eq!(switches, 1);
 }
+
+/// The switch of an exhausted task agent to another agent starts a process,
+/// so it waits for the hold of the host as any other start does (009, rule 53).
+#[tokio::test]
+async fn the_switch_of_an_exhausted_agent_waits_for_the_hold() {
+    use crate::agent_starts::{CALM, sample};
+    let world = world(codex_error(), true, &["other"]).await;
+    let h = &world.h;
+    rank(
+        h,
+        &[
+            ("codex:old", ModelRank::Balanced),
+            ("other:old-model", ModelRank::Balanced),
+        ],
+    )
+    .await;
+    sample(h, 95.0);
+    let scheduler = start_scheduler(&world);
+    scheduler
+        .send(SchedEvent::StartSettleForTest(std::time::Duration::ZERO))
+        .unwrap();
+    scheduler.send(SchedEvent::FullReconcile).unwrap();
+    scheduler::flush_for_test(&scheduler).await;
+    let switched = h.store.switched_successor(&world.agent.id).await.unwrap();
+    assert!(switched.is_none(), "{switched:?}");
+
+    sample(h, CALM);
+    let next = successor(h, &world.agent).await;
+    assert_eq!(next.model, "other:old-model");
+}
