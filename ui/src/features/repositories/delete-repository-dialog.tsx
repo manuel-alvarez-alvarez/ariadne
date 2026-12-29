@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react"
 import { toast } from "sonner"
 
 import type { RepositoryDto } from "@/api"
@@ -9,7 +10,9 @@ export function DeleteRepositoryDialog({
   open,
   onOpenChange,
   repository,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof DeleteDialog>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   repository: RepositoryDto | null
@@ -18,6 +21,7 @@ export function DeleteRepositoryDialog({
 
   return (
     <DeleteDialog
+      finalFocus={finalFocus}
       open={open}
       onOpenChange={onOpenChange}
       title={`Remove “${repository?.path}”?`}

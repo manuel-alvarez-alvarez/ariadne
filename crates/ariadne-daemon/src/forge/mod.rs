@@ -12,6 +12,7 @@ pub mod live;
 pub mod news;
 pub mod poll;
 pub mod pulls;
+pub mod reads;
 pub mod tunnel;
 
 use std::path::{Path, PathBuf};

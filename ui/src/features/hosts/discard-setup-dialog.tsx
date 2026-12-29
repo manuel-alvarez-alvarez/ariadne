@@ -3,13 +3,16 @@
  * It deletes the saved record only. Files on the remote machine stay.
  */
 
+import type { ComponentProps } from "react"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { useDiscardSetup } from "./queries"
 
 export function DiscardSetupDialog({
   name,
+  finalFocus,
   onClose,
 }: {
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
   /** The setup to discard; null while the dialog is closed. */
   name: string | null
   onClose: () => void
@@ -17,6 +20,7 @@ export function DiscardSetupDialog({
   const discard = useDiscardSetup()
   return (
     <ConfirmDialog
+      finalFocus={finalFocus}
       open={name !== null}
       onClose={() => {
         discard.reset()

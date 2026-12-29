@@ -15,7 +15,7 @@
  * cannot be taken back is never the quieter one on screen.
  */
 
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 
 import { ErrorState } from "@/components/error-state"
 import { Button } from "@/components/ui/button"
@@ -43,6 +43,7 @@ export function ConfirmDialog({
   error,
   errorTitle = "The daemon refused",
   className,
+  finalFocus,
   onConfirm,
 }: {
   open: boolean
@@ -62,6 +63,7 @@ export function ConfirmDialog({
   error?: unknown
   errorTitle?: string
   className?: string
+  finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"]
   onConfirm: () => void
 }) {
   return (
@@ -71,7 +73,7 @@ export function ConfirmDialog({
         if (!next) onClose()
       }}
     >
-      <DialogContent className={className}>
+      <DialogContent className={className} finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

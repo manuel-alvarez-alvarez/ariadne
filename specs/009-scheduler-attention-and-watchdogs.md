@@ -2,7 +2,7 @@
 id: scheduler-attention-and-watchdogs
 status: current
 updated: 2026-12-29
-areas: [daemon]
+areas: [daemon, store]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
   - crates/ariadne-daemon/tests/it/task_moves.rs
@@ -26,6 +26,7 @@ tests:
   - crates/ariadne-daemon/src/scheduler/auto_retry.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/tests/it/explanations.rs
+  - crates/ariadne-daemon/tests/it/ended_tasks.rs
 ---
 
 # Scheduler, attention and watchdogs
@@ -397,9 +398,37 @@ the ACP runtime that takes a prompt (021).
     clears when the task starts its work. A full pass runs when the interval
     ends, when the newer sample comes, and when an agent stops work. So
     waiting work does not wait for the periodic tick.
+57. A full pass queues an ended task without a local goal only while it has
+    work left: a live session, or a cleanup (030) that the daemon has not
+    recorded as complete. So a pass after that cleanup starts no `git`
+    process and reads no task list for the task.
+    - A cleanup is complete when everything it was asked to take down is
+      gone. A failed kill or a failed removal of a worktree or a branch
+      records nothing, so the next pass tries again.
+    - A repository whose directory is missing has no branch to delete. The
+      daemon starts no `git` for that branch, and the cleanup is complete
+      once no worktree is left. A branch of a directory that comes back
+      stays. A worktree that the daemon cannot remove stays queued.
+    - The record says what was taken down. A finished task whose worktree
+      and branch were kept is queued again when the settings ask for their
+      removal.
+    - A new status, a new worktree or a new or revived session removes the
+      record. An explainer session (044) does not, since it leaves nothing
+      to clean.
+    - A far task, the task of a pull request operation and a draft that no
+      source authorized owe no cleanup here.
+
+    The dependents of a task are read off its dependencies, not off the list
+    of every task.
 
 ## Acceptance criteria
 
+- Rule 57, no `git` and no task list after the cleanup:
+  `ended_tasks::a_pass_after_the_cleanup_of_ended_tasks_starts_no_git_and_reads_no_task_list`.
+  A failed removal: `ended_tasks::a_failed_cleanup_stays_queued_until_it_succeeds`.
+  A missing repository: `ended_tasks::a_missing_repository_leaves_no_branch_to_delete`.
+  What queues a cleaned task again:
+  `ended_tasks::an_ended_task_is_queued_again_only_for_new_cleanup_work`.
 - Rule 52: `explanations::a_turn_that_ends_with_no_submission_fails_the_explanation_and_starts_nothing`,
   `explanations::a_session_that_dies_fails_the_explanation_and_is_not_resumed`,
   `explanations::an_explainer_whose_process_is_gone_fails_at_the_next_pass`,

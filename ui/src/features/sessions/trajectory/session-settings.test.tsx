@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** The mode and the options in the status rows of the console (015, rule 136). */
+/** The mode and the options in the plus menu of the console (015, rule 136). */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -64,37 +64,63 @@ function console_(session: Partial<Session> = {}) {
   act(() => latestSource().emit("snapshot", state))
 }
 
-async function openMenu() {
-  await userEvent
-    .setup({ delay: null })
-    .click(await screen.findByRole("button", { name: "Mode and options" }))
-  return screen.findByRole("menu")
+/** Open the plus menu, and the values of the setting `name` in it. */
+async function openValues(name: string) {
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "Commands and session actions" }))
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }))
+  return screen.findByRole("radiogroup", { name })
 }
 
-it("lists the modes and each option with its values, and posts the picked one", async () => {
+it("lists the mode and each option with its value, and posts the picked one", async () => {
   console_()
-  const menu = await openMenu()
-  const mode = within(menu).getByRole("group", { name: "Mode" })
-  expect(within(mode).getByRole("menuitemradio", { name: "Code" }).ariaChecked).toBe("true")
-  const effort = within(menu).getByRole("group", { name: "Effort" })
-  expect(within(effort).getByRole("menuitemradio", { name: "Low" }).ariaChecked).toBe("true")
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "Commands and session actions" }))
+  expect(screen.getByRole("button", { name: /^Mode/ }).textContent).toBe("ModeCode")
+  expect(screen.getByRole("button", { name: /^Effort/ }).textContent).toBe("EffortLow")
 
-  fireEvent.click(within(effort).getByRole("menuitemradio", { name: "High" }))
+  await user.click(screen.getByRole("button", { name: /^Effort/ }))
+  const effort = screen.getByRole("radiogroup", { name: "Effort" })
+  expect(within(effort).getByRole("radio", { name: "Low" }).ariaChecked).toBe("true")
+  fireEvent.click(within(effort).getByRole("radio", { name: "High" }))
+
   await waitFor(() => expect(chosen).toEqual([{ option_id: "effort-id", value: "high" }]))
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message the agent" })),
+  )
+})
+
+it("goes back from the values of an option to the whole menu", async () => {
+  console_()
+  await openValues("Effort")
+
+  fireEvent.click(screen.getByRole("button", { name: "Back" }))
+
+  expect(screen.queryByRole("radiogroup")).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Effort/ }))
 })
 
 it("opens with Ctrl+G and picks a mode by keyboard", async () => {
   console_()
-  await screen.findByRole("button", { name: "Mode and options" })
+  await screen.findByRole("button", { name: "Commands and session actions" })
   const user = userEvent.setup({ delay: null })
   screen.getByRole("textbox").focus()
   await user.keyboard("{Control>}g{/Control}")
-  const menu = await screen.findByRole("menu")
-  const ask = within(menu).getByRole("menuitemradio", { name: "Ask" })
-  await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true))
-  while (document.activeElement !== ask) await user.keyboard("{ArrowDown}")
+  const mode = await screen.findByRole("button", { name: /^Mode/ })
+  await waitFor(() => expect(document.activeElement).toBe(mode))
   await user.keyboard("{Enter}")
+  expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Code" }))
+  await user.keyboard("{ArrowDown}{Enter}")
   await waitFor(() => expect(chosen).toEqual([{ option_id: null, value: "ask" }]))
+})
+
+it("opens nothing with Ctrl+G where the session has no mode and no option", async () => {
+  console_({ mode: null, config_options: [] })
+  screen.getByRole("textbox").focus()
+
+  await userEvent.setup({ delay: null }).keyboard("{Control>}g{/Control}")
+
+  expect(screen.queryByRole("textbox", { name: "Search commands and actions" })).toBeNull()
 })
 
 it("shows a choice as pending until the agent confirms it", async () => {
@@ -117,8 +143,7 @@ it("shows a choice as pending until the agent confirms it", async () => {
     }),
   )
   await waitFor(() => expect(screen.queryByText(/pending/)).toBeNull())
-  const menu = await openMenu()
-  const high = within(menu).getByRole("menuitemradio", { name: "High" })
+  const high = within(await openValues("Effort")).getByRole("radio", { name: "High" })
   expect(high.ariaChecked).toBe("true")
 })
 

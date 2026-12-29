@@ -183,7 +183,7 @@ it("opens a session from the sessions tab on box", async () => {
   const { location } = renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=pull-42&host=box&tab=sessions",
   })
-  fireEvent.click(await screen.findByRole("button", { name: /Open .* session/ }))
+  fireEvent.click(await screen.findByRole("row", { name: /Open .* session/ }))
   expect(location.url).toContain("session=session-42")
   expect(location.url).toContain("host=box")
 })
@@ -443,10 +443,10 @@ it("lists the sessions of every host, each row named by its host, and opens one 
   const { location } = renderScreen(<PullRequestPanel id="repo-local:42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=repo-local%3A42&tab=sessions",
   })
-  const reviewer = await screen.findByRole("button", { name: "Open Reviewer session" })
-  const keeper = await screen.findByRole("button", { name: "Open Keeper session" })
-  expect(within(reviewer.closest("tr") as HTMLElement).getByTitle("Host").textContent).toBe("local")
-  expect(within(keeper.closest("tr") as HTMLElement).getByTitle("Host").textContent).toBe("box")
+  const reviewer = await screen.findByRole("row", { name: /^Open Reviewer session/ })
+  const keeper = await screen.findByRole("row", { name: /^Open Keeper session/ })
+  expect(within(reviewer).getByTitle("Host").textContent).toBe("local")
+  expect(within(keeper).getByTitle("Host").textContent).toBe("box")
   fireEvent.click(keeper)
   expect(location.url).toContain("session=session-box")
   expect(location.url).toContain("host=box")

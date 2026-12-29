@@ -123,9 +123,9 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     other field follows under the gateway's own name, with a list or an object
     as JSON. Escape closes the panel and gives the focus back to the model.
 
-25a. A chat model is one whose `model_type` is `llm`, `vlm` or none. Each chat
-     model row has **Use for coding** or **Remove from coding**, and no other
-     row has either. The control writes the whole list to
+25a. A chat model is one whose `model_type` is `llm`, `vlm` or none. The menu
+     of each chat model row has **Use for coding** or **Remove from coding**,
+     and no other menu has either. The control writes the whole list to
      `PUT /v1/ai-gateways/{name}/coding-models`, in stored order, with an
      added model last. The write leaves out a stored ID that the gateway no
      longer lists as a chat model. A refusal shows its reason.

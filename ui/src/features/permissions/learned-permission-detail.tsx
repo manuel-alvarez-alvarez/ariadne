@@ -15,6 +15,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
+import type { RefObject } from "react"
 import { toast } from "sonner"
 
 import type { LearnedPermissionDto } from "@/api"
@@ -46,7 +47,15 @@ const OUTCOME_TONE = {
   deny: "bg-status-danger-soft text-status-danger-fg",
 } as const
 
-export function LearnedPermissionDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function LearnedPermissionDetail({
+  id,
+  onClose,
+  finalFocus,
+}: {
+  id: string
+  onClose: () => void
+  finalFocus?: RefObject<HTMLElement | null>
+}) {
   const learned = useQuery(learnedPermissionQueryOptions(id))
 
   return (
@@ -56,7 +65,7 @@ export function LearnedPermissionDetail({ id, onClose }: { id: string; onClose: 
         if (!open) onClose()
       }}
     >
-      <SheetContent className="sm:max-w-lg" aria-describedby={undefined}>
+      <SheetContent finalFocus={finalFocus} className="sm:max-w-lg" aria-describedby={undefined}>
         <SheetHeader>
           <SheetTitle>{learned.data ? learned.data.tool_name : `Row ${shortId(id)}`}</SheetTitle>
         </SheetHeader>

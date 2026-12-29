@@ -17,7 +17,7 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowRightLeftIcon, PlayIcon, SkullIcon } from "lucide-react"
-import { useState } from "react"
+import { type ComponentProps, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
 import { z } from "zod"
@@ -32,9 +32,11 @@ import {
 } from "@/components/form-dialog"
 import { IconButton } from "@/components/icon-button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { goalQueryOptions } from "@/features/goals/queries"
 import { modelRefField } from "@/features/models/model-ref"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
+import { taskQueryOptions } from "@/features/tasks/queries"
 import { describeError, shortId } from "@/lib/format"
 
 import { useKillSession, useResumeSession, useSwitchSession } from "./queries"
@@ -73,6 +75,24 @@ export function useResumeAction(host: Host, onResumed?: (session: SessionDto) =>
   }
 }
 
+/** The goal of a worker copy lives elsewhere. Both action surfaces use the same lookup. */
+export function useSessionGoalCancelled(host: Host, session: SessionDto, enabled = true) {
+  const task = useQuery({
+    ...taskQueryOptions(host, session.task_id ?? ""),
+    enabled: enabled && Boolean(session.goal_id && session.task_id),
+  })
+  const waitingForTask = Boolean(session.task_id) && task.isPending
+  const needsGoal = Boolean(session.goal_id) && !task.data?.execution_context
+  const goal = useQuery({
+    ...goalQueryOptions(host, session.goal_id ?? ""),
+    enabled: enabled && needsGoal && !waitingForTask,
+  })
+  return {
+    cancelled: goal.data?.status === "cancelled",
+    checking: needsGoal && (waitingForTask || goal.isPending),
+  }
+}
+
 /** The dialog that starts a session's successor on another agent or model. */
 export function SwitchSessionDialog({
   host,
@@ -80,12 +100,14 @@ export function SwitchSessionDialog({
   open,
   onOpenChange,
   onSwitched,
+  finalFocus,
 }: {
   host: Host
   session: SessionDto
   open: boolean
   onOpenChange: (open: boolean) => void
   onSwitched?: (session: SessionDto) => void
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
 }) {
   const switched = useSwitchSession(host)
   const models = useQuery({ ...modelsQueryOptions(host), enabled: open })
@@ -97,6 +119,7 @@ export function SwitchSessionDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={form.formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         title="Switch session"
         description="Start this session's successor on another model or agent."
         onSubmit={form.handleSubmit((values) => {
@@ -155,6 +178,61 @@ export function SwitchSessionDialog({
   )
 }
 
+/** The confirmation and mutation used by the panel and the table row menu. */
+export function KillSessionDialog({
+  host,
+  session,
+  open,
+  onOpenChange,
+  finalFocus,
+}: {
+  host: Host
+  session: SessionDto
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
+}) {
+  const kill = useKillSession(host)
+  return (
+    <ConfirmDialog
+      open={open}
+      finalFocus={finalFocus}
+      onClose={() => {
+        onOpenChange(false)
+        kill.reset()
+      }}
+      title="Kill this session?"
+      description={
+        <>
+          The agent's process (<code className="font-mono">{shortId(session.id)}</code>) is
+          terminated wherever it got to. Its conversation is kept, so the session can be resumed
+          afterwards.
+        </>
+      }
+      confirmLabel="Kill session"
+      destructive
+      pending={kill.isPending}
+      // The kill is confirmed in a dialog, so its refusal is read there
+      // rather than toasted from behind it — and the rolled-back status is
+      // then next to the reason it rolled back.
+      error={kill.error}
+      errorTitle="Could not kill the session"
+      onConfirm={() => {
+        kill.mutate(session.id, {
+          onSuccess: () => {
+            onOpenChange(false)
+            // What was done, like every other success toast — not the status
+            // it left behind, which the badge on the row already says.
+            toast.success("Session killed", {
+              description: `${shortId(session.id)} · the conversation is kept, so it can be resumed`,
+            })
+          },
+        })
+      }}
+    />
+  )
+}
+
 export function SessionActions({
   host,
   session,
@@ -175,7 +253,6 @@ export function SessionActions({
 }) {
   const [confirmKill, setConfirmKill] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
-  const kill = useKillSession(host)
   const resume = useResumeAction(host, onResumed)
   const live = isLiveStatus(session.status)
 
@@ -207,40 +284,11 @@ export function SessionActions({
         />
       )}
 
-      <ConfirmDialog
+      <KillSessionDialog
+        host={host}
+        session={session}
         open={confirmKill}
-        onClose={() => {
-          setConfirmKill(false)
-          kill.reset()
-        }}
-        title="Kill this session?"
-        description={
-          <>
-            The agent's process (<code className="font-mono">{shortId(session.id)}</code>) is
-            terminated wherever it got to. Its conversation is kept, so the session can be resumed
-            afterwards.
-          </>
-        }
-        confirmLabel="Kill session"
-        destructive
-        pending={kill.isPending}
-        // The kill is confirmed in a dialog, so its refusal is read there
-        // rather than toasted from behind it — and the rolled-back status is
-        // then next to the reason it rolled back.
-        error={kill.error}
-        errorTitle="Could not kill the session"
-        onConfirm={() => {
-          kill.mutate(session.id, {
-            onSuccess: () => {
-              setConfirmKill(false)
-              // What was done, like every other success toast — not the status
-              // it left behind, which the badge on the row already says.
-              toast.success("Session killed", {
-                description: `${shortId(session.id)} · the conversation is kept, so it can be resumed`,
-              })
-            },
-          })
-        }}
+        onOpenChange={setConfirmKill}
       />
       <SwitchSessionDialog
         host={host}

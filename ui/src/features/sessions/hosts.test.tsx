@@ -7,17 +7,20 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { PullRequestDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
+import { Toaster } from "@/components/ui/sonner"
 import { EventStreamProvider } from "@/events/provider"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
-import { errorResponse, renderScreen } from "@/test/harness"
+import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX as BOX_HOST, forgetHosts, LOCAL as LOCAL_HOST_ROW, stubHosts } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { byContent } from "@/test/text-content"
 import { aSnapshot, aTurn, text } from "@/test/trajectory"
+import { SessionsList } from "./sessions-list"
 import { SessionsPage } from "./sessions-page"
 
 const BOX = "http://box.test:7676"
@@ -369,7 +372,10 @@ it("cancels a turn of a remote session on its host and shows the host's stream r
     stream.emit("snapshot", aSnapshot([aTurn({ state: "running", ended_at: null, answer: [] })]))
   })
 
-  fireEvent.click(await screen.findByRole("button", { name: "Stop the turn" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Send options" }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Stop the turn" }))
 
   await waitFor(() =>
     expect(seen.some((request) => request.url.pathname.endsWith("/console/cancel"))).toBe(true),
@@ -418,6 +424,96 @@ it("titles each row from its own host when two hosts share a goal and task id", 
   expect(await screen.findByRole("row", { name: "Task of box" })).toBeTruthy()
   expect(screen.getByRole("row", { name: "Task of local" })).toBeTruthy()
   expect(screen.getByText("Goal of box")).toBeTruthy()
+})
+
+it("keeps the rows of one host when another host fails to answer", async () => {
+  stubDaemons({
+    local: {
+      ...BOTH.local,
+      "/v1/sessions": () => errorResponse(500, "internal", "local is unwell"),
+    },
+    box: BOTH.box,
+  })
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  expect(await screen.findByText(/local is unwell/)).toBeTruthy()
+  expect(await screen.findByRole("row", { name: "Task on box" })).toBeTruthy()
+  expect(screen.queryByText("No sessions found.")).toBeNull()
+})
+
+it("keeps the confirmed Kill and its error visible when the live row disappears", async () => {
+  const user = userEvent.setup({ delay: null })
+  let answer: (response: Response) => void = () => {}
+  const path = `/v1/sessions/${REMOTE.id}/kill`
+  const seen = stubDaemons({
+    ...BOTH,
+    box: {
+      ...BOTH.box,
+      [path]: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve
+        }),
+    },
+  })
+  renderScreen(<SessionsPage />, { route: "/sessions?status=live" })
+
+  const menu = await openRowMenu(REMOTE.id)
+  expect(menu.queryByRole("menuitem", { name: "Resume" })).toBeNull()
+  await user.click(menu.getByRole("menuitem", { name: "Kill" }))
+  const dialog = within(await screen.findByRole("dialog", { name: "Kill this session?" }))
+  expect(seen.filter((request) => request.method === "POST")).toHaveLength(0)
+  const kill = dialog.getByRole("button", { name: "Kill session" })
+  await user.click(kill)
+  await waitFor(() => expect(kill.getAttribute("aria-busy")).toBe("true"))
+  await waitFor(() =>
+    expect(screen.queryByRole("row", { name: "Task on box", hidden: true })).toBeNull(),
+  )
+  expect(
+    seen
+      .filter((request) => request.method === "POST")
+      .map((request) => [request.origin, request.url.pathname]),
+  ).toEqual([[BOX, path]])
+
+  await act(async () => answer(errorResponse(409, "refused", "Cannot kill this session")))
+  expect(await dialog.findByText(/Cannot kill this session/)).toBeTruthy()
+  await user.click(dialog.getByRole("button", { name: "Cancel" }))
+  expect(await screen.findByRole("row", { name: "Task on box" })).toBeTruthy()
+})
+
+it("resumes an ended session on the host of the panel list and offers no Switch for a cancelled goal", async () => {
+  const ended = { ...REMOTE, task_id: null, status: "exited" as const }
+  const path = `/v1/sessions/${ended.id}/resume`
+  const seen = stubDaemons({
+    box: {
+      "/v1/sessions": aSessionPage([ended]),
+      [`/v1/goals/${GOAL.id}`]: { ...GOAL, status: "cancelled" },
+      [path]: () => jsonResponse({ ...ended, status: "running" }),
+    },
+  })
+  const onSelect = vi.fn()
+  const user = userEvent.setup({ delay: null })
+  renderScreen(
+    <>
+      <Toaster />
+      <SessionsList host="box" filters={{ goal: GOAL.id }} onSelect={onSelect} />
+    </>,
+    { route: "/goals" },
+  )
+
+  const menu = await openRowMenu(ended.id)
+  await waitFor(() => expect(menu.queryByRole("menuitem", { name: "Switch" })).toBeNull())
+  expect(menu.queryByRole("menuitem", { name: "Kill" })).toBeNull()
+  await user.click(menu.getByRole("menuitem", { name: "Resume" }))
+
+  expect(await screen.findByText("Session resumed")).toBeTruthy()
+  expect(
+    seen
+      .filter((request) => request.method === "POST")
+      .map((request) => [request.origin, request.url.pathname]),
+  ).toEqual([[BOX, path]])
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ id: ended.id, status: "running" }),
+  )
 })
 
 it("names the host in the titles of a session that failed to load there", async () => {
