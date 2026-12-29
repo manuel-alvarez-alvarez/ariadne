@@ -8,7 +8,7 @@
  * (`@/test/browser-console`).
  */
 
-import { screen, within } from "@testing-library/react"
+import { act, screen, within } from "@testing-library/react"
 import { expect, it } from "vitest"
 import { userEvent } from "vitest/browser"
 
@@ -22,6 +22,7 @@ import {
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
+import { latestSource } from "@/test/event-source"
 import { aSnapshot, aTurn } from "@/test/trajectory"
 
 /** The regions of the console, from top to bottom. */
@@ -246,6 +247,40 @@ it("gives the input the keyboard after a pick in the send options, and the butto
   await expect.poll(() => screen.queryByRole("menu")).toBeNull()
   await expect.poll(() => document.activeElement).toBe(field)
   expect(field).toHaveProperty("value", "")
+})
+
+it.each([
+  ["Send", "with a draft", "next"],
+  ["Message the agent", "with no draft", ""],
+])(
+  "gives %s the keyboard on Escape in send options that outlive the turn, %s",
+  async (name, _with, draft) => {
+    stubDaemon()
+    mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+    if (draft) await userEvent.type(screen.getByRole("textbox"), draft)
+    await userEvent.click(screen.getByRole("button", { name: "Send options" }))
+    const menu = await screen.findByRole("menu")
+    await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+
+    act(() => latestSource().emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+    await expect.poll(() => screen.queryByRole("menuitem", { name: "Send" })).not.toBeNull()
+    await userEvent.keyboard("{Escape}")
+
+    await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+    await frames(5)
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
+  },
+)
+
+it("names the send options in a tooltip", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+
+  await userEvent.hover(screen.getByRole("button", { name: "Send options" }))
+
+  await expect
+    .poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent)
+    .toBe("Send options")
 })
 
 it("scrolls a long list of paths inside itself, and keeps the console in place", async () => {

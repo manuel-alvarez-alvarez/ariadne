@@ -13,7 +13,6 @@ import { useLayoutEffect, useRef, useState } from "react"
 
 import type { TrajectorySnapshotDto } from "@/api"
 import { IconButton } from "@/components/icon-button"
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -146,7 +145,8 @@ function Attachments({
 /**
  * The one button at the row's right edge. Between turns it sends. While a turn
  * runs it opens the ways to send, and Stop. A menu that is open when the turn
- * ends stays, with Send alone, so the keyboard keeps its place.
+ * ends stays, with Send alone, so the keyboard keeps its place. It closes with
+ * the session.
  */
 function SendButton({
   fieldRef,
@@ -169,10 +169,25 @@ function SendButton({
 }) {
   const [open, setOpen] = useState(false)
   const picked = useRef(false)
+  const button = useRef<HTMLButtonElement>(null)
+  /** The menu closed after its turn ended, so its trigger goes with it. */
+  const outlived = useRef(false)
+
+  if (open && !live) setOpen(false)
+
+  // The button that takes the place of the trigger takes the keyboard too. It
+  // is disabled for an empty draft, and then the box takes it.
+  useLayoutEffect(() => {
+    if (open || !outlived.current) return
+    outlived.current = false
+    const target = picked.current || button.current?.disabled ? fieldRef : button
+    target.current?.focus()
+  }, [open, fieldRef])
 
   if (!live || !(running || open)) {
     return (
       <IconButton
+        ref={button}
         size="icon"
         variant="default"
         icon={<SendIcon />}
@@ -210,21 +225,29 @@ function SendButton({
       open={open}
       onOpenChange={(next) => {
         if (next) picked.current = false
+        else outlived.current = !running
         setOpen(next)
       }}
     >
       <DropdownMenuTrigger
         render={
-          <Button size="icon" aria-label="Send options" title="Send options" className="shrink-0" />
+          <IconButton
+            size="icon"
+            variant="default"
+            icon={<SendIcon />}
+            label="Send options"
+            className="shrink-0"
+          />
         }
-      >
-        <SendIcon />
-      </DropdownMenuTrigger>
+      />
       <DropdownMenuContent
         side="top"
         align="end"
         className="w-max max-w-(--available-width)"
-        finalFocus={() => (picked.current ? fieldRef.current : true)}
+        finalFocus={() => {
+          if (outlived.current || !running) return false
+          return picked.current ? fieldRef.current : true
+        }}
       >
         {item(
           running ? "Queue" : "Send",

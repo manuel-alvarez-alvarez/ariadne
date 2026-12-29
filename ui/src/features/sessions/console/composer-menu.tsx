@@ -21,7 +21,7 @@ import {
 } from "lucide-react"
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react"
 
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/icon-button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/format"
@@ -218,16 +218,9 @@ export function ComposerMenu({
     <Popover open={shows} onOpenChange={onOpenChange}>
       <PopoverTrigger
         render={
-          <Button
-            size="icon-sm"
-            variant="outline"
-            aria-label="Commands and session actions"
-            type="button"
-          />
+          <IconButton icon={<PlusIcon />} label="Commands and session actions" type="button" />
         }
-      >
-        <PlusIcon />
-      </PopoverTrigger>
+      />
       <PopoverContent
         side="top"
         align="start"
@@ -245,16 +238,13 @@ export function ComposerMenu({
       >
         {setting ? (
           <div className="flex items-center gap-1.5">
-            <Button
-              size="icon-sm"
+            <IconButton
               variant="ghost"
+              icon={<ArrowLeftIcon />}
+              label="Back"
               type="button"
-              aria-label="Back"
-              title="Back"
               onClick={() => show(null, settingKey(setting))}
-            >
-              <ArrowLeftIcon />
-            </Button>
+            />
             <span className="min-w-0 truncate text-sm">{setting.name}</span>
           </div>
         ) : null}

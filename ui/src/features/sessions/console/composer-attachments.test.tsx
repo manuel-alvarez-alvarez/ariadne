@@ -7,7 +7,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { TrajectorySnapshotDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
@@ -60,6 +60,8 @@ beforeEach(() => {
     return jsonResponse([])
   })
 })
+
+afterEach(() => vi.restoreAllMocks())
 
 function mount(image = true, snapshot: TrajectorySnapshotDto = aSnapshot([])) {
   snapshot.session.prompt_capabilities = { image, embedded_context: true }
@@ -181,7 +183,6 @@ it("opens the image file dialog from the plus menu", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Attach image" }))
 
   expect(dialog.mock.contexts).toEqual([screen.getByLabelText("Image files")])
-  dialog.mockRestore()
   expect(screen.queryByRole("textbox", { name: "Search commands and actions" })).toBeNull()
 })
 

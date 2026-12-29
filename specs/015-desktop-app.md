@@ -583,6 +583,9 @@ Out: the daemon endpoints themselves (012).
     the menu never shows both. Each item shows its key. After a pick the input
     has the keyboard. An Escape while the menu is open closes it and
     cancels no turn. A menu that is open when the turn ends holds `Send` alone.
+    An Escape there gives the keyboard to the send button, or to the input
+    where the draft is blank. The menu closes when the session ends, and
+    stays closed when the session is live again.
     In a narrow console the input and each control stay inside
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns the button sends,
     and the chord sends as Enter does. With a blank draft, `Queue` and the send-now
@@ -596,6 +599,9 @@ Out: the daemon endpoints themselves (012).
     `::queues the draft from the send options`,
     `::offers only Send in open send options once the turn ends`,
     `::cancels no turn on Escape while the send options are open`,
+    `::opens no send options of its own when an ended session is live again`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives %s the keyboard on Escape in send options that outlive the turn, %s`,
+    `::names the send options in a tooltip`,
     `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives the input the keyboard after a pick in the send options, and the button on Escape`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows no send options between turns, and Control+Enter then sends as Enter does`,
     `::sends nothing now from an empty draft, and never a queued message again`,
@@ -3145,7 +3151,7 @@ content blocks that are not text.
        console shows Retry and Edit of a failed prompt, and `Jump to latest`,
        which carries a mark `New output` while output is unread.
      - The header shows Search, whose tooltip names the palette chord, and
-       Settings and the sidebar toggle. The composer's Send uses it.
+       Settings and the sidebar toggle. The composer's plus and Send use it.
      - The settings dialog shows `Retry connection` and `Reset to default` as
        icon buttons. `Save address` and `Close` keep their words.
      - A tooltip opened by focus never keeps the pane open: Escape on an icon

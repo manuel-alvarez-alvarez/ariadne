@@ -671,6 +671,23 @@ it("offers only Send in open send options once the turn ends", async () => {
   await waitFor(() => expect(sentBodies()).toEqual([{ text: "next" }]))
 })
 
+it("opens no send options of its own when an ended session is live again", async () => {
+  const running = aSnapshot([aTurn({ state: "running", ended_at: null })])
+  const { source, rerender } = renderConsole(running, "running")
+  await openSendOptions()
+  const show = (status: "exited" | "idle") =>
+    rerender(<TrajectoryConsole host="local" sessionId={SESSION_ID} status={status} />)
+
+  show("exited")
+  act(() => source.emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+  show("idle")
+
+  expect(screen.queryByRole("menu")).toBeNull()
+  fireEvent.change(input(), { target: { value: "next" } })
+  fireEvent.click(screen.getByRole("button", { name: "Send" }))
+  await waitFor(() => expect(sentBodies()).toEqual([{ text: "next" }]))
+})
+
 it("shows no send options between turns, and Control+Enter then sends as Enter does", async () => {
   renderConsole(aSnapshot([aTurn()]))
 
