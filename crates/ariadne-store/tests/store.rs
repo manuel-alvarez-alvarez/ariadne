@@ -8300,3 +8300,25 @@ async fn an_explanation_goes_with_its_pull_request_row() {
     ));
     assert!(store.get_session(&session.id).await.is_ok());
 }
+
+#[tokio::test]
+async fn the_default_decision_model_is_one_persistent_pair() {
+    let (store, dir) = test_store().await;
+    assert_eq!(store.default_decision_model().await.unwrap(), None);
+    store
+        .set_default_decision_model(Some(("office", "one")))
+        .await
+        .unwrap();
+    store
+        .set_default_decision_model(Some(("lab", "two")))
+        .await
+        .unwrap();
+    drop(store);
+    let store = Store::open(&dir.path().join("test.db")).await.unwrap();
+    assert_eq!(
+        store.default_decision_model().await.unwrap(),
+        Some(("lab".into(), "two".into()))
+    );
+    store.set_default_decision_model(None).await.unwrap();
+    assert_eq!(store.default_decision_model().await.unwrap(), None);
+}

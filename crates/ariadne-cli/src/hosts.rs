@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::cli::{Cli, Command, DaemonCommand};
 use crate::commands;
+use crate::commands::ai_gateway::AiGatewayCommand;
 use crate::commands::forge::ForgeCommand;
 use crate::commands::repo;
 use crate::commands::session::SessionCommand;
@@ -284,6 +285,7 @@ const KINDS: &[(&str, Kind)] = &[
     ("agent update", Kind::Write),
     ("agent upgrade", Kind::Local(AGENTS)),
     ("ai-gateway add", Kind::Local(SYNCED)),
+    ("ai-gateway default", Kind::ReadEach),
     ("ai-gateway edit", Kind::Local(SYNCED)),
     ("ai-gateway ls", Kind::List),
     ("ai-gateway models", Kind::ReadEach),
@@ -432,10 +434,17 @@ const KINDS: &[(&str, Kind)] = &[
 
 /// The declared kind of `command`, at `path`.
 pub(crate) fn kind(path: &str, command: &Command) -> Kind {
-    if let Command::Forge {
-        command: ForgeCommand::Tunnel { switch: Some(_) },
-    } = command
-    {
+    if matches!(
+        command,
+        Command::Forge {
+            command: ForgeCommand::Tunnel { switch: Some(_) }
+        } | Command::AiGateway {
+            command: AiGatewayCommand::Default {
+                gateway: Some(_),
+                ..
+            } | AiGatewayCommand::Default { clear: true, .. },
+        }
+    ) {
         return Kind::Local(SYNCED);
     }
     KINDS

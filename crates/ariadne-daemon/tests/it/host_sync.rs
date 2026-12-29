@@ -2277,6 +2277,15 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
 /// AI permissions, then the configuration.
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
+    full_push_settings_order(true).await;
+}
+
+#[tokio::test]
+async fn a_host_without_the_decision_model_route_takes_the_other_settings() {
+    full_push_settings_order(false).await;
+}
+
+async fn full_push_settings_order(has_decision_model: bool) {
     use ariadne_core::models::ModelRank;
     let far = harness().await;
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -2295,6 +2304,9 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
                         request.method(),
                         request.uri().path()
                     ));
+                }
+                if !has_decision_model && request.uri().path() == "/v1/decision-model" {
+                    return StatusCode::NOT_FOUND.into_response();
                 }
                 next.run(request).await
             }
@@ -2327,6 +2339,7 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         at("POST /v1/dashboards/"),
         at("PUT /v1/forge/tunnel"),
         at("PUT /v1/ai-gateways/omlx"),
+        at("PUT /v1/decision-model"),
         at("PUT /v1/acp-agents/installed"),
         at("PUT /v1/permissions/ai"),
         at("PUT /v1/config/sync"),
@@ -3069,6 +3082,8 @@ async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing
 #[derive(Clone, Copy)]
 enum Digest {
     Real,
+    /// A host with the current digest format that predates the default decision model.
+    WithoutDecisionModel,
     /// A host that has no such route.
     Missing,
     /// A host whose digest has a format this daemon does not know.
@@ -3197,8 +3212,12 @@ async fn spied_retrying(
                         return ([("content-type", "application/json")], answer).into_response();
                     }
                 }
+                let digest = *spy.digest.lock().unwrap();
+                if path == "/v1/decision-model" && matches!(digest, Digest::WithoutDecisionModel) {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
                 if path == "/v1/sync/digest" {
-                    match *spy.digest.lock().unwrap() {
+                    match digest {
                         Digest::Real => {}
                         Digest::Missing => return StatusCode::NOT_FOUND.into_response(),
                         Digest::Format(format) => {
@@ -3206,6 +3225,21 @@ async fn spied_retrying(
                                 json!({"format": format, "digest": "x", "items": {}}),
                             )
                             .into_response();
+                        }
+                        Digest::WithoutDecisionModel => {
+                            let mut request = request;
+                            request
+                                .headers_mut()
+                                .remove(axum::http::header::ACCEPT_ENCODING);
+                            let response = next.run(request).await;
+                            assert_eq!(response.status(), StatusCode::OK);
+                            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                                .await
+                                .unwrap();
+                            let mut answer: ariadne_api::hosts::SyncDigestDto =
+                                serde_json::from_slice(&body).unwrap();
+                            assert!(answer.items.remove("decision_model").is_some());
+                            return axum::Json(answer).into_response();
                         }
                     }
                 }
@@ -3312,6 +3346,34 @@ async fn a_host_without_the_digest_gets_the_full_push() {
         assert_eq!(spy.count("GET /v1/sync/digest"), 1);
     })
     .await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_host_with_a_digest_that_predates_the_default_reaches_in_sync() {
+    let (far, spy, local, _dir) = spied(Digest::WithoutDecisionModel, RUNS_OUT / 10).await;
+    create_workflow(&local, "shared-flow", "mine").await;
+    local.state.hosts.start();
+    let default_put = "PUT /v1/decision-model";
+    eventually(
+        TIMEOUT,
+        "the host in sync or an unexpected default push",
+        || async { spy.count(default_put) > 0 || sync_of(&local).await.state == SyncState::InSync },
+    )
+    .await;
+    assert_eq!(spy.count(default_put), 0);
+    assert_eq!(
+        workflow_on(&far, "shared-flow").await.unwrap().document,
+        flow("shared-flow", "mine")
+    );
+
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "another digest read", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(spy.count(default_put), 0);
     local.state.hosts.shutdown().await;
 }
 
@@ -3800,6 +3862,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
         "model_disabled:other-model",
         "dashboard:",
         "ai_gateway:omlx",
+        "decision_model",
         "tunnel",
         "ai",
         "config",
@@ -5149,4 +5212,40 @@ async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
         host.sync
     );
     gate.release();
+}
+
+#[tokio::test]
+async fn the_default_reaches_the_host_and_the_digest_repairs_its_drift() {
+    use serde_json::Value;
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let stub = Listing::start().await;
+    gateway::register(&local, &stub.base_url).await;
+    let route = "/v1/decision-model";
+    let blank = json!({"gateway": null, "model": null});
+    let chosen = json!({"gateway": "stub", "model": gateway::MODEL});
+    let _: Value = local
+        .json(put_json(route, chosen.clone()), StatusCode::OK)
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(far.get::<Value>(route).await, chosen);
+
+    spy.forget();
+    let _: Value = far
+        .json(put_json(route, blank.clone()), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the default restored on the host", || async {
+        far.get::<Value>(route).await == chosen
+    })
+    .await;
+    assert_eq!(spy.writes(), ["PUT /v1/decision-model"]);
+
+    let _: Value = local
+        .json(put_json(route, blank.clone()), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the default cleared on the host", || async {
+        far.get::<Value>(route).await == blank
+    })
+    .await;
+    local.state.hosts.shutdown().await;
 }

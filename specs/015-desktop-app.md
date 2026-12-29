@@ -3362,7 +3362,20 @@ content blocks that are not text.
        that the change moved, and offers Explain again. A running explanation
        offers no second start.
 
+134. The AI Gateways models table reads the default decision model from
+     `local` when a gateway opens (042, rule 28). A Skeleton stands in for
+     the decision model actions while the read is pending. A decision model
+     has a **Set as default** action. The row matching both selection fields
+     shows a `default` badge and **Clear default**, even if its model type
+     changes. Unselected models of other types have no action. The actions
+     write the pair or two nulls to `local`. The desktop updates the selection
+     on `decision_model_updated` (042, rule 30).
+
 ## Acceptance criteria
+
+- Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
+  `::can clear a stored default when its model stops being a decision model`,
+  and `::updates the matching gateway row when decision_model_updated arrives`.
 
 - Rule 133, the action and the running state:
   `ui/src/features/tasks/walkthrough.test.tsx::starts an explanation of a task, then holds the action and links the explainer`,

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use ariadne_api::agents::AgentSetEntryDto;
+use ariadne_api::ai_gateways::DecisionModelDto;
 use ariadne_api::hosts::{PortableAgentDto, PortableConfigDto, SkippedAgentDto, SyncDigestDto};
 use ariadne_api::permissions::LearnedPermissionDto;
 use ariadne_api::repositories::RepositoryDto;
@@ -216,6 +217,10 @@ pub(crate) fn ai_gateway(gateway: &ariadne_store::StoredAiGateway) -> String {
     of(&json!({"base_url": gateway.base_url, "api_key": gateway.api_key}))
 }
 
+pub(crate) fn decision_model(selection: &DecisionModelDto) -> String {
+    of(&to_value(selection))
+}
+
 /// The ids and the versions of a set of agents, in any order (043 rule 58).
 pub(crate) fn agent_set<'a>(agents: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     of(&json!(agents.collect::<BTreeMap<&str, &str>>()))
@@ -300,6 +305,8 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
     for row in store.list_ai_gateways().await.map_err(local)? {
         items.insert(format!("ai_gateway:{}", row.name), ai_gateway(&row));
     }
+    let selection = store.default_decision_model().await.map_err(local)?.into();
+    items.insert("decision_model".into(), decision_model(&selection));
     if let Some(set) = store.synced_agent_set().await.map_err(local)?
         && let Ok(agents) = serde_json::from_str::<Vec<AgentSetEntryDto>>(&set)
     {

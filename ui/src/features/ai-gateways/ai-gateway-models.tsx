@@ -5,10 +5,12 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
+import { toast } from "sonner"
 
 import type { AiGatewayModelDto } from "@/api"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -18,10 +20,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { formatTokens } from "@/lib/format"
+import { describeError, formatTokens } from "@/lib/format"
 import { readModelDetails } from "./ai-gateway-model-details"
 import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
-import { aiGatewayModelsQueryOptions } from "./queries"
+import {
+  aiGatewayModelsQueryOptions,
+  decisionModelQueryOptions,
+  useUpdateDecisionModel,
+} from "./queries"
 
 export function AiGatewayModels({ name }: { name: string }) {
   const {
@@ -35,6 +41,8 @@ export function AiGatewayModels({ name }: { name: string }) {
     staleTime: 0,
     retry: false,
   })
+  const selection = useQuery(decisionModelQueryOptions())
+  const update = useUpdateDecisionModel()
   const [openId, setOpenId] = useState<string | null>(null)
 
   if (error && !isFetching) {
@@ -51,6 +59,11 @@ export function AiGatewayModels({ name }: { name: string }) {
   const open = models.find((model) => model.id === openId)
   return (
     <>
+      {selection.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the default decision model: {describeError(selection.error)}
+        </p>
+      ) : null}
       <Table aria-label={`Models of ${name}`}>
         <TableHeader>
           <TableRow>
@@ -58,12 +71,48 @@ export function AiGatewayModels({ name }: { name: string }) {
             <TableHead>Type</TableHead>
             <TableHead className="text-right">Context</TableHead>
             <TableHead>Owner</TableHead>
+            <TableHead>
+              <span className="sr-only">Actions</span>
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {models.map((model) => (
-            <ModelRow key={model.id} model={model} onOpen={() => setOpenId(model.id)} />
-          ))}
+          {models.map((model) => {
+            const isDefault = selection.data?.gateway === name && selection.data.model === model.id
+            return (
+              <ModelRow
+                key={model.id}
+                model={model}
+                isDefault={isDefault}
+                onOpen={() => setOpenId(model.id)}
+              >
+                {model.decision && selection.isPending ? (
+                  <Skeleton
+                    aria-label="Loading default decision model"
+                    className="ml-auto h-6 w-24"
+                  />
+                ) : null}
+                {(model.decision || isDefault) && selection.data ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={update.isPending}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      update.mutate(
+                        isDefault
+                          ? { gateway: null, model: null }
+                          : { gateway: name, model: model.id },
+                        { onError: (error) => toast.error(describeError(error)) },
+                      )
+                    }}
+                  >
+                    {isDefault ? "Clear default" : "Set as default"}
+                  </Button>
+                ) : null}
+              </ModelRow>
+            )
+          })}
         </TableBody>
       </Table>
       {open ? (
@@ -73,7 +122,17 @@ export function AiGatewayModels({ name }: { name: string }) {
   )
 }
 
-function ModelRow({ model, onOpen }: { model: AiGatewayModelDto; onOpen: () => void }) {
+function ModelRow({
+  model,
+  isDefault,
+  onOpen,
+  children,
+}: {
+  model: AiGatewayModelDto
+  isDefault: boolean
+  onOpen: () => void
+  children: ReactNode
+}) {
   const { context, owner } = readModelDetails(model)
   return (
     // Anywhere on the row opens the panel. The button is the keyboard's way
@@ -94,6 +153,11 @@ function ModelRow({ model, onOpen }: { model: AiGatewayModelDto; onOpen: () => v
         >
           {model.id}
         </button>
+        {isDefault ? (
+          <Badge className="ml-2" variant="secondary">
+            default
+          </Badge>
+        ) : null}
       </TableCell>
       <TableCell className="text-muted-foreground">
         {model.decision ? <Badge variant="secondary">decision</Badge> : (model.model_type ?? "—")}
@@ -102,6 +166,7 @@ function ModelRow({ model, onOpen }: { model: AiGatewayModelDto; onOpen: () => v
         {context === null ? "—" : formatTokens(context)}
       </TableCell>
       <TableCell className="text-muted-foreground">{owner ?? "—"}</TableCell>
+      <TableCell className="text-right">{children}</TableCell>
     </TableRow>
   )
 }

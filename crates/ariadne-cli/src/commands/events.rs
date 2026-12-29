@@ -613,6 +613,17 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
+        DomainEvent::DecisionModelUpdated(selection) => Line {
+            at: String::new(),
+            kind,
+            subject: selection.gateway.clone().unwrap_or_default(),
+            detail: selection
+                .model
+                .clone()
+                .unwrap_or_else(|| "Default decision model cleared".into()),
+            session: None,
+            status: None,
+        },
         DomainEvent::AiGatewayUpdated(g) => Line {
             at: String::new(),
             kind,
