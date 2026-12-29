@@ -1027,12 +1027,13 @@ fn refuse_insecure_registry_url(url: &str) -> Result<()> {
     let parsed =
         reqwest::Url::parse(url).with_context(|| format!("invalid registry URL: {url}"))?;
     if parsed.scheme() != "https" {
-        bail!("the ACP registry index must be fetched over https: {url}");
+        bail!("the document must be fetched over https: {url}");
     }
     Ok(())
 }
 
-/// How the registry index's bytes are fetched. [`HttpsFetch`] is the only
+/// How the bytes of a published document are fetched: the registry index
+/// and the model prices (045). [`HttpsFetch`] is the only
 /// implementation a daemon ever runs on: real HTTPS, with every redirect
 /// hop checked the same way the first URL is. A test substitutes its own
 /// implementation — one that never opens a socket — so what it proves is
@@ -1081,7 +1082,7 @@ impl IndexFetch for HttpsFetch {
                 refuse_insecure_registry_url(&next)?;
                 current = next;
             }
-            bail!("too many redirects fetching the registry index from {url}");
+            bail!("too many redirects fetching {url}");
         })
     }
 }

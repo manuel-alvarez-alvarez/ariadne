@@ -668,6 +668,7 @@ impl HarnessBuilder {
             events: bus.clone(),
             telemetry_store: telemetry_store.clone(),
             log_stream: log_stream.clone(),
+            prices: ariadne_daemon::prices::Prices::load(&store).await,
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),

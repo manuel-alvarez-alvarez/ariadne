@@ -2257,6 +2257,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The price of each model, in USD for each million tokens. */
+        get: operations["models_price_table"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pull-requests": {
         parameters: {
             query?: never;
@@ -5975,6 +5992,30 @@ export interface components {
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
         };
+        /** @description The price of one model, in USD for each million tokens. */
+        ModelPriceDto: {
+            /**
+             * Format: double
+             * @description Prompt tokens that the cache served.
+             */
+            cache_read: number;
+            /**
+             * Format: double
+             * @description Prompt tokens written to the cache.
+             */
+            cache_write: number;
+            /**
+             * Format: double
+             * @description Prompt tokens that no cache served.
+             */
+            input: number;
+            model: string;
+            /** Format: double */
+            output: number;
+            /** @description The provider on models.dev: `anthropic`, `openai` or `google`. */
+            provider: string;
+            source: components["schemas"]["PriceSource"];
+        };
         /**
          * @description A user-set rank, independent of discovery and model availability.
          *
@@ -6275,6 +6316,21 @@ export interface components {
          * @enum {string}
          */
         PressureLevel: "ok" | "warn" | "hold";
+        /**
+         * @description Where the row of a price comes from.
+         * @enum {string}
+         */
+        PriceSource: "snapshot" | "fetch";
+        /** @description Response of `GET /v1/prices`. */
+        PriceTableDto: {
+            /**
+             * @description When models.dev was last fetched with success. Null where it never
+             *     was.
+             */
+            fetched_at?: string | null;
+            /** @description One row for each model, sorted by provider and then by model. */
+            prices: components["schemas"]["ModelPriceDto"][];
+        };
         /**
          * @description What an agent takes in a prompt beside text and links. Both are false
          *     until its launch reports them.
@@ -10795,6 +10851,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    models_price_table: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceTableDto"];
+                };
             };
         };
     };

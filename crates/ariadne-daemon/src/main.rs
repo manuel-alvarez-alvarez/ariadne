@@ -182,6 +182,8 @@ async fn main() -> Result<()> {
     // Fed from the first event on, so a link stream resumes across them (041).
     let link = ariadne_daemon::link::Ring::start(store.clone(), &events);
 
+    let prices = ariadne_daemon::prices::Prices::load(&store).await;
+
     let unix_listener = bind_unix_socket(&config).await?;
     let socket_file = file_identity(&config.socket_path);
     std::fs::write(&config.pid_file, std::process::id().to_string())
@@ -248,6 +250,12 @@ async fn main() -> Result<()> {
         }
     });
 
+    ariadne_daemon::prices::start(
+        prices.clone(),
+        store.clone(),
+        std::sync::Arc::new(ariadne_daemon::acp_discovery::HttpsFetch),
+        ariadne_daemon::timeouts::Timeouts::default(),
+    );
     ariadne_daemon::checkpoint::start(
         store.clone(),
         ariadne_daemon::timeouts::Timeouts::default().checkpoint,
@@ -312,6 +320,7 @@ async fn main() -> Result<()> {
         telemetry_store: telemetry_store.clone(),
         log_stream,
         agent_registry,
+        prices,
         ai_permissions,
         tunnel: tunnel.clone(),
         hosts: hosts.clone(),

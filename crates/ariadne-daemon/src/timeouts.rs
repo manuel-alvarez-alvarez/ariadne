@@ -143,6 +143,15 @@ pub struct Timeouts {
     pub probe: Duration,
     /// How long a registry download may take, including its response body.
     pub registry_download: Duration,
+    /// How long after a fetch of the model prices the daemon fetches them
+    /// again (045).
+    pub price_interval: Duration,
+    /// How often the daemon reads the clock to see if a price fetch is due.
+    /// A sleep of the machine does not count on the timer, so one long wait
+    /// would run late.
+    pub price_check: Duration,
+    /// How long a fetch of the model prices may take, including its body.
+    pub price_download: Duration,
     /// How long the download of an agent archive may get no byte (043, rule
     /// 13). A dead connection must not hold the operation.
     pub agent_download_stall: Duration,
@@ -259,6 +268,9 @@ impl Default for Timeouts {
             steering_answer: Duration::from_secs(5),
             probe: Duration::from_secs(5),
             registry_download: Duration::from_secs(30),
+            price_interval: Duration::from_secs(24 * 60 * 60),
+            price_check: Duration::from_secs(60 * 60),
+            price_download: Duration::from_secs(60),
             agent_download_stall: Duration::from_secs(30),
             agent_package_install: Duration::from_secs(600),
             agent_install_probe: Duration::from_secs(60),
@@ -325,6 +337,12 @@ mod tests {
     use std::time::Duration;
 
     use super::Timeouts;
+
+    #[test]
+    fn a_daemon_fetches_the_model_prices_once_a_day() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        assert_eq!(Timeouts::default().price_interval, day);
+    }
 
     #[test]
     fn a_daemon_retries_after_15_30_and_60_minutes() {

@@ -530,6 +530,21 @@ at startup and by `--check-config`, by name, the same way a non-loopback
 window keeps, and for `ariadne daemon logs`'s own `--service` and `--level`
 flags.
 
+## Model prices
+
+The daemon knows the token price of each model that claude, codex and
+antigravity run. It ships a snapshot of the prices of
+[models.dev](https://models.dev). One time each day, it downloads
+`https://models.dev/api.json` and keeps the prices in its database. The request
+sends nothing about you. With no network, the daemon uses the last prices it
+has.
+
+`GET /v1/prices` gives the table, in USD for each million tokens. See
+[spec 045](../specs/045-model-prices.md).
+
+A developer makes the shipped snapshot again with
+`cargo run -p ariadne-daemon --example price-snapshot`.
+
 ## The database of an earlier release
 
 `db_path` has to be deleted before this version is started for the first time.

@@ -30,6 +30,7 @@ mod pins;
 pub mod placement;
 pub mod placer;
 mod posts;
+mod prices;
 pub(crate) use posts::agent_sender;
 pub(crate) mod pull_requests;
 mod query;
@@ -99,6 +100,8 @@ pub struct AppState {
     /// Live feed of new log records, fed by the telemetry log exporter;
     /// `/v1/logs/stream` follows it after its opening snapshot.
     pub log_stream: LogStream,
+    /// The token prices of the models (045).
+    pub prices: crate::prices::Prices,
     /// ACP commands and their cached discovery snapshot.
     pub agent_registry: AgentRegistry,
     /// the model's settings, its Python check and its install (022).
@@ -233,6 +236,7 @@ impl AppState {
         models::batch,
         models::ranking,
         models::sync,
+        prices::price_table,
         logs::snapshot, logs::stream,
         attention::list,
         attention::dismiss,
@@ -631,6 +635,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models/ranking", get(models::ranking))
         .route("/v1/models/batch", put(models::batch))
         .route("/v1/models/sync", put(models::sync))
+        .route("/v1/prices", get(prices::price_table))
         // daemon logs
         .route("/v1/logs", get(logs::snapshot))
         .route("/v1/logs/stream", get(logs::stream))
