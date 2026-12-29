@@ -498,6 +498,7 @@ describe("gateway rows", () => {
     const bulk = screen.getByRole("toolbar", { name: "Bulk actions" })
     const rank = within(bulk).getByRole("combobox", { name: "Rank" })
     expect((rank as HTMLButtonElement).disabled).toBe(true)
+    expect(within(bulk).getByText("The rank of a gateway model stays local")).toBeDefined()
     await user().click(within(bulk).getByRole("button", { name: "Turn off" }))
 
     await waitFor(() => expect(writes).toHaveLength(1))
