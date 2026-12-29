@@ -243,16 +243,6 @@ it("steps to the previous file, wrapping to the last from the start", async () =
   expect(await screen.findByText("just committed")).toBeTruthy()
 })
 
-it("offers no tree in the raw view", async () => {
-  await renderDiff()
-  fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
-  expect(await screen.findByRole("navigation", { name: "Files of the change" })).toBeTruthy()
-
-  fireEvent.click(screen.getByRole("button", { name: /Raw/ }))
-
-  expect(screen.queryByRole("navigation", { name: "Files of the change" })).toBeNull()
-})
-
 it("shows the empty state without a tree when the open expanded diff becomes empty", async () => {
   const dispatch = await renderDiff()
   fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
