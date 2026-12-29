@@ -1650,7 +1650,7 @@ function TrajectoryPane({
                     forms={forms}
                   />
                 ))}
-                {state.queued.map((prompt) => (
+                {[...(state.session?.queued ?? []), ...state.queued].map((prompt) => (
                   <div key={prompt.id} data-block="prompt">
                     <PromptBox text={prompt.text} queued />
                   </div>

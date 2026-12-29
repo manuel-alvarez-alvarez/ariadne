@@ -14089,6 +14089,22 @@
           }
         }
       },
+      "QueuedMessageDto": {
+        "type": "object",
+        "description": "A console message that waits for its turn.",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "RawToolDto": {
         "type": "object",
         "description": "A call's raw input and raw output, as the agent sent them.",
@@ -15039,6 +15055,7 @@
           "login",
           "config_options",
           "choices",
+          "queued",
           "usage",
           "commands",
           "seat",
@@ -15142,6 +15159,13 @@
               "null"
             ],
             "description": "The current value of the model config option, else the stored model."
+          },
+          "queued": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedMessageDto"
+            },
+            "description": "The console messages that wait behind a turn, oldest first."
           },
           "running_turn_id": {
             "type": [
@@ -17100,17 +17124,6 @@
           "detail": {
             "$ref": "#/components/schemas/ToolDetailDto"
           },
-          "terminal": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/CommandDetailDto",
-                "description": "The terminal of a call that runs in one and whose `detail` is no\n`command`."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "detail_rev": {
             "type": "integer",
             "format": "int64",
@@ -17140,6 +17153,17 @@
           },
           "status": {
             "$ref": "#/components/schemas/ToolCallStatus"
+          },
+          "terminal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommandDetailDto",
+                "description": "The terminal of a call that runs in one and whose `detail` is no\n`command`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "type": "string"

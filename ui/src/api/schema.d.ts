@@ -6311,6 +6311,11 @@ export interface components {
             state: components["schemas"]["QuestionState"];
             turn_id: string;
         };
+        /** @description A console message that waits for its turn. */
+        QueuedMessageDto: {
+            id: string;
+            text: string;
+        };
         /** @description A call's raw input and raw output, as the agent sent them. */
         RawToolDto: {
             input?: unknown;
@@ -6747,6 +6752,8 @@ export interface components {
             mode?: components["schemas"]["ModeStateDto"] | null;
             /** @description The current value of the model config option, else the stored model. */
             model: string | null;
+            /** @description The console messages that wait behind a turn, oldest first. */
+            queued: components["schemas"]["QueuedMessageDto"][];
             /** @description The turn that runs now, if one does. */
             running_turn_id?: string | null;
             seat: components["schemas"]["Seat"] | null;
@@ -7480,7 +7487,6 @@ export interface components {
          */
         ToolCallDetailDto: {
             detail: components["schemas"]["ToolDetailDto"];
-            terminal?: components["schemas"]["CommandDetailDto"] | null;
             /**
              * Format: int64
              * @description The `detail_rev` of the step this detail stands at.
@@ -7491,6 +7497,7 @@ export interface components {
             kind?: string | null;
             raw?: components["schemas"]["RawToolDto"] | null;
             status: components["schemas"]["ToolCallStatus"];
+            terminal?: components["schemas"]["CommandDetailDto"] | null;
             title: string;
             tool_call_id: string;
         };

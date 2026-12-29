@@ -290,6 +290,51 @@ impl Client {
     }
 }
 
+/// A message typed behind a running turn is the daemon's once the console
+/// sends it: closing the socket loses nothing (021 rule 29).
+#[tokio::test]
+async fn a_queued_message_outlives_its_terminal_and_shows_on_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let finish = dir.path().join("finish");
+    let mut scripted = script();
+    scripted["prompts"] = json!([
+        {"wait_for": finish, "updates": [], "stop_reason": "end_turn"},
+        {"updates": [], "stop_reason": "end_turn"},
+    ]);
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    let address = serve(&h).await;
+
+    let mut first = Client::open(address, &session.id, 100, 40).await;
+    first
+        .read_until("the console", |screen| screen.contains(READY))
+        .await;
+    first.type_line("and then this").await;
+    first
+        .read_until("the queued mark", |screen| screen.contains("○ queued"))
+        .await;
+    drop(first);
+
+    let mut second = Client::open(address, &session.id, 100, 40).await;
+    second
+        .read_until("the queued message again", |screen| {
+            screen.contains("and then this") && screen.contains("○ queued")
+        })
+        .await;
+    std::fs::write(&finish, "go").unwrap();
+    second
+        .read_until("the message as sent", |screen| {
+            screen.contains("and then this") && !screen.contains("○ queued")
+        })
+        .await;
+
+    let prompts = stub.prompts_for(&session.id);
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert_eq!(prompts[1], "and then this");
+}
+
 /// The bytes take the alternate screen and the mouse, and draw the
 /// trajectory's turns and the input box with its footer over the whole
 /// terminal, at the size the client said.

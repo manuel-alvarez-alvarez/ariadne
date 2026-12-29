@@ -91,6 +91,10 @@ pub struct SessionStateDto {
     #[serde(default)]
     #[schema(required = true)]
     pub choices: Vec<SessionChoiceDto>,
+    /// The console messages that wait behind a turn, oldest first.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub queued: Vec<QueuedMessageDto>,
     pub context: Option<ContextWindowDto>,
     pub usage: TokenUsageDto,
     pub cost: Option<CostDto>,
@@ -167,6 +171,13 @@ pub enum LoginMethodKind {
 /// The host of a state that names none: the daemon's own.
 fn local_host() -> String {
     LOCAL_HOST.into()
+}
+
+/// A console message that waits for its turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct QueuedMessageDto {
+    pub id: String,
+    pub text: String,
 }
 
 /// A mode or config option a user chose: pending until the agent confirms

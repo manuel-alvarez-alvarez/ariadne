@@ -462,7 +462,9 @@ impl App {
             self.notice_rows(width, &mut rows);
             return rows;
         }
-        if self.turns().is_empty() && self.pending.is_empty() {
+        let queued = self.queued().iter().map(|message| &message.text);
+        let queued: Vec<&String> = queued.chain(&self.pending).collect();
+        if self.turns().is_empty() && queued.is_empty() {
             for line in EMPTY {
                 rows.push(Row::of(Line::styled(wrap::clip(line, width), DIM), None));
             }
@@ -470,7 +472,7 @@ impl App {
         for turn in self.turns() {
             self.turn_rows(turn, width, &mut rows);
         }
-        for prompt in &self.pending {
+        for prompt in queued {
             self.message_rows(&theme::USER_ACTOR, prompt, width, &mut rows);
             rows.push(Row::of(
                 Line::styled(format!("  {} {}", theme::CALL_PENDING, theme::QUEUED), DIM),

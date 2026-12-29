@@ -174,6 +174,7 @@ fn scratch(session_id: &str) -> Fold {
             mode: None,
             config_options: Vec::new(),
             choices: Vec::new(),
+            queued: Vec::new(),
             context: None,
             usage: Default::default(),
             cost: None,

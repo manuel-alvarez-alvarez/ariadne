@@ -732,6 +732,7 @@ fn row_state(session: &SessionDto) -> SessionStateDto {
         mode: None,
         config_options: Vec::new(),
         choices: Vec::new(),
+        queued: Vec::new(),
         context: session
             .context_used
             .zip(session.context_size)
@@ -765,6 +766,7 @@ pub(crate) fn blank_session(status: ariadne_core::SessionStatus) -> SessionState
         mode: None,
         config_options: Vec::new(),
         choices: Vec::new(),
+        queued: Vec::new(),
         context: None,
         usage: Default::default(),
         cost: None,

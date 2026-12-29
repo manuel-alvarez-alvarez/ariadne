@@ -541,6 +541,9 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
     if let Some(choices) = display.get("choices") {
         session.choices = serde_json::from_value(choices.clone()).unwrap_or_default();
     }
+    if let Some(queued) = display.get("queued") {
+        session.queued = serde_json::from_value(queued.clone()).unwrap_or_default();
+    }
     if let Some(title) = display.get("title") {
         session.title = title.as_str().map(str::to_string);
     }

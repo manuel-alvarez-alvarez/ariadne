@@ -567,6 +567,26 @@ it("sends a prompt as queued, and drops the queued block once a turn holds it", 
   expect(within(transcript()).getAllByText("Add a test")).toHaveLength(1)
 })
 
+it("shows the daemon's queued message to a console that did not send it", () => {
+  const session = { ...aSnapshot([]).session, queued: [{ id: "q1", text: "Add a test" }] }
+  renderConsole({ ...aSnapshot([aTurn()]), session })
+
+  within(transcript()).getByText("queued")
+  within(transcript()).getByText("Add a test")
+})
+
+it("shows a sent prompt once when the daemon queues it", async () => {
+  const user = userEvent.setup({ delay: null })
+  const { source } = renderConsole(aSnapshot([aTurn()]))
+  await user.type(input(), "Add a test{Enter}")
+
+  const session = { ...aSnapshot([]).session, queued: [{ id: "q1", text: "Add a test" }] }
+  act(() => source.emit("update", anUpdate(2, [{ op: "session_patch", session }])))
+
+  expect(within(transcript()).getAllByText("Add a test")).toHaveLength(1)
+  within(transcript()).getByText("queued")
+})
+
 it("keeps a refused prompt with Retry and Edit", async () => {
   const user = userEvent.setup({ delay: null })
   const refused = () => errorResponse(409, "busy", "the agent is busy")

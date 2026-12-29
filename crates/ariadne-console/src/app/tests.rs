@@ -588,6 +588,40 @@ fn enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it() {
     assert_eq!(count(&held, "queued"), 0, "{held:#?}");
 }
 
+#[test]
+fn the_daemons_queue_shows_queued_to_a_console_that_did_not_send_it() {
+    let mut snapshot = snapshot(1, vec![done("t1", "First", "a")]);
+    snapshot.session.queued = vec![ariadne_api::trajectory::QueuedMessageDto {
+        id: "q1".into(),
+        text: "Second".into(),
+    }];
+    let mut app = App::new("s1");
+
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_sent_prompt_that_the_daemon_queues_shows_once() {
+    let mut app = app_with(vec![done("t1", "First", "a")]);
+    typed(&mut app, "Second");
+    app.event(key(KeyCode::Enter));
+    let mut snapshot = snapshot(2, vec![done("t1", "First", "a")]);
+    snapshot.session.queued = vec![ariadne_api::trajectory::QueuedMessageDto {
+        id: "q1".into(),
+        text: "Second".into(),
+    }];
+
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+}
+
 #[tokio::test]
 async fn a_refused_prompt_is_said_under_the_transcript_and_is_no_longer_queued() {
     let mut app = App::new("s1");

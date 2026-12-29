@@ -279,6 +279,7 @@ async fn a_steering_agent_takes_the_message_into_its_turn() {
     held.finish();
     assert!(held.later_prompts(0).await.is_empty());
     assert_eq!(held.told().await, told, "a read of the ended turn agrees");
+    assert_eq!(queued(&held).await, Vec::<String>::new());
     let turns = held.trajectory().await["turns"].clone();
     assert_eq!(turns.as_array().unwrap().len(), 1, "{turns}");
     assert_eq!(turns[0]["state"], "completed");
@@ -703,5 +704,59 @@ async fn a_reconnect_keeps_a_refused_message_before_the_queue() {
         ["refused", "from the scheduler"]
     );
     assert_eq!(held.stored("notice").await.len(), 1);
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// The queued messages that the session state lists, oldest first.
+async fn queued(held: &Held) -> Vec<String> {
+    held.trajectory().await["session"]["queued"]
+        .as_array()
+        .map(|queued| queued.iter().map(said).collect())
+        .unwrap_or_default()
+}
+
+/// A client that left and comes back reads the queue from the session state,
+/// and the message goes to the agent once.
+#[tokio::test]
+async fn a_queued_message_is_listed_until_it_goes_out_once() {
+    let held = Held::start(script()).await;
+    held.queue("first").await;
+    held.queue("second").await;
+
+    assert_eq!(queued(&held).await, ["first", "second"]);
+    held.finish();
+
+    assert_eq!(held.later_prompts(2).await, ["first", "second"]);
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_queued_message_of_a_session_that_ends_is_reported_as_not_sent() {
+    let held = Held::start(script()).await;
+    held.queue("too late").await;
+
+    held.h.launcher.acp.kill_and_wait(&held.session.id).await;
+
+    let notices = held.stored("notice").await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["title"], "A queued message was not sent");
+    assert_eq!(notices[0]["description"], "too late");
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+}
+
+/// The queue of the old daemon is gone, so the new one reports it.
+#[tokio::test]
+async fn a_reconnect_reports_a_queued_message_as_not_sent() {
+    let held = Held::start_on_relay(script(), Timeouts::default()).await;
+    held.queue("lost with the daemon").await;
+
+    let runtime = held.restart().await;
+
+    eventually(TIMEOUT, "the notice", || async {
+        held.stored("notice").await.len() == 1
+    })
+    .await;
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+    held.finish();
     runtime.kill_and_wait(&held.session.id).await;
 }

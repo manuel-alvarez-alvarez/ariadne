@@ -374,6 +374,10 @@ struct Prompt {
     /// `prompt_kind` on `user_prompt_submit`.
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
+    /// The entry of the session state's queue that this message waits under
+    /// (021 rule 29). None where it did not wait.
+    #[serde(default)]
+    queued: Option<String>,
 }
 
 /// A prompt on its way to the driver, and the place it takes among the
@@ -1661,6 +1665,7 @@ impl AcpRuntime {
                 source: PromptSource::Daemon,
                 delivery,
                 kind,
+                queued: None,
             },
             work: Work::new(&agent.pending, &self.inner),
         });
@@ -1783,7 +1788,7 @@ impl AcpRuntime {
         text: String,
         delivery: InputDelivery,
     ) -> Result<()> {
-        let (prompts, now, pending, turn, permission) = {
+        let (prompts, now, pending, turn, permission, launch_id, task_id) = {
             let running = self.inner.running.lock().expect("acp registry lock");
             let agent = running
                 .get(session_id)
@@ -1795,6 +1800,8 @@ impl AcpRuntime {
                 agent.pending.clone(),
                 agent.turn.clone(),
                 agent.permission.clone(),
+                agent.launch_id.clone(),
+                agent.task_id.clone(),
             )
         };
         let reply = permission.lock().expect("ACP permission lock").take();
@@ -1808,6 +1815,11 @@ impl AcpRuntime {
         let turn = turn.lock().await;
         let to_turn = delivery == InputDelivery::Now && turn.running;
         let queue = if to_turn { now } else { prompts };
+        let waits = turn.running || pending.load(Ordering::SeqCst) > 0;
+        let queued = waits.then(|| ariadne_store::SessionQueuedMessage {
+            id: new_id(),
+            text: text.clone(),
+        });
         queue
             .send(QueuedPrompt {
                 prompt: Prompt {
@@ -1815,10 +1827,32 @@ impl AcpRuntime {
                     source: PromptSource::Console,
                     delivery: None,
                     kind: None,
+                    queued: queued.as_ref().map(|message| message.id.clone()),
                 },
                 work: Work::new(&pending, &self.inner),
             })
-            .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
+            .map_err(|_| {
+                anyhow!("the ACP agent for session {session_id} is no longer listening")
+            })?;
+        // Listed after the send, so that a caller that goes away in between
+        // costs the entry and never the message. The turn lock keeps the
+        // driver from taking the entry out before it is in.
+        if let Some(message) = queued {
+            let sink = EventSink {
+                effect: None,
+                runtime: self.clone(),
+                session_id: session_id.to_string(),
+                launch_id,
+                task_id,
+                agent_session: Arc::new(OnceLock::new()),
+                console: self.console_of(session_id),
+            };
+            sink.update_display(&json!(turn.agent_session), &["queued"], |state| {
+                state.queued.push(message);
+            })
+            .await;
+        }
+        Ok(())
     }
 
     /// Whether the session's agent waits on a permission answer now, so
@@ -2683,7 +2717,34 @@ impl AcpRuntime {
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
-                        rpc.recovered = history.steered().iter().map(steered_text).collect();
+                        // The messages of the turn are asked again. Every
+                        // other one went with the old daemon's queue.
+                        let session = json!(rpc.sink.agent_session_id(&launch.config));
+                        let mut listed = rpc
+                            .sink
+                            .runtime
+                            .inner
+                            .store
+                            .session_display_state(&launch.session_id)
+                            .await
+                            .map(|state| state.queued)
+                            .unwrap_or_default();
+                        rpc.recovered = history
+                            .steered()
+                            .iter()
+                            .map(|request| {
+                                let text = steered_text(request);
+                                let at = listed.iter().position(|message| message.text == text);
+                                let id = at.map(|at| listed.remove(at).id);
+                                (text, id)
+                            })
+                            .collect();
+                        let kept: Vec<&str> = rpc
+                            .recovered
+                            .iter()
+                            .filter_map(|(_, id)| id.as_deref())
+                            .collect();
+                        rpc.sink.report_unsent(&session, &kept).await;
                         let pending = history.pending_prompt();
                         let had_prompt = history
                             .requests
@@ -2824,6 +2885,9 @@ impl AcpRuntime {
         }
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
+        // The queue went with the protocol.
+        sink.report_unsent(&json!(sink.agent_session_id(&launch.config)), &[])
+            .await;
         if let Some(Err(error)) = &outcome {
             tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
             let protocol = error
@@ -3289,6 +3353,46 @@ impl EventSink {
         self.emit_live("display_state_update", payload).await;
     }
 
+    /// Take a message that went out off the queue of the session state.
+    async fn unqueue(&self, session_id: &Value, id: &str) {
+        self.update_display(session_id, &["queued"], |state| {
+            state.queued.retain(|message| message.id != id);
+        })
+        .await;
+    }
+
+    /// Say that each listed message but those of `kept` did not reach the
+    /// agent, and take it off the queue (021 rule 29).
+    async fn report_unsent(&self, session_id: &Value, kept: &[&str]) {
+        let state = self
+            .runtime
+            .inner
+            .store
+            .session_display_state(&self.session_id)
+            .await;
+        let unsent: Vec<_> = match state {
+            Ok(state) => state
+                .queued
+                .into_iter()
+                .filter(|message| !kept.contains(&message.id.as_str()))
+                .collect(),
+            Err(error) => {
+                tracing::warn!(session = %self.session_id, %error, "reading the queue failed");
+                return;
+            }
+        };
+        for message in unsent {
+            let notice = json!({
+                "session_id": session_id,
+                "severity": "warning",
+                "title": "A queued message was not sent",
+                "description": message.text,
+            });
+            self.emit("notice", notice).await;
+            self.unqueue(session_id, &message.id).await;
+        }
+    }
+
     /// Record what this launch has spent so far, as its `stop` would.
     async fn record_usage(&self, usage: TokenUsage) {
         let store = &self.runtime.inner.store;
@@ -3372,8 +3476,8 @@ struct Rpc {
     first: VecDeque<QueuedPrompt>,
     /// The messages an earlier daemon sent into the turn this one reconnects
     /// to. Each is asked again, and `relay_bridge` gives it the answer to the
-    /// first request.
-    recovered: Vec<String>,
+    /// first request. Each comes with its entry in the queue, where one is.
+    recovered: Vec<(String, Option<String>)>,
     /// Whether the agent takes `_session/steering`.
     steering: bool,
     /// This launch's turn reports; nobody listening costs nothing.
@@ -3576,7 +3680,7 @@ impl Rpc {
         let claim = settled.clone();
         let (mut sink, turn) = (self.sink.clone(), self.turn.clone());
         let effects = self.effects.clone();
-        let (session, text) = (session_id.to_string(), prompt.prompt.text.clone());
+        let (session, message) = (session_id.to_string(), prompt.prompt.clone());
         // The dispatch loop waits for this callback, so the message is
         // stored between what the agent said before it and after it.
         sent.on_receiving_result(move |result| async move {
@@ -3588,7 +3692,7 @@ impl Rpc {
             sink.effect = effects
                 .as_ref()
                 .and_then(|effects| effects.response(&request_id));
-            record_steering(&sink, &turn, &session, &text, outcome).await;
+            record_steering(&sink, &turn, &session, &message, outcome).await;
             if let (Some(effects), Some(effect)) = (&effects, &sink.effect) {
                 effects.processed(effect.seq).await?;
             }
@@ -3659,7 +3763,7 @@ impl Rpc {
                     ..self.sink.clone()
                 };
                 let outcome = SteerOutcome::Refused;
-                record_steering(&sink, &self.turn, session_id, &prompt.prompt.text, outcome).await;
+                record_steering(&sink, &self.turn, session_id, &prompt.prompt, outcome).await;
                 outcome
             }
         };
@@ -3752,7 +3856,7 @@ async fn record_steering(
     sink: &EventSink,
     turn: &tokio::sync::Mutex<Turn>,
     session_id: &str,
-    text: &str,
+    prompt: &Prompt,
     outcome: SteerOutcome,
 ) {
     let (kind, payload) = match outcome {
@@ -3760,8 +3864,8 @@ async fn record_steering(
             "user_message",
             json!({
                 "session_id": session_id,
-                "content": stored_content(&[json!({"type": "text", "text": text})]),
-                "text": text,
+                "content": stored_content(&[json!({"type": "text", "text": prompt.text})]),
+                "text": prompt.text,
                 "source": PromptSource::Console.as_str(),
             }),
         ),
@@ -3781,6 +3885,11 @@ async fn record_steering(
         sink.emit(kind, payload).await;
     }
     sink.emit(kind, payload).await;
+    if outcome == SteerOutcome::Taken
+        && let Some(id) = &prompt.queued
+    {
+        sink.unqueue(&json!(session_id), id).await;
+    }
 }
 
 /// Everything the handling of one incoming ACP message needs, owned rather
@@ -4970,6 +5079,7 @@ async fn run_protocol(
                 source: PromptSource::Daemon,
                 delivery: None,
                 kind: None,
+                queued: None,
             });
         if let Some(delivery) = &prompt.delivery {
             rpc.in_flight.claim(delivery.clone());
@@ -6131,6 +6241,9 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                 }),
             )
             .await;
+        if let Some(id) = &prompt.queued {
+            rpc.sink.unqueue(&json!(session_id), id).await;
+        }
     }
     // The transcript is read again while the turn runs, so a long turn's
     // figure moves before its `stop`.
@@ -6158,13 +6271,14 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             // One message at a time goes into the turn, so they keep their order.
             // Only a reconnect starts with more, which were sent that way.
             let mut steering = VecDeque::new();
-            for text in std::mem::take(&mut rpc.recovered) {
+            for (text, id) in std::mem::take(&mut rpc.recovered) {
                 let prompt = QueuedPrompt {
                     prompt: Prompt {
                         text,
                         source: PromptSource::Console,
                         delivery: None,
                         kind: None,
+                        queued: id,
                     },
                     work: Work::new(&rpc.pending, &rpc.sink.runtime.inner),
                 };
