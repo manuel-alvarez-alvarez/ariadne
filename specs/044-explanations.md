@@ -100,7 +100,10 @@ comments, which an explanation never writes.
 
 20. `GET /v1/tasks/{id}/explanation` and `GET /v1/pull-requests/{id}/explanation` answer the newest explanation.
     They answer `404` where there is none.
+    For a task on another host, the start and the read answer `session_id` as the `far~` id of 037 rule 105.
+    That id opens the session at the source.
 21. Each change of an explanation emits `explanation_updated` with the `ExplanationDto` (012).
+    For a task on another host, the source emits the event of the host again, with the `far~` id as `session_id`.
 22. The shapes are in `ariadne-api/src/explanations.rs`:
 
     | Shape | Fields |
@@ -156,13 +159,18 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rule 19: `deleting_the_goal_of_a_task_ends_the_explainer_and_removes_the_explanation`,
   `removing_the_request_row_removes_its_explanations_and_ends_the_explainer`,
   `crates/ariadne-store/tests/store.rs::an_explanation_goes_with_its_pull_request_row`.
+- Rule 20, a task on another host:
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers`.
+  Rule 21, a task on another host, in the same file:
+  `the_end_of_a_far_explanation_reaches_the_source_on_the_link_stream`,
+  `the_end_of_a_far_explanation_reaches_the_source_from_an_old_host`.
 - The migration keeps each session, its events and the triggers:
   `crates/ariadne-store/tests/explanation_migration.rs::an_upgrade_keeps_the_sessions_their_events_and_the_triggers`.
 
 ## Known gap
 
-- A task that runs on another host sends its start and its read to that host.
-  The source does not relay `explanation_updated`, and `session_id` is the id on that host.
+- The source does not read an explanation again after a lost stream that does not resume (041 rule 8).
+  A client shows the end of that explanation at its next read.
 - The daemon does not end an explainer that hangs inside its turn. The user can kill the session.
 
 ## Sources
@@ -170,5 +178,7 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 `crates/ariadne-api/src/explanations.rs`, `crates/ariadne-store/src/explanations.rs`,
 `crates/ariadne-store/migrations/0055_explanations.sql`,
 `crates/ariadne-daemon/src/http/explanations.rs`,
+`crates/ariadne-daemon/src/http/source_tasks.rs`,
+`crates/ariadne-daemon/src/far.rs`, `crates/ariadne-daemon/src/link.rs`,
 `crates/ariadne-daemon/src/scheduler/explanations.rs`,
 `crates/ariadne-daemon/src/launcher.rs`, `crates/ariadne-cli/src/commands/mcp.rs`.
