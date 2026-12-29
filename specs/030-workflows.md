@@ -368,7 +368,7 @@ every other kebab-case word in it; the wire spells the same gate
     DTO's `session_id`, its tools accept that session, and an idle agent
     waits on the forge without a quiet nudge (009 rule 41) — the session
     rules of its seat say never to check the request on its own instead
-    (006 rule 5). The daemon decides readiness from forge evidence alone (031). The agent
+    (006 rule 5). The daemon decides readiness from forge evidence alone (026 rule 27). The agent
     reads the request and unanswered comments, and verifies each ask at the head.
     It puts all accepted asks, suggestions and failures caused by its change in one batch per wake.
     It keeps related changes in one commit and unrelated changes in separate commits within that batch.
