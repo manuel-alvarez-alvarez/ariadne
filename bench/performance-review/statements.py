@@ -2,6 +2,8 @@
 """Add up the statements in the log of a sandbox.
 
   RUST_LOG=info,sqlx::query=debug ./start.sh HOME_DIR ARIADNED 60
+  curl -s -o /dev/null --unix-socket HOME_DIR/ariadne.sock http://localhost/v1/tasks
+  ./stop.sh HOME_DIR
   statements.py HOME_DIR/daemon.log
 
 It prints the count, the total time and the slowest run of each statement.

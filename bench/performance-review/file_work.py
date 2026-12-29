@@ -3,6 +3,7 @@
 
   WORKERS=1 ./start.sh HOME_DIR ARIADNED 90
   file_work.py update HOME_DIR             update a skill with many files
+  stop.sh HOME_DIR
   file_work.py plant  HOME_DIR [FILES]     leave a cut worktree for the next start
 
 `update` sends PUT /v1/skills/{name} and reads /v1/health beside it, at a fixed

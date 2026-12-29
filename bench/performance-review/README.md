@@ -84,7 +84,7 @@ A size **L** changes a contract between the daemon and the UI.
 - SQLite needs only 145 ms of that time. The other time is round trips and decoding.
 - Four readers at the same time wait 2.0 s each. Six readers wait 3.3 s each.
 
-**Repeat:** `browser_bench.mjs app`, `load.py` and `task_list_queries.py`.
+**Repeat:** [the UI and the task list](#the-ui-and-the-task-list-findings-1-4-7-and-12).
 
 **Confidence:** high. The code and two browser engines agree.
 
@@ -120,7 +120,7 @@ Step 4 changes a public contract, so its risk is medium.
 - `GET /v1/pull-requests/{id}/comments` took 2.04 s on average over 96 calls.
   So the sample of 2.0 s in the request is the normal time. Only agents call this route.
 
-**Repeat:** `telemetry_report.py`. The review sent no forge call of its own.
+**Repeat:** [the real daemon](#the-real-daemon-findings-2-5-6-9-10-and-11). The review sent no forge call of its own.
 
 **Confidence:** high.
 
@@ -173,8 +173,7 @@ The height agrees, and it changes with the load of the host.
 It is also the probable cause of the 1.13 s `task_index` query.
 Many full reads then compete for 4 read connections (`crates/ariadne-store/src/lib.rs:286`).
 
-**Repeat:** `make_home.py --kind goalless --tasks 300`, `start.sh` and `sample_cpu.py`.
-Use `LOG_GIT=1` to count the `git` calls. Use `statements.py` for the queries.
+**Repeat:** [the scheduler](#the-scheduler-findings-3-and-13). It counts the CPU, the `git` calls and the queries.
 
 **Confidence:** high for the cause. Medium for its share on the other daemon of the user.
 
@@ -215,7 +214,7 @@ Use `LOG_GIT=1` to count the `git` calls. Use `statements.py` for the queries.
 Without a browser, `/v1/health` stayed at 1 ms beside 6 task list readers.
 `/v1/repositories` had a median of 2.3 ms and a maximum of 64 ms.
 
-**Repeat:** `browser_bench.mjs connections` and `load.py`.
+**Repeat:** [the UI and the task list](#the-ui-and-the-task-list-findings-1-4-7-and-12).
 
 **Confidence:** high for the limit. How often the real UI reaches it was not measured.
 
@@ -258,7 +257,7 @@ Without a browser, `/v1/health` stayed at 1 ms beside 6 task list readers.
 - A replay with 5 s samples gives 2 holds, as in the real log for that time.
   A replay with an average of 30 s gives 1 hold.
 
-**Repeat:** `sample_cpu.py record`, then `sample_cpu.py report`. `telemetry_report.py` lists each hold with its duration.
+**Repeat:** [the real daemon](#the-real-daemon-findings-2-5-6-9-10-and-11). It lists each hold with its duration.
 
 **Confidence:** high.
 
@@ -310,7 +309,7 @@ The hook of finding 1 starts this read on every screen, and does not use its row
   One page took 67 ms to 158 ms, so the full read takes 1 s to 2 s.
 - The user made 93 sessions in 22 h. At that rate, 2,628 sessions are about 4 weeks of work.
 
-**Repeat:** `browser_bench.mjs app`.
+**Repeat:** [the UI and the task list](#the-ui-and-the-task-list-findings-1-4-7-and-12).
 
 **Confidence:** high.
 
@@ -334,14 +333,16 @@ The hook of finding 1 starts this read on every screen, and does not use its row
 
 - Real, after about 22 h: the database had 194 MB. `relay_outputs` had 123 MB and `agent_events` 56 MB.
 - 107.6 MB of that was processed output of ended sessions. That is about 55% of the file.
-- Copy, 201 MB: the check took 66 ms to 76 ms, cold or warm, with no violation.
-  `relay_outputs` took 39 ms and `agent_events` 33 ms.
-- The copy was ready 350 ms to 530 ms after its start.
+- Copy, 221 MB on the NVMe disk: the check took 333 ms to 349 ms with a cold file cache.
+  It took 69 ms to 76 ms with a warm cache. It found no violation.
+- With a cold cache, `agent_events` took 175 ms and `relay_outputs` 93 ms.
+- The copy on the disk was ready 657 ms after its start. Copies in memory needed 350 ms to 530 ms.
 
 The delay of 4 s was **not** reproduced. The check grows with these two tables.
-A larger database or a slower disk can give 4 s. The review did not have that database.
+At the cold rate of this disk, 4 s is a database of about 2.5 GB. This is an estimate.
+A slower disk needs less data for the same delay. The review did not have that database.
 
-**Repeat:** `startup_check.py COPY` and `start.sh`.
+**Repeat:** [the start](#the-start-finding-8).
 
 **Confidence:** high for the growth and for the unnecessary check. Medium for the 4 s.
 
@@ -374,7 +375,7 @@ Step 3 removes history, so the user must decide.
 - The hourly read took more than 1 s in 9 hours, and 3.3 s at most, for 133,534 rows.
 - The busiest minute of the daemon (46% CPU on average) was this pass.
 
-**Repeat:** `telemetry_report.py`.
+**Repeat:** [the real daemon](#the-real-daemon-findings-2-5-6-9-10-and-11).
 
 **Confidence:** high. The size after 7 days is an estimate.
 
@@ -408,7 +409,7 @@ Step 3 removes history, so the user must decide.
 | Ask Ariadne for a review | 24 | 1.3 s |
 | Resolve a comment | 41 | 0.8 s |
 
-**Repeat:** `telemetry_report.py`.
+**Repeat:** [the real daemon](#the-real-daemon-findings-2-5-6-9-10-and-11).
 
 **Confidence:** high for the times. The part of each `gh` call was not measured.
 
@@ -432,7 +433,7 @@ Read one comment with one call. Show the progress in the UI.
 **Measurement:** 21 tmux servers and 27 relays, 2.8 h to 5.8 h old. They use no CPU.
 With their 16 stand-in agents, they hold about 320 MB. See [the list](#leftover-processes).
 
-**Repeat:** `leftovers.py`.
+**Repeat:** [the real daemon](#the-real-daemon-findings-2-5-6-9-10-and-11).
 
 **Confidence:** high for the list. Medium for the killed tests, which no log proves.
 
@@ -455,7 +456,7 @@ The UI has no virtual list.
 It stopped the main thread for 132 ms to 220 ms, 5 times (Chromium). WebKit stopped for 241 ms to 632 ms.
 The review did not separate the drawing from the JSON decoding.
 
-**Repeat:** `browser_bench.mjs app`.
+**Repeat:** [the UI and the task list](#the-ui-and-the-task-list-findings-1-4-7-and-12).
 
 **Confidence:** medium.
 
@@ -478,7 +479,7 @@ The review did not separate the drawing from the JSON decoding.
 - Copy, 205 goals: `/v1/goals` gave 617 KB in 31 ms to 35 ms, and 923 KB in 54 ms to 63 ms.
 - The complete idle cost with 205 goals and 1,200 tasks was 5.9% CPU.
 
-**Repeat:** `make_home.py --kind goal --goals 200 --tasks 1200`, then `sample_cpu.py`.
+**Repeat:** [the scheduler](#the-scheduler-findings-3-and-13), with the home that has goals.
 
 **Confidence:** medium. The share of the goals in the 5.9% was not measured.
 
@@ -519,8 +520,7 @@ With the default of 16 threads, the other requests did not wait.
 
 A cut worktree holds only the files of the repository. This repository has about 1,500 files.
 
-**Repeat:** `WORKERS=1 ./start.sh`, then `file_work.py update`. For the start, use `file_work.py plant`
-and then `start.sh`. Put the home on the disk to test, because `/tmp` can be in memory.
+**Repeat:** [the file work](#the-file-work-finding-14).
 
 **Confidence:** high for the block and its size. High that the user feels little on 16 cores.
 
@@ -539,7 +539,7 @@ Delete stale cut worktrees in the background, after the daemon answers.
 | `/v1/tasks` gives 4.5 MB in 0.47 s | Reproduced in size with 1,200 tasks: 0.7 s to 3.6 s | 1 |
 | `/v1/goals` gives 820 KB | Reproduced: 617 KB to 923 KB in 31 ms to 63 ms | 13 |
 | `task_index` took 1.13 s | Probable cause: hundreds of full reads in each pass. Not seen again | 3 |
-| `foreign_key_check` delays the start by 4 s | 0.07 s on 201 MB. It runs without need and grows | 8 |
+| `foreign_key_check` delays the start by 4 s | Not reproduced: 0.35 s cold and 0.07 s warm on 221 MB. It runs without need and grows | 8 |
 | Pull request comments took 2.0 s | It is the normal time: 2.04 s over 96 calls | 2 |
 | CPU bursts of 60% to 108% | Reproduced: 49% to 111% with 300 ended tasks | 3 |
 | The host hold starts and lifts | Seen: 5 holds in 24 minutes, of 65 s to 170 s | 5 |
@@ -569,7 +569,7 @@ Other problems that the review found:
 - Session events change the cached session lists in place.
 - The daemon used 1% of one core as a median over 1,327 minutes.
 - The real log has 10 slow statements in 22 h. All are from telemetry.
-- The start of the daemon took about 0.5 s or less on a copy of 200 MB.
+- The start of the daemon took 0.35 s to 0.66 s on a copy of about 200 MB.
 
 `GET /v1/events?limit=100` gave 1.5 MB in 10 ms, because the payloads are large.
 The UI filters this read, so it is not a finding.
@@ -683,7 +683,8 @@ Copies hold session text. Keep them outside Git, and delete them after the test.
 | Script | What it does |
 | --- | --- |
 | `make_home.py` | Makes a temporary home from a read-only copy, and adds tasks and goals |
-| `sandbox.sh`, `start.sh` | Run one daemon on that home in the sandbox |
+| `sandbox.sh`, `start.sh` | Run one daemon on that home in the sandbox. They refuse a home in use |
+| `stop.sh` | Ends that daemon, and returns only when it has ended |
 | `check_sandbox.py` | Proves the isolation of a running sandbox |
 | `sample_cpu.py` | Records the CPU of a process and of the host, and replays the hold rule |
 | `load.py` | Reads one route in parallel, with fast reads beside it |
@@ -695,58 +696,131 @@ Copies hold session text. Keep them outside Git, and delete them after the test.
 | `file_work.py` | Measures how long file work blocks an async thread or a start |
 | `leftovers.py` | Lists each leftover process with all its children, and stops none |
 
-1. Go to this directory. Build the UI outside the source tree:
+Each part below is complete. It makes its own home, stops each daemon and deletes the home.
+Run the parts one after the other, from this directory. Parallel runs change the results.
+`start.sh` prints the number of async threads that the new daemon has.
 
-   ```sh
-   (cd ../../ui && npm ci && npx vite build --outDir /tmp/perf-ui --emptyOutDir)
-   ```
+### Prepare
 
-2. Make a home and start the daemon for at most 300 s:
+Copy the daemon and build the UI, both outside the source tree:
 
-   ```sh
-   cp "$(command -v ariadned)" /tmp/perf-ariadned
-   ./make_home.py --home /tmp/perf-home --tasks 1200 --goals 200 --kind goal --failed-task
-   ./start.sh /tmp/perf-home /tmp/perf-ariadned 300
-   ```
+```sh
+cp "$(command -v ariadned)" /tmp/perf-ariadned
+(cd ../../ui && npm ci && npx vite build --outDir /tmp/perf-ui --emptyOutDir)
+```
 
-3. Prove the isolation before any test:
+Prove the isolation before the first test:
 
-   ```sh
-   ./check_sandbox.py /tmp/perf-home/sandbox.json --watch 20
-   ```
+```sh
+./make_home.py --home /tmp/perf-proof
+./start.sh /tmp/perf-proof /tmp/perf-ariadned 120
+./check_sandbox.py /tmp/perf-proof/sandbox.json --watch 20
+./stop.sh /tmp/perf-proof
+rm -r /tmp/perf-proof
+```
 
-4. Run the tests one after the other. Parallel runs change the results:
+### The UI and the task list (findings 1, 4, 7 and 12)
 
-   ```sh
-   ./load.py /tmp/perf-home
-   UI_DIST=/tmp/perf-ui node browser_bench.mjs connections /tmp/perf-home ../../ui webkit
-   UI_DIST=/tmp/perf-ui node browser_bench.mjs app /tmp/perf-home ../../ui webkit
-   ./task_list_queries.py /tmp/perf-home/ariadne.db
-   ./startup_check.py /tmp/perf-home/ariadne.db
-   ```
+Use `chromium` in place of `webkit` for the other engine.
 
-5. For finding 3, use a home with `--kind goalless --tasks 300`. Then record 30 s:
+```sh
+./make_home.py --home /tmp/perf-tasks --tasks 1200 --goals 200 --kind goal --failed-task
+./start.sh /tmp/perf-tasks /tmp/perf-ariadned 600
+./load.py /tmp/perf-tasks
+UI_DIST=/tmp/perf-ui node browser_bench.mjs connections /tmp/perf-tasks ../../ui webkit
+UI_DIST=/tmp/perf-ui node browser_bench.mjs app /tmp/perf-tasks ../../ui webkit
+./stop.sh /tmp/perf-tasks
+./task_list_queries.py /tmp/perf-tasks/ariadne.db
+rm -r /tmp/perf-tasks
+```
 
-   ```sh
-   ./sample_cpu.py record --pid "$(pgrep -f '^/sandbox/ariadned')" --seconds 30 --out /tmp/perf.csv
-   ./sample_cpu.py report /tmp/perf.csv
-   ```
+### The scheduler (findings 3 and 13)
 
-6. For finding 14, start the daemon with one async thread:
+Record the CPU of a daemon with no work. The last home has goals, for comparison:
 
-   ```sh
-   WORKERS=1 ./start.sh /tmp/perf-home /tmp/perf-ariadned 90
-   ./file_work.py update /tmp/perf-home
-   ```
+```sh
+for load in "goalless 300 0" "goalless 600 0" "mixed 1200 0" "goal 1200 200"; do
+  read -r kind tasks goals <<< "$load"
+  ./make_home.py --home /tmp/perf-idle --kind "$kind" --tasks "$tasks" --goals "$goals"
+  ./start.sh /tmp/perf-idle /tmp/perf-ariadned 120
+  ./sample_cpu.py record --pid "$(cat /tmp/perf-idle/daemon.pid)" --seconds 30 --out /tmp/perf-idle.csv
+  ./stop.sh /tmp/perf-idle
+  echo "== $load"
+  ./sample_cpu.py report /tmp/perf-idle.csv
+  rm -r /tmp/perf-idle /tmp/perf-idle.csv
+done
+```
 
-7. Stop the daemon and delete the copy:
+Count the `git` calls of 12 s:
 
-   ```sh
-   kill "$(cat /tmp/perf-home/sandbox.pid)"
-   rm -r /tmp/perf-home
-   ```
+```sh
+./make_home.py --home /tmp/perf-git --kind goalless --tasks 300
+LOG_GIT=1 ./start.sh /tmp/perf-git /tmp/perf-ariadned 60
+sleep 12
+./stop.sh /tmp/perf-git
+grep -c rev-parse /tmp/perf-git/git-calls.log
+rm -r /tmp/perf-git
+```
 
-Two scripts read the real home, and only read it: `./telemetry_report.py` and `./leftovers.py`.
+Add up the queries that run during one task list read:
+
+```sh
+./make_home.py --home /tmp/perf-queries --kind mixed --tasks 1200
+RUST_LOG=info,sqlx::query=debug ./start.sh /tmp/perf-queries /tmp/perf-ariadned 60
+curl -s -o /dev/null --unix-socket /tmp/perf-queries/ariadne.sock http://localhost/v1/tasks
+./stop.sh /tmp/perf-queries
+./statements.py /tmp/perf-queries/daemon.log
+rm -r /tmp/perf-queries
+```
+
+### The start (finding 8)
+
+```sh
+./make_home.py --home /var/tmp/perf-start
+./startup_check.py /var/tmp/perf-start/ariadne.db
+./start.sh /var/tmp/perf-start /tmp/perf-ariadned 60
+./stop.sh /var/tmp/perf-start
+rm -r /var/tmp/perf-start
+```
+
+### The file work (finding 14)
+
+`/var/tmp` is on the disk. `/tmp` can be in memory, which makes the file work faster.
+The two loops start a new daemon for each case, after the old one has ended:
+
+```sh
+./make_home.py --home /var/tmp/perf-files
+for workers in 1 ""; do
+  WORKERS=$workers ./start.sh /var/tmp/perf-files /tmp/perf-ariadned 90
+  ./file_work.py update /var/tmp/perf-files
+  ./stop.sh /var/tmp/perf-files
+done
+for files in 0 20000 100000; do
+  ./file_work.py plant /var/tmp/perf-files "$files"
+  sync -f /var/tmp/perf-files
+  echo "== $files files in a cut worktree"
+  ./start.sh /var/tmp/perf-files /tmp/perf-ariadned 60
+  ./stop.sh /var/tmp/perf-files
+done
+rm -r /var/tmp/perf-files
+```
+
+### The real daemon (findings 2, 5, 6, 9, 10 and 11)
+
+These commands only read. The sampler reads `/proc` for 10 minutes:
+
+```sh
+./telemetry_report.py
+./leftovers.py
+./sample_cpu.py record --pid "$(systemctl --user show -p MainPID --value ariadned)" --seconds 600 --out /tmp/perf-real.csv
+./sample_cpu.py report /tmp/perf-real.csv
+```
+
+### Clean up
+
+```sh
+rm -r /tmp/perf-ui /tmp/perf-ariadned /tmp/perf-real.csv
+```
 
 ## Report checks
 
@@ -754,7 +828,7 @@ Run these checks from the repository root:
 
 ```sh
 python3 -m py_compile bench/performance-review/*.py
-bash -n bench/performance-review/sandbox.sh && bash -n bench/performance-review/start.sh
+for script in sandbox start stop; do bash -n bench/performance-review/$script.sh; done
 node --check bench/performance-review/browser_bench.mjs
 git diff --check
 ```

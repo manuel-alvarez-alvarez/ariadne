@@ -12,6 +12,9 @@
 set -euo pipefail
 home=$(realpath "$1") binary=$(realpath "$2") seconds=${3:-1800}
 case "$home" in "$HOME/.ariadne"*) echo "refusing the real home" >&2; exit 2 ;; esac
+# Every process below inherits this lock, so it stays held until the last ends.
+exec 9>"$home/sandbox.lock"
+flock -n 9 || { echo "a sandbox still uses $home" >&2; exit 3; }
 work=$(mktemp -d /tmp/perf-sandbox.XXXXXX)
 child=
 trap '[ -z "$child" ] || kill "$child" 2>/dev/null || true; wait; rm -rf "$work"' EXIT
