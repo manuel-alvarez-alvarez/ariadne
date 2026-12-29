@@ -5,7 +5,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use ariadne_api::trajectory::{
-    PermissionState, PlanDto, QuestionState, SessionStateDto, StepDto, ToolCallStatus, TurnState,
+    PermissionState, PlanDto, PlanVariant, QuestionState, SessionStateDto, StepDto, ToolCallStatus,
+    TurnState,
 };
 use ariadne_core::{Seat, SessionStatus};
 
@@ -19,7 +20,9 @@ use super::draw::{FOLDED, UNFOLDED, WAITS, took};
 /// the checklist under it while it is open, no more than `most` rows. A
 /// checklist taller than its room shows the entry lines from `scroll` on,
 /// and a last row that counts the lines above and below. The answer holds
-/// `scroll` kept in range, and how many entry lines show.
+/// `scroll` kept in range, and how many entry lines show. A `markdown` plan
+/// has its text where a checklist has its entries, and its first line as
+/// its head.
 pub(super) fn plan_lines(
     plan: &PlanDto,
     open: bool,
@@ -30,34 +33,80 @@ pub(super) fn plan_lines(
     if most == 0 {
         return (Vec::new(), 0, 0);
     }
-    let done = plan
-        .entries
-        .iter()
-        .filter(|entry| entry.status == "completed")
-        .count();
-    let current = plan
-        .entries
-        .iter()
-        .find(|entry| entry.status == "in_progress")
-        .or_else(|| {
-            plan.entries
-                .iter()
-                .find(|entry| entry.status != "completed")
-        })
-        .map(|entry| entry.content.clone())
-        .unwrap_or_default();
-    let lead = format!(
-        "{}plan {done}/{}{}",
-        if open { UNFOLDED } else { FOLDED },
-        plan.entries.len(),
-        theme::SEPARATOR
-    );
+    let (lead, current) = head_of(plan, open);
     let room = width.saturating_sub(wrap::width(&lead));
     let mut head = crate::markdown::brief(&current, room, Style::new());
     head.spans.insert(0, Span::styled(lead, ACCENT));
     let mut lines = vec![head];
     if !open {
         return (lines, 0, 0);
+    }
+    let entries = body_of(plan, width);
+    if entries.len() < most {
+        let shown = entries.len();
+        lines.extend(entries);
+        return (lines, 0, shown);
+    }
+    // The head and the count take two rows; the entries get the rest, and
+    // at least one.
+    let shown = most.saturating_sub(2).max(1);
+    let scroll = scroll.min(entries.len() - shown);
+    let below = entries.len() - shown - scroll;
+    lines.extend(entries.into_iter().skip(scroll).take(shown));
+    if lines.len() < most {
+        lines.push(Line::styled(
+            wrap::clip(
+                &format!("  {scroll} above · {below} below · the wheel scrolls the plan"),
+                width,
+            ),
+            DIM,
+        ));
+    }
+    (lines, scroll, shown)
+}
+
+/// The lead of a plan's line, and the text after it: its counts and its
+/// current entry, or the first line of its markdown.
+fn head_of(plan: &PlanDto, open: bool) -> (String, String) {
+    let fold = if open { UNFOLDED } else { FOLDED };
+    match plan.variant {
+        PlanVariant::Markdown => (
+            format!("{fold}plan{}", theme::SEPARATOR),
+            plan.markdown.as_deref().map(title_of).unwrap_or_default(),
+        ),
+        PlanVariant::Entries => {
+            let done = plan
+                .entries
+                .iter()
+                .filter(|entry| entry.status == "completed")
+                .count();
+            let current = plan
+                .entries
+                .iter()
+                .find(|entry| entry.status == "in_progress")
+                .or_else(|| {
+                    plan.entries
+                        .iter()
+                        .find(|entry| entry.status != "completed")
+                })
+                .map(|entry| entry.content.clone())
+                .unwrap_or_default();
+            (
+                format!(
+                    "{fold}plan {done}/{}{}",
+                    plan.entries.len(),
+                    theme::SEPARATOR
+                ),
+                current,
+            )
+        }
+    }
+}
+
+/// The lines under a plan's line: its markdown, or its checklist's entries.
+fn body_of(plan: &PlanDto, width: usize) -> Vec<Line<'static>> {
+    if plan.variant == PlanVariant::Markdown {
+        return crate::markdown::render(plan.markdown.as_deref().unwrap_or_default(), width);
     }
     let mut entries = Vec::new();
     for entry in &plan.entries {
@@ -80,27 +129,20 @@ pub(super) fn plan_lines(
             entries.push(line);
         }
     }
-    if entries.len() < most {
-        let shown = entries.len();
-        lines.extend(entries);
-        return (lines, 0, shown);
-    }
-    // The head and the count take two rows; the entries get the rest, and
-    // at least one.
-    let shown = most.saturating_sub(2).max(1);
-    let scroll = scroll.min(entries.len() - shown);
-    let below = entries.len() - shown - scroll;
-    lines.extend(entries.into_iter().skip(scroll).take(shown));
-    if lines.len() < most {
-        lines.push(Line::styled(
-            wrap::clip(
-                &format!("  {scroll} above · {below} below · the wheel scrolls the plan"),
-                width,
-            ),
-            DIM,
-        ));
-    }
-    (lines, scroll, shown)
+    entries
+}
+
+/// The first line of a markdown text that has words, without its heading,
+/// quote and list marks.
+fn title_of(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            line.trim_start_matches(|c: char| "#>-*+ \t".contains(c))
+                .trim_end()
+        })
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// What the status row says of the session: its mark, its state word and, while a

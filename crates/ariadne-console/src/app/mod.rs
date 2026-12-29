@@ -1179,7 +1179,8 @@ impl App {
         })
     }
 
-    /// The plan above the input: the newest plan with an entry still open.
+    /// The plan above the input: the newest plan with an entry still open, or a
+    /// markdown plan with text, which never closes.
     fn plan(&self) -> Option<&PlanDto> {
         self.view
             .as_ref()?
@@ -1187,8 +1188,15 @@ impl App {
             .iter()
             .filter(|plan| {
                 !plan.removed
-                    && plan.variant == PlanVariant::Entries
-                    && plan.entries.iter().any(|entry| entry.status != "completed")
+                    && match plan.variant {
+                        PlanVariant::Entries => {
+                            plan.entries.iter().any(|entry| entry.status != "completed")
+                        }
+                        PlanVariant::Markdown => plan
+                            .markdown
+                            .as_deref()
+                            .is_some_and(|text| !text.trim().is_empty()),
+                    }
             })
             .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
     }

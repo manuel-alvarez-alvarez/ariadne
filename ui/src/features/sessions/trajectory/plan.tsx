@@ -8,8 +8,10 @@
  * every entry done shows in the turn that last changed it, as the same line,
  * closed.
  *
- * A removed plan shows nowhere, and nor does a plan with no entries, such as
- * a `markdown` plan.
+ * A `markdown` plan with text shows as the same line, and opens to its text
+ * as a Markdown block, rendered as a message is. It never closes, so it stays
+ * above the input until it is removed or replaced. A removed plan shows
+ * nowhere, and nor does a plan with no entries and no text.
  */
 
 import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from "lucide-react"
@@ -17,6 +19,7 @@ import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
 
 import type { TrajectorySnapshotDto } from "@/api"
+import { Markdown } from "@/components/markdown"
 import { cn } from "@/lib/format"
 
 export type Plan = TrajectorySnapshotDto["plans"][number]
@@ -26,14 +29,30 @@ function isDone(entry: Entry): boolean {
   return entry.status === "completed"
 }
 
-function hasEntries(plan: Plan): boolean {
-  return !plan.removed && plan.entries.length > 0
+/** Whether the console shows a plan at all: not removed, and with entries or text. */
+function hasContent(plan: Plan): boolean {
+  if (plan.removed) return false
+  return plan.variant === "markdown" ? (plan.markdown ?? "").trim() !== "" : plan.entries.length > 0
 }
 
-/** The plan above the input: the newest one with an open entry. */
+/** Whether a plan is still open: a markdown plan always is, an entries plan while an entry is not done. */
+function isOpen(plan: Plan): boolean {
+  return plan.variant === "markdown" || !plan.entries.every(isDone)
+}
+
+/** The first line of a markdown plan with words, without its heading, quote and list marks. */
+export function planTitle(plan: Plan): string {
+  const line = (plan.markdown ?? "")
+    .split("\n")
+    .map((row) => row.replace(/^[#>*+\-\s]+/, "").trimEnd())
+    .find((row) => row !== "")
+  return line ?? ""
+}
+
+/** The plan above the input: the newest one that is open. */
 export function openPlan(plans: readonly Plan[]): Plan | undefined {
   return plans
-    .filter((plan) => hasEntries(plan) && !plan.entries.every(isDone))
+    .filter((plan) => hasContent(plan) && isOpen(plan))
     .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
     .at(-1)
 }
@@ -42,7 +61,7 @@ export function openPlan(plans: readonly Plan[]): Plan | undefined {
 export function finishedPlans(plans: readonly Plan[]): Map<string, Plan[]> {
   const byTurn = new Map<string, Plan[]>()
   for (const plan of plans) {
-    if (!hasEntries(plan) || !plan.entries.every(isDone) || !plan.turn_id) continue
+    if (!hasContent(plan) || isOpen(plan) || !plan.turn_id) continue
     byTurn.set(plan.turn_id, [...(byTurn.get(plan.turn_id) ?? []), plan])
   }
   return byTurn
@@ -84,8 +103,11 @@ export function PlanLine({
    */
   windowed?: boolean
 }) {
+  const markdown = plan.variant === "markdown"
   const done = plan.entries.filter(isDone).length
   const current = currentEntry(plan)
+  const title = markdown ? planTitle(plan) : ""
+  const label = markdown ? "Plan" : `Plan ${done}/${plan.entries.length}`
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon
   const root = useRef<HTMLElement>(null)
   const [free, setFree] = useState(0)
@@ -101,7 +123,7 @@ export function PlanLine({
   const at = current ? plan.entries.indexOf(current) : 0
   // Where no row of the checklist fits under the line, the open checklist
   // takes the row of the line: its toggle, one entry and its counts.
-  if (open && rows !== undefined && rows < 1)
+  if (!markdown && open && rows !== undefined && rows < 1)
     return (
       <section
         ref={root}
@@ -119,9 +141,7 @@ export function PlanLine({
           >
             <Chevron aria-hidden className="size-3.5 shrink-0" />
             <ListChecksIcon aria-hidden className="size-3.5 shrink-0" />
-            <span className="shrink-0 text-primary">
-              Plan {done}/{plan.entries.length}
-            </span>
+            <span className="shrink-0 text-primary">{label}</span>
           </button>
           <Checklist entries={plan.entries} current={at} rows={1} tight />
         </div>
@@ -143,10 +163,15 @@ export function PlanLine({
       >
         <Chevron aria-hidden className="size-3.5 shrink-0" />
         <ListChecksIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="shrink-0 text-primary">
-          Plan {done}/{plan.entries.length}
-        </span>
-        {current ? (
+        <span className="shrink-0 text-primary">{label}</span>
+        {markdown ? (
+          <>
+            <span aria-hidden>·</span>
+            <span title={title} className="min-w-0 truncate text-foreground">
+              {title}
+            </span>
+          </>
+        ) : current ? (
           <>
             <span aria-hidden>·</span>
             <span title={current.content} className="min-w-0 truncate text-foreground">
@@ -160,7 +185,15 @@ export function PlanLine({
           </>
         )}
       </button>
-      {open ? <Checklist entries={plan.entries} current={at} rows={rows} /> : null}
+      {open ? (
+        markdown ? (
+          <div className="min-h-0 flex-1 overflow-y-auto py-1 pl-6">
+            <Markdown>{plan.markdown ?? ""}</Markdown>
+          </div>
+        ) : (
+          <Checklist entries={plan.entries} current={at} rows={rows} />
+        )
+      ) : null}
     </section>
   )
 }

@@ -2552,8 +2552,14 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     open checklist takes no more than half of the free height, and a longer
     one shows a window of its entries (rule 89a). A plan with every entry `completed` leaves the line
     and shows in the turn that last changed it, as the same line, closed. A
-    removed plan and a plan with no entries show nowhere
+    removed plan and a plan with no entries and no text show nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
+    A `markdown` plan with text has the same line, `Plan · <first line>`, and
+    no count. It is always open, so it stays above the input until a later
+    version replaces its text or a `plan_removed` removes it. A click opens
+    it to its text, rendered as a message is (`components/markdown.tsx`)
+    and no more than half of the free height
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed`).
 99b. Two status rows show under the input, with the facts of 008, rule 57.
     Row 1 shows, in this order: the state icon, the state word with the count
     of the running tools and the title of the newest, the clock of the running
