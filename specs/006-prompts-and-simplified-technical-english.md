@@ -83,13 +83,13 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    load send the text that the session got first, as its first prompt
    recorded it; a session with no prompt yet sends the text of the launch.
    No turn of such an agent carries a copy, not the first one and not one
-   after a model switch. For each other agent, the first turn of a session
+   after a model switch. For each other agent, the first turn of a launch
    and the first turn after a model switch carry the system prompt ahead of
    their own text, and each other turn carries its own text alone. A slash
    command the agent offers never carries it (021).
-   - A resumed or loaded session of such an other agent is sent no system
-     prompt again. Where no turn of it carried the system prompt yet, as
-     after no prompt or after slash commands alone, its next turn does.
+   - A relaunch of a session of such an other agent is a new launch, so its
+     first turn carries the system prompt again. A daemon that reconnects to
+     a running agent is no new launch: after a first prompt, it sends none.
    - A restart with `session/new`, such as after a failed resume or a
      session switch, is a new session: it gets the system prompt again, by
      the path of its agent.
@@ -650,9 +650,9 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   system prompt and no turn does
   (`seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`).
 - A resume and a load send the system prompt again as `systemPrompt` where
-  the agent advertises it, and no turn carries it; another agent is sent no
-  system prompt again
-  (`seat_brief.rs::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all`).
+  the agent advertises it, and no turn carries it; another agent gets it
+  again in its first turn
+  (`seat_brief.rs::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_in_its_first_turn`).
 - A session resumed or loaded before its first prompt still gets the system
   prompt, and its trajectory records it
   (`seat_brief.rs::a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief`).

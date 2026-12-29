@@ -129,11 +129,11 @@ it leaves nothing to delete.
 4. A prompt the runtime sends is its own text. For an agent that advertises
    `systemPrompt`, `session/new`, `session/resume` and `session/load` carry
    the system prompt, and no prompt does. For each other agent, the first
-   prompt of a session and the first after a model switch carry the system
-   prompt and a blank line ahead of that text. A resume or a load of such a
-   session sends none again, unless no prompt carried it yet (006 rule 2,
+   prompt of a launch and the first after a model switch carry the system
+   prompt and a blank line ahead of that text, so a resumed or loaded
+   session gets it again (006 rule 2,
    `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`,
-   `::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all`,
+   `::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_in_its_first_turn`,
    `::a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief`,
    `::a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn`,
    `::a_restart_after_a_failed_resume_gets_the_seat_brief_again`). A command never carries it: where text from any

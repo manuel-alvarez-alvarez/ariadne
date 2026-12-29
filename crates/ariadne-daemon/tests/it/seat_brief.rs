@@ -9,8 +9,8 @@
 //!
 //! An agent that advertises `sessionCapabilities.systemPrompt` gets them as
 //! the `systemPrompt` of `session/new`, `session/resume` and `session/load`
-//! instead, and no turn carries them. A resumed or loaded session of another
-//! agent is sent no brief again.
+//! instead, and no turn carries them. A relaunched session of another agent
+//! gets them again in its first turn.
 //!
 //! The agents are the harness's stub, registered as its own `stub`, and
 //! under `claude-acp` too: Claude takes the same path as every other agent.
@@ -312,10 +312,10 @@ async fn unprompted_develop(h: &Harness) -> AgentSession {
 }
 
 /// A resumed or loaded session of a capable agent carries the seat brief as
-/// `systemPrompt` again, and no turn carries it. One of another agent is sent
-/// no brief again.
+/// `systemPrompt` again, and no turn carries it. One of another agent gets it
+/// again in its first turn.
 #[tokio::test]
-async fn a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all() {
+async fn a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_in_its_first_turn() {
     for (method, capable) in REOPENED {
         let h = harness().await;
         h.agent.reprogram(reopens(method, capable));
@@ -323,16 +323,24 @@ async fn a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all(
         let brief = h.launch_file(&session.id).unwrap().system_prompt;
         first_turn(&h, &session).await;
 
-        assert_eq!(relaunch_turn(&h, &session, "Go on.").await, "Go on.");
-        let expected = match capable {
-            true => as_system_prompt(&brief),
-            false => json!(null),
+        let sent = relaunch_turn(&h, &session, "Go on.").await;
+
+        let (text, system, recorded) = match capable {
+            true => ("Go on.".to_string(), as_system_prompt(&brief), json!(null)),
+            false => (format!("{brief}\n\nGo on."), json!(null), json!(brief)),
         };
+        assert_eq!(sent, text, "{method}, capable: {capable}");
         assert_eq!(
             system_prompts(&h, method),
-            vec![expected],
+            vec![system],
             "{method}, capable: {capable}"
         );
+        assert_eq!(
+            briefs(&h, &session).await,
+            vec![json!(brief), recorded],
+            "{method}, capable: {capable}"
+        );
+        assert_eq!(turn(&h, &session, "Later.").await, "Later.");
     }
 }
 

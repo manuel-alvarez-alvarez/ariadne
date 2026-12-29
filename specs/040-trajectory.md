@@ -99,16 +99,16 @@ Out:
 
 9. A turn opens on each stored `user_prompt_submit`. The id of the turn is
    the id of that event. Its prompt carries the content the agent read and
-   `text`, the text as it was submitted: the first turn of a session carries
+   `text`, the text as it was submitted: the first turn of a launch carries
    the seat brief in its content, ahead of that text, where the agent takes
    no system prompt (006 rule 2). The events of a
    session before its first prompt are a turn with no prompt, opened by the
    first event that is not a lifecycle note.
    Lifecycle notes alone before the first prompt open no turn.
    `brief` holds that seat brief, as its own field, for each prompt that
-   carried one, and is null for each other prompt. The prompt of the first
-   turn of a session carries one, and so does the first turn after a model
-   switch where the brief goes in a turn. Where the brief goes as the system
+   carried one, and is null for each other prompt. Where the brief goes in a
+   turn, the prompt of the first turn after a launch or a model switch
+   carries one. Where the brief goes as the system
    prompt, the first prompt stores it as `brief`, and its content holds none. The note of a
    cancelled turn, which may stand before the brief in the content, is not
    part of it. `content` and `text` keep their values. The daemon reads

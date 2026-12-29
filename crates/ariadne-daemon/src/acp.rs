@@ -2456,6 +2456,7 @@ impl AcpRuntime {
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
                     rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
+                    rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
                         let pending = history.pending_prompt();
@@ -2463,6 +2464,9 @@ impl AcpRuntime {
                             .requests
                             .iter()
                             .any(|request| request.message["method"] == "session/prompt");
+                        if had_prompt {
+                            rpc.brief = None;
+                        }
                         if let Some(pending) = pending {
                             config.initial_prompt = pending
                                 .message
@@ -4239,18 +4243,15 @@ async fn run_protocol(
         .or_else(|| seat_brief_of(&config.system_prompt));
     let system_prompt = system_prompt.filter(|_| takes_system_prompt(&initialized));
     let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
-    // Where the agent takes a system prompt, no turn carries the brief. Else
-    // the first turn does, until one has (006 rule 2).
+    // Where the agent takes a system prompt, no turn carries the brief (006
+    // rule 2).
     if takes_system_prompt(&initialized) {
         if delivered.is_none() {
             rpc.system_brief = system_prompt;
         }
         rpc.seat_brief = None;
+        rpc.brief = None;
     }
-    rpc.brief = match delivered {
-        Some(_) => None,
-        None => rpc.seat_brief.clone(),
-    };
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
     let (homes, internal, cwd_owned) = (
@@ -5152,7 +5153,7 @@ fn seat_brief_of(system_prompt: &str) -> Option<String> {
 /// stores its last run too, before the error ends the driver.
 ///
 /// A turn sends its own text alone. For an agent that takes no system prompt,
-/// the first turn of a session and the first after a model switch carry the
+/// the first turn after a launch or a model switch carries the
 /// seat brief ahead of it; a slash command the agent offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
