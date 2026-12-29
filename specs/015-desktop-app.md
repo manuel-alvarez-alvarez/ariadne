@@ -584,7 +584,9 @@ Out: the daemon endpoints themselves (012).
     has the keyboard. An Escape while the menu is open closes it and
     cancels no turn. A menu that is open when the turn ends holds `Send` alone.
     An Escape there gives the keyboard to the send button, or to the input
-    where the draft is blank. The menu closes when the session ends, and
+    where the draft is blank. The send button is one element in both states:
+    it keeps the keyboard when a turn starts or ends, and gives it to the
+    input where the end of the turn disables it. The menu closes when the session ends, and
     stays closed when the session is live again.
     In a narrow console the input and each control stay inside
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns the button sends,
@@ -601,6 +603,9 @@ Out: the daemon endpoints themselves (012).
     `::cancels no turn on Escape while the send options are open`,
     `::opens no send options of its own when an ended session is live again`,
     `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives %s the keyboard on Escape in send options that outlive the turn, %s`,
+    `::gives %s the keyboard when the turn ends %s`,
+    `::keeps the keyboard on the send button when a turn starts`,
+    `::sends from the button between turns with the key '%s', and opens no menu`,
     `::names the send options in a tooltip`,
     `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives the input the keyboard after a pick in the send options, and the button on Escape`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows no send options between turns, and Control+Enter then sends as Enter does`,

@@ -144,9 +144,9 @@ function Attachments({
 
 /**
  * The one button at the row's right edge. Between turns it sends. While a turn
- * runs it opens the ways to send, and Stop. A menu that is open when the turn
- * ends stays, with Send alone, so the keyboard keeps its place. It closes with
- * the session.
+ * runs it opens the ways to send, and Stop. It is one element in both states,
+ * so the keyboard stays on it when a turn starts or ends. A menu that is open
+ * when the turn ends stays, with Send alone. It closes with the session.
  */
 function SendButton({
   fieldRef,
@@ -170,34 +170,16 @@ function SendButton({
   const [open, setOpen] = useState(false)
   const picked = useRef(false)
   const button = useRef<HTMLButtonElement>(null)
-  /** The menu closed after its turn ended, so its trigger goes with it. */
-  const outlived = useRef(false)
+  /** Whether a press opens the menu; else it sends. */
+  const opens = live && (running || open)
+  const disabled = !opens && (!live || empty)
 
   if (open && !live) setOpen(false)
 
-  // The button that takes the place of the trigger takes the keyboard too. It
-  // is disabled for an empty draft, and then the box takes it.
+  // A disabled button keeps no keyboard, so the box takes it.
   useLayoutEffect(() => {
-    if (open || !outlived.current) return
-    outlived.current = false
-    const target = picked.current || button.current?.disabled ? fieldRef : button
-    target.current?.focus()
-  }, [open, fieldRef])
-
-  if (!live || !(running || open)) {
-    return (
-      <IconButton
-        ref={button}
-        size="icon"
-        variant="default"
-        icon={<SendIcon />}
-        label="Send"
-        onClick={onSend}
-        disabled={!live || empty}
-        className="shrink-0"
-      />
-    )
-  }
+    if (disabled && document.activeElement === button.current) fieldRef.current?.focus()
+  }, [disabled, fieldRef])
 
   const item = (
     label: string,
@@ -224,19 +206,24 @@ function SendButton({
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
+        if (next && !opens) return
         if (next) picked.current = false
-        else outlived.current = !running
         setOpen(next)
       }}
     >
       <DropdownMenuTrigger
+        ref={button}
+        disabled={disabled}
         render={
           <IconButton
             size="icon"
             variant="default"
             icon={<SendIcon />}
-            label="Send options"
+            label={opens ? "Send options" : "Send"}
             className="shrink-0"
+            disabled={disabled}
+            onClick={opens ? undefined : onSend}
+            {...(opens ? {} : { "aria-haspopup": undefined, "aria-expanded": undefined })}
           />
         }
       />
@@ -244,10 +231,7 @@ function SendButton({
         side="top"
         align="end"
         className="w-max max-w-(--available-width)"
-        finalFocus={() => {
-          if (outlived.current || !running) return false
-          return picked.current ? fieldRef.current : true
-        }}
+        finalFocus={() => (picked.current || (!running && empty) ? fieldRef.current : true)}
       >
         {item(
           running ? "Queue" : "Send",

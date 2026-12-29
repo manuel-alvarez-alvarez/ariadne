@@ -8,7 +8,7 @@
  * (`@/test/browser-console`).
  */
 
-import { act, screen, within } from "@testing-library/react"
+import { act, fireEvent, screen, within } from "@testing-library/react"
 import { expect, it } from "vitest"
 import { userEvent } from "vitest/browser"
 
@@ -18,6 +18,7 @@ import {
   fullSession,
   mountConsole,
   planLine,
+  posted,
   scrollers,
   stubDaemon,
   transcript,
@@ -278,6 +279,69 @@ it.each([
     await menuGone()
     await frames(5)
     expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
+  },
+)
+
+it.each([
+  ["Send", "after the menu closed", "next", true],
+  ["Message the agent", "after the menu closed, with no draft", "", true],
+  ["Send", "while the menu closes", "next", false],
+  ["Message the agent", "while the menu closes, with no draft", "", false],
+])("gives %s the keyboard when the turn ends %s", async (name, _when, draft, closed) => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+  if (draft) await userEvent.type(screen.getByRole("textbox"), draft)
+  const send = screen.getByRole("button", { name: "Send options" })
+  await userEvent.click(send)
+  const menu = await screen.findByRole("menu")
+  await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+  if (closed) {
+    await userEvent.keyboard("{Escape}")
+    await menuGone()
+    await expect.poll(() => document.activeElement).toBe(send)
+  } else {
+    // In one task, so the turn ends before the exit animation does.
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" })
+    expect(menu.isConnected).toBe(true)
+  }
+
+  act(() => latestSource().emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+
+  await menuGone()
+  await frames(5)
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
+})
+
+it("keeps the keyboard on the send button when a turn starts", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn()]))
+  await userEvent.type(screen.getByRole("textbox"), "next")
+  const send = screen.getByRole("button", { name: "Send" })
+  expect(send.hasAttribute("aria-haspopup")).toBe(false)
+  send.focus()
+
+  const running = aTurn({ state: "running", ended_at: null })
+  act(() => latestSource().emit("snapshot", aSnapshot([running], { rev: 2 })))
+  await frames(5)
+
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Send options")
+  expect(document.activeElement?.getAttribute("aria-haspopup")).toBe("menu")
+})
+
+it.each(["{Enter}", " "])(
+  "sends from the button between turns with the key '%s', and opens no menu",
+  async (key) => {
+    const replies = stubDaemon()
+    mountConsole(aSnapshot([aTurn()]))
+    await userEvent.type(screen.getByRole("textbox"), "next")
+    screen.getByRole("button", { name: "Send" }).focus()
+
+    await userEvent.keyboard("{ArrowDown}")
+    await userEvent.keyboard(key)
+
+    await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "next" }])
+    await frames(5)
+    expect(screen.queryByRole("menu")).toBeNull()
   },
 )
 
