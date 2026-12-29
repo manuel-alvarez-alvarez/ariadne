@@ -3418,6 +3418,22 @@ mod tests {
         assert_eq!(message.message_id.as_deref(), Some("m-1"));
     }
 
+    /// A turn that stops for a reason other than `end_turn` is still
+    /// `completed`, and keeps the reason for the clients to show.
+    #[test]
+    fn a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason() {
+        for reason in ["refusal", "max_tokens", "max_turn_requests"] {
+            let mut s = Session::new();
+            s.prompt("Go");
+            s.event("stop", json!({"stop_reason": reason}));
+
+            let turn = &s.fold.snapshot(0, 20, None).turns[0];
+
+            assert_eq!(turn.state, TurnState::Completed, "{reason}");
+            assert_eq!(turn.stop_reason.as_deref(), Some(reason), "{reason}");
+        }
+    }
+
     /// A closed turn carries its prompt, what it did as counts, and its
     /// answer, and none of its steps: they are a page of the steps route
     /// away.

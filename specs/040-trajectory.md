@@ -1,7 +1,7 @@
 ---
 id: trajectory
 status: current
-updated: 2026-11-28
+updated: 2026-12-29
 areas: [api, core, daemon, store]
 commits: []
 tests:
@@ -998,6 +998,10 @@ their calls.
     proves each read path. `fold.rs::a_streamed_message_takes_its_place_at_its_whole`
     proves a streamed message against a replay. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
     proves older hosts. The committed API pair test proves the schema.
+104. Rule 11's reason for a `refusal`, `max_tokens` or `max_turn_requests`
+    stop: `fold.rs::a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason`
+    proves the state and the kept reason. The consoles show it as 008 rule 41
+    and 015 rule 90 give.
 
 ## Known gap
 
