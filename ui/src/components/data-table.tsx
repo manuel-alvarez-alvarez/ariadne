@@ -47,13 +47,10 @@ interface DataColumn {
 }
 
 /** What every list screen reads off its query. */
-interface ListQuery<T> {
+type ListQuery<T> = {
   data?: T[]
   isPending: boolean
-  isError: boolean
-  error: unknown
-  refetch: () => unknown
-}
+} & ({ isError: boolean; error: unknown; refetch: () => unknown } | { isError?: false })
 
 export function DataTable<T>({
   query,
@@ -142,7 +139,7 @@ export function DataTable<T>({
               ))}
             </TableRow>
           ))
-        ) : !rows?.length ? (
+        ) : !rows?.length && empty != null ? (
           <TableRow className="hover:bg-transparent">
             {/* The table's own frame is the box around the empty state. */}
             <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">

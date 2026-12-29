@@ -393,8 +393,8 @@ Out: the daemon endpoints themselves (012).
     the seat a session holds as a badge, the goal it is under and the task
     under that, each of which narrows the table to its sessions when picked —
     the agent, the age and the tokens. It reads `GET /v1/sessions` whole,
-    ended sessions included, and every row shows its working directory under
-    its title. A filter bar above the table narrows the listing by agent —
+    ended sessions included, and every row shows its short id and its working
+    directory under its title. A filter bar above the table narrows the listing by agent —
     the registry of `GET /v1/acp-agents` — status, seat, directory, a since
     day, an until day, and a search over the titles; `?goal=` and `?task=`
     narrow it further, as a chip above the table. The search leads the bar,
@@ -3595,10 +3595,25 @@ content blocks that are not text.
       permission menus offer Open and Remove. A pointer click, Enter or Space
       on a learned permission row still opens its detail. The model checkboxes
       and bulk controls keep their places (rule 30d–30e).
+    - The Sessions screen and the sessions table of a panel scroll sideways
+      with their menus pinned. A session menu offers **Open**, the copy and
+      console entries of the session, Switch, then Resume or Kill. Switch,
+      Resume and Kill show under the conditions of the session panel, and act
+      on the host of the session. Switch waits for the goal status, which the
+      first menu opening loads. Kill asks for confirmation. Its dialog stays
+      open with its progress or its error when a filter hides the row. The
+      session id is plain text, whole in its title. A click, Enter or Space on
+      a row opens the session.
 
 ## Acceptance criteria
 
 - Rule 138:
+  `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
+  `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
+  `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
+  `::keeps the confirmed Kill and its error visible when the live row disappears`,
+  `::resumes an ended session on the host of the panel list and offers no Switch for a cancelled goal`,
+  `ui/src/features/sessions/sessions-tables.browser.test.tsx::pins the row menu of %s while it scrolls sideways`,
   `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
