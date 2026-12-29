@@ -9,7 +9,8 @@
  * closed.
  *
  * A `markdown` plan with text shows as the same line, and opens to its text
- * as a Markdown block, rendered as a message is. It never closes, so it stays
+ * as a Markdown block, rendered as a message is. The block has no scroll box
+ * of its own: it is cut at the height the plan line may take (rule 89a). It never closes, so it stays
  * above the input until it is removed or replaced. A removed plan shows
  * nowhere, and nor does a plan with no entries and no text.
  */
@@ -187,8 +188,8 @@ export function PlanLine({
       </button>
       {open ? (
         markdown ? (
-          <div className="min-h-0 flex-1 overflow-y-auto py-1 pl-6">
-            <Markdown>{plan.markdown ?? ""}</Markdown>
+          <div className="min-h-0 flex-1 overflow-hidden py-1 pl-6 font-sans">
+            <Markdown className="max-w-[100ch]">{plan.markdown ?? ""}</Markdown>
           </div>
         ) : (
           <Checklist entries={plan.entries} current={at} rows={rows} />

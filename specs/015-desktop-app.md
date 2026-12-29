@@ -2557,8 +2557,10 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     A `markdown` plan with text has the same line, `Plan · <first line>`, and
     no count. It is always open, so it stays above the input until a later
     version replaces its text or a `plan_removed` removes it. A click opens
-    it to its text, rendered as a message is (`components/markdown.tsx`)
-    and no more than half of the free height
+    it to its text, rendered as a message is (`components/markdown.tsx`).
+    The text has no scroll box of its own: the open plan takes no more than
+    half of the free height, and a longer text is cut there (rule 89a). The
+    text is set in the prose font, no wider than 100 characters
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed`).
 99b. Two status rows show under the input, with the facts of 008, rule 57.
     Row 1 shows, in this order: the state icon, the state word with the count

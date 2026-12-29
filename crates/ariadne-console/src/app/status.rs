@@ -14,7 +14,7 @@ use crate::theme::{self, ACCENT, ACTIVE, DIM, FAIL, SUCCESS, WARNING};
 use crate::trajectory::View;
 use crate::wrap;
 
-use super::draw::{FOLDED, UNFOLDED, WAITS, took};
+use super::draw::{FOLDED, UNFOLDED, WAITS, prompt_line, took};
 
 /// The plan above the input: one line while it is closed, and the line with
 /// the checklist under it while it is open, no more than `most` rows. A
@@ -29,19 +29,16 @@ pub(super) fn plan_lines(
     scroll: usize,
     width: usize,
     most: usize,
+    memo: &crate::markdown::Memo,
 ) -> (Vec<Line<'static>>, usize, usize) {
     if most == 0 {
         return (Vec::new(), 0, 0);
     }
-    let (lead, current) = head_of(plan, open);
-    let room = width.saturating_sub(wrap::width(&lead));
-    let mut head = crate::markdown::brief(&current, room, Style::new());
-    head.spans.insert(0, Span::styled(lead, ACCENT));
-    let mut lines = vec![head];
+    let mut lines = vec![head_of(plan, open, width)];
     if !open {
         return (lines, 0, 0);
     }
-    let entries = body_of(plan, width);
+    let entries = body_of(plan, width, memo);
     if entries.len() < most {
         let shown = entries.len();
         lines.extend(entries);
@@ -65,15 +62,29 @@ pub(super) fn plan_lines(
     (lines, scroll, shown)
 }
 
-/// The lead of a plan's line, and the text after it: its counts and its
-/// current entry, or the first line of its markdown.
-fn head_of(plan: &PlanDto, open: bool) -> (String, String) {
+/// The head of a plan's line: its lead, then its counts and current entry;
+/// for a `markdown` plan, its first line of words. The title is picked from
+/// the text after its trust delimiters go, and it takes no separator when it
+/// has no words.
+fn head_of(plan: &PlanDto, open: bool, width: usize) -> Line<'static> {
     let fold = if open { UNFOLDED } else { FOLDED };
     match plan.variant {
-        PlanVariant::Markdown => (
-            format!("{fold}plan{}", theme::SEPARATOR),
-            plan.markdown.as_deref().map(title_of).unwrap_or_default(),
-        ),
+        PlanVariant::Markdown => {
+            let lead = format!("{fold}plan");
+            let room = width.saturating_sub(wrap::width(&lead) + wrap::width(theme::SEPARATOR));
+            let mut title = crate::markdown::brief_selected(
+                plan.markdown.as_deref().unwrap_or_default(),
+                room,
+                Style::new(),
+                prompt_line,
+            );
+            let lead = match title.width() {
+                0 => lead,
+                _ => format!("{lead}{}", theme::SEPARATOR),
+            };
+            title.spans.insert(0, Span::styled(lead, ACCENT));
+            title
+        }
         PlanVariant::Entries => {
             let done = plan
                 .entries
@@ -91,22 +102,23 @@ fn head_of(plan: &PlanDto, open: bool) -> (String, String) {
                 })
                 .map(|entry| entry.content.clone())
                 .unwrap_or_default();
-            (
-                format!(
-                    "{fold}plan {done}/{}{}",
-                    plan.entries.len(),
-                    theme::SEPARATOR
-                ),
-                current,
-            )
+            let lead = format!(
+                "{fold}plan {done}/{}{}",
+                plan.entries.len(),
+                theme::SEPARATOR
+            );
+            let room = width.saturating_sub(wrap::width(&lead));
+            let mut head = crate::markdown::brief(&current, room, Style::new());
+            head.spans.insert(0, Span::styled(lead, ACCENT));
+            head
         }
     }
 }
 
 /// The lines under a plan's line: its markdown, or its checklist's entries.
-fn body_of(plan: &PlanDto, width: usize) -> Vec<Line<'static>> {
+fn body_of(plan: &PlanDto, width: usize, memo: &crate::markdown::Memo) -> Vec<Line<'static>> {
     if plan.variant == PlanVariant::Markdown {
-        return crate::markdown::render(plan.markdown.as_deref().unwrap_or_default(), width);
+        return memo.render(plan.markdown.as_deref().unwrap_or_default(), width);
     }
     let mut entries = Vec::new();
     for entry in &plan.entries {
@@ -130,19 +142,6 @@ fn body_of(plan: &PlanDto, width: usize) -> Vec<Line<'static>> {
         }
     }
     entries
-}
-
-/// The first line of a markdown text that has words, without its heading,
-/// quote and list marks.
-fn title_of(text: &str) -> String {
-    text.lines()
-        .map(|line| {
-            line.trim_start_matches(|c: char| "#>-*+ \t".contains(c))
-                .trim_end()
-        })
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// What the status row says of the session: its mark, its state word and, while a

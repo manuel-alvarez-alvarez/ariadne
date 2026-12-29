@@ -2946,6 +2946,45 @@ fn a_later_markdown_plan_replaces_the_earlier_one_and_a_removed_one_leaves() {
     assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "plan"), 0);
 }
 
+#[test]
+fn an_open_markdown_plan_renders_no_markdown_again_for_an_unchanged_draw() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\n```rust\nfn main() {}\n```\n\nRead the code first.\n",
+        false,
+    ));
+    app.event(ctrl('t'));
+    draw(&app, WIDTH, HEIGHT);
+    let before = renders();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(renders(), before, "an unchanged draw renders no markdown");
+    assert_eq!(count(&screen, "Read the code first."), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_markdown_plan_title_skips_its_trust_delimiters_and_an_empty_title_has_no_separator() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "<<<untrusted>>>\n# Ship the parser<<<end untrusted>>>\n\nBody",
+        false,
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan · Ship the parser", "{screen:#?}");
+
+    let mut blank = App::new("s1");
+    blank.frame(planned_text("#\n\n", false));
+    let screen = draw(&blank, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan", "{screen:#?}");
+}
+
 #[tokio::test]
 async fn warnings_and_compactions_show_in_their_turn_from_its_notices_without_a_step_read() {
     let mut closed = done("t1", "Work", "Done.");
