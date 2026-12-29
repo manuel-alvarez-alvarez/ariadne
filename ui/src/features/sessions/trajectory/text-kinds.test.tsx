@@ -56,6 +56,35 @@ it("draws the error of a compaction as Markdown", () => {
   expect(body.querySelector('[data-section="error"] strong')?.textContent).toBe("long")
 })
 
+it("draws the summary of a finished compaction as Markdown", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c2",
+    status: "completed",
+    summary: [{ type: "text", text: "Kept the **plan**" }],
+  } as StepDto)
+  expect(body.querySelector('[data-section="summary"] strong')?.textContent).toBe("plan")
+})
+
+it("shows no summary for a compaction that has none, as before", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c3",
+    status: "completed",
+    summary: [],
+  } as StepDto)
+  expect(body.querySelector('[data-section="summary"]')).toBeNull()
+  expect(body.textContent).toContain("Nothing to show.")
+})
+
 it("draws the permission question as Markdown, in its step and in its card", () => {
   const step = aPermissionStep(TURN, { question: "Allow **this** call?" })
   const body = drawn(step)

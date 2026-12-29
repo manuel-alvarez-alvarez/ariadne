@@ -520,7 +520,16 @@ function PlainBody({
         </>
       )
     case "compaction":
-      return step.error ? <MarkdownSection name="error" text={step.error} fold={fold} /> : <Empty />
+      if (step.error) return <MarkdownSection name="error" text={step.error} fold={fold} />
+      if (step.summary.length === 0) return <Empty />
+      return (
+        <>
+          {contentText(step.summary) ? (
+            <MarkdownSection name="summary" text={contentText(step.summary)} fold={fold} />
+          ) : null}
+          <MediaBlocks host={host} blocks={step.summary} />
+        </>
+      )
   }
 }
 

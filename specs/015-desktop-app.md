@@ -3370,8 +3370,17 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+135. The step detail of a finished compaction shows its summary. The
+    summary is the Markdown of its text, under a section named `summary`,
+    and its other blocks show as rule 118 says. A compaction with no
+    summary shows `Nothing to show.`, as before. A failed compaction shows
+    its error as before, and no summary takes its place.
 
 ## Acceptance criteria
+
+- Rule 135: `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws the summary of a finished compaction as Markdown`,
+  `::shows no summary for a compaction that has none, as before`, and
+  `::draws the error of a compaction as Markdown`.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
