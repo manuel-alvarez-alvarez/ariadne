@@ -464,6 +464,9 @@ fn rewrite(value: &mut serde_json::Value, task: &str, session: &str) {
     match value {
         serde_json::Value::Object(object) => {
             for (key, value) in object {
+                if key == "login" {
+                    continue;
+                }
                 if key == "blob"
                     && let Some(url) = value.as_str().map(str::to_owned)
                 {
