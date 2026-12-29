@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use ariadne_api::HealthResponse;
 use ariadne_api::hosts::{
-    HostDto, HostKind, HostPressureDto, HostStatsDto, HostStatus, HostSyncDto, SyncState,
+    HostDto, HostKind, HostPressureDto, HostStatsDto, HostStatus, HostSyncDto, SyncProblemKind,
+    SyncState,
 };
 use ariadne_client::Client;
 use ariadne_client::endpoint::HostConfig;
@@ -690,12 +691,16 @@ pub(crate) fn ready_endpoint(host: &HostDto) -> Option<String> {
 }
 
 /// A host that is not `ready` has no push under way: its sync is `pending`,
-/// with no error and no retry (037, rule 25). Its problems stay (rule 143).
+/// with no error and no retry (037, rule 25). Its failures stay and its
+/// warnings go (rule 143).
 fn hold_unready(host: &mut HostDto) {
     if host.status != HostStatus::Ready {
         host.sync.state = SyncState::Pending;
         host.sync.error = None;
         host.sync.next_retry_at = None;
+        host.sync
+            .problems
+            .retain(|problem| problem.kind == SyncProblemKind::Failure);
     }
 }
 
@@ -982,7 +987,11 @@ impl Inner {
             let host = &mut hosts[index];
             let before = host.sync.clone();
             change(&mut host.sync);
-            // A sync task that has not seen its host leave `ready` yet.
+            // A sync task that has not seen its host leave `ready` yet. No
+            // one saw its `in_sync`, so its time is not recorded.
+            if host.status != HostStatus::Ready {
+                host.sync.last_in_sync_at = before.last_in_sync_at.clone();
+            }
             hold_unready(host);
             (host.sync != before).then(|| host.clone())
         };
@@ -1595,6 +1604,7 @@ impl Hosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ariadne_api::hosts::SyncProblemDto;
 
     /// A sync task can publish before it sees that its host left `ready`.
     /// The host still reads `pending` (037, rule 25).
@@ -1626,11 +1636,25 @@ mod tests {
             sync.error = Some("skill shared: refused".into());
             sync.next_retry_at = Some("2026-01-01T00:00:00.000Z".into());
         });
+        // The publish of a push of everything that just landed.
+        hosts.0.set_sync(0, |sync| {
+            sync.state = SyncState::InSync;
+            sync.last_in_sync_at = Some("2026-01-01T00:00:00.000Z".into());
+            sync.problems = vec![SyncProblemDto {
+                kind: SyncProblemKind::Warning,
+                item: "skill shared".into(),
+                message: "a link outside the skill".into(),
+                at: "2026-01-01T00:00:00.000Z".into(),
+                attempts: 0,
+            }];
+        });
 
         let sync = hosts.list().pop().unwrap().sync;
         assert_eq!(sync.state, SyncState::Pending);
         assert_eq!(sync.error, None);
         assert_eq!(sync.next_retry_at, None);
+        assert_eq!(sync.last_in_sync_at, None);
+        assert_eq!(sync.problems, Vec::new());
     }
 
     /// The wait doubles after each wait that ran out, stops at the cap, and

@@ -1462,6 +1462,10 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::a_repository_batch_clears_a_repaired_problem_while_another_stays`).
 - Rule 143, warnings for matching skills after a sync request
   (`host_sync.rs::a_sync_request_keeps_warnings_for_matching_skills`).
+- Rule 143, no warning on a host that left `ready`, and no new
+  `last_in_sync_at` from a late publish
+  (`host_sync.rs::a_host_that_leaves_ready_lists_no_warning`,
+  `hosts.rs::tests::a_late_sync_publish_leaves_a_host_that_is_down_pending`).
 - Rule 143, a blocked agent as a problem
   (`agent_set_sync.rs::a_blocked_agent_warns_and_a_failed_one_fails_the_host`).
 - Rule 144, the push at once
