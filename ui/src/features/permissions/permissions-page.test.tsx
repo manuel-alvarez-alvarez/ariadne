@@ -85,6 +85,7 @@ function stubDaemon(failure?: { status: number; code: string; message: string })
           name,
           base_url: `http://${name}.test/v1`,
           api_key_set: true,
+          coding_models: [],
           created_at: "2026-12-28T00:00:00Z",
           updated_at: "2026-12-28T00:00:00Z",
         })),

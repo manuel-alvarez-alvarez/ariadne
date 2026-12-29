@@ -1329,6 +1329,7 @@ impl Harness {
                 args: Vec::new(),
                 env: vec![("ARIADNE_SESSION_ID".into(), session.id.clone())],
                 agent_env: Default::default(),
+                gateway: None,
                 cwd,
                 config: LaunchConfig {
                     version: ariadne_core::acp::VERSION,

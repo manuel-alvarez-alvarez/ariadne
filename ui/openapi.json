@@ -446,7 +446,7 @@
         "tags": [
           "ai-gateways"
         ],
-        "summary": "Write the whole gateway, and add it where no gateway has the name. An\nabsent `api_key` keeps the stored key, and an empty one clears it.",
+        "summary": "Write the address and the key of a gateway, and add it where no gateway has\nthe name. An absent `api_key` keeps the stored key, and an empty one clears\nit. The coding models stay.",
         "operationId": "update",
         "parameters": [
           {
@@ -525,7 +525,7 @@
         "tags": [
           "ai-gateways"
         ],
-        "summary": "Write the whole list of the coding models of a gateway.",
+        "summary": "Replace the coding models of a gateway: the models that a coding agent can\nrun on. The gateway must list each model that is new to the list as a chat\nmodel. A list that takes models away reads no gateway.",
         "operationId": "set_coding_models",
         "parameters": [
           {
@@ -549,7 +549,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -559,7 +558,7 @@
             }
           },
           "400": {
-            "description": "a model that is not a chat model of the gateway",
+            "description": "a model is not a chat model of the gateway; the message names it",
             "content": {
               "application/json": {
                 "schema": {
@@ -569,7 +568,7 @@
             }
           },
           "404": {
-            "description": "unknown AI gateway",
+            "description": "no gateway has the name",
             "content": {
               "application/json": {
                 "schema": {
@@ -579,7 +578,7 @@
             }
           },
           "502": {
-            "description": "the gateway does not answer",
+            "description": "the gateway did not answer or refused; the message says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -3587,7 +3586,7 @@
             "description": "no models, or an id that is not `<agent>:<model>`"
           },
           "409": {
-            "description": "it would leave no enabled model in the local catalog"
+            "description": "it would leave no enabled model in the local catalog, or `model_rank_fixed`: it ranks a model of an AI gateway"
           },
           "422": {
             "description": "rank must be flagship, frontier, balanced, fast or local"
@@ -3663,7 +3662,7 @@
             "description": "no such model on this daemon or any ready host"
           },
           "409": {
-            "description": "`model_rank_fixed`: the rank of a gateway row is fixed"
+            "description": "`model_rank_fixed`: a model of an AI gateway always has the rank local"
           },
           "422": {
             "description": "rank must be flagship, frontier, balanced, fast or local"
@@ -8382,7 +8381,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The ids of the models selected for coding, in stored order."
+            "description": "The ids of the models selected as coding models, in stored order."
           },
           "created_at": {
             "type": "string"
@@ -13092,7 +13091,7 @@
               "string",
               "null"
             ],
-            "description": "The AI gateway of a gateway row, absent on every other row."
+            "description": "The AI gateway that serves the model (042). Absent on every other row."
           },
           "id": {
             "type": "string",
@@ -13102,7 +13101,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ModelRank",
-                "description": "The user-set rank, or `null` when the model is unranked."
+                "description": "The user-set rank, or `null` when the model is unranked. A gateway\nrow always has the rank `local`."
               },
               {
                 "type": "null"
@@ -15698,8 +15697,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "Store the list without a read of the gateway. A daemon sets it on the\nlist that it pushes to its hosts, because it checked the list itself."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SetModelEnabledRequest": {
         "type": "object",

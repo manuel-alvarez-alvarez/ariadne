@@ -7784,6 +7784,34 @@ async fn ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key() {
     }
 }
 
+/// The coding models of a gateway start empty, keep their order through a
+/// reopen, and survive an update of the address and the key (042).
+#[tokio::test]
+async fn the_coding_models_of_a_gateway_are_an_ordered_list_an_update_keeps() {
+    let (store, dir) = test_store().await;
+    let created = store
+        .create_ai_gateway("omlx", "http://a/v1", None)
+        .await
+        .unwrap();
+    assert!(created.coding_models.is_empty());
+    let chosen = ["b/two".to_string(), "a".to_string()];
+    store
+        .set_ai_gateway_coding_models("omlx", &chosen)
+        .await
+        .unwrap();
+    drop(store);
+    let store = Store::open(dir.path().join("test.db")).await.unwrap();
+    let updated = store
+        .update_ai_gateway("omlx", "http://b/v1", Some("k"))
+        .await
+        .unwrap();
+    assert_eq!(updated.coding_models, chosen);
+    assert!(matches!(
+        store.set_ai_gateway_coding_models("gone", &chosen).await,
+        Err(StoreError::NotFound { .. })
+    ));
+}
+
 /// The display state an agent reported is read back after the store is
 /// reopened, as a daemon restart reopens it (021 rule 24).
 #[tokio::test]

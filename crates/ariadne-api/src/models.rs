@@ -28,8 +28,12 @@ pub struct ModelDto {
     /// until the user turns it off; a disabled one stays in the catalog,
     /// where it is shown as off and refused as a pin.
     pub enabled: bool,
-    /// The user-set rank, or `null` when the model is unranked.
+    /// The user-set rank, or `null` when the model is unranked. A gateway
+    /// row always has the rank `local`.
     pub rank: Option<ModelRank>,
+    /// The AI gateway that serves the model (042). Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<String>,
 }
 
 /// Body of `PUT /v1/models/rank`. The id can contain colons and slashes.
