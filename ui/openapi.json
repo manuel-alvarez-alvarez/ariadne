@@ -15798,6 +15798,10 @@
           "id": {
             "type": "string"
           },
+          "keep_rank": {
+            "type": "boolean",
+            "description": "Store `rank` only where this daemon has no rank for the model. The\nsource sets it on a rank that no user gave (011)."
+          },
           "rank": {
             "oneOf": [
               {

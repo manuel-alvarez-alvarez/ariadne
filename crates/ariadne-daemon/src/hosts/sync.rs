@@ -2216,6 +2216,39 @@ impl Pusher<'_> {
         })
     }
 
+    fn rank_was_given(&self, id: &str) -> bool {
+        self.inner.shared.given_ranks.lock().unwrap().contains(id)
+    }
+
+    /// `PUT /v1/models/sync`. A host of an older version refuses `keep_rank`.
+    /// It gets the rest, without the ranks that could replace one of its own.
+    async fn put_models(&self, mut models: Vec<SyncModelEntry>) -> Result<(), String> {
+        let send = async |models: &[SyncModelEntry]| {
+            let request = SyncModelsRequest {
+                models: models.to_vec(),
+            };
+            self.client
+                .send_no_content(Method::PUT, "/v1/models/sync", Some(&request))
+                .await
+        };
+        let mut sent = send(&models).await;
+        if let Err(ClientError::Api { code, message, .. }) = &sent
+            && code == "invalid_request"
+            && message.contains("unknown field `keep_rank`")
+        {
+            for entry in models.iter_mut().filter(|entry| entry.keep_rank) {
+                entry.rank = None;
+                entry.keep_rank = false;
+            }
+            models.retain(|entry| entry.rank.is_some() || entry.enabled.is_some());
+            sent = match models.is_empty() {
+                true => Ok(()),
+                false => send(&models).await,
+            };
+        }
+        sent.map_err(|error| format!("model settings: {error}"))
+    }
+
     /// Send each rank and disabled flag that moved since the host last took
     /// them, and each one local has, on a full push. A rank or a flag that
     /// local cleared goes as a clear. What only the host has stays.
@@ -2246,6 +2279,7 @@ impl Pusher<'_> {
                 let was_off = before.disabled.contains(id) && (!resend || !off);
                 let entry = SyncModelEntry {
                     id: id.clone(),
+                    keep_rank: rank.is_some() && rank != had_rank && self.rank_was_given(id),
                     rank: (rank != had_rank).then_some(rank),
                     enabled: (off != was_off).then_some(!off),
                 };
@@ -2253,14 +2287,7 @@ impl Pusher<'_> {
             })
             .collect();
         if !models.is_empty() {
-            self.client
-                .send_no_content(
-                    Method::PUT,
-                    "/v1/models/sync",
-                    Some(&SyncModelsRequest { models }),
-                )
-                .await
-                .map_err(|error| format!("model settings: {error}"))?;
+            self.put_models(models).await?;
         }
         self.models_sent = now;
         self.models_known = true;
@@ -2279,6 +2306,7 @@ impl Pusher<'_> {
             .iter()
             .map(|(id, rank, disabled)| SyncModelEntry {
                 id: id.clone(),
+                keep_rank: *rank && now.ranks.contains_key(id) && self.rank_was_given(id),
                 rank: rank.then(|| now.ranks.get(id).copied()),
                 enabled: disabled.then(|| !now.disabled.contains(id)),
             })
@@ -2286,14 +2314,7 @@ impl Pusher<'_> {
         if models.is_empty() {
             return Ok(());
         }
-        self.client
-            .send_no_content(
-                Method::PUT,
-                "/v1/models/sync",
-                Some(&SyncModelsRequest { models }),
-            )
-            .await
-            .map_err(|error| format!("model settings: {error}"))?;
+        self.put_models(models).await?;
         for (id, rank, disabled) in entries {
             if *rank {
                 match now.ranks.get(id) {

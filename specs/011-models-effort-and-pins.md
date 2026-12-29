@@ -125,8 +125,11 @@ orchestrator decides (003).
     answer leaves that model unranked. A host that is not `ready`, or does not
     answer, adds no model. The refresh answers when the ranking ends or its one
     time limit passes (`Timeouts::model_ranking`, 10 seconds), and succeeds
-    either way. The host reads get at most half of that time. `local` then
-    pushes the new ranks as it pushes a user rank (rule 25). With no default
+    either way. The host reads get at most half of that time. The write of the
+    ranks ends at the same limit: where another write holds the model settings
+    until then, the models stay unranked. `local` then pushes the new ranks as
+    it pushes a user rank (rule 25), but such a rank replaces no rank of a
+    host (037, rule 120). With no default
     decision model, a refresh ranks nothing and calls no gateway. A host that
     a source manages (043, rule 60) ranks nothing, and so does a daemon start.
     The switch of the `ai` permission mode has no effect on the ranking.
@@ -203,7 +206,13 @@ orchestrator decides (003).
 - Rule 17a: the questions go out together
   (`model_ranking.rs::the_questions_of_a_refresh_go_out_together`), and the
   refresh answers at the time limit with the ranks it has
-  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has`).
+  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has`),
+  also while another write holds the model settings
+  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_settings`).
+- Rule 17a: a host keeps its own rank where its models could not be read, or
+  where it got the rank after the read; a later user rank replaces it
+  (`model_ranking.rs::a_host_whose_models_cannot_be_read_keeps_its_rank`,
+  `::a_rank_that_a_host_gets_after_its_read_stays`).
 - Rule 17a: the models of ready hosts are ranked and pushed, a rank a host has
   stays, and a silent or down host does not fail the refresh
   (`model_ranking.rs::a_refresh_ranks_the_models_of_ready_hosts_and_pushes_the_ranks`).

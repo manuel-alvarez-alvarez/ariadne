@@ -1,6 +1,7 @@
 //! A refresh on `local` gives each unranked model a rank from the default
 //! decision model (011).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -43,8 +44,8 @@ enum Reply {
     Hang,
     /// Answer `fast` only once this many questions wait together.
     Together(Arc<tokio::sync::Barrier>),
-    /// Answer `fast` once the test lets the gate go.
-    Held(Arc<tokio::sync::Mutex<()>>),
+    /// Answer this rank once the test lets the gate go.
+    Held(Arc<tokio::sync::Mutex<()>>, &'static str),
 }
 
 type Replies = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
@@ -134,9 +135,9 @@ async fn answer(reply: Reply) -> axum::response::Response {
             barrier.wait().await;
             ranked("fast")
         }
-        Reply::Held(gate) => {
+        Reply::Held(gate, choice) => {
             drop(gate.lock().await);
-            ranked("fast")
+            ranked(choice)
         }
     }
 }
@@ -356,7 +357,10 @@ async fn the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has() {
     .await;
     gateway.select(&h).await;
 
-    refresh(&h).await;
+    // A multiple of the limit, far under what the silent call would take.
+    tokio::time::timeout(RUNS_OUT * 16, refresh(&h))
+        .await
+        .expect("the refresh answers at the time limit");
 
     assert_eq!(
         ranks(&h).await,
@@ -373,7 +377,7 @@ async fn a_rank_the_user_sets_during_the_ranking_stays() {
     let h = daemon(dir.path(), &[("one", "One")], Timeouts::default()).await;
     let gate = Arc::new(tokio::sync::Mutex::new(()));
     let held = gate.clone();
-    let gateway = Gateway::start(move |_| Reply::Held(held.clone())).await;
+    let gateway = Gateway::start(move |_| Reply::Held(held.clone(), "fast")).await;
     gateway.select(&h).await;
     let closed = gate.lock().await;
 
@@ -499,4 +503,250 @@ async fn a_refresh_ranks_the_models_of_ready_hosts_and_pushes_the_ranks() {
         Some(&ModelRank::Local)
     );
     local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_settings() {
+    // A host that is ready and never answers for its models.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mute = harness().await;
+    let mute_url = serve(without_models(&mute, reads.clone(), Models::Hang)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = with_host(
+        dir.path(),
+        &[("silent", "1"), ("quick", "2")],
+        &mute_url,
+        RUNS_OUT * 4,
+    )
+    .await;
+    let gateway = Gateway::start(|id| match id {
+        "stub:silent" => Reply::Hang,
+        _ => Reply::Rank("fast"),
+    })
+    .await;
+    gateway.select(&local).await;
+
+    // This write holds the model settings while it asks the host.
+    let holder = local.send(put_json(
+        "/v1/models/enabled",
+        json!({"id": "nowhere:model", "enabled": false}),
+    ));
+    let refreshed = async {
+        eventually(TIMEOUT, "the write to ask the host", || async {
+            reads.load(Ordering::SeqCst) > 0
+        })
+        .await;
+        tokio::time::timeout(RUNS_OUT * 16, refresh(&local))
+            .await
+            .expect("the refresh answers at the time limit");
+    };
+    tokio::select! {
+        biased;
+        _ = holder => panic!("the other write ended: nothing held the settings"),
+        () = refreshed => {}
+    }
+
+    assert_eq!(
+        ranks(&local).await,
+        [("stub:silent".into(), None), ("stub:quick".into(), None)]
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// The host keeps its own rank of `stub:one`, takes the rank of `stub:two`,
+/// and then takes the rank that the user sets on `stub:one`.
+async fn assert_the_host_keeps_its_rank(local: &Harness, far: &Harness) {
+    eventually(TIMEOUT, "the pushed rank on the host", || async {
+        far.store.model_ranks().await.unwrap().get("stub:two") == Some(&ModelRank::Balanced)
+    })
+    .await;
+    assert_eq!(
+        far.store.model_ranks().await.unwrap().get("stub:one"),
+        Some(&ModelRank::Local)
+    );
+    set_rank(local, "stub:one", "frontier").await;
+    eventually(TIMEOUT, "the user's rank on the host", || async {
+        far.store.model_ranks().await.unwrap().get("stub:one") == Some(&ModelRank::Frontier)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_host_whose_models_cannot_be_read_keeps_its_rank() {
+    let far = harness().await;
+    far.store
+        .set_model_rank("stub:one", Some(ModelRank::Local))
+        .await
+        .unwrap();
+    let far_url = serve(without_models(&far, Default::default(), Models::Fail)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = with_host(
+        dir.path(),
+        &[("one", "1"), ("two", "2")],
+        &far_url,
+        RUNS_OUT * 8,
+    )
+    .await;
+    let gateway = Gateway::start(|_| Reply::Rank("balanced")).await;
+    gateway.select(&local).await;
+
+    refresh(&local).await;
+
+    assert_the_host_keeps_its_rank(&local, &far).await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_rank_that_a_host_gets_after_its_read_stays() {
+    let far = harness().await;
+    let far_url = serve(far.router.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = with_host(
+        dir.path(),
+        &[("one", "1"), ("two", "2")],
+        &far_url,
+        RUNS_OUT * 8,
+    )
+    .await;
+    let gate = Arc::new(tokio::sync::Mutex::new(()));
+    let held = gate.clone();
+    let gateway = Gateway::start(move |id| match id {
+        "stub:one" | "stub:two" => Reply::Held(held.clone(), "balanced"),
+        _ => Reply::Refuse,
+    })
+    .await;
+    gateway.select(&local).await;
+    let closed = gate.lock().await;
+
+    tokio::join!(refresh(&local), async {
+        // The questions go out after the host's models are read.
+        eventually(TIMEOUT, "the questions", || async {
+            gateway.asked().contains(&"stub:one".to_string())
+        })
+        .await;
+        far.store
+            .set_model_rank("stub:one", Some(ModelRank::Local))
+            .await
+            .unwrap();
+        drop(closed);
+    });
+
+    assert_the_host_keeps_its_rank(&local, &far).await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host of an older version refuses `keep_rank`. It gets the rest of the
+/// push, and no rank that could replace one of its own.
+#[tokio::test]
+async fn an_older_host_gets_no_automatic_rank() {
+    let far = harness().await;
+    let router = far.router.clone().layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            if request.uri().path() != "/v1/models/sync" {
+                return next.run(request).await;
+            }
+            let (parts, body) = request.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            if String::from_utf8_lossy(&body).contains("keep_rank") {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    axum::Json(json!({"error": {
+                        "code": "invalid_request",
+                        "message": "unknown field `keep_rank`",
+                    }})),
+                )
+                    .into_response();
+            }
+            next.run(axum::extract::Request::from_parts(parts, body.into()))
+                .await
+        },
+    ));
+    let far_url = serve(router).await;
+    let dir = tempfile::tempdir().unwrap();
+    let local = with_host(dir.path(), &[("one", "1")], &far_url, RUNS_OUT * 8).await;
+    let gateway = Gateway::start(|_| Reply::Rank("balanced")).await;
+    gateway.select(&local).await;
+
+    refresh(&local).await;
+    local
+        .store
+        .set_model_enabled("unlisted:off", false)
+        .await
+        .unwrap();
+
+    eventually(TIMEOUT, "the rest of the push", || async {
+        far.store
+            .disabled_models()
+            .await
+            .unwrap()
+            .contains("unlisted:off")
+    })
+    .await;
+    assert_eq!(far.store.model_ranks().await.unwrap().get("stub:one"), None);
+    local.state.hosts.shutdown().await;
+}
+
+/// How [`without_models`] answers `GET /v1/models`.
+#[derive(Clone, Copy)]
+enum Models {
+    Hang,
+    Fail,
+}
+
+/// The router of `host`, with no answer for its models. `reads` counts them.
+fn without_models(host: &Harness, reads: Arc<AtomicUsize>, models: Models) -> axum::Router {
+    host.router.clone().layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let reads = reads.clone();
+            async move {
+                if request.uri().path() != "/v1/models" {
+                    return next.run(request).await;
+                }
+                reads.fetch_add(1, Ordering::SeqCst);
+                match models {
+                    Models::Hang => std::future::pending().await,
+                    Models::Fail => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                }
+            }
+        },
+    ))
+}
+
+/// A daemon with the agent `stub` offering `models`, and one ready host `far`
+/// at `url` that it syncs.
+async fn with_host(
+    dir: &std::path::Path,
+    models: &[(&str, &str)],
+    url: &str,
+    model_ranking: std::time::Duration,
+) -> Harness {
+    let stub = offering(dir, models);
+    let home = registry_home_as(&stub, "stub");
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"{url}\"\n"),
+    )
+    .unwrap();
+    let local = builder(
+        home,
+        Timeouts {
+            model_ranking,
+            host_check: RUNS_OUT / 10,
+            host_unanswered: TIMEOUT,
+            ..Timeouts::default()
+        },
+    )
+    .await;
+    eventually(TIMEOUT, "the models of the agent", || async {
+        local.launcher.registry.refresh().await;
+        local.get::<Vec<ModelDto>>("/v1/models").await.len() >= models.len()
+    })
+    .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    local
 }

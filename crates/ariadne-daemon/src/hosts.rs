@@ -169,6 +169,9 @@ struct Shared {
     changes: broadcast::Sender<scan::Change>,
     /// How many passes the scan has made.
     scans: Arc<std::sync::atomic::AtomicU64>,
+    /// The models whose rank the ranking of a refresh gave, and no user
+    /// wrote since (011). A push of such a rank replaces no rank of a host.
+    given_ranks: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Shared {
@@ -177,6 +180,7 @@ impl Shared {
             clients: Default::default(),
             changes: broadcast::channel(64).0,
             scans: Default::default(),
+            given_ranks: Default::default(),
         }
     }
 }
@@ -729,6 +733,17 @@ impl Hosts {
     /// `ready` host gets the configuration push (041 rule 31).
     pub(crate) fn config_changed(&self) {
         let _ = self.0.shared.changes.send(scan::Change::Config);
+    }
+
+    /// The ranking of a refresh gives these models their rank.
+    pub(crate) fn ranks_given<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
+        let mut given = self.0.shared.given_ranks.lock().unwrap();
+        given.extend(ids.into_iter().map(str::to_owned));
+    }
+
+    /// A user wrote the rank of this model: it is the user's from here on.
+    pub(crate) fn rank_written(&self, id: &str) {
+        self.0.shared.given_ranks.lock().unwrap().remove(id);
     }
 
     /// A model's rank or enabled flag changed in the store: each `ready`

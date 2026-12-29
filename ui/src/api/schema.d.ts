@@ -6931,6 +6931,11 @@ export interface components {
             /** @description Whether the model is on. Absent = unchanged. */
             enabled?: boolean | null;
             id: string;
+            /**
+             * @description Store `rank` only where this daemon has no rank for the model. The
+             *     source sets it on a rank that no user gave (011).
+             */
+            keep_rank?: boolean;
             rank?: components["schemas"]["ModelRank"] | null;
         };
         /**

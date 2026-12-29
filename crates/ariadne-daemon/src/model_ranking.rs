@@ -33,16 +33,19 @@ const CRITERIA: [(ModelRank, &str); 3] = [
 ];
 
 /// The ranks for the models of this daemon and of each ready host that have
-/// none. Empty with no default decision model. It ends at the time limit,
-/// with the answers it has by then.
-pub(crate) async fn rank_unranked(state: &AppState) -> anyhow::Result<Vec<(String, ModelRank)>> {
-    let Some((gateway, model)) = state.store.default_decision_model().await? else {
-        return Ok(Vec::new());
-    };
-    let gateway = state.store.get_ai_gateway(&gateway).await?;
+/// none, and the end of the time limit, which the write of the ranks keeps
+/// too. Empty with no default decision model. It ends at the time limit, with
+/// the answers it has by then.
+pub(crate) async fn rank_unranked(
+    state: &AppState,
+) -> anyhow::Result<(Vec<(String, ModelRank)>, Instant)> {
     let limit = state.hosts.timeouts().model_ranking;
     let start = Instant::now();
     let deadline = start + limit;
+    let Some((gateway, model)) = state.store.default_decision_model().await? else {
+        return Ok((Vec::new(), deadline));
+    };
+    let gateway = state.store.get_ai_gateway(&gateway).await?;
     // A host that does not answer leaves half the time for the questions.
     let listed = listed_models(state, start + limit / 2).await;
 
@@ -58,7 +61,8 @@ pub(crate) async fn rank_unranked(state: &AppState) -> anyhow::Result<Vec<(Strin
         .iter()
         .filter(|entry| seen.insert(entry.id.clone()))
         .map(|entry| ask(&gateway, &model, entry, deadline));
-    Ok(join_all(questions).await.into_iter().flatten().collect())
+    let ranks = join_all(questions).await.into_iter().flatten().collect();
+    Ok((ranks, deadline))
 }
 
 /// The models of this daemon, then those of each ready host that answers by

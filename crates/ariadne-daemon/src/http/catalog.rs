@@ -330,7 +330,7 @@ pub(super) mod acp_agents {
         // A host takes its ranks from its source.
         if !state.agent_registry.source_manages() {
             let ranked = match crate::model_ranking::rank_unranked(&state).await {
-                Ok(ranks) => super::models::add_ranks(&state, ranks).await,
+                Ok((ranks, deadline)) => super::models::add_ranks(&state, ranks, deadline).await,
                 Err(error) => Err(error),
             };
             if let Err(error) = ranked {
@@ -454,6 +454,7 @@ pub(super) mod acp_agents {
 pub(super) mod models {
     use axum::extract::State;
 
+    use anyhow::Context as _;
     use ariadne_api::models::{
         BatchUpdateModelsRequest, BatchUpdateModelsResponse, ModelDto, SetModelEnabledRequest,
         SetModelRankRequest, SyncModelsRequest, UpdatedModelDto,
@@ -575,6 +576,7 @@ pub(super) mod models {
         };
         let write = MODEL_WRITES.lock().await;
         state.store.set_model_rank(&req.id, req.rank).await?;
+        state.hosts.rank_written(&req.id);
         drop(write);
         entry.rank = req.rank;
         entry.enabled = !state.store.disabled_models().await?.contains(&entry.id);
@@ -644,6 +646,9 @@ pub(super) mod models {
             .store
             .set_model_settings(&rank_writes, &enabled_writes)
             .await?;
+        for (id, _) in &rank_writes {
+            state.hosts.rank_written(id);
+        }
         state.hosts.models_changed();
         Ok(Json(BatchUpdateModelsResponse {
             models: req
@@ -659,12 +664,19 @@ pub(super) mod models {
     }
 
     /// Store each rank for a model that still has none, and push them to the
-    /// hosts.
+    /// hosts. Where another write holds the model settings past `deadline`,
+    /// the models stay unranked.
     pub(crate) async fn add_ranks(
         state: &AppState,
         ranks: Vec<(String, ModelRank)>,
+        deadline: tokio::time::Instant,
     ) -> anyhow::Result<()> {
-        let _write = MODEL_WRITES.lock().await;
+        if ranks.is_empty() {
+            return Ok(());
+        }
+        let _write = tokio::time::timeout_at(deadline, MODEL_WRITES.lock())
+            .await
+            .context("the model settings stayed busy until the time limit")?;
         let held = state.store.model_ranks().await?;
         let ranks: Vec<_> = ranks
             .iter()
@@ -672,6 +684,8 @@ pub(super) mod models {
             .map(|(id, rank)| (id.as_str(), Some(*rank)))
             .collect();
         if !ranks.is_empty() {
+            // Before the write: no push can see the rank without the mark.
+            state.hosts.ranks_given(ranks.iter().map(|(id, _)| *id));
             state.store.set_model_ranks(&ranks).await?;
             state.hosts.models_changed();
         }
@@ -713,9 +727,11 @@ pub(super) mod models {
                 "the push would turn off the last model left enabled",
             ));
         }
+        let held = state.store.model_ranks().await?;
         let ranks: Vec<_> = req
             .models
             .iter()
+            .filter(|entry| !(entry.keep_rank && held.contains_key(&entry.id)))
             .filter_map(|entry| Some((entry.id.as_str(), entry.rank?)))
             .collect();
         state.store.set_model_ranks(&ranks).await?;
