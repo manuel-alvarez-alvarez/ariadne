@@ -58,6 +58,7 @@ interface ListQuery<T> {
 
 export function DataTable<T>({
   query,
+  label,
   errorTitle,
   columns,
   empty,
@@ -69,6 +70,7 @@ export function DataTable<T>({
   host = LOCAL_HOST,
 }: {
   query: ListQuery<T>
+  label?: string
   /** Keep partial multi-host answers above the loading rows. */
   keepRowsWhilePending?: boolean
   /** "Could not load profiles" — the alert's heading when the read fails. */
@@ -106,6 +108,7 @@ export function DataTable<T>({
     <ScrollableTable
       className={cn(FRAME, fold && FOLD, pinnedEnd && !fold && PINNED_END)}
       pinnedEnd={pinnedEnd && !fold}
+      label={label}
     >
       <TableHeader>
         <TableRow className="hover:bg-transparent">
@@ -114,7 +117,11 @@ export function DataTable<T>({
               // Columns are a fixed list per screen; a heading may repeat.
               // biome-ignore lint/suspicious/noArrayIndexKey: the position is the identity
               key={index}
-              className={cn(column.className, column.alignRight && "text-right")}
+              className={cn(
+                column.className,
+                column.alignRight && "text-right",
+                pinnedEnd && index === columns.length - 1 && "w-0 min-w-14",
+              )}
             >
               {column.header ?? <span className="sr-only">Actions</span>}
             </TableHead>
@@ -161,6 +168,40 @@ export function DataTable<T>({
       ) : null}
       {layout}
     </div>
+  )
+}
+
+/** A detail row opens from its cells or from Enter or Space on the focused row. */
+export function OpenTableRow({
+  onOpen,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof TableRow>, "onClick" | "onKeyDown"> & {
+  onOpen: (row: HTMLTableRowElement) => void
+}) {
+  return (
+    <TableRow
+      {...props}
+      data-table-row
+      tabIndex={0}
+      className={cn(
+        "cursor-pointer focus-visible:outline-none focus-visible:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/50",
+        className,
+      )}
+      onClick={(event) => {
+        const row = event.currentTarget
+        const target = event.target as Element
+        if (!row.contains(target) || target.closest("button, a, input, [role=checkbox]")) return
+        row.focus({ preventScroll: true })
+        onOpen(row)
+      }}
+      onKeyDown={(event) => {
+        if (event.currentTarget !== event.target || (event.key !== "Enter" && event.key !== " "))
+          return
+        event.preventDefault()
+        onOpen(event.currentTarget)
+      }}
+    />
   )
 }
 

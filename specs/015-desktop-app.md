@@ -1420,11 +1420,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 52. The Hosts screen, at `#/hosts` and titled "Hosts", lists each host's `name`,
     `kind`, `status`, `endpoint` and `error`, the facts `ariadne host ls`
     prints, live through `host_updated`. Hosts come from setup or the settings daemon's `config.toml`. It stays with `local` alone.
-    Each named host's row has a reconnect button, named "Reconnect" and the
-    host name, in each status. A click sends `POST /v1/hosts/{name}/reconnect`
-    to the settings daemon and the button is disabled while that request
-    runs. A request that fails shows its error in a toast. The row shows each
-    new status through `host_updated`. `local` has no button. The Status
+    Each named host's row menu offers **Reconnect** in each status. It sends
+    `POST /v1/hosts/{name}/reconnect` to the settings daemon and is disabled
+    while the request runs. A request that fails shows its error in a toast.
+    The row shows each new status through `host_updated`. The Status
     column shows the app's reach of the host, in the words of rule 55, and
     the Error column its reason. For a host that the app reaches, the Error
     column shows `error`, else `sync.error`: the last failure of the sync, or
@@ -1436,16 +1435,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     A Sync column, after Status, shows the state line of rule 55
     (`HostSyncState`) for each named host, live through `host_updated`. The
     row of `local` and the row of a saved setup show "-".
-    Each named host's row has a "Sync now" button, named "Sync now" and the
-    host name. A click sends `POST /v1/hosts/{name}/sync`, with no body, to
-    the settings daemon, which starts a full sync (037). The button shows
-    progress and is disabled while that request runs. A request that fails
-    shows its error in a toast. While the host's `status` is not `ready`, the
-    button is disabled and its tooltip and description say "Sync now needs a
-    ready host." with the status; it stays focusable. `local` has no button.
-    Each host row, `local` included, has a "View logs" button, named "View
-    logs of" and the host name. It opens the daemon logs drawer (rule 71)
-    with that host picked.
+    The menu's **Sync now** sends `POST /v1/hosts/{name}/sync`, with no body,
+    to the settings daemon, which starts a full sync (037). The menu trigger
+    shows progress and the item is disabled while the request runs. A request
+    that fails shows its error in a toast. While the host's status is anything
+    other than `ready`, the item is disabled and says "Sync now needs a
+    ready host." with the status. **View logs** opens the daemon logs drawer
+    (rule 71) with the row's host picked, including `local`.
     The actions column stays at the table's trailing edge, so every row action
     is in view in the narrowest window while the other columns scroll.
     The screen reads the hosts of `local` only, so the header host picker
@@ -3525,11 +3521,11 @@ content blocks that are not text.
        offers no second start.
 
 134. The AI Gateways models table reads the default decision model from
-     `local` when a gateway opens (042, rule 28). A Skeleton stands in for
-     the decision model actions while the read is pending. A decision model
-     has a **Set as default** action. The row matching both selection fields
-     shows a `default` badge and **Clear default**, even if its model type
-     changes. Unselected models of other types have no action. The actions
+     `local` when a gateway opens (042, rule 28). Each row opens its detail
+     by pointer, Enter, Space or its first menu item, **Open**. Once the
+     selection loads, a decision model offers **Set as default**. The row
+     matching both selection fields shows a `default` badge and **Clear
+     default**, even if its model type changes. The default actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
 135. A finished compaction with a summary opens it from its line. The line
@@ -3586,10 +3582,17 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
+    - Hosts, AI Gateways and gateway models scroll sideways with the menu
+      pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
+      now, View logs, Edit and Remove where applicable. Saved setups and
+      updates offer their Continue action and, for a stopped setup, Discard
+      setup. A gateway menu offers Show models or Hide models, Edit and Remove.
+      The models open in a table below the gateway's row.
 
 ## Acceptance criteria
 
 - Rule 138:
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -4875,11 +4878,11 @@ content blocks that are not text.
   narrowest window and the narrowest board
   (`ui/src/features/hosts/hosts-page.browser.test.tsx::keeps every row action in view and usable at the narrowest window`,
   `::keeps every row action in view and usable at the narrowest board`);
-  each named host has a reconnect button in its Hosts row, and `local` has
+  each named host has Reconnect in its Hosts row menu, and `local` has
   none
   (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,
   `::shows the error of a reconnect that fails`,
-  `::shows no reconnect button while the daemon lists local alone`);
+  `::shows neither Reconnect nor Sync now in the local menu`);
   the Hosts table shows the reach of each host with its reason, and the
   daemon version and uptime
   (`ui/src/features/hosts/hosts-page.test.tsx::shows the reach of a socket-path host and its reason in the words of the picker`,

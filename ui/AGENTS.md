@@ -990,6 +990,11 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
+Hosts, AI Gateways and the expanded gateway models use horizontal scrolling
+with `pinnedEnd`. A gateway expands through **Show models** in its menu. An
+interactive detail row uses `OpenTableRow` for pointer, Enter and Space, and
+its first menu item is **Open**.
+
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

@@ -5,21 +5,14 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { type ReactNode, useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { AiGatewayModelDto } from "@/api"
+import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { TableCell } from "@/components/ui/table"
 import { describeError, formatTokens } from "@/lib/format"
 import { readModelDetails } from "./ai-gateway-model-details"
 import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
@@ -29,15 +22,18 @@ import {
   useUpdateDecisionModel,
 } from "./queries"
 
+const COLUMNS = [
+  { header: "Model", className: "min-w-40" },
+  { header: "Type" },
+  { header: "Context", alignRight: true },
+  { header: "Owner", className: "min-w-28" },
+  {},
+]
+
 export function AiGatewayModels({ name }: { name: string }) {
-  const {
-    data: models,
-    error,
-    isFetching,
-  } = useQuery({
+  const query = useQuery({
     ...aiGatewayModelsQueryOptions(name),
-    // No event follows the gateway's own list, so each opening reads it again,
-    // and a gateway that does not answer says so without retries.
+    // No event follows the gateway's own list, so each opening reads it again.
     staleTime: 0,
     retry: false,
   })
@@ -45,18 +41,8 @@ export function AiGatewayModels({ name }: { name: string }) {
   const update = useUpdateDecisionModel()
   const [openId, setOpenId] = useState<string | null>(null)
 
-  if (error && !isFetching) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {error.message}
-      </p>
-    )
-  }
-  if (!models) return <Skeleton aria-label={`Loading models of ${name}`} className="h-6 w-full" />
-  if (models.length === 0) {
-    return <p className="text-sm text-muted-foreground">This gateway lists no models.</p>
-  }
-  const open = models.find((model) => model.id === openId)
+  const opener = useRef<HTMLElement>(null)
+  const open = query.data?.find((model) => model.id === openId)
   return (
     <>
       {selection.error ? (
@@ -64,59 +50,52 @@ export function AiGatewayModels({ name }: { name: string }) {
           Could not load the default decision model: {describeError(selection.error)}
         </p>
       ) : null}
-      <Table aria-label={`Models of ${name}`}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Model</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead className="text-right">Context</TableHead>
-            <TableHead>Owner</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {models.map((model) => {
-            const isDefault = selection.data?.gateway === name && selection.data.model === model.id
-            return (
-              <ModelRow
-                key={model.id}
-                model={model}
-                isDefault={isDefault}
-                onOpen={() => setOpenId(model.id)}
-              >
-                {model.decision && selection.isPending ? (
-                  <Skeleton
-                    aria-label="Loading default decision model"
-                    className="ml-auto h-6 w-24"
-                  />
-                ) : null}
-                {(model.decision || isDefault) && selection.data ? (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={update.isPending}
-                    onClick={(event) => {
-                      event.stopPropagation()
+      <DataTable
+        pinnedEnd
+        label={`Models of ${name}`}
+        query={query}
+        columns={COLUMNS}
+        errorTitle={`Could not load models of ${name}`}
+        empty={<TableEmpty title="This gateway lists no models." />}
+        rowKey={(model) => model.id}
+        renderRow={(model) => {
+          const isDefault = selection.data?.gateway === name && selection.data.model === model.id
+          return (
+            <ModelRow
+              model={model}
+              isDefault={isDefault}
+              busy={
+                update.isPending &&
+                (update.variables?.model === model.id ||
+                  (isDefault && update.variables?.model === null))
+              }
+              onOpen={(element) => {
+                opener.current = element
+                setOpenId(model.id)
+              }}
+              onDefault={
+                (model.decision || isDefault) && selection.data
+                  ? () =>
                       update.mutate(
                         isDefault
                           ? { gateway: null, model: null }
                           : { gateway: name, model: model.id },
                         { onError: (error) => toast.error(describeError(error)) },
                       )
-                    }}
-                  >
-                    {isDefault ? "Clear default" : "Set as default"}
-                  </Button>
-                ) : null}
-              </ModelRow>
-            )
-          })}
-        </TableBody>
-      </Table>
+                  : undefined
+              }
+              updating={update.isPending}
+            />
+          )
+        }}
+      />
       {open ? (
-        <AiGatewayModelPanel gateway={name} model={open} onClose={() => setOpenId(null)} />
+        <AiGatewayModelPanel
+          gateway={name}
+          model={open}
+          onClose={() => setOpenId(null)}
+          finalFocus={opener}
+        />
       ) : null}
     </>
   )
@@ -125,34 +104,24 @@ export function AiGatewayModels({ name }: { name: string }) {
 function ModelRow({
   model,
   isDefault,
+  busy,
+  updating,
   onOpen,
-  children,
+  onDefault,
 }: {
   model: AiGatewayModelDto
   isDefault: boolean
-  onOpen: () => void
-  children: ReactNode
+  busy: boolean
+  updating: boolean
+  onOpen: (element: HTMLElement | null) => void
+  onDefault?: () => void
 }) {
   const { context, owner } = readModelDetails(model)
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
-    // Anywhere on the row opens the panel. The button is the keyboard's way
-    // in, and its click reaches the row. The panel gives the focus back to what
-    // had it, so a click on another cell focuses the button first.
-    <TableRow
-      className="cursor-pointer"
-      onClick={(event) => {
-        event.currentTarget.querySelector("button")?.focus()
-        onOpen()
-      }}
-    >
-      <TableCell className="whitespace-normal">
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          className="cursor-pointer rounded-xs text-left font-mono break-all underline-offset-3 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          {model.id}
-        </button>
+    <OpenTableRow onOpen={onOpen} aria-label={model.id}>
+      <TableCell className="font-mono break-all whitespace-normal">
+        {model.id}
         {isDefault ? (
           <Badge className="ml-2" variant="secondary">
             default
@@ -166,7 +135,19 @@ function ModelRow({
         {context === null ? "—" : formatTokens(context)}
       </TableCell>
       <TableCell className="text-muted-foreground">{owner ?? "—"}</TableCell>
-      <TableCell className="text-right">{children}</TableCell>
-    </TableRow>
+      <TableCell className="text-right">
+        <RowMenu name={model.id} triggerRef={trigger} busy={busy}>
+          <RowMenuItem label="Open" onClick={() => onOpen(trigger.current)} />
+          {onDefault ? (
+            <RowMenuItem
+              label={isDefault ? "Clear default" : "Set as default"}
+              pending={busy}
+              disabledReason={updating ? "A default change is in progress." : undefined}
+              onClick={onDefault}
+            />
+          ) : null}
+        </RowMenu>
+      </TableCell>
+    </OpenTableRow>
   )
 }

@@ -4,7 +4,7 @@
  * the gateway gives, under the gateway's own name.
  */
 
-import { useEffect } from "react"
+import { type RefObject, useEffect } from "react"
 
 import type { AiGatewayModelDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
@@ -17,10 +17,12 @@ export function AiGatewayModelPanel({
   gateway,
   model,
   onClose,
+  finalFocus,
 }: {
   gateway: string
   model: AiGatewayModelDto
   onClose: () => void
+  finalFocus: RefObject<HTMLElement | null>
 }) {
   const { context, owner, created, others } = readModelDetails(model)
 
@@ -44,7 +46,7 @@ export function AiGatewayModelPanel({
         if (!open) onClose()
       }}
     >
-      <SheetContent className="sm:max-w-lg" aria-describedby={undefined}>
+      <SheetContent finalFocus={finalFocus} className="sm:max-w-lg" aria-describedby={undefined}>
         <SheetHeader>
           <SheetTitle className="break-all">{model.id}</SheetTitle>
         </SheetHeader>

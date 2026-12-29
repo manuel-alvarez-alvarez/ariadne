@@ -5,12 +5,12 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
-
 import type { AiGatewayDto, AiGatewayModelDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { LOCAL } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { AiGatewaysPage } from "./ai-gateways-page"
 
 const OMLX: AiGatewayDto = {
@@ -98,7 +98,10 @@ function writes(seen: Sent[]): Sent[] {
 
 it("shows a skeleton while the gateways load", () => {
   renderScreen(<AiGatewaysPage />)
-  expect(screen.getAllByLabelText("Loading AI gateways").length).toBeGreaterThan(0)
+  expect(
+    screen.getByRole("table", { name: "AI Gateways" }).querySelectorAll("[data-table-loading]")
+      .length,
+  ).toBeGreaterThan(0)
 })
 
 it("lists each gateway and whether it has a key", async () => {
@@ -111,7 +114,9 @@ it("lists each gateway and whether it has a key", async () => {
       ["omlx", "http://127.0.0.1:8000/v1", "—"],
     ]),
   )
-  expect(screen.queryByLabelText("Loading AI gateways")).toBeNull()
+  expect(
+    screen.getByRole("table", { name: "AI Gateways" }).querySelector("[data-table-loading]"),
+  ).toBeNull()
 })
 
 it("follows ai_gateway_updated and ai_gateway_deleted", async () => {
@@ -229,7 +234,7 @@ it.each(["my.gateway", "http://127.0.0.1:8000/v1"])(
 
 /** Opens the edit dialog of `name`. */
 async function openEdit(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(await screen.findByRole("button", { name: `Edit ${name}` }))
+  await user.click((await openRowMenu(name)).getByRole("menuitem", { name: "Edit" }))
   return await screen.findByRole("dialog")
 }
 
@@ -306,7 +311,7 @@ it("removes a gateway after a confirmation", async () => {
   const seen = stubDaemon([OFFICE], () => new Response(null, { status: 204 }))
   mount()
 
-  await user.click(await screen.findByRole("button", { name: "Remove office" }))
+  await user.click((await openRowMenu("office")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
   expect(writes(seen)).toEqual([])
   await user.click(within(dialog).getByRole("button", { name: "Remove gateway" }))
@@ -320,7 +325,7 @@ it("shows the error of a failed removal in a toast", async () => {
   stubDaemon([OFFICE], () => errorResponse(404, "unknown_ai_gateway", "unknown AI gateway"))
   mount()
 
-  await user.click(await screen.findByRole("button", { name: "Remove office" }))
+  await user.click((await openRowMenu("office")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
   await user.click(within(dialog).getByRole("button", { name: "Remove gateway" }))
 
@@ -347,7 +352,7 @@ const MODELS: AiGatewayModelDto[] = [
 
 /** Opens the models of omlx, and answers their table. */
 async function openModels(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Models of omlx" }))
+  await user.click((await openRowMenu("omlx")).getByRole("menuitem", { name: "Show models" }))
   return await screen.findByRole("table", { name: "Models of omlx" })
 }
 
@@ -355,12 +360,12 @@ it("marks the decision models of a gateway", async () => {
   const user = userEvent.setup({ delay: null })
   const seen = stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
   mount()
-  await screen.findByRole("button", { name: "Models of omlx" })
+  await screen.findByRole("button", { name: "Actions for omlx" })
   expect(seen.map((one) => one.path)).toEqual(["/v1/ai-gateways"])
 
   const table = await openModels(user)
 
-  await within(table).findByRole("button", { name: "Set as default" })
+  await within(table).findByRole("row", { name: "d3-ultra" })
   const [head, ...body] = within(table).getAllByRole("row")
   expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual([
     "Model",
@@ -370,7 +375,7 @@ it("marks the decision models of a gateway", async () => {
     "Actions",
   ])
   expect(body.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-    ["d3-ultra", "decision", "262k", "omlx", "Set as default"],
+    ["d3-ultra", "decision", "262k", "omlx", ""],
     ["qwen", "llm", "8.2k", "—", ""],
     ["plain", "—", "—", "—", ""],
   ])
@@ -381,7 +386,7 @@ it("marks the decision models of a gateway", async () => {
   ])
   expect(seen.map((one) => one.path)).toContain("/v1/ai-gateways/omlx/models")
 
-  await user.click(screen.getByRole("button", { name: "Models of omlx" }))
+  await user.click((await openRowMenu("omlx")).getByRole("menuitem", { name: "Hide models" }))
   expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
 })
 
@@ -401,7 +406,7 @@ it("shows the details of a model in a side panel", async () => {
   mount()
   const table = await openModels(user)
 
-  const opener = within(table).getByRole("button", { name: "d3-ultra" })
+  const opener = await within(table).findByRole("row", { name: "d3-ultra" })
   opener.focus()
   await user.keyboard("{Enter}")
 
@@ -439,9 +444,8 @@ it("opens the panel from any cell of a model, and marks what the gateway does no
   mount()
   const table = await openModels(user)
 
-  const opener = within(table).getByRole("button", { name: "plain" })
-  const row = opener.closest("tr") as HTMLElement
-  await user.click(row.lastElementChild as HTMLElement)
+  const opener = await within(table).findByRole("row", { name: "plain" })
+  await user.click(within(opener).getAllByRole("cell")[3] as HTMLElement)
 
   const panel = await screen.findByRole("dialog", { name: "plain" })
   expect(facts(panel)).toEqual({
@@ -466,10 +470,10 @@ it("says why a gateway does not answer", async () => {
   )
   mount()
 
-  await user.click(await screen.findByRole("button", { name: "Models of omlx" }))
+  await user.click((await openRowMenu("omlx")).getByRole("menuitem", { name: "Show models" }))
 
   const alert = await screen.findByRole("alert")
-  expect(alert.textContent).toBe("AI gateway omlx: connection refused")
+  expect(alert.textContent).toContain("AI gateway omlx: connection refused")
   expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
 })
 
@@ -490,15 +494,17 @@ it("sets and clears the default from the decision model row", async () => {
   )
   mount()
   const table = await openModels(user)
-  const set = await within(table).findByRole("button", { name: "Set as default" })
-  expect(within(table).getAllByRole("button", { name: "Set as default" })).toHaveLength(1)
-  await user.click(set)
-  const clear = await within(table).findByRole("button", { name: "Clear default" })
-  expect(within(table).getByText("default", { exact: true })).toBeTruthy()
+  const menu = await openRowMenu("d3-ultra", table)
+  expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Open",
+    "Set as default",
+  ])
+  await user.click(menu.getByRole("menuitem", { name: "Set as default" }))
+  await within(table).findByText("default", { exact: true })
   expect(screen.queryByRole("dialog")).toBeNull()
-  await user.click(clear)
-  await within(table).findByRole("button", { name: "Set as default" })
-  expect(within(table).queryByText("default", { exact: true })).toBeNull()
+  const clearMenu = await openRowMenu("d3-ultra", table)
+  await user.click(clearMenu.getByRole("menuitem", { name: "Clear default" }))
+  await waitFor(() => expect(within(table).queryByText("default", { exact: true })).toBeNull())
   expect(writes(seen)).toEqual([
     { method: "PUT", path: "/v1/decision-model", body: { gateway: "omlx", model: "d3-ultra" } },
     { method: "PUT", path: "/v1/decision-model", body: empty },
@@ -510,10 +516,10 @@ it("updates the matching gateway row when decision_model_updated arrives", async
   const seen = stubDaemon([OMLX, OFFICE], () => jsonResponse({ items: MODELS }))
   const { queryClient } = mount()
   const omlx = await openModels(user)
-  await user.click(screen.getByRole("button", { name: "Models of office" }))
+  await user.click((await openRowMenu("office")).getByRole("menuitem", { name: "Show models" }))
   const office = await screen.findByRole("table", { name: "Models of office" })
-  await within(omlx).findByRole("button", { name: "Set as default" })
-  await within(office).findByRole("button", { name: "Set as default" })
+  await within(omlx).findByRole("row", { name: "d3-ultra" })
+  await within(office).findByRole("row", { name: "d3-ultra" })
 
   act(() => {
     dispatchDomainEvent(queryClient, "local", {
@@ -521,8 +527,8 @@ it("updates the matching gateway row when decision_model_updated arrives", async
       data: { gateway: "office", model: "d3-ultra" },
     })
   })
-  await within(office).findByRole("button", { name: "Clear default" })
-  expect(within(omlx).queryByRole("button", { name: "Clear default" })).toBeNull()
+  await within(office).findByText("default", { exact: true })
+  expect(within(omlx).queryByText("default", { exact: true })).toBeNull()
 
   act(() => {
     dispatchDomainEvent(queryClient, "local", {
@@ -530,7 +536,7 @@ it("updates the matching gateway row when decision_model_updated arrives", async
       data: { gateway: null, model: null },
     })
   })
-  await within(office).findByRole("button", { name: "Set as default" })
+  await waitFor(() => expect(within(office).queryByText("default", { exact: true })).toBeNull())
   expect(writes(seen)).toEqual([])
 })
 
@@ -555,9 +561,12 @@ it("can clear a stored default when its model stops being a decision model", asy
   mount()
   const table = await openModels(user)
   await within(table).findByText("default", { exact: true })
-  await user.click(within(table).getByRole("button", { name: "Clear default" }))
+  await user.click(
+    (await openRowMenu("d3-ultra", table)).getByRole("menuitem", { name: "Clear default" }),
+  )
   await waitFor(() => expect(within(table).queryByText("default", { exact: true })).toBeNull())
-  expect(within(table).queryByRole("button", { name: "Set as default" })).toBeNull()
-  expect(within(table).queryByRole("button", { name: "Clear default" })).toBeNull()
+  expect(
+    (await openRowMenu("d3-ultra", table)).getAllByRole("menuitem").map((item) => item.textContent),
+  ).toEqual(["Open"])
   expect(writes(seen)).toEqual([{ method: "PUT", path: "/v1/decision-model", body: empty }])
 })

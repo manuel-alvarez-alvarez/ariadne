@@ -113,9 +113,15 @@ export function useHosts(enabled = true): {
   hosts: HostView[]
   isPending: boolean
   error: Error | null
+  refetch: () => void
 } {
   const query = useQuery({ ...hostsQueryOptions(), enabled })
-  return { hosts: hostViews(query.data), isPending: query.isPending, error: query.error }
+  return {
+    hosts: hostViews(query.data),
+    isPending: query.isPending,
+    error: query.error,
+    refetch: () => void query.refetch(),
+  }
 }
 
 /**

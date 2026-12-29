@@ -19,6 +19,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { useHostStreamStore, useStreamStore } from "@/stores/stream"
 import { errorResponse, jsonResponse, renderScreen, startAt } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts as stubHostAnswers } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { daemonFetch } from "@/test/setup"
 import { HostsPage } from "./hosts-page"
 
@@ -97,7 +98,7 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
     "-",
     "ssh forward not started",
     "-",
-    "Sync now needs a ready host. far is down.",
+    "",
   ])
 
   // The daemon's own row moves first, as it does in production — the event
@@ -226,10 +227,9 @@ it("reconnects a host from its Hosts row, disabled while it runs, and shows the 
   await waitFor(() => expect(hostRow("local")[0]).toBe("local"))
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4))
 
-  expect(screen.queryByRole("button", { name: "Reconnect local" })).toBeNull()
-  const button = screen.getByRole("button", { name: "Reconnect far" })
-  await user.click(button)
-  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true))
+  await user.click((await openRowMenu("far")).getByRole("menuitem", { name: "Reconnect" }))
+  const pending = (await openRowMenu("far")).getByRole("menuitem", { name: "Reconnect" })
+  expect(pending.getAttribute("aria-disabled")).toBe("true")
   expect(seen.filter((one) => one.method === "POST")).toHaveLength(1)
 
   const up = { ...FAR, status: "ready" as const, endpoint: "http://127.0.0.1:7701", error: null }
@@ -256,15 +256,17 @@ it("shows the error of a reconnect that fails", async () => {
       <HostsPage />
     </>,
   )
-  await user.click(await screen.findByRole("button", { name: "Reconnect box" }))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Reconnect" }))
 
   expect(await screen.findByText(/no host named box/)).toBeTruthy()
   expect(
-    (screen.getByRole("button", { name: "Reconnect box" }) as HTMLButtonElement).disabled,
-  ).toBe(false)
+    (await openRowMenu("box"))
+      .getByRole("menuitem", { name: "Reconnect" })
+      .getAttribute("aria-disabled"),
+  ).not.toBe("true")
 })
 
-it("shows no reconnect button while the daemon lists local alone", async () => {
+it("shows neither Reconnect nor Sync now in the local menu", async () => {
   stubHosts({}, [LOCAL])
   renderScreen(
     <>
@@ -273,7 +275,9 @@ it("shows no reconnect button while the daemon lists local alone", async () => {
     </>,
   )
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2))
-  expect(screen.queryByRole("button", { name: /Reconnect/ })).toBeNull()
+  const menu = await openRowMenu("local")
+  expect(menu.queryByRole("menuitem", { name: "Reconnect" })).toBeNull()
+  expect(menu.queryByRole("menuitem", { name: "Sync now" })).toBeNull()
 })
 
 it("titles the screen Hosts and opens the machine dialog from its Add machine action", async () => {
@@ -352,10 +356,6 @@ it("shows the sync state line of each named host in its Sync column, and none fo
 
 const SYNC_NOW = (name: string) => `/v1/hosts/${name}/sync`
 
-function button(name: string): HTMLButtonElement {
-  return screen.getByRole("button", { name }) as HTMLButtonElement
-}
-
 it("asks the daemon for a full sync of a host, and shows progress while the request runs", async () => {
   const user = userEvent.setup({ delay: null })
   let answer: (response: Response) => void = () => {}
@@ -370,19 +370,19 @@ it("asks the daemon for a full sync of a host, and shows progress while the requ
     })
   })
   renderScreen(<HostsPage />)
-  await screen.findByRole("button", { name: "Sync now box" })
-  expect(screen.queryByRole("button", { name: "Sync now local" })).toBeNull()
-
-  await user.click(button("Sync now box"))
-  await waitFor(() => expect(button("Sync now box").getAttribute("aria-busy")).toBe("true"))
-  await user.click(button("Sync now box"))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Sync now" }))
+  const trigger = screen.getByRole("button", { name: "Actions for box" })
+  await waitFor(() => expect(trigger.getAttribute("aria-describedby")).toBeTruthy())
+  const sync = (await openRowMenu("box")).getByRole("menuitem", { name: "Sync now" })
+  expect(sync.getAttribute("aria-busy")).toBe("true")
+  await user.click(sync)
   const posts = seen.filter((one) => one.method === "POST")
   expect(posts.map((one) => [one.origin, one.url.pathname, one.body])).toEqual([
     [LOCAL_ORIGIN, SYNC_NOW("box"), ""],
   ])
 
   await act(async () => answer(jsonResponse(BOX, 202)))
-  await waitFor(() => expect(button("Sync now box").getAttribute("aria-busy")).toBeNull())
+  await waitFor(() => expect(trigger.getAttribute("aria-describedby")).toBeNull())
 })
 
 it("shows the error of a sync request that fails", async () => {
@@ -401,7 +401,7 @@ it("shows the error of a sync request that fails", async () => {
       <HostsPage />
     </>,
   )
-  await user.click(await screen.findByRole("button", { name: "Sync now box" }))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Sync now" }))
 
   expect(await screen.findByText("Could not sync box")).toBeTruthy()
   expect(screen.getByText(/host box is down/)).toBeTruthy()
@@ -412,28 +412,21 @@ it("disables Sync now with its reason while the host is not ready", async () => 
   const hosts = [LOCAL, FAR]
   const seen = stubHosts({}, hosts)
   const { queryClient } = renderScreen(<HostsPage />)
-  await screen.findByRole("button", { name: "Sync now far" })
-
-  const sync = button("Sync now far")
+  const sync = (await openRowMenu("far")).getByRole("menuitem", { name: "Sync now" })
   expect(sync.getAttribute("aria-disabled")).toBe("true")
-  expect(sync.disabled).toBe(false)
   const reason = "Sync now needs a ready host. far is down."
   expect(document.getElementById(sync.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     reason,
   )
   await user.click(sync)
   expect(seen.filter((one) => one.method === "POST")).toHaveLength(0)
-  // The tooltip says the reason to a pointer and a keyboard.
-  act(() => sync.focus())
-  await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(2))
-
   const up = { ...FAR, status: "ready" as const, endpoint: "http://127.0.0.1:7701", error: null }
   hosts[1] = up
   act(() => {
     dispatchDomainEvent(queryClient, "local", { event: "host_updated", data: up })
   })
-  await waitFor(() => expect(button("Sync now far").getAttribute("aria-disabled")).not.toBe("true"))
-  expect(button("Sync now far").getAttribute("aria-describedby")).toBeNull()
+  await waitFor(() => expect(sync.getAttribute("aria-disabled")).not.toBe("true"))
+  expect(sync.getAttribute("aria-describedby")).toBeNull()
 })
 
 it("shows the agents that a host is blocked on, failed to install or cannot take", async () => {
