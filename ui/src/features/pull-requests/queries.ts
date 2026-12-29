@@ -42,10 +42,11 @@ export function pullRequestByKeyQueryOptions(host: Host, key: string) {
   const { repository, number } = splitPullRequestKey(key)
   return queryOptions({
     queryKey: qk.pullRequests.detail(host, key),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api(host).GET("/v1/repositories/{id}/pull-requests/{number}", {
           params: { path: { id: repository, number } },
+          signal,
         }),
       ),
   })

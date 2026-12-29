@@ -78,7 +78,7 @@ export function sessionsQueryOptions(
     (!attention || sessionAttention(session) !== null)
   return queryOptions({
     queryKey: qk.sessions.list(host, query),
-    queryFn: () => everyAriadneSession(host, query),
+    queryFn: ({ signal }) => everyAriadneSession(host, query, signal),
     select:
       seat || live || attention ? (sessions: SessionDto[]) => sessions.filter(narrowed) : undefined,
   })
@@ -99,6 +99,7 @@ const PAGE_LIMIT = 200
 async function everyAriadneSession(
   host: Host,
   query: Omit<SessionListFilters, "seat" | "live" | "attention">,
+  signal: AbortSignal,
 ) {
   const sessions: SessionDto[] = []
   let cursor: string | undefined
@@ -106,6 +107,7 @@ async function everyAriadneSession(
     const page = await unwrap(
       api(host).GET("/v1/sessions", {
         params: { query: { ...query, all: true, limit: PAGE_LIMIT, cursor } },
+        signal,
       }),
     )
     sessions.push(...page.sessions.map(ariadneSession))

@@ -331,6 +331,10 @@ query (`qk.hosts.list()`, `useHosts()`) writes those addresses, and so does
 the dispatcher on `host_updated`. A screen that is not host-aware yet passes
 `"local"` explicitly.
 
+A new read that reaches `git` or the forge, or reads a full list, goes into
+`src/api/slow-reads.ts`, and its query passes `signal` to the call (spec 015,
+rule 139).
+
 Paths, query parameters, bodies and responses are all typed from the generated
 schema. `unwrap` returns the response body and throws an `ApiError` carrying the
 daemon's `{error: {code, message, details}}` envelope — branch on `error.code`

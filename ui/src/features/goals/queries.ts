@@ -47,7 +47,8 @@ export function goalsQueryOptions(host: Host, filters: GoalListFilters = {}) {
   const status = filters.statuses?.length ? filters.statuses.join(",") : undefined
   return queryOptions({
     queryKey: goalListKey(host, filters),
-    queryFn: () => unwrap(api(host).GET("/v1/goals", { params: { query: { status } } })),
+    queryFn: ({ signal }) =>
+      unwrap(api(host).GET("/v1/goals", { params: { query: { status } }, signal })),
     // The daemon orders by id (creation order); the screen shows newest first.
     select: (goals: GoalDto[]) => [...goals].sort((a, b) => b.id.localeCompare(a.id)),
   })

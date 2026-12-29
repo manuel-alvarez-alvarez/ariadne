@@ -3596,8 +3596,30 @@ content blocks that are not text.
       shown keep their open menu or dialog opener when another host's read
       completes.
 
+139. The app has no more than 2 slow reads of one host in flight at a time.
+    The webview opens at most 6 connections to a host, and each stream holds
+    one, so a fast read always finds a free one. A slow read reaches `git` or
+    the forge, or reads a full list. `ui/src/api/slow-reads.ts` alone names
+    them, by route:
+    - full lists: `/v1/goals`, `/v1/sessions` (each page) and `/v1/tasks`;
+    - `git`: `diff`, `files` and `tree` of a task and of a pull request, and
+      `/v1/sessions/{id}/console/files`;
+    - forge: `/v1/repositories/{id}/issues` and
+      `/v1/repositories/{id}/pull-requests/{number}`.
+
+    Only a `GET` counts. The other slow reads wait, and start in the order
+    they were asked. A read holds its place until its whole body arrives, it
+    fails or it is cancelled. Each query passes its abort signal to its slow
+    read, so a cancelled read that waits leaves the queue and is never sent.
+    A fast read never waits. The duration of rule 6 includes the wait.
+
 ## Acceptance criteria
 
+- Rule 139: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
+  `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
+  `::frees the place of a read that fails`, `::drops a read that is cancelled while it waits`,
+  `::frees the place of a read that is cancelled in flight` and
+  `::never sends %s whose query is cancelled while it waits`.
 - Rule 138:
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
