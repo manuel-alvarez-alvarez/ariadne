@@ -750,10 +750,14 @@ it leaves nothing to delete.
       prompt. Several such messages keep the order they were sent in.
     - A turn that ends with a request still out waits for its answer up to
       `Timeouts::steering_answer` (5 seconds), before its `stop`. No answer
-      counts as `failed`.
-    - A relay reconnect during the turn stores each steered message once and
-      in its place. A message that the agent did not take goes to the queue.
-      The queue itself does not survive a daemon restart.
+      counts as `failed`. The runtime ignores a later answer, so an agent
+      that takes the message but answers after the limit gets it twice.
+    - A relay reconnect takes up each request of the turn that is not over,
+      in order, and sends none again. The same outcomes and the same limit
+      apply, so each message is stored once, in its place, or is the next
+      prompt. The runtime ignores an answer to a request of an earlier turn.
+      The queue does not survive a daemon restart, and neither does a message
+      that interrupted a turn or whose turn ended before it went out.
     - A step briefing, a post, news and a scheduler nudge never steer.
 
 ## Acceptance criteria
@@ -772,7 +776,12 @@ it leaves nothing to delete.
   `::queued_input_and_daemon_prompts_never_steer`,
   `::text_sent_now_answers_a_pending_permission`.
 - Rule 26, a relay reconnect:
-  `::a_reconnect_keeps_a_steered_message_once_and_in_its_place`.
+  `::a_reconnect_keeps_a_steered_message_once_and_in_its_place`; a request of
+  an earlier turn
+  (`::a_reconnect_does_not_send_a_message_of_an_earlier_turn_again`); `-32601`
+  (`::a_reconnect_interrupts_an_agent_that_does_not_know_steering`); no answer
+  (`::a_reconnect_keeps_a_message_with_no_answer`); the order
+  (`::a_reconnect_keeps_a_refused_message_before_the_queue`).
 
 - `initialize` advertises plans, notices and compaction
   (`ariadne-daemon::acp::tests::initialize_tells_the_agent_what_the_daemon_supports`).

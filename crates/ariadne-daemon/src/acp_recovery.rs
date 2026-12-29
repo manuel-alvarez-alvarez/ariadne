@@ -92,14 +92,17 @@ impl RecoveryHistory {
             .unwrap_or(0)
     }
 
-    /// The text of each message sent into a turn, by the id of its request.
-    pub(crate) fn steered(&self) -> HashMap<String, String> {
+    /// The messages sent into the turn that is not over, in order. What
+    /// became of an earlier turn's was settled before the next prompt.
+    pub(crate) fn steered(&self) -> Vec<&RecoveredRequest> {
+        let Some(pending) = self.pending_prompt() else {
+            return Vec::new();
+        };
         self.requests
             .iter()
-            .filter(|request| request.message["method"] == "_session/steering")
-            .filter_map(|request| {
-                let text = request.message.pointer("/params/prompt/0/text")?.as_str()?;
-                Some((request.message["id"].to_string(), text.to_string()))
+            .filter(|request| {
+                request.message["method"] == "_session/steering"
+                    && request.input_seq > pending.input_seq
             })
             .collect()
     }

@@ -18,7 +18,9 @@
 //! turn's usage, unless `ignore_cancel` says otherwise, during which each
 //! `_session/steering` takes the next answer of the script's `steers`
 //! (`{before, result | error, after}`, the updates around the answer; an
-//! entry with no answer gives none), and during which
+//! entry with no answer gives none; `wait_for` holds the answer until that
+//! file exists, and `answer_at` until the turn's answer went out (`turn_end`)
+//! or the next prompt came in (`next_turn`)), and during which
 //! `updates_when` sends more updates once a file exists, `updates_on_trigger`
 //! sends its next update each time its file appears and removes the file,
 //! `new_updates` sends

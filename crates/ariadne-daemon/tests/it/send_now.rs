@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use ariadne_core::{PermissionMode, SessionStatus};
+use ariadne_daemon::acp::AcpRuntime;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::AgentSession;
 
@@ -49,11 +50,15 @@ impl Held {
     async fn start_on(mut scripted: Value, timeouts: Timeouts, place: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let finish = dir.path().join("finish");
-        scripted["prompts"] = json!([{
+        let first = json!({
             "updates": [chunk("agent_message_chunk", "Working.")],
             "wait_for": finish,
             "stop_reason": "end_turn",
-        }]);
+        });
+        match scripted["prompts"].as_array_mut() {
+            Some(prompts) => prompts.insert(0, first),
+            None => scripted["prompts"] = json!([first]),
+        }
         let stub = stub_acp_agent(dir.path(), scripted);
         let mut builder = harness().home(registry_home(&stub)).timeouts(timeouts);
         if let Some(place) = place {
@@ -101,6 +106,29 @@ impl Held {
             self.stub.calls_of("_session/steering").len() == count
         })
         .await;
+    }
+
+    /// Start on a relay, which a daemon restart leaves up.
+    async fn start_on_relay(mut scripted: Value, timeouts: Timeouts) -> Self {
+        scripted["relay_parent"] = json!(true);
+        Self::start_on(scripted, timeouts, Some("tmux")).await
+    }
+
+    /// Restart the daemon's side of the relay, and give the new one.
+    async fn restart(&self) -> AcpRuntime {
+        self.h.launcher.acp.detach_relays().await;
+        let runtime = AcpRuntime::with_transcripts(
+            self.h.store.clone(),
+            self.h.timeouts,
+            self.h.transcript_homes(),
+        )
+        .with_places(
+            self.h.launcher.cfg.root.clone(),
+            env!("CARGO_BIN_EXE_ariadned").into(),
+            Some("none".into()),
+        );
+        assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
+        runtime
     }
 
     fn finish(&self) {
@@ -437,14 +465,12 @@ async fn a_message_with_no_answer_heads_the_queue_after_the_turn() {
 /// prompt.
 #[tokio::test]
 async fn a_reconnect_keeps_a_steered_message_once_and_in_its_place() {
-    use ariadne_daemon::acp::AcpRuntime;
-    let mut scripted = steering(json!([
+    let scripted = steering(json!([
         {"result": {"outcome": "injected"},
          "after": [chunk("agent_message_chunk", "Tabs it is.")]},
         {"result": {"outcome": "failed"}},
     ]));
-    scripted["relay_parent"] = json!(true);
-    let held = Held::start_on(scripted, Timeouts::default(), Some("tmux")).await;
+    let held = Held::start_on_relay(scripted, Timeouts::default()).await;
     held.now("use tabs").await;
     held.now("refused").await;
     let told = pairs(&[
@@ -458,17 +484,132 @@ async fn a_reconnect_keeps_a_steered_message_once_and_in_its_place() {
     })
     .await;
 
-    held.h.launcher.acp.detach_relays().await;
-    let runtime = AcpRuntime::new(held.h.store.clone()).with_places(
-        held.h.launcher.cfg.root.clone(),
-        env!("CARGO_BIN_EXE_ariadned").into(),
-        Some("none".into()),
-    );
-    assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
+    let runtime = held.restart().await;
     held.finish();
 
     assert_eq!(held.later_prompts(1).await, ["refused"]);
     assert_eq!(held.told().await, told);
     assert_eq!(held.stub.calls_of("_session/steering").len(), 2);
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// A message that went out as the next prompt is not sent again by a daemon
+/// that reconnects during that prompt, whether the agent answered after the
+/// turn or after the wait for its answer.
+#[tokio::test]
+async fn a_reconnect_does_not_send_a_message_of_an_earlier_turn_again() {
+    for (at, steering_answer, outcome) in [
+        ("turn_end", TIMEOUT, "promptRequired"),
+        ("next_turn", RUNS_OUT, "failed"),
+    ] {
+        let files = tempfile::tempdir().unwrap();
+        let second = files.path().join("second");
+        let mut scripted = steering(json!([
+            {"result": {"outcome": outcome}, "answer_at": at},
+        ]));
+        let replayed = files.path().join("replayed");
+        scripted["prompts"] = json!([{
+            "wait_for": second,
+            "updates_when": {"file": replayed,
+                             "updates": [{"sessionUpdate": "plan", "entries": [
+                                 {"content": "Read", "status": "pending"}]}]},
+        }]);
+        let timeouts = Timeouts {
+            steering_answer,
+            ..Timeouts::default()
+        };
+        let held = Held::start_on_relay(scripted, timeouts).await;
+        held.now("now").await;
+        held.steers(1).await;
+        held.finish();
+        eventually(TIMEOUT, "the second turn to be held open", || async {
+            files.path().join("second.reached").exists()
+        })
+        .await;
+
+        let runtime = held.restart().await;
+        // The new daemon reads this after every frame it replays.
+        std::fs::write(&replayed, "go").unwrap();
+        eventually(TIMEOUT, "the replay to end", || async {
+            held.stored("plan").await.len() == 1
+        })
+        .await;
+        runtime
+            .send_prompt(&held.session.id, "last".into())
+            .unwrap();
+        std::fs::write(&second, "go").unwrap();
+        assert_eq!(held.later_prompts(2).await, ["now", "last"], "{at}");
+        runtime.kill_and_wait(&held.session.id).await;
+    }
+}
+
+/// `-32601` that comes in after a reconnect interrupts the turn too.
+#[tokio::test]
+async fn a_reconnect_interrupts_an_agent_that_does_not_know_steering() {
+    let files = tempfile::tempdir().unwrap();
+    let answer = files.path().join("answer");
+    let held = Held::start_on_relay(
+        steering(json!([
+            {"error": {"code": -32601, "message": "unknown method"}, "wait_for": answer},
+        ])),
+        Timeouts::default(),
+    )
+    .await;
+    held.now("now").await;
+    held.steers(1).await;
+    let runtime = held.restart().await;
+    std::fs::write(&answer, "go").unwrap();
+
+    assert_eq!(held.later_prompts(1).await, ["now"]);
+    assert_eq!(held.stub.calls_of("session/cancel").len(), 1);
+    assert_eq!(held.stub.calls_of("_session/steering").len(), 1);
+    assert!(held.stored("notice").await.is_empty());
+    assert_eq!(held.send_now().await, "interrupt");
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// A message the agent never answers survives the reconnect.
+#[tokio::test]
+async fn a_reconnect_keeps_a_message_with_no_answer() {
+    let timeouts = Timeouts {
+        steering_answer: RUNS_OUT,
+        ..Timeouts::default()
+    };
+    let held = Held::start_on_relay(steering(json!([{}])), timeouts).await;
+    held.now("now").await;
+    held.steers(1).await;
+    let runtime = held.restart().await;
+    held.finish();
+
+    assert_eq!(held.later_prompts(1).await, ["now"]);
+    assert_eq!(held.stored("notice").await.len(), 1);
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// A message refused after the reconnect goes before a prompt that was queued
+/// first.
+#[tokio::test]
+async fn a_reconnect_keeps_a_refused_message_before_the_queue() {
+    let files = tempfile::tempdir().unwrap();
+    let answer = files.path().join("answer");
+    let held = Held::start_on_relay(
+        steering(json!([{"result": {"outcome": "failed"}, "wait_for": answer}])),
+        Timeouts::default(),
+    )
+    .await;
+    held.now("refused").await;
+    held.steers(1).await;
+    let runtime = held.restart().await;
+    runtime
+        .send_prompt(&held.session.id, "from the scheduler".into())
+        .unwrap();
+    std::fs::write(&answer, "go").unwrap();
+    held.finish();
+
+    assert_eq!(
+        held.later_prompts(2).await,
+        ["refused", "from the scheduler"]
+    );
+    assert_eq!(held.stored("notice").await.len(), 1);
     runtime.kill_and_wait(&held.session.id).await;
 }
