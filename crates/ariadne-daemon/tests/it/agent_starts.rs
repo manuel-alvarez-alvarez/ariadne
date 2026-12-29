@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 
 use crate::common::acp::script;
 use crate::common::{
-    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, post, put_json, sh,
-    test_pin,
+    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, heard_from, post, put_json,
+    sh, test_pin,
 };
 use crate::host_load::timeouts;
 
@@ -212,6 +212,10 @@ pub(crate) fn hold_turns(h: &Harness, marker: &str, file: &Path) {
 
 /// Kill the agent of `session` and revive it as a user does. The agent is up,
 /// its session says running, and it has no turn.
+///
+/// The resume answers before the new agent reports `session_start`. That
+/// report stamps `last_activity_at` and undoes an earlier backdate, so this
+/// waits for it.
 pub(crate) async fn revive(h: &Harness, session: &AgentSession) {
     for action in ["kill", "resume"] {
         let _: Value = h
@@ -221,6 +225,10 @@ pub(crate) async fn revive(h: &Harness, session: &AgentSession) {
             )
             .await;
     }
+    eventually(TIMEOUT, "the report of the revived agent", async || {
+        heard_from(&h.store.get_session(&session.id).await.unwrap())
+    })
+    .await;
     assert!(h.launcher.acp.is_running(&session.id));
     assert_eq!(h.session_status(session).await, SessionStatus::Running);
 }
