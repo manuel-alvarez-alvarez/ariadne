@@ -10,6 +10,7 @@ use crate::attention;
 use crate::launcher::Launcher;
 
 use super::SPAWN_RETRY_BUDGET;
+use super::starts::{Item, Rank, Start, is_paced};
 
 /// Why an exhausted session has no automatic recovery left to try, and how
 /// many switches it already spent getting there — the detail the "Needs
@@ -90,7 +91,18 @@ impl super::Scheduler {
             .into_iter()
             .filter(|session| session.attention_reason() == Some(AttentionReason::Exhausted))
         {
-            self.auto_switch_exhausted(&session).await;
+            // The switch of a task's or a request's session starts an agent,
+            // so it takes its turn in the full pass.
+            match session
+                .task_id
+                .as_ref()
+                .or(session.pull_request_id.as_ref())
+            {
+                Some(id) if is_paced(&session) => self
+                    .starts
+                    .queue(Rank::under_way(id), Item::Switch(session.id)),
+                _ => self.auto_switch_exhausted(&session).await,
+            }
         }
     }
 
@@ -134,6 +146,26 @@ impl super::Scheduler {
             }
             Err(_) => return,
         };
+        // A new agent starts: it waits as any other start does. The pass of
+        // its task or request says why.
+        if let Some(id) = session
+            .task_id
+            .as_ref()
+            .or(session.pull_request_id.as_ref())
+            && is_paced(session)
+            && !matches!(
+                self.blocked(
+                    Rank::under_way(id),
+                    Item::Switch(session.id.clone()),
+                    Start::Work,
+                    Some(&session.id),
+                )
+                .await,
+                Ok(None)
+            )
+        {
+            return;
+        }
         match self
             .launcher
             .switch_session(&session.id, &model, None, "exhausted")

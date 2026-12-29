@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The login card of a session that waits for a login (spec 015 rule 136),
+ * The login card of a session that waits for a login (spec 015 rule 137),
  * driven from the daemon's side: the trajectory stream and the fetch stub.
  */
 

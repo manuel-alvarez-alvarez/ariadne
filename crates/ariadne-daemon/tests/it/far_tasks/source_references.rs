@@ -736,6 +736,92 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     socket.close(None).await.unwrap();
 }
 
+/// The forwarder opens the worker's terminal as the user does, so it says when
+/// an agent is at the other end: that agent cannot change the mode (021, rule
+/// 26).
+#[tokio::test]
+async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let (p, goal) = setup().await;
+    let source = draft(&p, &goal, "Console", &[]).await;
+    let worker_task = p.far.store.get_task(&source.id).await.unwrap();
+    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
+    let session = p
+        .far
+        .session(
+            &worker_goal,
+            Some(&worker_task),
+            ariadne_core::Seat::Agent,
+            &source.agents[0].id,
+        )
+        .await;
+    p.far
+        .store
+        .set_session_launch(&session.id, "launch")
+        .await
+        .unwrap();
+    p.far
+        .store
+        .update_session_display_state(&session.id, "launch", |state| {
+            state.mode = Some(ariadne_store::SessionModes {
+                current_id: Some("code".into()),
+                available: vec![
+                    json!({"id": "code", "name": "Code"}),
+                    json!({"id": "yolo", "name": "Yolo"}),
+                ],
+            });
+        })
+        .await
+        .unwrap();
+    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_goal).await.id;
+    let source_address = Front::default().serve(&p.local).await;
+    let mut request = format!(
+        "ws://{source_address}/v1/sessions/far~{}~{}/console/terminal",
+        source.id, session.id
+    )
+    .into_client_request()
+    .unwrap();
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, orchestrator.parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let send = |message: Value| Message::Text(message.to_string().into());
+    let size = |n: u16| std::num::NonZeroU16::new(n).unwrap();
+    let mut emulator = vt100::Parser::new(size(24), size(80), 0);
+    socket
+        .send(send(json!({"type":"resize","cols":80,"rows":24})))
+        .await
+        .unwrap();
+    draw_until(&mut socket, &mut emulator, "the console", |screen| {
+        screen.contents().contains("? keys")
+    })
+    .await;
+
+    socket
+        .send(send(
+            json!({"type":"key","code":{"char":"g"},"modifiers":["control"]}),
+        ))
+        .await
+        .unwrap();
+    draw_until(&mut socket, &mut emulator, "the picker", |screen| {
+        screen.contents().contains("Session settings")
+    })
+    .await;
+    for code in ["enter", "down", "enter"] {
+        socket
+            .send(send(json!({"type":"key","code":code,"modifiers":[]})))
+            .await
+            .unwrap();
+    }
+    draw_until(&mut socket, &mut emulator, "the refusal", |screen| {
+        screen.contents().contains("only the user")
+    })
+    .await;
+    socket.close(None).await.unwrap();
+}
+
 /// A worker session serves its trajectory through the source's forwarder:
 /// the snapshot, a page of its steps, a call's detail, a blob, and the
 /// stream, each naming the session by its alias.

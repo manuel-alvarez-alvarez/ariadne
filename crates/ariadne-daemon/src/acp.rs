@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,7 @@ use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
+use crate::trajectory::brief_of;
 use crate::transcript::{LaunchTranscript, TranscriptHomes};
 
 /// Live console events buffered per subscriber before it is told to resync.
@@ -372,6 +373,39 @@ struct Prompt {
     /// `prompt_kind` on `user_prompt_submit`.
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
+}
+
+/// A prompt on its way to the driver, and the place it takes among the
+/// agents at work until its turn is over.
+struct QueuedPrompt {
+    prompt: Prompt,
+    work: Work,
+}
+
+/// One prompt queued or in its turn. Its drop ends the work and tells the
+/// scheduler, whichever way the prompt went.
+struct Work {
+    pending: Arc<AtomicUsize>,
+    scheduler: Option<mpsc::UnboundedSender<SchedEvent>>,
+}
+
+impl Work {
+    fn new(pending: &Arc<AtomicUsize>, inner: &Inner) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self {
+            pending: pending.clone(),
+            scheduler: inner.scheduler.get().cloned(),
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::SeqCst);
+        if let Some(tx) = &self.scheduler {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
 }
 
 /// A value this build knows, or None for one it does not: a turn file
@@ -798,8 +832,10 @@ struct RunningAgent {
     /// Console input for this agent: each send becomes a `session/prompt`,
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
-    prompts: mpsc::UnboundedSender<Prompt>,
-    switches: mpsc::UnboundedSender<ConfigSwitch>,
+    prompts: mpsc::UnboundedSender<QueuedPrompt>,
+    /// How many prompts are queued or in their turn ([`Work`]).
+    pending: Arc<AtomicUsize>,
+    switches: mpsc::UnboundedSender<Change>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
     /// every untold piece of news again, and one already queued here is not
@@ -823,6 +859,15 @@ struct RunningAgent {
     /// Closes once the driver has killed and reaped the child: what a
     /// relaunch waits on, so that two agents never serve one conversation.
     ended: Reaped,
+}
+
+/// What waits for the driver to be between turns, in order, ahead of the
+/// next prompt.
+enum Change {
+    /// A switch of the seat's pin.
+    Pin(ConfigSwitch),
+    /// A mode or config option the user chose.
+    Choice(ariadne_store::SessionChoice),
 }
 
 struct ConfigSwitch {
@@ -1243,6 +1288,30 @@ impl AcpRuntime {
         Some(turn.running || turn.owed)
     }
 
+    /// Whether this session's agent is at work (009, rule 54): it owes a turn,
+    /// or a prompt waits for it. False where no agent is driven here.
+    pub(crate) async fn at_work(&self, session_id: &str) -> bool {
+        let (turn, pending) = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            let Some(agent) = running.get(session_id) else {
+                return false;
+            };
+            (agent.turn.clone(), agent.pending.clone())
+        };
+        if pending.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let turn = turn.lock().await;
+        turn.running || turn.owed
+    }
+
+    /// Tell the scheduler that an agent at work can have stopped.
+    fn agent_stopped(&self) {
+        if let Some(tx) = self.inner.scheduler.get() {
+            let _ = tx.send(SchedEvent::AgentStopped);
+        }
+    }
+
     /// What resolves once the session's running turn stops, or once
     /// [`Timeouts::turn_end_grace`] runs out, whichever comes first. `None`
     /// where no turn runs here for the session: nothing is left to wait on.
@@ -1335,17 +1404,82 @@ impl AcpRuntime {
         };
         let (done, result) = oneshot::channel();
         let mid_turn = turn.lock().await.running;
-        switches.send(ConfigSwitch {
+        switches.send(Change::Pin(ConfigSwitch {
             model: model.to_string(),
             effort: effort.map(str::to_string),
             done,
-        })?;
+        }))?;
         if mid_turn {
             return Ok(());
         }
         result
             .await
             .map_err(|_| anyhow!("the ACP agent ended before changing its pin"))?
+    }
+
+    /// Queue the user's choice of a mode (`option_id` none) or of a config
+    /// option, and show it as pending (021 rule 27). The driver takes it
+    /// between turns, and the session state says how it ended.
+    ///
+    /// Errs where no agent runs for the session, or the agent does not offer
+    /// the value.
+    pub(crate) async fn choose(
+        &self,
+        session_id: &str,
+        option_id: Option<String>,
+        value: String,
+    ) -> Result<()> {
+        let (switches, launch_id, task_id, turn) = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            let agent = running
+                .get(session_id)
+                .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            (
+                agent.switches.clone(),
+                agent.launch_id.clone(),
+                agent.task_id.clone(),
+                agent.turn.clone(),
+            )
+        };
+        let state = self.inner.store.session_display_state(session_id).await?;
+        let options = reported_options(&state);
+        let offered = match chosen_option(&options, option_id.as_deref(), &value) {
+            Some(option) => offered_values(option).contains(&value.as_str()),
+            None => option_id.is_none() && offers_mode(&state, &value),
+        };
+        if !offered {
+            let what = match &option_id {
+                Some(id) => format!("option `{id}`"),
+                None => "the mode".to_string(),
+            };
+            bail!("the agent does not offer `{value}` for {what}");
+        }
+        let choice = ariadne_store::SessionChoice {
+            id: new_id(),
+            option_id,
+            value,
+            error: None,
+        };
+        let agent_session = turn.lock().await.agent_session.clone();
+        let sink = EventSink {
+            effect: None,
+            runtime: self.clone(),
+            session_id: session_id.to_string(),
+            launch_id,
+            task_id,
+            agent_session: Arc::new(OnceLock::new()),
+            console: self.console_of(session_id),
+        };
+        let pending = choice.clone();
+        sink.update_display(&json!(agent_session), &["choices"], |state| {
+            state
+                .choices
+                .retain(|held| held.option_id != pending.option_id);
+            state.choices.push(pending);
+        })
+        .await;
+        switches.send(Change::Choice(choice))?;
+        Ok(())
     }
 
     /// End the `plan` mode the session's launch set: `finalize_plan`
@@ -1515,11 +1649,14 @@ impl AcpRuntime {
         {
             return Ok(());
         }
-        let sent = agent.prompts.send(Prompt {
-            text,
-            source: PromptSource::Daemon,
-            delivery,
-            kind,
+        let sent = agent.prompts.send(QueuedPrompt {
+            prompt: Prompt {
+                text,
+                source: PromptSource::Daemon,
+                delivery,
+                kind,
+            },
+            work: Work::new(&agent.pending, &self.inner),
         });
         if sent.is_err()
             && let Some(key) = &key
@@ -1633,13 +1770,17 @@ impl AcpRuntime {
     /// Errs where there is nobody here to hear it: no agent runs for this
     /// session.
     pub(crate) fn send_input(&self, session_id: &str, text: String) -> Result<()> {
-        let (prompts, permission) = {
+        let (prompts, pending, permission) = {
             let running = self.inner.running.lock().expect("acp registry lock");
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
             agent.outbound.refuse_during_login()?;
-            (agent.prompts.clone(), agent.permission.clone())
+            (
+                agent.prompts.clone(),
+                agent.pending.clone(),
+                agent.permission.clone(),
+            )
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
             return reply.send(text).map_err(|_| {
@@ -1647,11 +1788,14 @@ impl AcpRuntime {
             });
         }
         prompts
-            .send(Prompt {
-                text,
-                source: PromptSource::Console,
-                delivery: None,
-                kind: None,
+            .send(QueuedPrompt {
+                prompt: Prompt {
+                    text,
+                    source: PromptSource::Console,
+                    delivery: None,
+                    kind: None,
+                },
+                work: Work::new(&pending, &self.inner),
             })
             .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
     }
@@ -2005,6 +2149,7 @@ impl AcpRuntime {
                     launch_id: launch.launch_id.clone(),
                     stop,
                     prompts,
+                    pending: Arc::default(),
                     switches,
                     queued_messages: HashSet::new(),
                     permission: permission.clone(),
@@ -2296,6 +2441,7 @@ impl AcpRuntime {
             .entry(session_id.to_string())
             .or_default()
             .push((agent.launch_id, agent.ended));
+        self.agent_stopped();
     }
 
     /// What resolves once every agent taken down for this session is reaped.
@@ -2357,8 +2503,8 @@ impl AcpRuntime {
         mut child: Option<Child>,
         io: DriverIo,
         stopped: oneshot::Receiver<()>,
-        prompts: mpsc::UnboundedReceiver<Prompt>,
-        switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+        prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+        switches: mpsc::UnboundedReceiver<Change>,
     ) {
         let active_turn = io
             .relay
@@ -2504,7 +2650,7 @@ impl AcpRuntime {
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
-                    rpc.seat_brief = seat_brief_in_turns(&launch.config.system_prompt);
+                    rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
@@ -2753,6 +2899,7 @@ impl AcpRuntime {
                 session_id: launch.session_id.clone(),
                 launch_id: launch.launch_id.clone(),
             });
+            let _ = tx.send(SchedEvent::AgentStopped);
         }
     }
 }
@@ -3190,6 +3337,9 @@ struct Rpc {
     /// The seat text and skill index this launch sends in a turn (006).
     /// None for a session with no seat.
     seat_brief: Option<String>,
+    /// The brief `session/new` carried as the system prompt, until the first
+    /// prompt records it.
+    system_brief: Option<String>,
     /// Whether the last turn ended cancelled: the next daemon prompt then
     /// says the calls the cancel cut off were not refused (021).
     after_cancel: bool,
@@ -3235,6 +3385,7 @@ impl Rpc {
             reports,
             in_flight: MessageInFlight::default(),
             seat_brief: None,
+            system_brief: None,
             brief: None,
             after_cancel: false,
             reconnected: false,
@@ -3603,8 +3754,9 @@ impl RuntimeIncoming {
                     .cloned()
                     .unwrap_or_default();
                 self.sink
-                    .update_display(&session_id, &["config_options"], |state| {
+                    .update_display(&session_id, &["config_options", "mode"], |state| {
                         state.config_options = options;
+                        follow_mode_option(state);
                     })
                     .await;
             }
@@ -3622,7 +3774,11 @@ impl RuntimeIncoming {
             // its progress twice.
             Some("tool_call") => {
                 self.end_text().await;
-                let (id, call) = tool_call_of(&update);
+                let (id, mut call) = tool_call_of(&update);
+                // A call can open with its whole output: that is cut too.
+                if let Some(meta) = call.get_mut("_meta") {
+                    *meta = merge_meta(Value::Null, meta.take());
+                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink
@@ -4322,8 +4478,8 @@ async fn run_protocol(
     rpc: &mut Rpc,
     launch: &AcpLaunch,
     config: &LaunchConfig,
-    prompts: mpsc::UnboundedReceiver<Prompt>,
-    switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+    prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+    switches: mpsc::UnboundedReceiver<Change>,
 ) -> Result<()> {
     if rpc.effects.is_some() {
         rpc.sink.effect = Some(crate::acp_recovery::Effect {
@@ -4345,7 +4501,28 @@ async fn run_protocol(
             .collect(),
     });
     let cwd = &launch.cwd;
-    let mut setup = session_setup(rpc, cwd, config, &initialized).await?;
+    let capable = takes_system_prompt(&initialized);
+    // The first prompt that goes with a system prompt records it as the
+    // brief. A session with no record sends the brief of this launch.
+    let delivered = match capable {
+        true => recorded_brief(&rpc.sink).await?,
+        false => None,
+    };
+    // The system prompt of a reopened session is the one it got before.
+    let system_prompt = delivered
+        .clone()
+        .or_else(|| seat_brief_of(&config.system_prompt))
+        .filter(|_| capable);
+    let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
+    // Where the agent takes a system prompt, no turn carries the brief (006
+    // rule 2).
+    if capable {
+        if delivered.is_none() {
+            rpc.system_brief = system_prompt;
+        }
+        rpc.seat_brief = None;
+        rpc.brief = None;
+    }
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
     let (homes, internal, cwd_owned) = (
@@ -4500,8 +4677,8 @@ async fn run_protocol(
 async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
-    mut prompts: mpsc::UnboundedReceiver<Prompt>,
-    mut switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+    mut prompts: mpsc::UnboundedReceiver<QueuedPrompt>,
+    mut switches: mpsc::UnboundedReceiver<Change>,
     mut options: Vec<v1::SessionConfigOption>,
 ) -> Result<()> {
     // Once the console side is gone there is nothing left to queue, but the
@@ -4511,12 +4688,21 @@ async fn serve_with_input(
     let mut console_open = true;
     let mut switches_open = true;
     let closing = rpc.closing.clone();
+    // A choice that was pending when an earlier daemon let go of this agent
+    // went with that daemon's queue.
+    if rpc.reconnected {
+        rpc.sink
+            .update_display(&json!(session_id), &["choices"], |state| {
+                state.choices.retain(|choice| choice.error.is_some());
+            })
+            .await;
+    }
     loop {
         tokio::select! {
             biased;
             change = switches.recv(), if switches_open && !closing.load(Ordering::SeqCst) => {
                 match change {
-                    Some(change) => {
+                    Some(Change::Pin(change)) => {
                         rpc.answered_options = None;
                         let result = async {
                             options = set_pinned_option(rpc, session_id, options.clone(), &["model"], &["model"], "model", &change.model).await?;
@@ -4543,12 +4729,15 @@ async fn serve_with_input(
                         }
                         let _ = change.done.send(result);
                     }
+                    Some(Change::Choice(choice)) => {
+                        apply_choice(rpc, session_id, &mut options, choice).await;
+                    }
                     None => switches_open = false,
                 }
             }
             prompt = prompts.recv(), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
-                    Some(prompt) => {
+                    Some(QueuedPrompt { prompt, work: _work }) => {
                         if !claim_message(rpc, &prompt).await {
                             continue;
                         }
@@ -4563,6 +4752,185 @@ async fn serve_with_input(
             () = rpc.connection.incoming_closed() => return Ok(()),
         }
     }
+}
+
+/// The config options as the agent last reported them.
+fn reported_options(state: &ariadne_store::SessionDisplayState) -> Vec<v1::SessionConfigOption> {
+    state
+        .config_options
+        .iter()
+        .filter_map(|option| serde_json::from_value(option.clone()).ok())
+        .collect()
+}
+
+/// Move the session mode to the value of the option of category `mode`: an
+/// agent may report a new mode in that option alone.
+fn follow_mode_option(state: &mut ariadne_store::SessionDisplayState) {
+    let options = reported_options(state);
+    let Some(value) = find_config_option(&options, &["mode"], &[]).and_then(current_value) else {
+        return;
+    };
+    if offers_mode(state, value)
+        && let Some(modes) = &mut state.mode
+    {
+        modes.current_id = Some(value.to_string());
+    }
+}
+
+/// Whether the ACP session modes hold `value`.
+fn offers_mode(state: &ariadne_store::SessionDisplayState, value: &str) -> bool {
+    state
+        .mode
+        .as_ref()
+        .is_some_and(|modes| modes.available.iter().any(|mode| mode["id"] == *value))
+}
+
+/// The config option a choice sets: the one of `option_id`, else for the
+/// mode the option of category `mode` that offers `value`. A mode with no
+/// such option is an ACP session mode.
+fn chosen_option<'a>(
+    options: &'a [v1::SessionConfigOption],
+    option_id: Option<&str>,
+    value: &str,
+) -> Option<&'a v1::SessionConfigOption> {
+    match option_id {
+        Some(id) => options.iter().find(|option| option.id.0.as_ref() == id),
+        None => find_config_option(options, &["mode"], &[])
+            .filter(|option| select_values(option).contains(&value)),
+    }
+}
+
+/// Send a user's choice to the agent and record how it ended (021 rule 27):
+/// a confirmed one leaves the pending choices and shows as the current value,
+/// and a refused one stays with its reason beside the old value.
+async fn apply_choice(
+    rpc: &mut Rpc,
+    session_id: &str,
+    options: &mut Vec<v1::SessionConfigOption>,
+    choice: ariadne_store::SessionChoice,
+) {
+    let state = match rpc
+        .sink
+        .runtime
+        .inner
+        .store
+        .session_display_state(&rpc.sink.session_id)
+        .await
+    {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::warn!(session = %rpc.sink.session_id, %error, "reading the choice's options failed");
+            return;
+        }
+    };
+    // An empty list is what the agent reports too: it dropped every option.
+    *options = reported_options(&state);
+    let value = choice.value.clone();
+    let chosen = chosen_option(options, choice.option_id.as_deref(), &value);
+    // An option can change while its choice waits, its values or its type.
+    let gone = chosen.is_some_and(|option| !offered_values(option).contains(&value.as_str()));
+    let option = chosen.map(|option| {
+        let asked = match option.kind {
+            v1::SessionConfigKind::Boolean(_) => {
+                v1::SessionConfigOptionValue::boolean(value == "true")
+            }
+            _ => v1::SessionConfigOptionValue::value_id(value.clone()),
+        };
+        (option.id.clone(), option.category.clone(), asked)
+    });
+    let is_mode = choice.option_id.is_none()
+        || matches!(
+            option,
+            Some((_, Some(v1::SessionConfigOptionCategory::Mode), _))
+        );
+    let is_model = matches!(
+        option,
+        Some((_, Some(v1::SessionConfigOptionCategory::Model), _))
+    );
+    let mut answered = None;
+    let result = match option {
+        Some(_) if gone => Err(anyhow!("the agent no longer offers this value")),
+        Some((config_id, _, asked)) => {
+            let request = v1::SetSessionConfigOptionRequest::new(
+                session_id.to_string(),
+                config_id.clone(),
+                asked,
+            );
+            match rpc.call("session/set_config_option", request).await {
+                Ok(response) => {
+                    if !response.config_options.is_empty() {
+                        answered = Some(option_values(&response.config_options));
+                        *options = response.config_options;
+                    }
+                    let held = options.iter().find(|held| held.id == config_id);
+                    match held.and_then(|held| Some((held, settled_value(held)?))) {
+                        Some((held, settled))
+                            if settled != value && !respelled(held, &value, settled) =>
+                        {
+                            Err(anyhow!(
+                                "the agent kept `{settled}` when asked for `{value}`"
+                            ))
+                        }
+                        _ => Ok(()),
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        // An option can go while its choice waits, as an effort does with a
+        // model that has none. Its value is no mode.
+        None if choice.option_id.is_some() => {
+            Err(anyhow!("the agent no longer offers this option"))
+        }
+        None if offers_mode(&state, &value) => {
+            let request = v1::SetSessionModeRequest::new(session_id.to_string(), value.clone());
+            rpc.call("session/set_mode", request).await.map(|_| ())
+        }
+        None => Err(anyhow!("the agent no longer offers this mode")),
+    };
+    if result.is_ok() {
+        // The user's mode stands after the plan is finalized too.
+        if is_mode {
+            rpc.outbound
+                .plan_mode
+                .lock()
+                .expect("ACP plan mode lock")
+                .take();
+        }
+        // A new model reads the seat brief again, as after a switch.
+        if is_model {
+            rpc.brief = rpc.seat_brief.clone();
+        }
+    }
+    rpc.sink
+        .update_display(
+            &json!(session_id),
+            &["choices", "config_options", "mode"],
+            |state| {
+                if let Some(answered) = answered {
+                    state.config_options = answered;
+                }
+                match result {
+                    Ok(()) => {
+                        state.choices.retain(|held| held.id != choice.id);
+                        if is_mode
+                            && offers_mode(state, &value)
+                            && let Some(modes) = &mut state.mode
+                        {
+                            modes.current_id = Some(value);
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(held) =
+                            state.choices.iter_mut().find(|held| held.id == choice.id)
+                        {
+                            held.error = Some(format!("{error:#}"));
+                        }
+                    }
+                }
+            },
+        )
+        .await;
 }
 
 /// Claim the delivery a prompt carries, right before the prompt goes out
@@ -4690,7 +5058,10 @@ fn initialize() -> RawInitialize {
         .auth(v1::AuthCapabilities::new().terminal(true))
         .session(
             v1::ClientSessionCapabilities::new()
-                .config_options(v1::SessionConfigOptionsCapabilities::new())
+                .config_options(
+                    v1::SessionConfigOptionsCapabilities::new()
+                        .boolean(v1::BooleanConfigOptionCapabilities::new()),
+                )
                 .notices(v1::NoticeCapabilities::new())
                 .compaction(v1::CompactionCapabilities::new()),
         )
@@ -4821,10 +5192,15 @@ async fn session_setup(
     cwd: &Path,
     config: &LaunchConfig,
     initialized: &v1::InitializeResponse,
+    system_prompt: Option<&str>,
 ) -> Result<OpenedSession> {
     let mcp_servers = crate::acp_schema::mcp_servers(config);
+    let system_prompt = system_prompt
+        .map(|brief| v1::SystemPrompt::new(vec![v1::ContentBlock::from(brief.to_string())]));
     let Some(session_id) = &config.resume_session_id else {
-        let request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        let request = v1::NewSessionRequest::new(cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let opened = rpc.call("session/new", request).await?;
         return Ok(OpenedSession {
             session_id: opened.session_id.to_string(),
@@ -4841,12 +5217,15 @@ async fn session_setup(
     // Neither answer carries the id it reopened: it is the one that was
     // asked for, and every caller reads one off the result.
     let (config_options, modes) = if capabilities.session_capabilities.resume.is_some() {
-        let request =
-            v1::ResumeSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::ResumeSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let resumed = rpc.call("session/resume", request).await?;
         (resumed.config_options, resumed.modes)
     } else if capabilities.load_session {
-        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let loaded = rpc.call("session/load", request).await?;
         (loaded.config_options, loaded.modes)
     } else {
@@ -4993,25 +5372,50 @@ async fn set_pinned_option(
 /// the hinted id is still offered beside the bare one, the bare one is a
 /// smaller context window, and a pin that lands on it did not land.
 fn respelled(option: &v1::SessionConfigOption, asked: &str, settled: &str) -> bool {
-    let v1::SessionConfigKind::Select(select) = &option.kind else {
-        return false;
-    };
-    let offered: Vec<&v1::SessionConfigSelectOption> = match &select.options {
-        v1::SessionConfigSelectOptions::Ungrouped(options) => options.iter().collect(),
-        v1::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| group.options.iter())
-            .collect(),
-        _ => Vec::new(),
-    };
     let unhinted = asked
         .strip_suffix(']')
         .and_then(|rest| rest.rsplit_once('['))
         .map(|(model, _)| model);
-    unhinted == Some(settled)
-        && !offered
+    unhinted == Some(settled) && !select_values(option).contains(&asked)
+}
+
+/// Every value a select option offers, across its groups.
+fn select_values(option: &v1::SessionConfigOption) -> Vec<&str> {
+    let v1::SessionConfigKind::Select(select) = &option.kind else {
+        return Vec::new();
+    };
+    match &select.options {
+        v1::SessionConfigSelectOptions::Ungrouped(options) => {
+            options.iter().map(|o| o.value.0.as_ref()).collect()
+        }
+        v1::SessionConfigSelectOptions::Grouped(groups) => groups
             .iter()
-            .any(|choice| choice.value.0.as_ref() == asked)
+            .flat_map(|group| group.options.iter())
+            .map(|o| o.value.0.as_ref())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every value a user may choose for an option: a boolean one takes `true`
+/// and `false`.
+fn offered_values(option: &v1::SessionConfigOption) -> Vec<&str> {
+    match option.kind {
+        v1::SessionConfigKind::Boolean(_) => vec!["true", "false"],
+        _ => select_values(option),
+    }
+}
+
+/// What an option is set to, a boolean one as `true` or `false`.
+fn settled_value(option: &v1::SessionConfigOption) -> Option<&str> {
+    match &option.kind {
+        v1::SessionConfigKind::Boolean(boolean) => Some(if boolean.current_value {
+            "true"
+        } else {
+            "false"
+        }),
+        _ => current_value(option),
+    }
 }
 
 /// What a select option is set to. A boolean one has no id to compare, and
@@ -5134,20 +5538,11 @@ fn mode_offer(
     agent_session: &str,
     wanted: &str,
 ) -> Option<ModeOffer> {
-    if let Some(option) = find_config_option(options, &["mode"], &[])
-        && let v1::SessionConfigKind::Select(select) = &option.kind
-    {
-        let offered: Vec<String> = match &select.options {
-            v1::SessionConfigSelectOptions::Ungrouped(options) => {
-                options.iter().map(|o| o.value.0.to_string()).collect()
-            }
-            v1::SessionConfigSelectOptions::Grouped(groups) => groups
-                .iter()
-                .flat_map(|group| group.options.iter())
-                .map(|o| o.value.0.to_string())
-                .collect(),
-            _ => Vec::new(),
-        };
+    if let Some(option) = find_config_option(options, &["mode"], &[]) {
+        let offered: Vec<String> = select_values(option)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
         if offered.iter().any(|mode| mode == wanted) {
             return Some(ModeOffer {
                 switch: ModeSwitch::ConfigOption(option.id.0.to_string()),
@@ -5299,15 +5694,35 @@ async fn enter_plan_mode(
     options
 }
 
-/// The seat brief a launch sends in a turn: its seat text and skill index,
-/// or None for a session with no seat text.
-///
-/// The MCP server's instructions carry the brief too, but no adapter is
-/// proven to keep them in its real system prompt through a compaction
-/// (006 rule 2). claude-agent-acp hands them to the model as a user-role
-/// attachment, and codex-acp and opencode show no such section. So every
-/// agent gets the brief in a turn.
-fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
+/// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
+/// and `session/load`.
+fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
+    let session = &initialized.agent_capabilities.session_capabilities;
+    session.system_prompt.is_some()
+}
+
+/// The brief that the first prompt of the session with one recorded. Only the
+/// prompt events are read, so no other payload is unpacked.
+async fn recorded_brief(sink: &EventSink) -> Result<Option<String>> {
+    let store = &sink.runtime.inner.store;
+    let ids: Vec<String> = store
+        .session_event_heads(&sink.session_id, None, None, &["user_prompt_submit"])
+        .await?
+        .into_iter()
+        .map(|head| head.id)
+        .collect();
+    let prompts = store.events_by_ids(&ids).await?;
+    Ok(prompts
+        .iter()
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|payload| brief_of(&payload)))
+}
+
+/// The seat brief of a launch, None where it has none. The MCP server's
+/// instructions carry it too, but no adapter is proven to keep them in its
+/// real system prompt through a compaction (006 rule 2). So the daemon sends
+/// it itself.
+fn seat_brief_of(system_prompt: &str) -> Option<String> {
     (!system_prompt.is_empty()).then(|| system_prompt.to_string())
 }
 
@@ -5316,9 +5731,9 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// response is in, the last run stored, then the `stop`. A turn that fails
 /// stores its last run too, before the error ends the driver.
 ///
-/// A turn sends its own text alone. The first turn after a launch or a model
-/// switch carries the seat brief ahead of it; a slash command the agent
-/// offers never carries it.
+/// A turn sends its own text alone. For an agent that takes no system prompt,
+/// the first turn after a launch or a model switch carries the
+/// seat brief ahead of it; a slash command the agent offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
@@ -5393,6 +5808,8 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                     "text": prompt.text,
                     "source": prompt.source.as_str(),
                     "prompt_kind": prompt.kind.map(|kind| kind.as_str()),
+                    // The brief that `session/new` carried, for the trajectory.
+                    "brief": rpc.system_brief.take(),
                 }),
             )
             .await;
@@ -5577,6 +5994,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
 
     rpc.turn.lock().await.owed = false;
+    rpc.sink.runtime.agent_stopped();
     rpc.turn_ended.notify_waiters();
     report(&rpc.reports, TurnReport::TurnEnded);
     Ok(())
@@ -5715,10 +6133,63 @@ fn merge_tool_call(call: &mut Value, update: &Value) {
         return;
     };
     for (key, value) in update {
-        if !value.is_null() {
+        if value.is_null() {
+            continue;
+        }
+        if key == "_meta" {
+            let held = call.remove(key).unwrap_or_default();
+            call.insert(key.clone(), merge_meta(held, value.clone()));
+        } else {
             call.insert(key.clone(), value.clone());
         }
     }
+}
+
+/// The `_meta` of a call after an update's. It replaces the one on record,
+/// except for the terminal of the call: an agent sends its directory, each
+/// piece of its output and its exit in updates of their own. The pieces
+/// join under `terminal_output`, which keeps their end up to
+/// [`MAX_STORED_BLOCK`] and says `truncated` once some was cut.
+fn merge_meta(held: Value, mut meta: Value) -> Value {
+    let Some(next) = meta.as_object_mut() else {
+        return meta;
+    };
+    let mut output = held
+        .get("terminal_output")
+        .or_else(|| held.get("terminal_output_delta"))
+        .cloned();
+    for key in ["terminal_info", "terminal_exit"] {
+        if !next.contains_key(key)
+            && let Some(value) = held.get(key)
+        {
+            next.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["terminal_output_delta", "terminal_output"] {
+        let Some(piece) = next.remove(key) else {
+            continue;
+        };
+        let Some(data) = piece["data"].as_str() else {
+            continue;
+        };
+        let held = output.take().unwrap_or_default();
+        let mut joined = held["data"].as_str().unwrap_or_default().to_string();
+        joined.push_str(data);
+        let mut start = joined.len().saturating_sub(MAX_STORED_BLOCK);
+        while !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        let truncated = start > 0 || held["truncated"] == true;
+        output = Some(json!({
+            "terminal_id": piece["terminal_id"],
+            "data": joined.split_off(start),
+            "truncated": truncated,
+        }));
+    }
+    if let Some(output) = output {
+        next.insert("terminal_output".into(), output);
+    }
+    meta
 }
 
 fn tool_payload(session_id: Value, call: &Value) -> Value {

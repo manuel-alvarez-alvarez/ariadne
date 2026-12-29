@@ -1,5 +1,5 @@
-//! Placement of a new task that pins no host (037): the daemon picks the
-//! best eligible host.
+//! Which host can take a task that names none, and which one is the best
+//! (037). [`super::placer`] chooses it when the task can start.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -14,6 +14,16 @@ use super::error::ApiError;
 use super::source_tasks::worker_protocol;
 use super::tasks::{check_host, far_client};
 
+/// `refusals` as one text: each host with its reason. A reason that a host
+/// gave in its own words may name no host.
+pub(super) fn reasons(refusals: Vec<Refusal>) -> String {
+    let reasons: Vec<String> = refusals
+        .into_iter()
+        .map(|r| format!("{}: {}", r.host, r.reason))
+        .collect();
+    reasons.join(". ")
+}
+
 /// A host that cannot take a task, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -22,12 +32,49 @@ pub struct Refusal {
     pub reason: String,
 }
 
-/// The host for a new task of `repo` that staffs `models`, with no goal
+/// Whether some host can run a task of `repo` that staffs `models`, now or
+/// once its hold lifts: `Ok(true)` where this daemon can, `Ok(false)` where
+/// only a far host can. Where none can, the reason for each one.
+pub(super) async fn runnable(
+    state: &AppState,
+    repo: &Repository,
+    models: &[String],
+    goal_less: bool,
+) -> Result<Result<bool, Vec<Refusal>>, StoreError> {
+    let catalog = local_catalog(state).await?;
+    let Err(reason) = local_capable(&catalog, models) else {
+        return Ok(Ok(true));
+    };
+    let mut hosts = state.hosts.list();
+    hosts.retain(|host| host.kind != HostKind::Local);
+    let verdicts = join_all(
+        hosts
+            .iter()
+            .map(|host| far_capable(state, &host.name, repo, models, goal_less)),
+    )
+    .await;
+    let mut refusals = vec![Refusal {
+        host: LOCAL_HOST.into(),
+        reason,
+    }];
+    for (host, verdict) in hosts.into_iter().zip(verdicts) {
+        match verdict {
+            Ok(()) => return Ok(Ok(false)),
+            Err(reason) => refusals.push(Refusal {
+                host: host.name,
+                reason,
+            }),
+        }
+    }
+    Ok(Err(refusals))
+}
+
+/// The host for a task of `repo` that staffs `models`, with no goal
 /// where `goal_less`, among the hosts that `exclude` does not name: `local` or a host name. Where no host is
 /// eligible, the reason for each one.
 ///
-/// A caller that saves the task on the host holds [`AppState::placement`]
-/// from before this call until the task is saved.
+/// A caller that gives the task the host holds [`AppState::placement`] from
+/// before this call until the task has it.
 pub async fn place_task(
     state: &AppState,
     repo: &Repository,
@@ -79,7 +126,7 @@ async fn local_catalog(state: &AppState) -> Result<HashMap<String, bool>, StoreE
 
 /// Whether `host` can take the task: it is `ready`, it is not held, it holds
 /// a checkout of the repository, it lists each model, turned on, and a far
-/// one speaks the protocol of far tasks.
+/// one speaks the protocol of far tasks and takes moved ones.
 async fn eligible(
     state: &AppState,
     host: &HostDto,
@@ -90,26 +137,46 @@ async fn eligible(
 ) -> Result<(), String> {
     let name = &host.name;
     if host.status == HostStatus::Ready && host.held {
-        let why = host.held_reason.as_deref().unwrap_or("over capacity");
+        // The metrics without their values, which move with each sample: a
+        // task that waits keeps one reason while the hold is the same.
+        let metrics = host.pressure.and_then(|p| p.held_metrics());
+        let why = metrics.as_deref().unwrap_or("over capacity");
         return Err(format!("host {name} is held: {why}"));
     }
-    if host.kind != HostKind::Local {
-        let far = async {
-            check_host(state, name, repo, models, true).await?;
-            worker_protocol(state, name, &far_client(state, name)?, goal_less).await?;
-            Ok::<_, ApiError>(())
-        };
-        return far.await.map_err(|error| error.body.error.message);
+    match host.kind {
+        HostKind::Local => local_capable(local, models),
+        HostKind::Direct | HostKind::Ssh => far_capable(state, name, repo, models, goal_less).await,
     }
-    // This daemon holds its own repositories, so its catalog is what is left.
+}
+
+/// [`eligible`] for this daemon, whatever its hold. It holds its own
+/// repositories, so its `catalog` is what is left.
+fn local_capable(catalog: &HashMap<String, bool>, models: &[String]) -> Result<(), String> {
     for model in models {
-        match local.get(model) {
-            None => return Err(format!("host {name} does not list the model {model}")),
-            Some(false) => return Err(format!("host {name} has the model {model} turned off")),
+        match catalog.get(model) {
+            None => return Err(format!("host local does not list the model {model}")),
+            Some(false) => return Err(format!("host local has the model {model} turned off")),
             Some(true) => {}
         }
     }
     Ok(())
+}
+
+/// [`eligible`] for far host `name`, whatever its hold.
+async fn far_capable(
+    state: &AppState,
+    name: &str,
+    repo: &Repository,
+    models: &[String],
+    goal_less: bool,
+) -> Result<(), String> {
+    let far = async {
+        check_host(state, name, repo, models, true).await?;
+        let protocol = worker_protocol(state, name, &far_client(state, name)?, goal_less).await?;
+        super::moves::check_takes_moves(name, &protocol)
+    };
+    far.await
+        .map_err(|error: ApiError| error.body.error.message)
 }
 
 /// An eligible host, with what ranks it.
@@ -117,7 +184,7 @@ async fn eligible(
 struct Candidate {
     name: String,
     pressure: PressureLevel,
-    /// The tasks this daemon placed on the host that have not ended.
+    /// The tasks of this daemon that run on the host or are free to start.
     active: u64,
     /// The logical cores; 1 for a host that sends no stats.
     cores: u64,

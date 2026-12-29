@@ -2902,6 +2902,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the mode or one config option of a live session.
+         * @description The choice is pending in the session's trajectory until the agent confirms
+         *     it, or refused there with the reason. A choice made during a turn goes to
+         *     the agent once the turn ends. Only the user may choose: a mode decides
+         *     which calls an agent approves by itself.
+         */
+        post: operations["sessions_set_session_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/console/cancel": {
         parameters: {
             query?: never;
@@ -2998,7 +3021,9 @@ export interface paths {
          *     bytes that draw the console, plus a text frame carrying the session's
          *     status as the socket opens and as it ends (`TerminalServerMessage`).
          *     Closing the socket ends the console and leaves the session running; the
-         *     session ending, Ctrl-C twice or Ctrl-D close the socket.
+         *     session ending, Ctrl-C twice or Ctrl-D close the socket. Only the user may
+         *     change the mode or a config option here: the console refuses an agent's
+         *     choice.
          */
         get: operations["sessions_console_terminal"];
         put?: never;
@@ -4332,6 +4357,8 @@ export interface components {
             exit_code?: number | null;
             /** @description What the command gave back, as far as it ran. */
             output?: string | null;
+            /** @description The signal that ended the command, where the agent names one. */
+            signal?: string | null;
             /** @description The output was longer than a detail carries: `output` holds its end. */
             truncated: boolean;
         };
@@ -4578,7 +4605,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host.
+             *     best eligible host when the task can start.
              */
             host?: string | null;
             repo_id: string;
@@ -4601,7 +4628,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host; a task with an `origin_task_id` stays on this
+             *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
              *     daemon. New remote tasks become worker drafts during planning. The
              *     source authorizes execution after finalization and dependencies.
              * @example worker
@@ -5978,6 +6005,14 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
+            /**
+             * Format: int32
+             * @description The most agents at work on one host for tasks and requests. 0 is no
+             *     limit. Left out, each host uses half of its logical cores, and at
+             *     least 2. A worker of an older version refuses the field, so it is
+             *     sent only where it is set.
+             */
+            host_agent_limit?: number | null;
             /** @description The host limits. Always sent; the defaults where left out. */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;
@@ -6035,8 +6070,9 @@ export interface components {
         PressureLevel: "ok" | "warn" | "hold";
         PromptDto: {
             /**
-             * @description The seat brief that `content` carries ahead of `text`, for a prompt
-             *     that carried one; null for each other prompt.
+             * @description The seat brief of this prompt: the one `content` carries ahead of
+             *     `text`, or the one that went as the system prompt, on the first prompt
+             *     of the session. Null for each other prompt.
              */
             brief: string | null;
             content: components["schemas"]["ContentBlockDto"][];
@@ -6045,10 +6081,7 @@ export interface components {
             prompt_kind?: string | null;
             /** @description `console` or `daemon`. */
             source?: string | null;
-            /**
-             * @description The text as it was submitted, without the seat brief that `content`
-             *     carries ahead of it on the first turn of a launch.
-             */
+            /** @description The text as it was submitted, without the seat brief. */
             text?: string | null;
         };
         /**
@@ -6514,6 +6547,18 @@ export interface components {
          * @enum {string}
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
+        /**
+         * @description A mode or config option a user chose: pending until the agent confirms
+         *     it, or refused with the reason.
+         */
+        SessionChoiceDto: {
+            /** @description Why the agent refused the value; null while the choice is pending. */
+            error?: string | null;
+            id: string;
+            /** @description The id of the config option; null for the mode. */
+            option_id?: string | null;
+            value: string;
+        };
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6660,6 +6705,8 @@ export interface components {
             /** @description The ACP agent id of the session, such as `claude-acp`. */
             agent: string;
             attention_reason?: components["schemas"]["AttentionReason"] | null;
+            /** @description The choices of a user that the agent has not confirmed. */
+            choices: components["schemas"]["SessionChoiceDto"][];
             /** @description The slash commands the agent offers now. */
             commands: components["schemas"]["CommandDto"][];
             config_options: components["schemas"]["ConfigOptionDto"][];
@@ -6716,6 +6763,19 @@ export interface components {
             /** @description The entry, as `GET /v1/models` spells its `id`. */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
+        };
+        /**
+         * @description Change the mode or one config option of a live session. The agent's pin
+         *     and the task's staffing do not change.
+         */
+        SetSessionConfigRequest: {
+            /**
+             * @description The id of the config option (`config_options` of the trajectory);
+             *     omitted or null = the session's mode.
+             */
+            option_id?: string | null;
+            /** @description One of the values the agent offers for it. */
+            value: string;
         };
         /** @description `PUT /v1/forge/tunnel`: turn the tunnel on or off. */
         SetTunnelRequest: {
@@ -7110,6 +7170,12 @@ export interface components {
              */
             host_daemon_id?: string;
             /**
+             * @description True while the daemon has still to choose the host of a task that
+             *     names none. It chooses when the task can start, and `host` is `local`
+             *     until then.
+             */
+            host_pending?: boolean;
+            /**
              * @description True while source progress is stale after host or event-stream loss.
              *     The source keeps the last acknowledged worker state.
              *     Direct local and worker reads retain their established semantics.
@@ -7391,6 +7457,7 @@ export interface components {
          */
         ToolCallDetailDto: {
             detail: components["schemas"]["ToolDetailDto"];
+            terminal?: components["schemas"]["CommandDetailDto"] | null;
             /**
              * Format: int64
              * @description The `detail_rev` of the step this detail stands at.
@@ -11782,6 +11849,49 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_set_session_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSessionConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice is on its way to the agent */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

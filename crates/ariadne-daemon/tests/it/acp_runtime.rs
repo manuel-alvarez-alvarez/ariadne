@@ -828,6 +828,7 @@ async fn a_stub_session_resumes_through_session_load_after_a_daemon_restart() {
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: h.launcher.live.clone(),
+        placements: Default::default(),
     };
     let revived = restarted
         .revive_session(&session.id, Some("carry on"))
@@ -1396,6 +1397,7 @@ async fn reconnect_keeps_the_live_relay_place_when_the_forced_setting_changes() 
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: Default::default(),
+        placements: Default::default(),
     });
     let scheduler = ariadne_daemon::scheduler::start(h.store.clone(), launcher, false, h.timeouts);
     scheduler
@@ -1612,6 +1614,7 @@ async fn an_unanswered_permission_returns_to_the_console_after_reconnect() {
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: Default::default(),
+        placements: Default::default(),
     });
     let response = ariadne_daemon::http::router(state)
         .oneshot(common::post_json(
@@ -1699,6 +1702,7 @@ async fn an_unanswered_question_returns_to_the_console_after_reconnect() {
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: Default::default(),
+        placements: Default::default(),
     });
     let router = ariadne_daemon::http::router(state);
     let response = router
@@ -1977,6 +1981,7 @@ async fn reconnect_restores_commands_offered_in_a_completed_turn() {
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: Default::default(),
+        placements: Default::default(),
     });
     runtime.send_prompt(&session.id, "continue".into()).unwrap();
     eventually(TIMEOUT, "new turn after restored setup", || async {
@@ -2193,6 +2198,7 @@ async fn assert_failed_relay_is_swept(fault: &str, keep_healthy: bool) {
         registry: h.launcher.registry.clone(),
         branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
         live: Default::default(),
+        placements: Default::default(),
     });
     let scheduler = ariadne_daemon::scheduler::start(h.store.clone(), launcher, false, h.timeouts);
     scheduler

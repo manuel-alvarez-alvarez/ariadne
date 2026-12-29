@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/acp_items.rs
   - crates/ariadne-daemon/tests/it/acp_state.rs
+  - crates/ariadne-daemon/tests/it/session_choices.rs
   - crates/ariadne-daemon/src/http/classify.rs
   - crates/ariadne-daemon/tests/it/events.rs
   - crates/ariadne-daemon/tests/it/metrics.rs
@@ -128,9 +129,17 @@ it leaves nothing to delete.
    (`::a_refused_same_agent_option_keeps_the_old_pin`).
    After the pins, and before the first prompt, a launch can set the plan
    mode of rule 22.
-4. A prompt the runtime sends is its own text. The first prompt of a launch
-   and the first after a model switch carry the system prompt and a blank
-   line ahead of that text (006 rule 2). A command never carries it: where text from any
+4. A prompt the runtime sends is its own text. For an agent that advertises
+   `systemPrompt`, `session/new`, `session/resume` and `session/load` carry
+   the system prompt, and no prompt does. For each other agent, the first
+   prompt of a launch and the first after a model switch carry the system
+   prompt and a blank line ahead of that text, so a resumed or loaded
+   session gets it again (006 rule 2,
+   `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`,
+   `::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_in_its_first_turn`,
+   `::a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief`,
+   `::a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn`,
+   `::a_restart_after_a_failed_resume_gets_the_seat_brief_again`). A command never carries it: where text from any
    source starts with `/` and its first word, without `/`, equals the `name`
    of a command the agent last offered, the runtime sends the text alone,
    and the brief waits for the next turn. The first prompt of a launch is
@@ -232,7 +241,16 @@ it leaves nothing to delete.
    commit is still waiting on the live channel
    (`http/console.rs::tests::a_chunk_sent_while_another_waits_for_the_pump_goes_out_below_the_next_commit`).
 7. Tool call updates are merged per `toolCallId`: every field an update sets
-   replaces the one on record, `content` included. `pre_tool_use` carries
+   replaces the one on record, `content` included. The terminal keys of
+   `_meta` are the exception. `terminal_info` and `terminal_exit` stay until
+   an update sets them again. The `data` of each `terminal_output` and
+   `terminal_output_delta` joins the output on record, under
+   `_meta.terminal_output`. That output keeps its last megabyte, and
+   `truncated` there says that some was cut. The same limit holds for the
+   output a call opens with
+   (`acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`,
+   `::a_call_that_opens_with_output_over_one_megabyte_is_stored_cut`,
+   `::terminal_output_over_one_megabyte_keeps_its_end`). `pre_tool_use` carries
    the call as it opened, including its input. The daemon stores a
    non-terminal update of a running call as `tool_call_update`
    `{session_id, tool_call_id, acp}`, with the call merged so far, when
@@ -723,7 +741,6 @@ it leaves nothing to delete.
       an earlier release has none and gets no call, because a relay
       reconnect repeats the setup that the relay recorded.
     - No other agent gets this call.
-
 26. The runtime keeps the login methods from `initialize.authMethods`.
     A call refused with ACP error `-32000` waits for login and keeps the
     session live. The trajectory's session state carries
@@ -747,6 +764,38 @@ it leaves nothing to delete.
     `409` during the wait.
     The source forwards the login request and trajectory state for a
     worker session.
+
+27. A user changes the mode and the config options of a live session with
+    `POST /v1/sessions/{id}/config`, body `{option_id, value}`. A null
+    `option_id` names the mode.
+    - Only the user may call it: an agent session gets `403`. A mode decides
+      which calls the agent approves by itself. The console of
+      `GET /v1/sessions/{id}/console/terminal` refuses the choice of an agent
+      session too, also through the source of a far task (037).
+    - The client advertises boolean config options. Such an option takes the
+      values `true` and `false`, and the agent gets a boolean value.
+    - The daemon answers `202`. A session with no running agent, an option
+      the agent does not offer, or a value it does not offer gets `409`.
+    - A choice of an option goes to the agent as
+      `session/set_config_option`. A mode goes the same way to the option of
+      category `mode` that offers the value. With no such option, it goes as
+      `session/set_mode`. An option, a value or a mode that the agent no longer
+      offers when the choice goes out is refused with that reason.
+    - A `config_option_update` that moves the option of category `mode` moves
+      `mode.current_id` too, where the modes hold the value.
+    - The choice waits in the queue of a model switch, ahead of the next
+      prompt. A choice made during a turn so goes out when the turn ends.
+    - The display state (rule 24) holds `choices`, each `{id, option_id,
+      value, error}`. A choice with no `error` is pending. A confirmed choice
+      leaves the list, and its value shows in `config_options` or `mode`. A
+      refused choice stays with the reason, and the old value stays. A new
+      choice of the same setting replaces it.
+    - A daemon that reconnects to a relay drops the pending choices, whose
+      queue went with the old daemon.
+    - A choice changes no pin and no staffing (011). The next launch runs on
+      the pin.
+    - A mode the user chose stays after `finalize_plan` (rule 22). A new model
+      reads the seat brief again, as after a switch.
 
 ## Acceptance criteria
 
@@ -1106,7 +1155,8 @@ it leaves nothing to delete.
   its own text alone
   (`acp_console.rs::only_available_slash_commands_skip_the_system_prompt`,
   `::console_input_is_reported_as_its_text_from_the_console`). The seat brief
-  rides the first turn and the first after a model switch, on every agent
+  rides the first turn and the first after a model switch, on every agent that
+  takes no system prompt
   (`seat_brief.rs::an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch`,
   `::a_claude_agent_gets_the_seat_brief_first_and_each_later_turn_word_for_word`).
 - An unknown session update leaves the session running
@@ -1234,7 +1284,6 @@ it leaves nothing to delete.
   `::cancelling_an_ended_subagent_is_refused`,
   `::cancelling_a_subagent_that_does_not_advertise_cancel_is_refused`,
   `ariadne-daemon::acp_subagents::tests::a_child_may_be_cancelled_only_while_running_and_advertising_it`).
-
 - Rule 26: `acp_console::login_holds_setup_for_attention_and_retries_after_authentication`
   proves discovery, the advertised methods, the wait, the refused switch,
   the failed login reason, and the same setup request after
@@ -1247,6 +1296,29 @@ it leaves nothing to delete.
   `far_tasks::source_references::source_console_reads_and_answers_the_worker_login`
   proves that the worker's login state and the source's request cross the
   daemon link.
+- Rule 27: a chosen option goes to the agent, shows once confirmed and
+  changes no pin and no staffing
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_chosen_option_goes_to_the_agent_and_shows_once_confirmed`). A mode
+  goes as `session/set_mode` or as `session/set_config_option`
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::an_agent_with_modes_only_takes_a_mode_as_set_mode`,
+  `::an_agent_with_a_mode_option_takes_a_mode_as_set_config_option`). A choice
+  during a turn is pending until the turn ends
+  (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A dropped option
+  sets no mode
+  (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), a
+  dropped value is not sent
+  (`::a_queued_value_the_option_no_longer_offers_is_refused`,
+  `::a_queued_choice_is_refused_where_the_agent_dropped_every_option`), and
+  a mode option moves the shown mode
+  (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
+  says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
+  user chooses, among what the agent offers
+  (`::only_the_user_chooses_and_only_what_the_agent_offers`). The terminal
+  refuses an agent's choice
+  (`crates/ariadne-daemon/tests/it/acp_terminal.rs::an_agent_cannot_choose_a_mode_through_the_terminal`,
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session`).
+  A boolean option takes a boolean value
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_boolean_option_is_listed_and_takes_a_boolean_value`).
 
 ## Known gap
 

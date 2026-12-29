@@ -26,7 +26,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { BracesIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, PackageIcon } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -52,6 +52,7 @@ type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type CompactionStep = Extract<StepDto, { type: "compaction" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 type ToolDetail = NonNullable<Awaited<ReturnType<typeof readDetail>>>["detail"]
+type CommandDetail = Omit<Extract<ToolDetail, { type: "command" }>, "type">
 type DiffFileDetail = Extract<ToolDetail, { type: "diff" }>["files"][number]
 
 export function StepDetail({
@@ -155,7 +156,16 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
     <div className="space-y-1.5">
       <Controls raw={raw} onRaw={() => setRaw((was) => !was)} />
       {detail.data ? (
-        <DetailView host={host} detail={detail.data.detail} input={input} fold />
+        <>
+          <DetailView
+            host={host}
+            detail={detail.data.detail}
+            input={input}
+            terminal={detail.data.terminal}
+            fold
+          />
+          {detail.data.terminal ? <CommandView command={detail.data.terminal} fold /> : null}
+        </>
       ) : detail.isError ? (
         <ReadError what="the detail" error={detail.error} />
       ) : (
@@ -192,35 +202,19 @@ function DetailView({
   host,
   detail,
   input,
+  terminal,
   fold,
 }: {
   host: Host
   detail: ToolDetail
   input?: unknown
+  /** The terminal of the call, which draws under this view. */
+  terminal?: CommandDetail | null
   fold: boolean
 }) {
   switch (detail.type) {
     case "command":
-      return (
-        <>
-          <Section name="command" code={detail.command} language="shell" fold={fold} />
-          {detail.cwd || (detail.exit_code !== null && detail.exit_code !== undefined) ? (
-            <p className="px-2 font-mono text-xs text-muted-foreground">
-              {detail.cwd ? <span>in {detail.cwd}</span> : null}
-              {detail.cwd && detail.exit_code != null ? <span aria-hidden> · </span> : null}
-              {detail.exit_code != null ? <span>exit code {detail.exit_code}</span> : null}
-            </p>
-          ) : null}
-          {detail.output ? (
-            <Section
-              name={detail.truncated ? "output (its end)" : "output"}
-              code={detail.output}
-              fold={fold}
-              keep="end"
-            />
-          ) : null}
-        </>
-      )
+      return <CommandView command={detail} fold={fold} />
     case "diff":
       return (
         <>
@@ -238,7 +232,7 @@ function DetailView({
           firstLine={detail.line ?? 1}
           fold={fold}
         />
-      ) : (
+      ) : terminal ? null : (
         <Empty />
       )
     case "search":
@@ -257,7 +251,7 @@ function DetailView({
       )
     case "generic": {
       const text = contentText(detail.content)
-      if (!text && detail.content.length === 0 && input == null) return <Empty />
+      if (!text && detail.content.length === 0 && input == null) return terminal ? null : <Empty />
       return (
         <>
           {input != null ? (
@@ -269,6 +263,52 @@ function DetailView({
       )
     }
   }
+}
+
+/** A command and what it gave back. */
+function CommandView({ command, fold }: { command: CommandDetail; fold: boolean }) {
+  return (
+    <>
+      <Section name="command" code={command.command} language="shell" fold={fold} />
+      <CommandFacts cwd={command.cwd} exitCode={command.exit_code} signal={command.signal} />
+      {command.output ? (
+        <Section
+          name={command.truncated ? "output (its end)" : "output"}
+          code={command.output}
+          fold={fold}
+          keep="end"
+        />
+      ) : null}
+    </>
+  )
+}
+
+/** Where a command ran and how it ended, in one line. */
+function CommandFacts({
+  cwd,
+  exitCode,
+  signal,
+}: {
+  cwd?: string | null
+  exitCode?: number | null
+  signal?: string | null
+}) {
+  const facts = [
+    cwd ? `in ${cwd}` : null,
+    exitCode != null ? `exit code ${exitCode}` : null,
+    signal ? `signal ${signal}` : null,
+  ].filter((fact) => fact !== null)
+  if (facts.length === 0) return null
+  return (
+    <p className="px-2 font-mono text-xs text-muted-foreground">
+      {facts.map((fact, index) => (
+        <Fragment key={fact}>
+          {index > 0 ? <span aria-hidden> · </span> : null}
+          <span>{fact}</span>
+        </Fragment>
+      ))}
+    </p>
+  )
 }
 
 /** Text by its kind: indented JSON where it parses whole as JSON, else Markdown. */

@@ -2247,6 +2247,63 @@ fn style_of(buffer: &Buffer, text: &str) -> ratatui::style::Style {
 }
 
 #[tokio::test]
+async fn an_open_command_a_signal_ended_says_so_and_that_its_output_was_cut() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "the end",
+                   "exit_code": null, "signal": "SIGKILL", "truncated": true}),
+        )],
+        ..Stub::default()
+    };
+    let mut bash = call("c1", "t1", "Bash", "failed");
+    bash["subject"] = json!("cargo test");
+
+    let (_, screen) = opened(&mut stub, vec![bash], vec![key(KeyCode::Enter)]).await;
+
+    for said in [
+        "… the start of the output was cut",
+        "the end",
+        "signal SIGKILL",
+    ] {
+        assert!(
+            screen.iter().any(|row| row.trim() == said),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_open_edit_that_ran_in_a_terminal_shows_its_diff_and_its_terminal() {
+    let (id, mut detail) = detail_of(
+        "e1",
+        "edit",
+        json!({"type": "diff", "files": [{"path": "a.txt",
+               "unified": "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-before\n+after\n"}]}),
+    );
+    detail.terminal = serde_json::from_value(
+        json!({"command": "sed -i a.txt", "output": "one file", "exit_code": 2,
+               "truncated": false}),
+    )
+    .unwrap();
+    let mut stub = Stub {
+        details: vec![(id, detail)],
+        ..Stub::default()
+    };
+    let edit = call("e1", "t1", "Edit", "completed");
+
+    let (_, screen) = opened(&mut stub, vec![edit], vec![key(KeyCode::Enter)]).await;
+
+    for said in ["+after", "$ sed -i a.txt", "one file", "exit 2"] {
+        assert!(
+            screen.iter().any(|row| row.contains(said)),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_open_command_shows_the_command_and_its_output_folded_then_whole() {
     let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let mut stub = Stub {
@@ -10703,4 +10760,122 @@ async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "◇ permission waiting"), 0, "{screen:#?}");
     assert!(count(&screen, "Later text") > 0, "{screen:#?}");
+}
+
+/// A console on a session whose agent offers two modes and an effort option,
+/// with `choices` not yet confirmed.
+fn configurable(mode_option: bool, choices: Value) -> App {
+    let value = |v: &str, name: &str| json!({"value": v, "name": name, "description": null});
+    let mut snapshot = snapshot(1, Vec::new());
+    let mut options = vec![ariadne_api::trajectory::ConfigOptionDto {
+        id: "effort-id".into(),
+        name: "Effort".into(),
+        description: None,
+        category: Some("thought_level".into()),
+        current_value: Some("low".into()),
+        values: serde_json::from_value(json!([value("low", "Low"), value("high", "High")]))
+            .unwrap(),
+    }];
+    let modes = json!([value("code", "Code"), value("ask", "Ask")]);
+    if mode_option {
+        options.push(ariadne_api::trajectory::ConfigOptionDto {
+            id: "mode-id".into(),
+            name: "Approval".into(),
+            description: None,
+            category: Some("mode".into()),
+            current_value: Some("code".into()),
+            values: serde_json::from_value(modes).unwrap(),
+        });
+    } else {
+        snapshot.session.mode = serde_json::from_value(json!({
+            "current_id": "code",
+            "available": [{"id": "code", "name": "Code", "description": null},
+                          {"id": "ask", "name": "Ask", "description": null}],
+        }))
+        .unwrap();
+    }
+    snapshot.session.config_options = options;
+    snapshot.session.choices = serde_json::from_value(choices).unwrap();
+    let mut app = App::new("s1");
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app
+}
+
+fn ctrl_g(app: &mut App) {
+    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+}
+
+#[test]
+fn ctrl_g_lists_the_modes_and_sets_the_picked_one() {
+    for mode_option in [false, true] {
+        let mut app = configurable(mode_option, json!([]));
+        ctrl_g(&mut app);
+        let list = draw(&app, 60, 20);
+        assert_eq!(count(&list, "Mode    Code"), 1, "{list:?}");
+
+        press(&mut app, KeyCode::Enter);
+        let values = draw(&app, 60, 20);
+        assert_eq!(count(&values, "Code · current"), 1, "{values:?}");
+        assert_eq!(count(&values, "Ask"), 1, "{values:?}");
+
+        press(&mut app, KeyCode::Down);
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            Action::Choose {
+                option_id: None,
+                value: "ask".into()
+            }
+        );
+        assert_eq!(count(&draw(&app, 60, 20), "Session settings"), 0);
+    }
+}
+
+#[test]
+fn ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one() {
+    let mut app = configurable(false, json!([]));
+    ctrl_g(&mut app);
+    let list = draw(&app, 60, 20);
+    assert_eq!(count(&list, "Effort  Low"), 1, "{list:?}");
+
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    let values = draw(&app, 60, 20);
+    assert_eq!(count(&values, "Low · current"), 1, "{values:?}");
+    assert_eq!(count(&values, "High"), 1, "{values:?}");
+
+    // Escape goes back to the list, and then closes the picker.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(count(&draw(&app, 60, 20), "Session settings"), 1);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::Choose {
+            option_id: Some("effort-id".into()),
+            value: "high".into()
+        }
+    );
+}
+
+#[test]
+fn an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason() {
+    let app = configurable(
+        false,
+        json!([{"id": "c1", "option_id": "effort-id", "value": "high", "error": null}]),
+    );
+    let screen = draw(&app, 80, 20);
+    assert_eq!(count(&screen, "◇ Effort → High · pending"), 1, "{screen:?}");
+
+    let mut app = configurable(
+        false,
+        json!([{"id": "c2", "option_id": null, "value": "ask", "error": "not here"}]),
+    );
+    let screen = draw(&app, 80, 20);
+    assert_eq!(
+        count(&screen, "✗ Mode → Ask refused, stays Code: not here"),
+        1,
+        "{screen:?}"
+    );
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(count(&draw(&app, 80, 20), "refused"), 0);
 }

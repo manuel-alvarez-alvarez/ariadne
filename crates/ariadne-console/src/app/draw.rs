@@ -13,7 +13,7 @@ use serde_json::Value;
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
     PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
-    ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
+    ToolCallStatus, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -181,6 +181,12 @@ impl App {
             None => Vec::new(),
         };
         let plan_rows = plan.len() as u16;
+        let mut choices = self.choice_lines(width);
+        choices.truncate(usize::from(
+            area.height.saturating_sub(below + plan_rows + 1),
+        ));
+        let choice_rows = choices.len() as u16;
+        let below = below + choice_rows;
         let room = area
             .height
             .saturating_sub(below + plan_rows)
@@ -206,6 +212,7 @@ impl App {
             .set(usize::from(transcript.saturating_sub(2)));
         let strip_area = next(strip_rows);
         let plan_area = next(plan_rows);
+        let choices_area = next(choice_rows);
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
@@ -239,12 +246,13 @@ impl App {
         }
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
+        frame.render_widget(Paragraph::new(Text::from(choices)), choices_area);
         self.draw_suggestions(frame, suggestions_area);
         self.input.draw(
             frame,
             input_area,
             self.hint(),
-            self.zone == Zone::Input && !self.keys_open,
+            self.zone == Zone::Input && !self.keys_open && self.picker.is_none(),
             self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
         frame.render_widget(
@@ -254,6 +262,7 @@ impl App {
         if let Some(second) = second {
             frame.render_widget(Paragraph::new(second), second_area);
         }
+        self.draw_settings(frame, whole);
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
@@ -889,12 +898,11 @@ impl App {
                     let gap = BODY_INDENT.len() - 4;
                     // The command shows in its detail only where its row
                     // cut it.
-                    let cut = match &read.detail {
-                        ToolDetailDto::Command(command) => !self
+                    let cut = detail::command_of(read).is_some_and(|command| {
+                        !self
                             .row_text(item.turn(), step, depth, width)
-                            .contains(command.command.as_str()),
-                        _ => false,
-                    };
+                            .contains(command.command.as_str())
+                    });
                     let mut lines: Vec<Line<'static>> = detail::lines(
                         &self.markdown,
                         read,
@@ -1458,6 +1466,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("wheel", "scroll the transcript or the plan"),
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
+            ("ctrl-g", "pick the mode and the options"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),

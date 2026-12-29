@@ -2834,13 +2834,18 @@ content blocks that are not text.
 101. The detail of a tool call is read from
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working
-     directory and the exit code. A `diff` shows each file in the task diff
+     directory, the exit code and the signal that ended it. Where the output
+     was cut, its section reads `output (its end)`. A call of another kind
+     that ran in a terminal shows its detail, then its `terminal` as a
+     command shows. A `diff` shows each file in the task diff
      viewer (`features/tasks/diff-editor.tsx`), with its line numbers and the
      colours of its language. A `file` shows the text read with its language
      and its line numbers from `line`. A `search` and a `fetch` show the query
      or the URL, and the result. A `generic` detail shows its content blocks,
      drawn by rule 118
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a command as its command and its output`,
+     `::names the signal that ended a command and says that its output was cut`,
+     `::draws the terminal of a call under its own detail`,
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).
@@ -3399,7 +3404,16 @@ content blocks that are not text.
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
-136. A session that waits for a login (021 rule 26) shows a login card above
+136. The status rows of the console change the mode and the config options of a
+     live session (021, rule 27).
+     - A button at the start of row 2 opens a menu: the mode first, then each
+       option that has values, each value as a radio item. `Ctrl+G` opens it
+       from the console. The arrow keys and Enter pick.
+     - A line under the rows shows each pending choice, and each refused one
+       with its reason, the value that stays and `Dismiss`.
+     - A value shows as current when the session state holds it.
+     - An ended session has no button.
+137. A session that waits for a login (021 rule 26) shows a login card above
     the input of its console, while the session is live and its session state
     has a `login`. The card closes when the state has no `login`.
     - The card lists each method with its name and its description.
@@ -4812,8 +4826,12 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
+- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
+  the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
+  `::shows a choice as pending until the agent confirms it` and
+  `::shows why a choice was refused beside the value that stays`.
 
-Acceptance for rule 136:
+Acceptance for rule 137:
 - The methods, the agent request and the retry:
   `ui/src/features/sessions/console/login-card.test.tsx::shows the login methods of the agent`,
   `::sends the login request for the picked agent method`,

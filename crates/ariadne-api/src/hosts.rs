@@ -475,6 +475,12 @@ pub struct PortableConfigDto {
     /// The host limits. Always sent; the defaults where left out.
     #[serde(default)]
     pub host_limits: HostLimitsDto,
+    /// The most agents at work on one host for tasks and requests. 0 is no
+    /// limit. Left out, each host uses half of its logical cores, and at
+    /// least 2. A worker of an older version refuses the field, so it is
+    /// sent only where it is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_agent_limit: Option<u32>,
     /// Whether a failed session gets an advisory diagnosis (024).
     #[serde(default)]
     pub ai_failure_diagnosis: bool,

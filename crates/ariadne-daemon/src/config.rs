@@ -59,6 +59,8 @@ pub struct Config {
     pub exhausted_patterns: Vec<String>,
     /// The warn and hold levels of each host metric (037).
     pub host_limits: ariadne_api::hosts::HostLimitsDto,
+    /// The most agents at work on one host (037). `None` follows the cores.
+    pub host_agent_limit: Option<u32>,
     /// Classify a failed ACP session's error with the AI permission model's
     /// gateway model, as an advisory `session.diagnosis` event (024).
     pub ai_failure_diagnosis: bool,
@@ -153,6 +155,7 @@ impl Config {
                 .exhausted_patterns
                 .unwrap_or_else(default_exhausted_patterns),
             host_limits: file.host_limits.unwrap_or_default(),
+            host_agent_limit: file.host_agent_limit,
             ai_failure_diagnosis: file.ai_failure_diagnosis.unwrap_or(false),
             acp_agents: file.acp_agents,
             hosts: file.hosts.0,
