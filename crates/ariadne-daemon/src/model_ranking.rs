@@ -114,18 +114,17 @@ async fn ask(
 ) -> Option<(String, ModelRank)> {
     let body = question(decision_model, model);
     let answer = timeout_at(deadline, crate::ai_gateways::systemone(gateway, &body)).await;
-    let rank = match answer {
-        Ok(Ok(answer)) => rank_of(&answer),
+    match answer {
+        Ok(Ok(answer)) => match rank_of(&answer) {
+            Some(rank) => return Some((model.id.clone(), rank)),
+            None => tracing::warn!(model = %model.id, "the decision model gave an invalid answer"),
+        },
         Ok(Err(error)) => {
             tracing::warn!(model = %model.id, error = %error, "ranking a model failed");
-            return None;
         }
-        Err(_) => None,
-    };
-    if rank.is_none() {
-        tracing::warn!(model = %model.id, "the decision model gave no rank in time");
+        Err(_) => tracing::warn!(model = %model.id, "the decision model gave no rank in time"),
     }
-    Some((model.id.clone(), rank?))
+    None
 }
 
 fn question(decision_model: &str, model: &ModelDto) -> Value {
