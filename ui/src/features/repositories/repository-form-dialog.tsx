@@ -24,6 +24,7 @@
  */
 
 import { zodResolver } from "@hookform/resolvers/zod"
+import type { ComponentProps } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   type Control,
@@ -119,7 +120,9 @@ export function RepositoryFormDialog({
   open,
   onOpenChange,
   repository,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The repository being edited, or null to register a new one. */
@@ -333,6 +336,7 @@ export function RepositoryFormDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         className="sm:max-w-lg"
         title={editing ? "Edit repository" : "Register repository"}
         description="A checkout goals can be created against. Task worktrees are branched off its base branch."

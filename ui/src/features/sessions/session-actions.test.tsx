@@ -6,10 +6,12 @@ import { expect, it, vi } from "vitest"
 
 import type { ModelDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
-import { aModel, anEffort, aSession } from "@/test/fixtures"
+import { aModel, anEffort, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 
+import { openRowMenu } from "@/test/row-menu"
 import { SessionActions } from "./session-actions"
+import { SessionsList } from "./sessions-list"
 
 const SESSION = aSession({ id: "01JSESS000000000000000OLD" })
 const SUCCESSOR = aSession({
@@ -36,6 +38,7 @@ function stubDaemon(reply: () => Response) {
       bodies.push(await request.json())
       return reply()
     }
+    if (pathname === "/v1/sessions") return jsonResponse(aSessionPage([SESSION]))
     if (pathname === "/v1/models") return jsonResponse(MODELS)
     return jsonResponse([])
   })
@@ -43,6 +46,10 @@ function stubDaemon(reply: () => Response) {
 
 async function switchToSuccessor(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Switch" }))
+  await pickSuccessor(user)
+}
+
+async function pickSuccessor(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Runs on" }))
   const options = await screen.findByRole("listbox", { name: "Models" })
   await user.click(within(options).getByText(SUCCESSOR.model))
@@ -60,6 +67,25 @@ it("opens the switch dialog, posts its pin, and follows a successor", async () =
   await switchToSuccessor(user)
 
   await waitFor(() => expect(onSwitched).toHaveBeenCalledWith(SUCCESSOR))
+  expect(bodies).toEqual([{ model: SUCCESSOR.model, effort: "high" }])
+})
+
+it("switches from a session's row menu and follows the successor", async () => {
+  stubDaemon(() => jsonResponse(SUCCESSOR))
+  const onSelect = vi.fn()
+  const user = userEvent.setup({ delay: null })
+  renderScreen(<SessionsList host="local" filters={{}} onSelect={onSelect} />)
+
+  const menu = await openRowMenu(SESSION.id)
+  await waitFor(() =>
+    expect(menu.getByRole("menuitem", { name: "Switch" }).getAttribute("aria-disabled")).not.toBe(
+      "true",
+    ),
+  )
+  await user.click(menu.getByRole("menuitem", { name: "Switch" }))
+  await pickSuccessor(user)
+
+  await waitFor(() => expect(onSelect).toHaveBeenCalledWith(SUCCESSOR))
   expect(bodies).toEqual([{ model: SUCCESSOR.model, effort: "high" }])
 })
 

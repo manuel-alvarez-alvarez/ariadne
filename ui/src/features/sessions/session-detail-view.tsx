@@ -74,7 +74,7 @@ import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
 
-import { SessionActions } from "./session-actions"
+import { SessionActions, useSessionGoalCancelled } from "./session-actions"
 import { SessionActivity } from "./session-activity"
 import { SessionBlockedBanner } from "./session-blocked-banner"
 import {
@@ -113,17 +113,7 @@ export function SessionPanelHeader({
   onSwitched?: (session: SessionDto) => void
 }) {
   const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
-  const task = useQuery({
-    ...taskQueryOptions(host, session.task_id ?? ""),
-    enabled: Boolean(session.task_id),
-  })
-  const goal = useQuery({
-    ...goalQueryOptions(host, session.goal_id ?? ""),
-    enabled:
-      Boolean(session.goal_id) &&
-      (!session.task_id || !!task.data || task.isError) &&
-      !task.data?.execution_context,
-  })
+  const { cancelled } = useSessionGoalCancelled(host, session)
   const attention = shownAttention(session)
   const showHost = usePanelShowsHost()
   // The open facts name the host; the heading names it only while they are folded.
@@ -139,7 +129,7 @@ export function SessionPanelHeader({
           session={session}
           onResumed={onResumed}
           onSwitched={onSwitched}
-          goalCancelled={goal.data?.status === "cancelled"}
+          goalCancelled={cancelled}
         />
       }
       status={
