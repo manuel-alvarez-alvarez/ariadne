@@ -588,6 +588,12 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 69. An `explainer` session belongs to one explanation of a task or a pull request (044). It runs once.
     A resume and a model switch of it are refused.
+70. In a subagent tab of the terminal console, `ctrl-x` cancels that subagent's turn (rule 36) and leaves the session's own turn as it is.
+    It does nothing where the subagent has ended, or does not permit cancel, and in `main`.
+    The `?` list shows the `ctrl-x` row only in a subagent tab whose subagent runs and permits cancel.
+    `esc` keeps its meaning: in `main` it cancels the running turn, and in a subagent tab it goes back to `main`.
+    Proof: `ariadne-console::app::tests::ctrl_x_in_a_subagent_tab_cancels_that_subagent_only`, `::ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel`, `::ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn`, `::ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel`, `::help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel`.
+    The daemon terminal console sends the same cancel: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal`.
 
 ## Acceptance criteria
 
