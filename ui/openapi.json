@@ -4357,7 +4357,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "The change under review, read in the reviewer session's worktree (029):\n`git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is\ngiven. The base is the remote's copy of the base branch where the\ncheckout holds one, else the local branch. The request's explainer reads\nthe whole change as its explanation started on it (044).",
+        "summary": "The change of the request (029): `git diff <base>...<head>`, or\n`git diff <since>..<head>` where `since` is given, read where\n[`read_change`] finds it. The base is the remote's copy of the base branch\nwhere the checkout holds one, else the local branch. The request's\nexplainer reads the whole change as its explanation started on it (044).",
         "operationId": "diff",
         "parameters": [
           {
@@ -4418,7 +4418,8 @@
           "400": {},
           "403": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -4459,7 +4460,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the request's change: a fresh explainer session\nin the worktree of its live reviewer, or of the task that opened it.",
+        "summary": "Start an explanation of the request's change: a fresh explainer session\nin the worktree of its reviewer, or of the task that opened it, or in one\ncut at the head of the request.",
         "operationId": "start_of_pull_request",
         "parameters": [
           {
@@ -4485,7 +4486,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or there is no worktree or model"
+            "description": "one runs already, there is no model, or no worktree can be cut"
           },
           "502": {}
         }
@@ -4534,7 +4535,8 @@
           "400": {},
           "403": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -4616,7 +4618,8 @@
           },
           "403": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },

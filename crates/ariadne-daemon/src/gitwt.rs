@@ -847,6 +847,20 @@ impl GitManager {
         Ok(())
     }
 
+    /// Fetch the head of request `number` from `remote` into `FETCH_HEAD`
+    /// alone. GitHub keeps that ref after the head branch is gone (029).
+    pub(crate) async fn fetch_pull_head(
+        &self,
+        repo: &Path,
+        remote: &str,
+        number: i64,
+    ) -> Result<()> {
+        let head = format!("refs/pull/{number}/head");
+        self.git(repo, &["fetch", "--end-of-options", remote, &head])
+            .await?;
+        Ok(())
+    }
+
     /// Fetch `branch` from `from` into its remote-tracking ref: the base a
     /// merge column verifies before it completes (030).
     pub(crate) async fn fetch_branch(&self, repo: &Path, from: &str, branch: &str) -> Result<()> {
@@ -938,15 +952,16 @@ impl GitManager {
         Ok(())
     }
 
-    /// The diff of `HEAD` in `worktree` from the commit `since`:
-    /// `git diff <since>..HEAD` (029).
+    /// The diff of `head` from the commit `since`:
+    /// `git diff <since>..<head>` (029).
     pub(crate) async fn diff_since(
         &self,
         worktree: &Path,
         since: &str,
+        head: &str,
         view: DiffView<'_>,
     ) -> Result<String> {
-        let range = format!("{since}..HEAD");
+        let range = format!("{since}..{head}");
         self.view_diff(worktree, &[&range], view).await
     }
 
@@ -1431,24 +1446,24 @@ mod tests {
         };
 
         let literal = git
-            .diff_since(dir, "HEAD~1", view(true, Some("a[1].txt")))
+            .diff_since(dir, "HEAD~1", "HEAD", view(true, Some("a[1].txt")))
             .await
             .unwrap();
         assert!(literal.contains("a[1].txt") && !literal.contains("a1.txt"));
 
         let renamed = git
-            .diff_since(dir, "HEAD~1", view(false, Some("new.txt")))
+            .diff_since(dir, "HEAD~1", "HEAD", view(false, Some("new.txt")))
             .await
             .unwrap();
         assert!(renamed.contains("rename from old.txt"), "{renamed}");
         let dotted = git
-            .diff_since(dir, "HEAD~1", view(false, Some("./new.txt")))
+            .diff_since(dir, "HEAD~1", "HEAD", view(false, Some("./new.txt")))
             .await
             .unwrap();
         assert_eq!(dotted, renamed);
 
         let stat = git
-            .diff_since(dir, "HEAD~1", view(true, None))
+            .diff_since(dir, "HEAD~1", "HEAD", view(true, None))
             .await
             .unwrap();
         assert!(stat.contains(&long_file), "{stat}");
