@@ -254,6 +254,77 @@ it("shows one plan line above the input while a plan has an open entry, and a fi
   expect(within(finished).getByRole("button").textContent).toBe("Plan 3/3·done")
 })
 
+it("shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn()
+  const plan = aPlan(turn.id, [], {
+    variant: "markdown",
+    markdown: "# Ship the parser\n\nRead the code first.",
+    path: "/w/P.md",
+  })
+  const { source } = renderConsole(aSnapshot([turn], { plans: [plan] }))
+
+  const above = () =>
+    screen.queryAllByRole("region", { name: "Plan" }).filter((one) => !transcript().contains(one))
+  const [section] = above()
+  const line = within(section as HTMLElement).getByRole("button", { expanded: false })
+  expect(line.textContent).toBe("Plan·Ship the parser")
+  expect(screen.queryByText("Read the code first.")).toBeNull()
+
+  await user.click(line)
+  const text = within(section as HTMLElement).getByText("Read the code first.", { exact: false })
+  expect(text).toBeTruthy()
+  expect(within(section as HTMLElement).queryByRole("list", { name: "Plan entries" })).toBeNull()
+  // The text has no scroll box of its own, is set in the prose font, and is no wider than 100 characters.
+  const body = (section as HTMLElement).querySelector("div.font-sans") as HTMLElement
+  expect(body.className).toContain("overflow-hidden")
+  expect(body.className).not.toContain("overflow-y-auto")
+  expect(body.querySelector(".max-w-\\[100ch\\]")).not.toBeNull()
+  expect(section?.className).toContain("max-h-[50%]")
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        {
+          op: "plan_upsert",
+          plan: aPlan(turn.id, [], {
+            variant: "markdown",
+            plan_id: plan.plan_id,
+            markdown: "# Ship the lexer\n\nWrite the tests first.",
+            path: "/w/P.md",
+          }),
+        },
+      ]),
+    ),
+  )
+  const [later] = above()
+  expect(within(later as HTMLElement).getByRole("button").textContent).toBe("Plan·Ship the lexer")
+  expect(screen.queryByText("Read the code first.")).toBeNull()
+  expect(
+    within(later as HTMLElement).getByText("Write the tests first.", { exact: false }),
+  ).toBeTruthy()
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(3, [
+        {
+          op: "plan_upsert",
+          plan: aPlan(turn.id, [], {
+            variant: "markdown",
+            plan_id: plan.plan_id,
+            markdown: "# Ship the lexer",
+            path: "/w/P.md",
+            removed: true,
+          }),
+        },
+      ]),
+    ),
+  )
+  expect(above()).toHaveLength(0)
+})
+
 it("shows the state and the clock in row 1, and the seat, the host, the model, the mode, the context, the tokens and the cost in row 2", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const snapshot = aSnapshot([

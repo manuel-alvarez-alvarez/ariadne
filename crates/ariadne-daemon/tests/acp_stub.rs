@@ -31,6 +31,7 @@ struct StubState {
     writer: Option<WriterChild>,
     stdin_buf: Vec<u8>,
     stdin_closed: bool,
+    authenticated: bool,
 }
 
 struct WriterChild {
@@ -159,6 +160,7 @@ fn main() {
         writer,
         stdin_buf: Vec::new(),
         stdin_closed: false,
+        authenticated: false,
     };
 
     loop {
@@ -561,8 +563,31 @@ impl StubState {
                 data: None,
             });
         }
+        if self.script["auth_required_at"] == method
+            && !self.authenticated
+            && !self.script["terminal_login_file"]
+                .as_str()
+                .is_some_and(|path| Path::new(path).exists())
+        {
+            return Err(Failure {
+                code: -32000,
+                message: "Authentication required".into(),
+                data: None,
+            });
+        }
         let sid = self.session_id();
         match method {
+            "authenticate" => {
+                if request["params"]["methodId"] != "browser" {
+                    return Err(Failure {
+                        code: -32603,
+                        message: "Login was declined".into(),
+                        data: None,
+                    });
+                }
+                self.authenticated = true;
+                Ok(json!({}))
+            }
             "initialize" => {
                 let mut initialized = Map::new();
                 initialized.insert(
@@ -581,6 +606,9 @@ impl StubState {
                 );
                 if let Some(info) = self.script.get("agent_info") {
                     initialized.insert("agentInfo".into(), info.clone());
+                }
+                if let Some(methods) = self.script.get("auth_methods") {
+                    initialized.insert("authMethods".into(), methods.clone());
                 }
                 Ok(Value::Object(initialized))
             }
@@ -649,7 +677,7 @@ impl StubState {
                     .is_some_and(|rej| rej == &value)
                 {
                     return Err(Failure {
-                        code: -32000,
+                        code: -32602,
                         message: "the agent refused the option".into(),
                         data: None,
                     });
@@ -680,7 +708,7 @@ impl StubState {
                     || self.script.get("reject_mode").is_some_and(|r| r == &mode)
                 {
                     return Err(Failure {
-                        code: -32000,
+                        code: -32602,
                         message: "the agent refused the mode".into(),
                         data: None,
                     });
@@ -703,7 +731,7 @@ impl StubState {
         let mut turn = self.prompts.pop_front().unwrap_or_else(|| json!({}));
         if let Some(error) = turn.get("error") {
             return Err(Failure {
-                code: error["code"].as_i64().unwrap_or(-32000),
+                code: error["code"].as_i64().unwrap_or(-32603),
                 message: error["message"].as_str().unwrap_or_default().to_string(),
                 data: error.get("data").cloned(),
             });

@@ -118,6 +118,12 @@ pub trait Host {
     /// post has nothing to cancel, and that is not a failure.
     fn cancel(&self) -> impl Future<Output = ()> + Send;
 
+    /// Cancel the subagent `subagent_id` of the session, and leave the
+    /// session's own turn as it is (021). A host must cancel it, or say why it
+    /// cannot: the key that asks for it is offered wherever this host shows
+    /// subagent tabs.
+    fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send;
+
     /// Every step of a closed turn, oldest first: the view holds the steps
     /// of the running turn alone.
     fn steps(&self, turn_id: &str) -> impl Future<Output = Result<Vec<StepDto>, String>> + Send;
@@ -217,6 +223,8 @@ pub enum Action {
     },
     /// Cancel the running turn.
     Cancel,
+    /// Cancel the subagent of this id, which the open tab shows.
+    CancelSubagent(String),
     /// Put this text on the clipboard.
     Copy(String),
     /// Leave the console. The session stays alive.
@@ -1179,7 +1187,8 @@ impl App {
         })
     }
 
-    /// The plan above the input: the newest plan with an entry still open.
+    /// The plan above the input: the newest plan with an entry still open, or a
+    /// markdown plan with text, which never closes.
     fn plan(&self) -> Option<&PlanDto> {
         self.view
             .as_ref()?
@@ -1187,8 +1196,15 @@ impl App {
             .iter()
             .filter(|plan| {
                 !plan.removed
-                    && plan.variant == PlanVariant::Entries
-                    && plan.entries.iter().any(|entry| entry.status != "completed")
+                    && match plan.variant {
+                        PlanVariant::Entries => {
+                            plan.entries.iter().any(|entry| entry.status != "completed")
+                        }
+                        PlanVariant::Markdown => plan
+                            .markdown
+                            .as_deref()
+                            .is_some_and(|text| !text.trim().is_empty()),
+                    }
             })
             .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
     }
@@ -1522,6 +1538,12 @@ impl App {
             self.unfold.replace(None);
             self.follow();
             return Action::None;
+        }
+        if ctrl
+            && key.code == KeyCode::Char('x')
+            && let Some(subagent_id) = self.cancellable_subagent()
+        {
+            return Action::CancelSubagent(subagent_id);
         }
         match self.zone {
             Zone::Input => self.input_key(key),
@@ -2197,6 +2219,7 @@ where
                     }
                 }
                 Action::Cancel => host.cancel().await,
+                Action::CancelSubagent(subagent_id) => host.cancel_subagent(&subagent_id).await,
                 Action::Copy(text) => host.copy(text),
             },
             Step::Ended | Step::Closed => return Ok(()),

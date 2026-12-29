@@ -312,7 +312,9 @@ Out:
     - A `plan` of the old kind carries no `plan_id`. It replaces the one
       old-form plan of its lane.
     - A `plan_removed` marks the plan of its lane and `plan_id` removed. A
-      later `plan_update` of that `plan_id` opens it again.
+      later `plan_update` of that `plan_id` opens it again. A `markdown`
+      plan is removed the same way, and keeps its text until then. The
+      consoles show an open `markdown` plan (008, rule 54; 015, rule 99a).
     - Each change is a `plan_upsert` with the whole plan, and the turn that
       made it.
 
@@ -1018,6 +1020,11 @@ their calls.
     stop: `fold.rs::a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason`
     proves the state and the kept reason. The consoles show it as 008 rule 41
     and 015 rule 90 give.
+
+104. Rule 32, a `markdown` plan: its text and path hold in the snapshot, and
+    a `plan_removed` removes it, a later update opens it again:
+    `fold.rs::a_markdown_plan_is_removed_by_its_plan_id_and_keeps_its_text_until_then`
+    and `trajectory_acp.rs::the_updates_of_a_plan_change_it_in_place_and_a_removed_plan_is_marked`.
 
 ## Known gap
 

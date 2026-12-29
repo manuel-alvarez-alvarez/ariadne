@@ -5693,6 +5693,43 @@
         }
       }
     },
+    "/v1/sessions/{id}/console/login": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Start an agent login or retry the action blocked on login.",
+        "operationId": "console_login",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Login or retry accepted"
+          },
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/sessions/{id}/console/terminal": {
       "get": {
         "tags": [
@@ -9063,6 +9100,23 @@
         },
         "additionalProperties": false
       },
+      "ConsoleLoginRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/sessions/{id}/console/login`.",
+        "required": [
+          "method_id"
+        ],
+        "properties": {
+          "method_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null retries the blocked action after an external login."
+          }
+        },
+        "additionalProperties": false
+      },
       "ContentBlockDto": {
         "oneOf": [
           {
@@ -12362,6 +12416,47 @@
           }
         }
       },
+      "LoginMethodDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "kind",
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command for the user to run on the session's host."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LoginMethodKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginMethodKind": {
+        "type": "string",
+        "enum": [
+          "agent",
+          "terminal"
+        ]
+      },
       "MaintenanceDto": {
         "type": "object",
         "description": "The worker's explicit maintenance hold and drain state.",
@@ -14783,6 +14878,21 @@
           }
         }
       },
+      "SessionLoginDto": {
+        "type": "object",
+        "description": "Login methods available to a blocked ACP session.",
+        "required": [
+          "methods"
+        ],
+        "properties": {
+          "methods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoginMethodDto"
+            }
+          }
+        }
+      },
       "SessionPageDto": {
         "type": "object",
         "description": "One page of `GET /v1/sessions`, newest activity first.",
@@ -14823,6 +14933,7 @@
         "description": "The state of the session a trajectory belongs to.",
         "required": [
           "status",
+          "login",
           "config_options",
           "usage",
           "commands",
@@ -14891,6 +15002,17 @@
           "host": {
             "type": "string",
             "description": "The host that runs the task of the session: `local` for a session\nwith no task, else the host name of the task (`GET /v1/hosts`)."
+          },
+          "login": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionLoginDto",
+                "description": "The agent's login methods while an ACP action is blocked."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mode": {
             "oneOf": [
