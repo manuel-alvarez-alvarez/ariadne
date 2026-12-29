@@ -21,11 +21,11 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-
 import type { ForgeTunnelDto, HostDto, RepositoryDto } from "@/api"
 import { aForge, aRepository } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { RepositoriesPage } from "./repositories-page"
 
 const ARIADNE: RepositoryDto = aRepository({
@@ -417,7 +417,7 @@ describe("RepositoriesPage", () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
 
-    await user.click(await screen.findByRole("button", { name: `Edit ${SANDBOX.path}` }))
+    await user.click((await openRowMenu(SANDBOX.path)).getByRole("menuitem", { name: "Edit" }))
 
     const path = (await screen.findByLabelText("Path")) as HTMLInputElement
     expect(path.value).toBe(SANDBOX.path)
@@ -435,7 +435,7 @@ describe("removing a repository", () => {
       message: `repository ${ARIADNE.id} is still used by 2 goals`,
     }
 
-    await user.click(await screen.findByRole("button", { name: `Remove ${ARIADNE.path}` }))
+    await user.click((await openRowMenu(ARIADNE.path)).getByRole("menuitem", { name: "Remove" }))
     await user.click(await screen.findByRole("button", { name: "Remove repository" }))
 
     expect(await screen.findByText("This repository is still in use")).toBeDefined()
@@ -450,7 +450,7 @@ describe("removing a repository", () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
 
-    await user.click(await screen.findByRole("button", { name: `Remove ${SANDBOX.path}` }))
+    await user.click((await openRowMenu(SANDBOX.path)).getByRole("menuitem", { name: "Remove" }))
     await user.click(await screen.findByRole("button", { name: "Remove repository" }))
 
     await waitFor(() => {

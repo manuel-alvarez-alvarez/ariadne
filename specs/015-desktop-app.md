@@ -806,8 +806,8 @@ Out: the daemon endpoints themselves (012).
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
     does. Until `local`'s catalog answers, a row shows a Skeleton for both, is
-    not muted for a switch that is off, and the Rank and Available filters are
-    disabled (rule 113). An Efforts column lists the efforts of every host that offers the
+    not muted for a model that is off, offers no row menu, and the Rank and
+    Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
@@ -830,10 +830,12 @@ Out: the daemon endpoints themselves (012).
     Rank control (Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
-    row order: `rank` as its lowercase word or `null`, or `enabled`. A single
-    row's switch and rank write `PUT /v1/models/enabled` and
-    `PUT /v1/models/rank` to `local` the same way, for a model only a remote
-    host offers too. Each answer is written into the cached model list of every
+    row order: `rank` as its lowercase word or `null`, or `enabled`. Rank
+    and Available show the saved values. A row menu offers Turn on or Turn
+    off and a Rank submenu. The submenu shows each rank's meaning, Unranked
+    and a check on the current rank. The menu writes `PUT /v1/models/enabled`
+    and `PUT /v1/models/rank` to `local`, including for a model only a remote
+    host offers. Each answer is written into the cached model list of every
     host read, so a control does not flicker back, and only `local`'s list is
     refetched. An outcome is toasted, and a refusal is toasted with the
     daemon's message, `409` for a switch that would leave no model on
@@ -1830,7 +1832,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     flags are not `local`'s yet (rule 65); the ACP status of rule 30a shows
     discovery, not sync.
     While a selected host's models load, the table keeps the rows that arrived
-    and appends a loading row, or shows loading rows alone while none has
+    and appends loading rows, or shows loading rows alone while none has
     arrived, and says "No models" only once every host answered none. If they
     failed and no row is left, the table shows each error with the host name and
     Retry. A tab count waits until every selected host has answered, and the
@@ -3588,10 +3590,18 @@ content blocks that are not text.
       updates offer their Continue action and, for a stopped setup, Discard
       setup. A gateway menu offers Show models or Hide models, Edit and Remove.
       The models open in a table below the gateway's row.
+    - Repositories, Learned permissions and agent models also scroll sideways
+      with their menus pinned. Repository menus offer Edit and Remove. Learned
+      permission menus offer Open and Remove. A pointer click, Enter or Space
+      on a learned permission row still opens its detail. The model checkboxes
+      and bulk controls keep their places (rule 30d–30e).
 
 ## Acceptance criteria
 
 - Rule 138:
+  `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
+  `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
+  `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
   `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -4125,14 +4135,14 @@ content blocks that are not text.
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
-- Each model's rank picker shows its rank or Unranked, names what each of the
-  four ranks means in its own list, sends each pick as its lowercase word and
+- Each model’s Rank cell shows its rank or Unranked, names what each of the
+  four ranks means in the Rank submenu, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
   model, and an unranked model as unranked`,
   `::says what each rank means, in the picker's own list`,
-  `::sends each rank as its lowercase word, with the id in the body`,
+  `::sends %s as its lowercase word, with the id in the body`,
   `::sends null to clear a rank back to unranked`,
   `::refreshes the catalog through the models query key after a change`,
   `::says why, where the daemon refuses to rank a model`).

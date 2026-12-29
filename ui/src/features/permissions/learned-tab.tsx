@@ -23,19 +23,16 @@
  * too, opening the same detail on Enter or Space, since a click is not the
  * only way in.
  *
- * The actions column is pinned to the trailing edge (`features/models/model-
- * table.tsx`'s pattern): a table wide enough to scroll must not carry Remove
- * off the screen with the columns that are only data.
  */
 
 import { useQuery } from "@tanstack/react-query"
 import { ShieldCheckIcon, Trash2Icon } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import type { LearnedPermissionDto } from "@/api"
-import { DataTable, RowAction } from "@/components/data-table"
-import { EmptyState } from "@/components/empty-state"
+import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,11 +43,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { TableCell, TableRow } from "@/components/ui/table"
+import { TableCell } from "@/components/ui/table"
 import { When } from "@/components/when"
 import { permissionModeLabel } from "@/features/repositories/permission-modes"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
-import { cn, folderName, shortId } from "@/lib/format"
+import { folderName, shortId } from "@/lib/format"
 
 import { AI_LABEL_TEXT, AI_LABEL_TONE, parseAiOutput } from "./ai-output"
 import { DeleteLearnedPermissionDialog } from "./delete-learned-permission-dialog"
@@ -63,9 +60,6 @@ const REPOSITORY_PARAM = "repository"
 
 /** No filter, in the Select: the value an absent param stands for. */
 const ALL = "all"
-
-/** The pinned actions column, held against the trailing edge — see `model-table.tsx`. */
-const PINNED = "sticky right-0 z-20 bg-inherit pe-3"
 
 const OUTCOME_TONE = {
   allow: "bg-status-done-soft text-status-done-fg",
@@ -83,7 +77,7 @@ const COLUMNS = [
   { header: "AI score" },
   { header: "Created" },
   { header: "Updated" },
-  { className: cn("w-16 text-right", PINNED) },
+  {},
 ]
 
 export function LearnedPermissionsTab() {
@@ -93,6 +87,8 @@ export function LearnedPermissionsTab() {
   const repositories = useQuery(repositoriesQueryOptions("local"))
   const learned = useQuery(learnedPermissionsQueryOptions({ repository: repositoryFilter }))
 
+  const opener = useRef<HTMLElement>(null)
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState<LearnedPermissionDto | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -132,7 +128,8 @@ export function LearnedPermissionsTab() {
     setSearch(next, { replace: true })
   }
 
-  function openDelete(row: LearnedPermissionDto) {
+  function openDelete(row: LearnedPermissionDto, trigger: HTMLButtonElement | null) {
+    deleteTrigger.current = trigger
     setDeleting(row)
     setDeleteOpen(true)
   }
@@ -189,20 +186,28 @@ export function LearnedPermissionsTab() {
         renderRow={(row) => (
           <LearnedPermissionRow
             row={row}
-            onOpen={() => setDetailId(row.id)}
-            onDelete={() => openDelete(row)}
+            onOpen={(element) => {
+              opener.current = element
+              setDetailId(row.id)
+            }}
+            onDelete={(trigger) => openDelete(row, trigger)}
           />
         )}
       />
 
       <DeleteLearnedPermissionDialog
+        finalFocus={deleteTrigger}
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         learned={deleting}
         repositories={repositories.data ?? []}
       />
       {detailId ? (
-        <LearnedPermissionDetail id={detailId} onClose={() => setDetailId(null)} />
+        <LearnedPermissionDetail
+          finalFocus={opener}
+          id={detailId}
+          onClose={() => setDetailId(null)}
+        />
       ) : null}
     </div>
   )
@@ -214,56 +219,36 @@ function LearnedPermissionRow({
   onDelete,
 }: {
   row: LearnedPermissionDto
-  onOpen: () => void
-  onDelete: () => void
+  onOpen: (element: HTMLElement | null) => void
+  onDelete: (trigger: HTMLButtonElement | null) => void
 }) {
   const targetLabel = permissionModeLabel(row.target)
   const option = selectedOptionInfo(row.options, row.selected_option)
   const ai = parseAiOutput(row.output)
 
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
-    <TableRow
-      tabIndex={0}
-      aria-label={`${row.tool_name} (${targetLabel})`}
-      className="cursor-pointer bg-background focus-visible:outline-none focus-visible:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/50"
-      // Anywhere on the row opens the detail view; the row actions carry a
-      // click of their own and must not also open it.
-      onClick={(event) => {
-        const target = event.target as Element
-        if (event.currentTarget.contains(target) && !target.closest("button")) onOpen()
-      }}
-      onKeyDown={(event) => {
-        // Only the row's own focus, not a keystroke bubbling up from Remove —
-        // a button already answers Enter and Space for itself.
-        if (event.target !== event.currentTarget) return
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault()
-          onOpen()
-        }
-      }}
-    >
-      <TableCell className="max-w-24 truncate font-mono text-xs lg:max-w-40" title={row.tool_name}>
+    <OpenTableRow onOpen={onOpen} aria-label={`${row.tool_name} (${targetLabel})`}>
+      <TableCell className="max-w-24 truncate font-mono lg:max-w-40" title={row.tool_name}>
         {row.tool_name}
       </TableCell>
-      <TableCell className="text-xs capitalize">{row.level}</TableCell>
-      <TableCell className="max-w-28 truncate font-mono text-xs" title={row.family}>
+      <TableCell className="capitalize">{row.level}</TableCell>
+      <TableCell className="max-w-28 truncate font-mono" title={row.family}>
         {row.family}
       </TableCell>
-      <TableCell className="max-w-48 truncate font-mono text-xs" title={row.key}>
+      <TableCell className="max-w-48 truncate font-mono" title={row.key}>
         {row.key}
       </TableCell>
-      <TableCell className="text-xs">
-        {row.scope === "all" ? "All repositories" : "This repository"}
-      </TableCell>
-      <TableCell className="text-xs">{targetLabel}</TableCell>
-      <TableCell className="text-xs">
+      <TableCell>{row.scope === "all" ? "All repositories" : "This repository"}</TableCell>
+      <TableCell>{targetLabel}</TableCell>
+      <TableCell>
         {option.outcome ? (
           <StatusBadge size="sm" label={option.label} tone={OUTCOME_TONE[option.outcome]} />
         ) : (
           option.label
         )}
       </TableCell>
-      <TableCell className="text-xs">
+      <TableCell>
         {ai ? (
           <span className="flex flex-wrap items-center gap-1.5">
             {ai.label ? (
@@ -297,10 +282,18 @@ function LearnedPermissionRow({
       <TableCell className="text-xs text-muted-foreground">
         <When at={row.updated_at} format="age" label="updated" />
       </TableCell>
-      <TableCell className={cn("text-right", PINNED)}>
-        <RowAction icon={<Trash2Icon />} label={`Remove ${row.tool_name}`} onClick={onDelete} />
+      <TableCell className="text-right">
+        <RowMenu name={`${row.tool_name} (${targetLabel})`} triggerRef={trigger}>
+          <RowMenuItem label="Open" onClick={() => onOpen(trigger.current)} />
+          <RowMenuItem
+            label="Remove"
+            icon={<Trash2Icon />}
+            destructive
+            onClick={() => onDelete(trigger.current)}
+          />
+        </RowMenu>
       </TableCell>
-    </TableRow>
+    </OpenTableRow>
   )
 }
 
@@ -312,9 +305,8 @@ function NoLearnedPermissions({
   onClearFilter: () => void
 }) {
   return (
-    <EmptyState
-      className="border-0 py-12"
-      icon={<ShieldCheckIcon className="size-8" />}
+    <TableEmpty
+      icon={<ShieldCheckIcon className="size-5" />}
       title={filtered ? "No rows for this repository" : "Nothing learned yet"}
       description={
         filtered

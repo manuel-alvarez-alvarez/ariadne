@@ -990,10 +990,13 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways and the expanded gateway models use horizontal scrolling
-with `pinnedEnd`. A gateway expands through **Show models** in its menu. An
-interactive detail row uses `OpenTableRow` for pointer, Enter and Space, and
-its first menu item is **Open**.
+Hosts, AI Gateways, expanded gateway models, Repositories, Learned
+permissions and agent models use horizontal scrolling with `pinnedEnd`.
+A gateway expands through **Show models** in its menu. An interactive detail
+row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
+is **Open**. A model's Rank and Available cells show values. Its menu changes
+availability or opens the Rank submenu, and the select-all checkbox, row
+checkboxes and bulk actions keep their places.
 
 
 shadcn/ui in the `base-nova` style, which is built on

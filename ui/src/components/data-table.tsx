@@ -4,7 +4,6 @@ import { type Host, LOCAL_HOST } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostErrorDescription, RefreshWarning } from "@/components/error-state"
 import { ScrollableTable } from "@/components/scroll-edge"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/format"
@@ -207,25 +206,7 @@ export function OpenTableRow({
 
 /** The quiet empty state inside the table frame. */
 export function TableEmpty(
-  props: Pick<ComponentProps<typeof EmptyState>, "title" | "description" | "icon">,
+  props: Pick<ComponentProps<typeof EmptyState>, "title" | "description" | "icon" | "action">,
 ) {
   return <EmptyState {...props} emphasis="quiet" className="border-0 py-10" />
-}
-
-/** One of the ghost icon buttons at the end of a row. */
-export function RowAction({
-  icon,
-  label,
-  onClick,
-}: {
-  icon: ReactNode
-  /** Both the accessible name and the tooltip: "Edit rust-author". */
-  label: string
-  onClick: () => void
-}) {
-  return (
-    <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={onClick}>
-      {icon}
-    </Button>
-  )
 }

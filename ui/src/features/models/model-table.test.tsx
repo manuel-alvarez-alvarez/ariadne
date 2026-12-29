@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostRow, ModelDto } from "@/api"
 import { aModel, anEffort } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { openRowMenu } from "@/test/row-menu"
 import { ModelTable } from "./model-table"
 
 const ALPHA = "claude-agent-acp:alpha"
@@ -132,6 +133,34 @@ it("names the host whose rank is not local's yet", () => {
   expect(screen.getByText("rank differs from local")).toBeDefined()
 })
 
+it("shows Rank and Available as values and marks the current rank in the submenu", async () => {
+  table()
+  const row = rowCheckbox(ALPHA).closest("tr") as HTMLElement
+  const cells = within(row)
+  expect(cells.getByRole("cell", { name: "Frontier" })).toBeTruthy()
+  expect(cells.getByRole("cell", { name: "Available" })).toBeTruthy()
+  expect(cells.getAllByRole("button")).toEqual([
+    cells.getByRole("button", { name: `Actions for ${ALPHA}` }),
+  ])
+
+  const menu = await openRowMenu(ALPHA)
+  expect(menu.getByRole("menuitem", { name: "Turn off" })).toBeTruthy()
+  menu.getByRole("menuitem", { name: "Rank" }).focus()
+  await user().keyboard("{ArrowRight}")
+  const rank = await screen.findByRole("menuitemradio", { name: "Frontier" })
+  expect(rank.getAttribute("aria-checked")).toBe("true")
+  expect(rank.textContent).toContain("the strongest model, when a task earns it")
+  expect(
+    screen.getAllByRole("menuitemradio").map((item) => item.getAttribute("aria-label")),
+  ).toEqual(["Unranked", "Frontier", "Balanced", "Fast", "Local"])
+  await user().click(screen.getByRole("menuitemradio", { name: "Unranked" }))
+  await waitFor(() =>
+    expect(writes).toEqual([
+      { method: "PUT", path: "/v1/models/rank", body: { id: ALPHA, rank: null } },
+    ]),
+  )
+})
+
 it("shows a Skeleton, not a host's rank and switch, while local's catalog loads", () => {
   table({
     hosts: ["box"],
@@ -142,8 +171,7 @@ it("shows a Skeleton, not a host's rank and switch, while local's catalog loads"
   expect(screen.getByText(ALPHA)).toBeDefined()
   expect(screen.getByLabelText(`Loading ${ALPHA} rank`)).toBeDefined()
   expect(screen.getByLabelText(`Loading ${ALPHA} available`)).toBeDefined()
-  expect(screen.queryByRole("combobox", { name: `${ALPHA} rank` })).toBeNull()
-  expect(screen.queryByRole("switch")).toBeNull()
+  expect(screen.queryByRole("button", { name: `Actions for ${ALPHA}` })).toBeNull()
 })
 
 it.each([
