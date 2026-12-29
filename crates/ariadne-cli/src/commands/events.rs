@@ -833,6 +833,7 @@ mod tests {
             deny_threshold: 0.8,
             gateway: Some("omlx".into()),
             model: Some("d3-ultra".into()),
+            in_use: None,
             state: AiPermissionsState::Ready,
             unavailable_reason: None,
         }

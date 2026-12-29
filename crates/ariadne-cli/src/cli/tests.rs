@@ -1871,6 +1871,7 @@ fn every_permissions_verb_parses() {
             PermissionsCommand::Ai(AiPermissionsCommand::Set {
                 gateway,
                 model,
+                use_default: _,
                 allow_threshold,
                 deny_threshold,
             }),
@@ -1896,6 +1897,31 @@ fn every_permissions_verb_parses() {
     assert_eq!(model.as_deref(), Some("d3-ultra"));
     assert_eq!(allow_threshold, Some(0.2));
     assert_eq!(deny_threshold, Some(0.8));
+
+    let Command::Permissions {
+        command:
+            PermissionsCommand::Ai(AiPermissionsCommand::Set {
+                use_default: true, ..
+            }),
+    } = parse(&["ariadne", "permissions", "ai", "set", "--use-default"]).command
+    else {
+        panic!("permissions ai set --use-default");
+    };
+    for own in ["--gateway", "--model"] {
+        assert!(
+            Cli::try_parse_from([
+                "ariadne",
+                "permissions",
+                "ai",
+                "set",
+                "--use-default",
+                own,
+                "x"
+            ])
+            .is_err(),
+            "--use-default takes no {own}"
+        );
+    }
 
     let Command::Permissions {
         command:

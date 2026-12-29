@@ -1,7 +1,7 @@
 ---
 id: advisory-failure-diagnosis
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [daemon, api, core, store, ui]
 commits: []
 tests:
@@ -25,14 +25,14 @@ reason to retry, switch models, or raise attention on its own.
 ## Scope
 
 In: `ai_failure_diagnosis`, the classifier that reads a failed turn's error
-through the AI permission model, on the gateway selected for it (022),
+through the AI permission model, the model in use of 022, rule 4,
 the `session.diagnosis` event it may produce, and showing that event's
 category beside the `session.error` it is about, in the console, the CLI
 and the desktop app.
 
 Out: what makes a prompt exhausted (021, rule 14), the switch a scheduler
 starts from it (009), and which gateway and model answer (022, 042) — this reads
-the stored selection and nothing else about it — and progress detection or any other automatic recovery
+the model in use and nothing else about it — and progress detection or any other automatic recovery
 policy, none of which this changes or informs.
 
 ## Behavior
@@ -45,10 +45,11 @@ policy, none of which this changes or informs.
    them — and that event is recorded and published, the daemon considers it
    for a diagnosis. The error is never held back for this: nothing about the
    session's own end, or about `exhausted_reason`'s decision, waits on it.
-3. A diagnosis is considered only when the AI permission model is on and its
-   selected gateway exists (022). The `choice` question goes to the same
-   `<base_url>/systemone`, with the same key and the same model ID, as a
-   permission decision. A model that is off, has no selection, or does not
+3. A diagnosis is considered only when the AI permission model is on and the
+   gateway of its model in use exists (022). The `choice` question goes to the
+   same `<base_url>/systemone`, with the same key and the same model ID, as a
+   permission decision: the own selection, else the default decision model. A
+   model that is off, has no model in use, or does not
    answer leaves the error to stand alone, as it does with the feature off.
 4. At most one diagnosis request runs at a time, daemon-wide, claimed with a
    compare-and-swap; a failure considered while one is already running is
@@ -95,7 +96,9 @@ policy, none of which this changes or informs.
 ## Acceptance criteria
 
 - The question goes to the selected gateway with its key and its model
-  (`failure_diagnosis.rs::a_failed_sessions_diagnosis_is_correlated_with_its_own_error`).
+  (`failure_diagnosis.rs::a_failed_sessions_diagnosis_is_correlated_with_its_own_error`),
+  and to the default decision model where there is no own selection
+  (`::a_diagnosis_with_no_own_selection_asks_the_default_decision_model`).
 - Disabled, absent, and malformed outcomes all leave the original error
   exactly as 021 alone would
   (`failure_diagnosis.rs::disabled_by_default_produces_no_diagnosis`,

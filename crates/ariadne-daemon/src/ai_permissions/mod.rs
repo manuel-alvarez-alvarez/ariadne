@@ -2,8 +2,9 @@
 //! `ai` permission mode answers with (022).
 //!
 //! The settings are one row of the store: the switch, the two thresholds,
-//! and the gateway (042) and model to ask. A decision reads the rows alone;
-//! only the status asks the gateway what it lists.
+//! and the gateway (042) and model to ask. Where the row selects neither, the
+//! default decision model answers. A decision reads the rows alone; only the
+//! status asks the gateway what it lists.
 
 pub(crate) mod decide;
 pub(crate) mod derive;
@@ -11,7 +12,9 @@ pub(crate) mod operations;
 
 use std::sync::{Arc, Mutex};
 
-use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
+use ariadne_api::permissions::{
+    AiModelInUseDto, AiModelSource, AiPermissionsState, AiPermissionsStatusDto,
+};
 use ariadne_store::{AiPermissionSettings, Store, StoreError, StoredAiGateway};
 
 use crate::bus::EventBus;
@@ -35,7 +38,8 @@ pub struct AiPermissions {
     store: Store,
     events: EventBus,
     timeouts: Timeouts,
-    /// Held by a change from its read of the row to its write.
+    /// Held by a change from its read of the row to its write, and by a change
+    /// of the default decision model.
     changes: Arc<tokio::sync::Mutex<()>>,
     /// The one advisory failure-diagnosis request now reaching this model,
     /// if any (024, `crate::failure_diagnosis`). A permission decision
@@ -57,35 +61,75 @@ impl AiPermissions {
         }
     }
 
-    /// The turn of one change of the settings. A change checks the row it read
-    /// against the gateway, so no other change may write the row meanwhile.
+    /// The turn of one change of the settings or of the default decision
+    /// model. A change checks what it read against the gateway, so no other
+    /// change may write meanwhile.
     pub(crate) async fn change(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.changes.lock().await
+    }
+
+    /// The model to ask with the own selection `gateway` and `model`: that
+    /// selection, or the default decision model where both are absent. `None`
+    /// where there is no whole pair.
+    pub(crate) async fn in_use(
+        &self,
+        gateway: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Option<AiModelInUseDto>, StoreError> {
+        let (pair, source) = match (gateway, model) {
+            (Some(gateway), Some(model)) => (
+                Some((gateway.to_string(), model.to_string())),
+                AiModelSource::Own,
+            ),
+            (None, None) => (
+                self.store.default_decision_model().await?,
+                AiModelSource::Default,
+            ),
+            _ => (None, AiModelSource::Own),
+        };
+        Ok(pair.map(|(gateway, model)| AiModelInUseDto {
+            gateway,
+            model,
+            source,
+        }))
     }
 
     /// The settings, and whether the gateway lists the model now.
     pub(crate) async fn status(&self) -> Result<AiPermissionsStatusDto, StoreError> {
         let row = self.store.ai_permission_settings().await?;
+        let in_use = self
+            .in_use(row.gateway.as_deref(), row.model.as_deref())
+            .await?;
         let unavailable_reason = match row.enabled {
             true => {
-                self.unavailable(row.gateway.as_deref(), row.model.as_deref())
-                    .await?
+                self.unavailable(
+                    in_use.as_ref(),
+                    row.gateway.as_deref(),
+                    row.model.as_deref(),
+                )
+                .await?
             }
             false => None,
         };
-        Ok(status_dto(row, unavailable_reason))
+        Ok(status_dto(row, in_use, unavailable_reason))
     }
 
-    /// Why `model` of `gateway` cannot answer, or `None` where the gateway
-    /// lists it as a decision model. Asks the gateway, for no longer than
+    /// Why `in_use`, the model in use with the own selection `gateway` and
+    /// `model`, cannot answer, or `None` where its gateway lists it as a
+    /// decision model. Asks the gateway, for no longer than
     /// `Timeouts::ai_gateway_models`.
     pub(crate) async fn unavailable(
         &self,
+        in_use: Option<&AiModelInUseDto>,
         gateway: Option<&str>,
         model: Option<&str>,
     ) -> Result<Option<String>, StoreError> {
-        let Some(name) = gateway else {
-            return Ok(Some("no AI gateway is selected".into()));
+        let name = in_use.map(|used| used.gateway.as_str()).or(gateway);
+        let Some(name) = name else {
+            return Ok(Some(match model {
+                Some(_) => "no AI gateway is selected".into(),
+                None => "no model is selected".into(),
+            }));
         };
         let gateway = match self.store.get_ai_gateway(name).await {
             Ok(gateway) => gateway,
@@ -94,7 +138,7 @@ impl AiPermissions {
             }
             Err(error) => return Err(error),
         };
-        let Some(model) = model else {
+        let Some(model) = in_use.map(|used| used.model.as_str()) else {
             return Ok(Some("no model is selected".into()));
         };
         let listed =
@@ -112,7 +156,7 @@ impl AiPermissions {
     }
 
     /// What the `ai` permission mode needs, or `None` where the model cannot
-    /// answer: it is off, or its gateway or model is not selected or is gone.
+    /// answer: it is off, or there is no model to ask or its gateway is gone.
     /// Reads the store alone; a gateway that does not answer shows in the
     /// decision itself.
     pub(crate) async fn live(&self) -> Option<AiPermissionsLive> {
@@ -120,9 +164,13 @@ impl AiPermissions {
         if !row.enabled {
             return None;
         }
+        let in_use = self
+            .in_use(row.gateway.as_deref(), row.model.as_deref())
+            .await
+            .ok()??;
         Some(AiPermissionsLive {
-            gateway: self.store.get_ai_gateway(&row.gateway?).await.ok()?,
-            model: row.model?,
+            gateway: self.store.get_ai_gateway(&in_use.gateway).await.ok()?,
+            model: in_use.model,
             allow_threshold: row.allow_threshold,
             deny_threshold: row.deny_threshold,
         })
@@ -174,16 +222,30 @@ impl AiPermissions {
     pub(crate) fn announce(
         &self,
         row: AiPermissionSettings,
+        in_use: Option<AiModelInUseDto>,
         unavailable_reason: Option<String>,
     ) -> AiPermissionsStatusDto {
-        let status = status_dto(row, unavailable_reason);
+        let status = status_dto(row, in_use, unavailable_reason);
         self.events.ai_permissions_updated(status.clone());
         status
+    }
+
+    /// Publish the status again after a change of the default decision model,
+    /// where the settings select nothing of their own. The caller holds the
+    /// turn of [`Self::change`].
+    pub(crate) async fn default_changed(&self) -> Result<(), StoreError> {
+        let row = self.store.ai_permission_settings().await?;
+        if row.gateway.is_none() && row.model.is_none() {
+            let status = self.status().await?;
+            self.events.ai_permissions_updated(status);
+        }
+        Ok(())
     }
 }
 
 fn status_dto(
     row: AiPermissionSettings,
+    in_use: Option<AiModelInUseDto>,
     unavailable_reason: Option<String>,
 ) -> AiPermissionsStatusDto {
     // A model that is off has no reason to give.
@@ -194,6 +256,7 @@ fn status_dto(
         deny_threshold: row.deny_threshold,
         gateway: row.gateway,
         model: row.model,
+        in_use,
         state: match (row.enabled, &unavailable_reason) {
             (false, _) => AiPermissionsState::Disabled,
             (true, None) => AiPermissionsState::Ready,
