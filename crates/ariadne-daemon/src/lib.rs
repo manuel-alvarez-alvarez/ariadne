@@ -32,6 +32,7 @@ pub mod launcher;
 pub(crate) mod learned_key;
 pub mod link;
 pub mod metrics;
+mod model_ranking;
 pub mod portable;
 pub mod resource;
 pub mod scheduler;

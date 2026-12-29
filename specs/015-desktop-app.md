@@ -660,12 +660,15 @@ Out: the daemon endpoints themselves (012).
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
-    calls `POST /v1/acp-agents/refresh` once on each selected host and on
-    `local`, which downloads the index and probes the agents again (043 rule
+    calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
+    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
-    control shows a pending state while the call runs, and a failed call is
-    toasted, leaving the screen as it was. Its tooltip also says how many
+    control shows a pending state until every host has answered, and only then
+    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
+    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
+    refresh ranks each unranked model when a default decision model is set.
+    It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
 30a. A tab's header lists what each selected host's discovery made of the
@@ -784,7 +787,8 @@ Out: the daemon endpoints themselves (012).
     the enabled switch, and "Test a request" as an icon-only button,
     `variant="outline"` and `size="icon"`, with a tooltip and an `aria-label`
     carrying its full text. One line below the header says what the state
-    means: the model is off, the model and the gateway that answer, or that
+    means: the model is off, the model and the gateway that answer (and that
+    they are the default decision model, where they are), or that
     requests go to the console, with the daemon's reason. The switch is
     labelled "Enable the AI permission model" by its own `aria-label` rather
     than by visible text. A Model section holds the Gateway and Model selects
@@ -793,7 +797,12 @@ Out: the daemon endpoints themselves (012).
     select offers only the decision models of that gateway, and a pick sends
     the model alone. Each select shows a Skeleton until its list arrives
     (rule 113), keeps a selection that its list does not have, and says below
-    it why it offers nothing. A Thresholds section
+    it why it offers nothing. The selects show the own selection. Below them,
+    one line names the model in use and says when it is the default, or says
+    that no model is in use. The "Use the default" button beside it sends a
+    null gateway and a null model, and is disabled where both are null. The
+    card of another host names that host's model in use, with "(default)" for
+    the default. A Thresholds section
     holds the allow and deny thresholds as one range control, a two-handle
     slider from 0 to 1 in steps of 0.01 whose track is cut into a green Allow
     zone, an amber Ask zone and a red Deny zone the handles cannot cross,
@@ -2183,12 +2192,14 @@ history and the `?` overlay (rules 120 to 124).
 90. A turn shows as 008, rules 41, 42 and 59 state. Each turn starts with a
     divider: the start of the turn as the local time of day, `HH:MM`, its
     duration once it ended, and `✗ failed`, `⊘ cancelled` or `⊘ interrupted`
-    where it did not end well. The seat brief is one folded row, `System
-    instructions · N lines`, that opens to its whole text. Then come the
+    where it did not end well, in the forms 008, rule 41 gives. The seat
+    brief is one folded row, `System instructions · N lines`, that opens to
+    its whole text. Then come the
     prompt, and the messages and the questions of `TurnDto.segments` in
     order, each whole, with each run between them as one collapsible
     (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
     `::says on the divider how a turn ended where it did not end well`,
+    `::says on the divider why a completed turn stopped for a reason other than end_turn`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
     `::shows the seat brief as one folded row above the whole prompt, and keeps the untrusted highlights`,
     `::pages one open run by its cursor and keeps messages between run handles`).
@@ -2636,7 +2647,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     turn (040). It reads no page of steps to find them. A compaction line
     says it runs, ended, or failed with its error. An info note is a row of
     the open activity fold alone: it is not a line of the turn, nor one of
-    the last rows of a running turn (`trajectory/notices.tsx`)
+    the last rows of a running turn (`trajectory/notices.tsx`). A finished
+    compaction with a summary opens it from its line (rule 135)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 99c1. Where `notices_more` is above zero, one row gives the count, open fold
@@ -3378,8 +3390,24 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+135. A finished compaction with a summary opens it from its line. The line
+    keeps its text, `Compacted the context`, and `aria-expanded` opens the
+    summary under it. The line is a row that opens a block, as rule 112a
+    draws it: one chevron, a hover state and a focus ring. The summary is the Markdown of its text, under a
+    section named `summary`, and its other blocks show as rule 104 says. A
+    compaction with no summary text and no other block keeps its plain line,
+    with no button. A failed compaction shows its error as before, and no
+    summary takes its place.
 
 ## Acceptance criteria
+
+- Rule 135: `ui/src/features/sessions/trajectory/console-state.test.tsx::opens the summary of a finished compaction from its line, and keeps a line with no summary plain`,
+  `::keeps the line of a compaction with no summary plain, with no button`,
+  `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws the summary of a finished compaction as Markdown`,
+  `::shows nothing for a summary of empty text, as before`,
+  `::shows the error of a failed compaction, and no summary beside it`,
+  `::draws the picture in the summary of a compaction, with no text section`,
+  and `::shows no summary for a compaction that has none, as before`.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
@@ -3877,9 +3905,16 @@ content blocks that are not text.
   one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
+- Refresh calls the hosts first and then `local`, and shows the ranks of
+  `local` where a host's refresh failed
+  (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
+  hosts, and shows its ranks where a host's refresh failed`), and the
+  tooltip names the ranking
+  (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
+  and puts the turned-off count in its hint`).
 - Refresh calls the reprobe endpoint once, reloads the agent configs, the ACP
   agents and the models, shows a pending state while it runs, and a failed
-  call leaves every tab as it was
+  call is toasted over tabs that keep what the daemons last listed
   (`ui/src/features/agents/agents-page.test.tsx::posts to the refresh
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,
@@ -4176,6 +4211,16 @@ content blocks that are not text.
   says why the gateway lists none`,
   `::the gateway and model pickers > says that a gateway lists no decision
   model`).
+- The card names the model in use, and "Use the default" clears the own
+  selection
+  (`ui/src/features/permissions/permissions-page.test.tsx::the default
+  decision model > names the model in use and says that it is the default`,
+  `::the default decision model > names its own model, and clears the
+  selection on Use the default`,
+  `::the default decision model > says that no model is in use without a
+  selection and a default`,
+  `ui/src/features/permissions/permissions-hosts.test.tsx::shows each host's
+  own state and choice, with the settings on local's card alone`).
 - The switch sends `enabled` alone, and a refusal leaves it off
   (`ui/src/features/permissions/permissions-page.test.tsx::the enabled
   switch > sends enabled: true the moment it is turned on`,

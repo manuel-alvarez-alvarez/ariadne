@@ -2092,7 +2092,12 @@ impl App {
             TurnState::Failed => Some((theme::CALL_FAILED, "failed", FAIL)),
             TurnState::Cancelled => Some((CANCELLED, "cancelled", DIM)),
             TurnState::Interrupted => Some((CANCELLED, "interrupted", DIM)),
-            TurnState::Running | TurnState::Completed => None,
+            TurnState::Completed => turn
+                .stop_reason
+                .as_deref()
+                .filter(|reason| *reason != "end_turn")
+                .map(|reason| (theme::STOP_NOTE, reason, WARNING)),
+            TurnState::Running => None,
         };
         let mut line = Line::styled(divider, Style::new());
         if let Some((mark, word, style)) = ended {

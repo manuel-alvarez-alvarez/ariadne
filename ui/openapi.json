@@ -92,6 +92,7 @@
           "acp-agents"
         ],
         "summary": "Download the index, and probe every installed and configured agent\nagain. It installs nothing: an agent with a newer version in the index\ngets an `upgrade_version`.",
+        "description": "With a default decision model, `local` then gives each unranked model\nof its own and of its ready hosts a rank (011).",
         "operationId": "refresh",
         "responses": {
           "200": {
@@ -6708,7 +6709,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, on the pin of the task's first column.",
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the pin\nof the task's first column.",
         "operationId": "start_of_task",
         "parameters": [
           {
@@ -6734,7 +6735,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or there is no change, worktree or model"
+            "description": "one runs already, there is no change or model, or no worktree can be cut"
           }
         }
       }
@@ -8089,6 +8090,36 @@
           }
         }
       },
+      "AiModelInUseDto": {
+        "type": "object",
+        "description": "The model that the AI permission mode asks.",
+        "required": [
+          "gateway",
+          "model",
+          "source"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "description": "The name of the AI gateway."
+          },
+          "model": {
+            "type": "string",
+            "description": "The id of the model on that gateway."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AiModelSource"
+          }
+        }
+      },
+      "AiModelSource": {
+        "type": "string",
+        "description": "Where the model that the AI permission mode asks comes from.",
+        "enum": [
+          "own",
+          "default"
+        ]
+      },
       "AiPermissionsState": {
         "type": "string",
         "description": "Whether the AI permission model can answer a request.",
@@ -8107,6 +8138,7 @@
           "deny_threshold",
           "gateway",
           "model",
+          "in_use",
           "state",
           "unavailable_reason"
         ],
@@ -8132,14 +8164,25 @@
               "string",
               "null"
             ],
-            "description": "The name of the AI gateway to ask; null where none is selected."
+            "description": "The AI gateway of the own selection; null where none is selected."
+          },
+          "in_use": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiModelInUseDto",
+                "description": "The model to ask: the own selection, or the default decision model\nwhere both `gateway` and `model` are null. Null where there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The id of the model to ask on that gateway; null where none is selected."
+            "description": "The model id of the own selection; null where none is selected."
           },
           "state": {
             "$ref": "#/components/schemas/AiPermissionsState"

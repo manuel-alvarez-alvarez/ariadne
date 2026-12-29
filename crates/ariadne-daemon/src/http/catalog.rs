@@ -315,17 +315,25 @@ pub(super) mod acp_agents {
     /// Download the index, and probe every installed and configured agent
     /// again. It installs nothing: an agent with a newer version in the index
     /// gets an `upgrade_version`.
+    ///
+    /// With a default decision model, `local` then gives each unranked model
+    /// of its own and of its ready hosts a rank (011).
     #[utoipa::path(post, path = "/v1/acp-agents/refresh", tag = "acp-agents",
         responses((status = 200, body = [AcpAgentDto])))]
     pub(crate) async fn refresh(
         State(state): State<AppState>,
     ) -> ApiResult<Json<Vec<AcpAgentDto>>> {
-        Ok(Json(
-            state
-                .agent_registry
-                .download_and_refresh(&state.launcher.cfg.acp_registry_url)
-                .await,
-        ))
+        let agents = state
+            .agent_registry
+            .download_and_refresh(&state.launcher.cfg.acp_registry_url)
+            .await;
+        // A host takes its ranks from its source.
+        if !state.agent_registry.source_manages()
+            && let Err(error) = crate::model_ranking::rank_unranked(&state).await
+        {
+            tracing::warn!(error = %error, "ranking the unranked models failed");
+        }
+        Ok(Json(agents))
     }
 
     /// Install an agent of the index at the version of the index.
@@ -446,15 +454,15 @@ pub(super) mod models {
         BatchUpdateModelsRequest, BatchUpdateModelsResponse, ModelDto, SetModelEnabledRequest,
         SetModelRankRequest, SyncModelsRequest, UpdatedModelDto,
     };
-    use ariadne_core::models::ModelRef;
+    use ariadne_core::models::{ModelRank, ModelRef};
 
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
 
-    /// Held from the last-enabled check to the write, by every route that
-    /// turns models on or off: two writes that each leave one model on must
-    /// not both land.
-    static ENABLED_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// Held from a check of the model settings to the write it decides. Two
+    /// writes that each leave one model on must not both land, and the
+    /// ranking of a refresh must not replace a rank the user set.
+    static MODEL_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     /// Everything an agent can be pinned to, `<agent>:<model>` apiece: the
     /// models discovery found each registry agent offering, grouped by agent.
@@ -497,7 +505,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<SetModelEnabledRequest>,
     ) -> ApiResult<Json<ModelDto>> {
-        let _write = ENABLED_WRITES.lock().await;
+        let _write = MODEL_WRITES.lock().await;
         let mut catalog = catalog(&state).await;
         let off = state.store.disabled_models().await?;
         let mut remote = None;
@@ -561,7 +569,9 @@ pub(super) mod models {
                 )
             })?,
         };
+        let write = MODEL_WRITES.lock().await;
         state.store.set_model_rank(&req.id, req.rank).await?;
+        drop(write);
         entry.rank = req.rank;
         entry.enabled = !state.store.disabled_models().await?.contains(&entry.id);
         state.hosts.models_changed();
@@ -587,7 +597,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<BatchUpdateModelsRequest>,
     ) -> ApiResult<Json<BatchUpdateModelsResponse>> {
-        let _write = ENABLED_WRITES.lock().await;
+        let _write = MODEL_WRITES.lock().await;
         if req.models.is_empty() {
             return Err(ApiError::bad_request(
                 "`models` must name at least one model",
@@ -644,6 +654,29 @@ pub(super) mod models {
         }))
     }
 
+    /// Store each rank for a model that still has none, and push them to the
+    /// hosts.
+    pub(crate) async fn add_ranks(
+        state: &AppState,
+        ranks: Vec<(String, ModelRank)>,
+    ) -> anyhow::Result<()> {
+        if ranks.is_empty() {
+            return Ok(());
+        }
+        let _write = MODEL_WRITES.lock().await;
+        let held = state.store.model_ranks().await?;
+        let ranks: Vec<_> = ranks
+            .iter()
+            .filter(|(id, _)| !held.contains_key(id))
+            .map(|(id, rank)| (id.as_str(), Some(*rank)))
+            .collect();
+        if !ranks.is_empty() {
+            state.store.set_model_ranks(&ranks).await?;
+            state.hosts.models_changed();
+        }
+        Ok(())
+    }
+
     /// Store the ranks and disabled flags another daemon pushes (037).
     ///
     /// An id that no catalog entry carries is stored all the same: the
@@ -660,7 +693,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<SyncModelsRequest>,
     ) -> ApiResult<axum::http::StatusCode> {
-        let _write = ENABLED_WRITES.lock().await;
+        let _write = MODEL_WRITES.lock().await;
         let catalog = catalog(&state).await;
         let mut off = state.store.disabled_models().await?;
         for entry in &req.models {

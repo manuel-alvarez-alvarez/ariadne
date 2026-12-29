@@ -60,6 +60,8 @@ export interface paths {
          * Download the index, and probe every installed and configured agent
          *     again. It installs nothing: an agent with a newer version in the index
          *     gets an `upgrade_version`.
+         * @description With a default decision model, `local` then gives each unranked model
+         *     of its own and of its ready hosts a rank (011).
          */
         post: operations["acp-agents_refresh"];
         delete?: never;
@@ -3396,7 +3398,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, on the pin of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the pin
+         *     of the task's first column.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -3979,6 +3982,19 @@ export interface components {
         AiGatewayModelsResponse: {
             items: components["schemas"]["AiGatewayModelDto"][];
         };
+        /** @description The model that the AI permission mode asks. */
+        AiModelInUseDto: {
+            /** @description The name of the AI gateway. */
+            gateway: string;
+            /** @description The id of the model on that gateway. */
+            model: string;
+            source: components["schemas"]["AiModelSource"];
+        };
+        /**
+         * @description Where the model that the AI permission mode asks comes from.
+         * @enum {string}
+         */
+        AiModelSource: "own" | "default";
         /**
          * @description Whether the AI permission model can answer a request.
          * @enum {string}
@@ -4000,9 +4016,10 @@ export interface components {
             deny_threshold: number;
             /** @description Whether the model answers permission requests at all. */
             enabled: boolean;
-            /** @description The name of the AI gateway to ask; null where none is selected. */
+            /** @description The AI gateway of the own selection; null where none is selected. */
             gateway: string | null;
-            /** @description The id of the model to ask on that gateway; null where none is selected. */
+            in_use: components["schemas"]["AiModelInUseDto"] | null;
+            /** @description The model id of the own selection; null where none is selected. */
             model: string | null;
             state: components["schemas"]["AiPermissionsState"];
             /** @description Why the model cannot answer; null unless `state` is `unavailable`. */
@@ -12676,7 +12693,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no change, worktree or model */
+            /** @description one runs already, there is no change or model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;

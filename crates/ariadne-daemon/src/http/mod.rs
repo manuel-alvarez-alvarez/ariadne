@@ -68,6 +68,7 @@ use ariadne_api::{HealthResponse, SESSION_HEADER, VersionResponse};
 use ariadne_store::Store;
 
 use crate::acp_discovery::AgentRegistry;
+pub(crate) use catalog::models::add_ranks as add_model_ranks;
 use catalog::{acp_agents, agents, models};
 
 use crate::ai_permissions::AiPermissions;
