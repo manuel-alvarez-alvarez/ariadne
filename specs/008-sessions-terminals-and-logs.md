@@ -390,7 +390,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     On a truncated trajectory, the host reads the prompt history through the pages of older turns of the trajectory (040), at most four pages of 50 turns.
     The terminal of rule 15 does the same.
     The slash commands are the commands of the session in the trajectory.
-    A sent prompt shows `○ queued` under it until a new console turn holds its text.
+    A sent prompt shows `○ queued` under it until a new console turn holds its text, or a message of a turn that the user sent (rule 73).
     A transcript with no turn says what the box does and where the keys are, in two dim rows.
     The box that has the keys shows the accent colour on its top rule and its prompt `❯`. The box without them is dim.
     A refused prompt leaves the queue, and the console shows the refusal under the transcript.
@@ -613,7 +613,6 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - A row above the input shows each pending choice, and each refused one
       with its reason and the value that stays. Escape puts a refused one away.
     - A value shows as current when the agent confirms it.
-
 72. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
     Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event since the last `session.login_resolved`.
     The console reads the reason from `GET /v1/events` (012) about each second while the view shows.
@@ -642,6 +641,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - A failure: `::a_failed_login_shows_the_reason_and_keeps_the_methods`, `::a_refused_login_shows_the_reason_and_keeps_the_methods`.
     - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
     - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.
+73. Enter during a turn queues the prompt. Ctrl-S sends it now, with `delivery: "now"` (rule 12), from both zones.
+    With an empty input box, and no permission or question waiting, Ctrl-S sends no input and cancels no turn, whatever `send_now` is. It never sends a queued prompt again.
+    Ctrl-S does all that Enter does in the input zone. A pending permission and an open question take it as they take Enter. The login view of rule 72 is the exception: Ctrl-S starts no login.
+    Between turns it sends as Enter does.
+    While a turn runs, the bottom rule of the input box names the action at its right end: `ctrl-s steer` where the `send_now` of the session is `steer`, else `ctrl-s interrupt and send`.
+    The hint does not show between turns, while the stream is down, or while a permission or a question waits. A rule with no room for the whole hint shows none of it.
+    A `message` step with the `source` `console` (040 rule 15) draws as a user message at its place in the turn. Its pending prompt then shows no more.
+    The key list names Ctrl-S.
 
 ## Acceptance criteria
 
@@ -753,11 +760,16 @@ Number selection and question navigation use
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
 57. Rule 72: the tests that the rule names.
-
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
     `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
     `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
+58. Rule 73, the empty box: `ariadne-console::app::tests::ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again`, `::ctrl_s_on_an_empty_box_starts_no_login`.
+    Rule 73, the key: `ariadne-console::app::tests::ctrl_s_sends_the_draft_now_and_enter_queues_it`, `::ctrl_s_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_s_between_turns_sends_as_enter_does`, `::ctrl_s_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_s_answers_a_pending_permission_as_enter_does_and_shows_no_hint`, `::ctrl_s_answers_an_open_question_as_enter_does_and_shows_no_hint`.
+    The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_s_sends_the_typed_message_into_the_running_turn`.
+    The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_s_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.
+    The transcript: `::a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued`.
+    The key list: `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal`, `::a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone`.
 
 ## Sources
 

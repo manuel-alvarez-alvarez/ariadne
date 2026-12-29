@@ -30,7 +30,7 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
     AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
-    QuestionDto, SessionDto, SetSessionConfigRequest,
+    InputDelivery, QuestionDto, SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
@@ -269,15 +269,12 @@ struct Posts<'a> {
 }
 
 impl Host for Posts<'_> {
-    async fn send(&self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
         self.client
             .send_no_content(
                 http::Method::POST,
                 &format!("/v1/sessions/{}/console/input", self.id),
-                Some(&ConsoleInputRequest {
-                    text,
-                    delivery: Default::default(),
-                }),
+                Some(&ConsoleInputRequest { text, delivery }),
             )
             .await
             .map_err(|e| e.human())
@@ -604,7 +601,7 @@ mod tests {
     struct Quiet;
 
     impl Host for Quiet {
-        async fn send(&self, _: String) -> Result<(), String> {
+        async fn send(&self, _: String, _: InputDelivery) -> Result<(), String> {
             Ok(())
         }
 

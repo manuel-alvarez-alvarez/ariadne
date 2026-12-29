@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use ariadne_api::trajectory::{TrajectorySnapshotDto, TurnDto};
+use ariadne_api::trajectory::{MessageStepDto, StepDto, TrajectorySnapshotDto, TurnDto};
 
 use crate::trajectory::text;
 
@@ -17,9 +17,22 @@ const PAGES: usize = 4;
 pub(crate) fn typed(turns: &[TurnDto]) -> Vec<String> {
     turns
         .iter()
-        .filter(|turn| from_console(turn))
-        .filter_map(prompt_text)
+        .flat_map(|turn| {
+            let prompt = from_console(turn).then(|| prompt_text(turn)).flatten();
+            let sent = turn.shown.iter().filter_map(steered);
+            prompt
+                .into_iter()
+                .chain(sent.map(|message| text(&message.content)))
+        })
         .collect()
+}
+
+/// The message of a step that the user sent into a running turn (021).
+pub(super) fn steered(step: &StepDto) -> Option<&MessageStepDto> {
+    match step {
+        StepDto::Message(message) if message.source.as_deref() == Some("console") => Some(message),
+        _ => None,
+    }
 }
 
 /// The prompts typed at a console in a snapshot and in the pages of turns
