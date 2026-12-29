@@ -287,6 +287,10 @@ impl Follower<'_> {
                 Ok(branch) => self.relay_branch(branch).await,
                 Err(error) => Err(error.into()),
             },
+            "explanation_updated" => match serde_json::from_str(&frame.data) {
+                Ok(explanation) => self.relay_explanation(explanation).await,
+                Err(error) => Err(error.into()),
+            },
             "host_updated" => {
                 if let Ok(host) = serde_json::from_str::<HostDto>(&frame.data)
                     && host.name == ariadne_api::tasks::LOCAL_HOST
