@@ -1568,9 +1568,13 @@ impl Pusher<'_> {
                 pushes.push(Push::AiGateway(gateway.name));
             }
         }
-        let selection = store.default_decision_model().await.map_err(local)?.into();
-        if differs("decision_model", &digest::decision_model(&selection)) {
-            pushes.push(Push::DecisionModel);
+        // A host with the route digests even a cleared selection. A missing
+        // key means this host predates the route, so there is no drift to fix.
+        if let Some(current) = host.get("decision_model") {
+            let selection = store.default_decision_model().await.map_err(local)?.into();
+            if *current != digest::decision_model(&selection) {
+                pushes.push(Push::DecisionModel);
+            }
         }
         // A set that cannot be read is pushed, so its failure shows.
         let agents = self.agent_set().await.ok();

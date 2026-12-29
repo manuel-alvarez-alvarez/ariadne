@@ -83,8 +83,12 @@ for a gateway with no key.
 
 `local` pushes each gateway to every host, with its key. Then it pushes the
 default decision model. Older hosts that lack this route still take the other
-settings. Make your changes on `local`. An address such as `http://127.0.0.1:8000/v1` means the host's own
-machine there. For a gateway that every host must reach, give an address that
+settings. A host that supports the route but lacks the selected gateway
+reports a sync error for the default. Clear the default or select another
+model to let sync finish.
+
+Make your changes on `local`. An address such as `http://127.0.0.1:8000/v1`
+means the host's own machine there. For a gateway that every host must reach, give an address that
 works from each one. See [what this daemon pushes to each
 host](configuration.md#what-this-daemon-pushes-to-each-host).
 

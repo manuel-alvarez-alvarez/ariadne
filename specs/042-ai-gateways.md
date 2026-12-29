@@ -170,7 +170,7 @@ pushes, which is spec 037's (rules 23, 145 and 146).
   and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
 - Rules 18 to 20, in `crates/ariadne-cli/tests/ai_gateways.rs`:
   `ls_prints_the_url_and_whether_a_key_is_set`,
-  `models_marks_only_the_decision_models`,
+  `models_marks_the_decision_models_and_the_default`,
   `add_posts_the_gateway_and_prints_its_row`,
   `edit_changes_only_what_a_flag_names`,
   `edit_writes_nothing_with_no_flag_two_key_flags_or_an_unknown_name`

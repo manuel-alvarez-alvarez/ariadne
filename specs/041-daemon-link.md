@@ -381,8 +381,10 @@ changes them, toward a host that has the part:
     ids of its pairs. For `config`, it digests the same fields of the body it
     would send, with no `command`. An item whose key is absent on the host,
     or whose digest differs, is pushed again with the source's value. A key
-    that only the host has is not touched (037 rule 23). A push that a
-    digest starts always sends its request, also where the body is the same
+    that only the host has is not touched (037 rule 23). A digest with no
+    `decision_model` key identifies a host that predates the route, so the
+    source skips this item (037 rule 146). A push that a digest starts always
+    sends its request, also where the body is the same
     as the last push: for `config`, a `PUT /v1/config/sync`, not a
     `GET /v1/config/sync`.
 35. On each `ready`, the pusher reads the digest before it pushes.
@@ -597,6 +599,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rule 33, `decision_model`: `host_sync.rs::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 33, `ai_gateway`: `host_sync.rs::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
+- Rule 34, legacy decision model support: `host_sync.rs::a_host_with_a_digest_that_predates_the_default_reaches_in_sync`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
   The workflow fixture waits for setup events to reach the bus before host startup.

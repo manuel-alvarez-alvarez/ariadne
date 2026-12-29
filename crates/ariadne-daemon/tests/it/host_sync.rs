@@ -3082,6 +3082,8 @@ async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing
 #[derive(Clone, Copy)]
 enum Digest {
     Real,
+    /// A host with the current digest format that predates the default decision model.
+    WithoutDecisionModel,
     /// A host that has no such route.
     Missing,
     /// A host whose digest has a format this daemon does not know.
@@ -3210,8 +3212,12 @@ async fn spied_retrying(
                         return ([("content-type", "application/json")], answer).into_response();
                     }
                 }
+                let digest = *spy.digest.lock().unwrap();
+                if path == "/v1/decision-model" && matches!(digest, Digest::WithoutDecisionModel) {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
                 if path == "/v1/sync/digest" {
-                    match *spy.digest.lock().unwrap() {
+                    match digest {
                         Digest::Real => {}
                         Digest::Missing => return StatusCode::NOT_FOUND.into_response(),
                         Digest::Format(format) => {
@@ -3219,6 +3225,21 @@ async fn spied_retrying(
                                 json!({"format": format, "digest": "x", "items": {}}),
                             )
                             .into_response();
+                        }
+                        Digest::WithoutDecisionModel => {
+                            let mut request = request;
+                            request
+                                .headers_mut()
+                                .remove(axum::http::header::ACCEPT_ENCODING);
+                            let response = next.run(request).await;
+                            assert_eq!(response.status(), StatusCode::OK);
+                            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                                .await
+                                .unwrap();
+                            let mut answer: ariadne_api::hosts::SyncDigestDto =
+                                serde_json::from_slice(&body).unwrap();
+                            assert!(answer.items.remove("decision_model").is_some());
+                            return axum::Json(answer).into_response();
                         }
                     }
                 }
@@ -3325,6 +3346,34 @@ async fn a_host_without_the_digest_gets_the_full_push() {
         assert_eq!(spy.count("GET /v1/sync/digest"), 1);
     })
     .await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_host_with_a_digest_that_predates_the_default_reaches_in_sync() {
+    let (far, spy, local, _dir) = spied(Digest::WithoutDecisionModel, RUNS_OUT / 10).await;
+    create_workflow(&local, "shared-flow", "mine").await;
+    local.state.hosts.start();
+    let default_put = "PUT /v1/decision-model";
+    eventually(
+        TIMEOUT,
+        "the host in sync or an unexpected default push",
+        || async { spy.count(default_put) > 0 || sync_of(&local).await.state == SyncState::InSync },
+    )
+    .await;
+    assert_eq!(spy.count(default_put), 0);
+    assert_eq!(
+        workflow_on(&far, "shared-flow").await.unwrap().document,
+        flow("shared-flow", "mine")
+    );
+
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "another digest read", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(spy.count(default_put), 0);
     local.state.hosts.shutdown().await;
 }
 

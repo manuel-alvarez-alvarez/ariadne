@@ -355,7 +355,8 @@ picker, the Hosts screen and one stream per host — is spec
 146. The source sends `PUT /v1/decision-model` after the gateway pushes on
     initial sync, and sends the current pair on `decision_model_updated`.
     The digest covers the pair and the clear value (041, rule 33).
-    A 404 from an older host skips this write. Other pushes continue.
+    A supported digest without `decision_model` skips this item (041,
+    rule 34). A 404 from an older host also skips the write. Other pushes continue.
     A refusal from a host that has the route follows the retry rules in rule 25.
 
 43. Skill pushes include the registered document and a complete supporting-file snapshot.
@@ -1625,6 +1626,7 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
 - Rule 146: `host_sync.rs::the_full_push_sends_the_settings_in_the_stated_order`,
   `::a_host_without_the_decision_model_route_takes_the_other_settings`,
+  `::a_host_with_a_digest_that_predates_the_default_reaches_in_sync`,
   and `::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 145: `host_sync.rs::ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones`
   and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
