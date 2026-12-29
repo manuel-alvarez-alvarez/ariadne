@@ -463,6 +463,40 @@ async fn a_host_that_is_on_takes_a_selection_cleared_with_no_default() {
     until_in_sync(&local).await;
 }
 
+/// A host that has the model on takes a cleared selection though the default
+/// cannot answer there, and is `unavailable`.
+#[tokio::test]
+async fn a_host_that_is_on_takes_a_clear_to_a_default_that_cannot_answer() {
+    let mut stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    gateway::set_default(&local, Some(gateway::MODEL)).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    stub.stop().await;
+
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json(
+                "/v1/permissions/ai",
+                json!({"gateway": null, "model": null}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    eventually(TIMEOUT, "the cleared selection on the host", || async {
+        let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+        ai.enabled
+            && ai.model.is_none()
+            && ai.gateway.is_none()
+            && ai.in_use.map(|used| used.source) == Some(AiModelSource::Default)
+            && ai.state == AiPermissionsState::Unavailable
+    })
+    .await;
+    until_in_sync(&local).await;
+}
+
 /// A host that cannot turn the model on says why in its sync, keeps its own
 /// settings, and takes the choice at a later try, once it can.
 #[tokio::test]

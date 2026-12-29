@@ -382,9 +382,11 @@ the `ai` permission mode needs the AI permission model; turn it on with
 Make your changes on `local`. The local daemon pushes the switch, the
 thresholds, your gateway and model to every host, after the gateways and the
 default decision model. A host with an earlier version does not use the
-default, so it needs your own gateway and model. Each host then asks the gateway itself, so the gateway's address
-must work from there. A host that cannot reach the model refuses the change.
-`ariadne host ls` shows the reason, and the local daemon tries again.
+default, so it needs your own gateway and model. Each host then asks the
+gateway itself, so the gateway's address must work from there. A host that is
+off and cannot reach the model refuses to turn on. `ariadne host ls` shows the
+reason, and the local daemon tries again. A host that is on takes the change,
+and shows `unavailable` with the reason.
 `ariadne permissions ai show --host all` shows the state on each host.
 
 ### In the desktop app

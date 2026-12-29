@@ -246,8 +246,9 @@ host's own API:
   whose repository has no checkout there is not pushed, and
   `sync.skipped_permissions` counts it.
 - the AI permission settings: on or off, the thresholds, the gateway and the
-  model. They go after the AI gateways. A host that cannot reach the model
-  refuses them and shows the reason, and the daemon tries again.
+  model. They go after the AI gateways. A host that is off and cannot reach the
+  model refuses them and shows the reason, and the daemon tries again. A host
+  that is on takes them, and shows `unavailable`.
 - the settings of each repository the host has a checkout of: the default
   workflow, the base branch, the description, the permission mode and
   whether the forge integration is on.
