@@ -39,7 +39,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use tokio::time::interval;
 
-use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
+use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
     QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
@@ -107,9 +107,14 @@ pub enum Frame {
 /// run while the console takes keys and sends (008, rule 63).
 pub trait Host {
     /// Post a typed prompt, or the id of the option a permission was
-    /// answered with. The error is what the console says about a post that
-    /// did not arrive, in words a person reads.
-    fn send(&self, text: String) -> impl Future<Output = Result<(), String>> + Send;
+    /// answered with. `delivery` says when a turn that runs takes a prompt.
+    /// The error is what the console says about a post that did not arrive,
+    /// in words a person reads.
+    fn send(
+        &self,
+        text: String,
+        delivery: InputDelivery,
+    ) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Answer the agent's question `question_id` (021).
     fn answer(
@@ -242,6 +247,8 @@ pub enum Action {
     /// Post this text to the session: a typed prompt, or the id of the
     /// option a permission was answered with.
     Send(String),
+    /// Post this typed prompt for the turn that runs to take now.
+    SendNow(String),
     /// Answer the agent's question of this id (021).
     Answer {
         question_id: String,
@@ -724,6 +731,7 @@ impl App {
                                     self.asked_lanes.retain(|((_, lane), _, _)| lane != &id)
                                 }
                                 Touched::Item(step) => {
+                                    self.saw_message(&step);
                                     self.update_run_step(&step);
                                     let lane = lane_of(&step);
                                     if lane != MAIN_LANE
@@ -760,11 +768,30 @@ impl App {
         if self.known.insert(turn.id.clone())
             && from_console(&turn)
             && let Some(text) = prompt_text(&turn)
-            && let Some(at) = self.pending.iter().position(|pending| *pending == text)
         {
-            self.pending.remove(at);
+            self.held(&text);
+        }
+        for step in turn.shown.iter().chain(&turn.steps) {
+            self.saw_message(step);
         }
         self.shown.insert(turn.id.clone(), turn);
+    }
+
+    /// A message sent into a turn takes its pending prompt away, when it is
+    /// new to the console.
+    fn saw_message(&mut self, step: &StepDto) {
+        if let Some(message) = history::steered(step)
+            && self.known.insert(message.id.clone())
+        {
+            self.held(&crate::trajectory::text(&message.content));
+        }
+    }
+
+    /// A turn holds `text`: its oldest pending prompt is pending no more.
+    fn held(&mut self, text: &str) {
+        if let Some(at) = self.pending.iter().position(|pending| pending == text) {
+            self.pending.remove(at);
+        }
     }
 
     /// Keep the state that hangs off the view in step with it: a cursor on
@@ -1574,6 +1601,10 @@ impl App {
             self.show(None);
             return Action::None;
         }
+        // The key that sends now is the same in both zones.
+        if sends_now(key) {
+            return self.input_key(key);
+        }
         match key.code {
             KeyCode::PageUp => {
                 self.page(false);
@@ -1612,6 +1643,12 @@ impl App {
     }
 
     fn input_key(&mut self, key: KeyEvent) -> Action {
+        // The key that sends now does what Enter does, and marks a prompt.
+        let now = sends_now(key);
+        let key = match now {
+            true => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            false => key,
+        };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let modified_enter = key
             .modifiers
@@ -1667,7 +1704,9 @@ impl App {
             }
         }
 
-        if let Some(action) = self.login_key(key) {
+        // A login takes its keys only in an empty box, where the key that
+        // sends now does nothing.
+        if !now && let Some(action) = self.login_key(key) {
             return action;
         }
 
@@ -1696,7 +1735,10 @@ impl App {
                 Some(text) => {
                     self.pending.push_back(text.clone());
                     self.follow();
-                    Action::Send(text)
+                    match now {
+                        true => Action::SendNow(text),
+                        false => Action::Send(text),
+                    }
                 }
                 None => Action::None,
             },
@@ -2261,14 +2303,8 @@ where
             Step::Event(event) => match app.event(event) {
                 Action::None => {}
                 Action::Quit => return Ok(()),
-                Action::Send(text) => {
-                    // A refused prompt is said under the transcript rather
-                    // than thrown: a console that closed itself on one bad
-                    // post would take a half-typed conversation with it.
-                    if let Err(reason) = host.send(text.clone()).await {
-                        app.refused(&text, &reason);
-                    }
-                }
+                Action::Send(text) => post(app, host, text, InputDelivery::Queue).await,
+                Action::SendNow(text) => post(app, host, text, InputDelivery::Now).await,
                 Action::Answer {
                     question_id,
                     answer,
@@ -2297,5 +2333,20 @@ where
             Step::Ended | Step::Closed => return Ok(()),
             Step::Tick => app.tick(),
         }
+    }
+}
+
+/// Whether `key` is the one that sends the draft now: Ctrl-S, which every
+/// terminal can send in raw mode.
+fn sends_now(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL
+}
+
+/// Post `text`. A refused prompt is said under the transcript rather than
+/// thrown: a console that closed itself on one bad post would take a
+/// half-typed conversation with it.
+async fn post<H: Host>(app: &mut App, host: &H, text: String, delivery: InputDelivery) {
+    if let Err(reason) = host.send(text.clone(), delivery).await {
+        app.refused(&text, &reason);
     }
 }
