@@ -509,8 +509,8 @@ function TrajectoryPane({
   }, [answered])
 
   // Each permission the session shows is kept, at its newest version: the
-  // stream's over a page read, and a closed one over a pending one, as a page
-  // that answers late can hold a permission from before its answer.
+  // stream's over a page read, and one with its answer over one without, as a
+  // page that answers late can hold a permission from before its answer.
   useEffect(() => {
     const kept = readViewState(keyRef.current).permissions ?? NO_STEPS
     const next: Record<string, StepDto> = { ...kept }
@@ -519,8 +519,7 @@ function TrajectoryPane({
       if (step.type !== "permission") return
       const held = next[step.id]
       if (held === step) return
-      if (held?.type === "permission" && held.state !== "pending" && step.state === "pending")
-        return
+      if (held?.type === "permission" && held.answer && !step.answer) return
       next[step.id] = step
       changed = true
     }

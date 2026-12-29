@@ -2455,12 +2455,27 @@ impl Pusher<'_> {
         Ok(status.agents)
     }
 
+    /// The switch to send with `choice`. A host refuses `enabled: true` where
+    /// the model cannot answer there, so a host that is on already is not sent
+    /// the switch: it takes the rest, and its status says what that leaves.
+    async fn ai_switch(&self, choice: &AiChoice) -> Result<Option<bool>, String> {
+        if !choice.enabled {
+            return Ok(Some(false));
+        }
+        let host: AiPermissionsStatusDto = self
+            .client
+            .get_json("/v1/permissions/ai")
+            .await
+            .map_err(|error| format!("AI permission settings: {error}"))?;
+        Ok((!host.enabled).then_some(true))
+    }
+
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {
         if self.last_ai.as_ref() == Some(choice) {
             return Ok(());
         }
         let request = UpdateAiPermissionsRequest {
-            enabled: Some(choice.enabled),
+            enabled: self.ai_switch(choice).await?,
             allow_threshold: Some(choice.allow_threshold),
             deny_threshold: Some(choice.deny_threshold),
             gateway: Some(choice.gateway.clone()),
