@@ -25,7 +25,7 @@
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { BracesIcon, CopyIcon, PackageIcon } from "lucide-react"
+import { BracesIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, PackageIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 
@@ -35,7 +35,7 @@ import { IconButton } from "@/components/icon-button"
 import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
 import { copyText } from "@/lib/clipboard"
-import { describeError } from "@/lib/format"
+import { cn, describeError } from "@/lib/format"
 import { languageLabel } from "@/lib/highlight"
 import { wholeJson } from "@/lib/whole-json"
 
@@ -549,22 +549,26 @@ function CompactionBody({ host, step, fold }: { host: Host; step: CompactionStep
 export function SummaryLine({ host, step }: { host: Host; step: CompactionStep }) {
   const [open, toggle] = useRowFold(detailFoldId(step.id))
   return (
-    <div
-      data-notice="compaction"
-      data-step-id={step.id}
-      className="min-w-0 font-mono text-xs text-muted-foreground"
-    >
+    <div data-notice="compaction" data-step-id={step.id} className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-0.5 text-left"
+        className={cn(
+          "flex w-full min-h-7 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50",
+          open && "bg-muted/40",
+        )}
       >
-        <PackageIcon aria-hidden className="size-3 shrink-0 self-center" />
+        {open ? (
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+        )}
+        <PackageIcon aria-hidden className="size-3 shrink-0" />
         <span className="min-w-0 break-words">Compacted the context</span>
       </button>
       {open ? (
-        <div data-step-detail={step.id} className="mt-1 ml-4 px-1">
+        <div data-step-detail={step.id} className="mt-2 ml-4 px-1">
           <CompactionBody host={host} step={step} fold />
         </div>
       ) : null}

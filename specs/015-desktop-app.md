@@ -3376,7 +3376,8 @@ content blocks that are not text.
      on `decision_model_updated` (042, rule 30).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
-    summary under it. The summary is the Markdown of its text, under a
+    summary under it. The line is a row that opens a block, as rule 112a
+    draws it: one chevron, a hover state and a focus ring. The summary is the Markdown of its text, under a
     section named `summary`, and its other blocks show as rule 104 says. A
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no

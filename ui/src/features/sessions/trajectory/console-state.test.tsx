@@ -1135,8 +1135,10 @@ it("opens the summary of a finished compaction from its line, and keeps a line w
   const drawn = article(turn)
   const line = within(drawn).getByRole("button", { name: "Compacted the context" })
   expect(line.getAttribute("aria-expanded")).toBe("false")
+  expect(line.querySelectorAll(".lucide-chevron-right")).toHaveLength(1)
   fireEvent.click(line)
   expect(line.getAttribute("aria-expanded")).toBe("true")
+  expect(line.querySelectorAll(".lucide-chevron-down")).toHaveLength(1)
   within(drawn).getByText("The summary")
 })
 
