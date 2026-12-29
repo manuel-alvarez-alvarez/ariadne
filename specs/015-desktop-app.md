@@ -4819,7 +4819,8 @@ Acceptance for rule 136:
   `::sends the login request for the picked agent method`,
   `::sends a null method on retry`.
 - A terminal method shows its command and the host, copies it and runs nothing:
-  `ui/src/features/sessions/console/login-card.test.tsx::shows the command and the host of a terminal method, copies it, and runs nothing`.
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the command and the host of a terminal method, copies it, and runs nothing`,
+  `::names the host of a session opened on a named host, which its daemon calls local`.
 - A failed login and a refused request keep the methods:
   `ui/src/features/sessions/console/login-card.test.tsx::shows the reason of a failed login and keeps the methods`,
   `::shows why the daemon refused a login request and keeps the methods`.

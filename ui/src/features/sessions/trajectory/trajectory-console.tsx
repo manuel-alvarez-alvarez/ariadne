@@ -66,6 +66,7 @@ import {
   type Host,
   hostBaseUrl,
   hostUnreachable,
+  LOCAL_HOST,
   type QuestionDto,
   qk,
   type SessionDto,
@@ -1688,7 +1689,9 @@ function TrajectoryPane({
           key={key}
           host={host}
           sessionId={sessionId}
-          sessionHost={sessionState.host}
+          // A daemon calls its own host `local`: the session then runs on the
+          // host this console reads.
+          sessionHost={sessionState.host === LOCAL_HOST ? host : sessionState.host}
           login={sessionState.login}
         />
       ) : null}

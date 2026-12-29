@@ -6,12 +6,13 @@
  */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import type { TrajectorySnapshotDto } from "@/api"
+import { rememberHosts, type TrajectorySnapshotDto } from "@/api"
 import { type FakeEventSource, latestSource, stubEventSource } from "@/test/event-source"
 import { anAgentEvent } from "@/test/fixtures"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
+import { BOX, forgetHosts, LOCAL } from "@/test/hosts"
 import { anUpdate, aSnapshot, aTurn } from "@/test/trajectory"
 
 import { TrajectoryConsole } from "../trajectory/trajectory-console"
@@ -53,14 +54,17 @@ beforeEach(() => {
   })
 })
 
-function waiting(login: typeof LOGIN | null = LOGIN) {
+afterEach(() => forgetHosts())
+
+/** A snapshot of a waiting session whose daemon says `sessionHost` runs it. */
+function waiting(sessionHost = "builder") {
   const snapshot = aSnapshot([aTurn()])
-  return { ...snapshot, session: { ...snapshot.session, login, host: "builder" } }
+  return { ...snapshot, session: { ...snapshot.session, login: LOGIN, host: sessionHost } }
 }
 
-function renderConsole(snapshot = waiting()) {
+function renderConsole(snapshot = waiting(), host = "local") {
   const view = renderScreen(
-    <TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />,
+    <TrajectoryConsole host={host} sessionId={SESSION_ID} status="running" />,
   )
   const source: FakeEventSource = latestSource()
   act(() => {
@@ -102,6 +106,13 @@ it("shows the command and the host of a terminal method, copies it, and runs not
 
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(COMMAND))
   expect(posts).toEqual([])
+})
+
+it("names the host of a session opened on a named host, which its daemon calls local", () => {
+  rememberHosts([LOCAL, BOX])
+  renderConsole(waiting("local"), "box")
+
+  expect(within(card()).getByTitle("Host").textContent).toBe("box")
 })
 
 it("sends a null method on retry", async () => {
