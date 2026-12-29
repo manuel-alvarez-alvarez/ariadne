@@ -1,4 +1,5 @@
-import { EllipsisVerticalIcon, Loader2Icon } from "lucide-react"
+import { Menu } from "@base-ui/react/menu"
+import { ChevronRightIcon, EllipsisVerticalIcon, Loader2Icon } from "lucide-react"
 import { type ReactNode, type RefObject, useId } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -100,5 +101,36 @@ export function RowMenuItem({
         ) : null}
       </span>
     </DropdownMenuItem>
+  )
+}
+
+/** A second level of row actions, such as a model's mutually exclusive ranks. */
+export function RowMenuSubmenu({
+  label,
+  children,
+  pending = false,
+}: {
+  label: string
+  children: ReactNode
+  pending?: boolean
+}) {
+  return (
+    <Menu.SubmenuRoot>
+      <Menu.SubmenuTrigger
+        disabled={pending}
+        aria-busy={pending || undefined}
+        className="flex items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-popup-open:bg-accent data-disabled:opacity-50"
+      >
+        {label}
+        {pending ? (
+          <Loader2Icon className="size-4 animate-spin" />
+        ) : (
+          <ChevronRightIcon className="size-4" />
+        )}
+      </Menu.SubmenuTrigger>
+      <DropdownMenuContent side="inline-end" sideOffset={4} className="w-64">
+        {children}
+      </DropdownMenuContent>
+    </Menu.SubmenuRoot>
   )
 }

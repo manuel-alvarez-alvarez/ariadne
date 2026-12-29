@@ -3,6 +3,7 @@
  * host; the daemon on it keeps running. A refusal is a toast.
  */
 
+import type { ComponentProps } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -13,7 +14,9 @@ export function RemoveHostDialog({
   open,
   onOpenChange,
   name,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   name: string | null
@@ -21,6 +24,7 @@ export function RemoveHostDialog({
   const deleteHost = useDeleteHost()
   return (
     <ConfirmDialog
+      finalFocus={finalFocus}
       open={open}
       onClose={() => onOpenChange(false)}
       title={`Remove ${name}?`}

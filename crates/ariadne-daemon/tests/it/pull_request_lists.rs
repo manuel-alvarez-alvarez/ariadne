@@ -3,7 +3,8 @@
 //! fetch add no `pr list` call to the stub's own count, and a repository with
 //! no fetch yet answers empty rather than live. `GET /v1/pull-requests/{id}`
 //! answers the same way, from the held read; the panel route,
-//! `GET /v1/repositories/{id}/pull-requests/{number}`, still reads live.
+//! `GET /v1/repositories/{id}/pull-requests/{number}`, reads live where it
+//! holds no read of the request.
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
 use crate::common::{Harness, TIMEOUT, eventually, get, harness, post_json, put_json, sh};
 use ariadne_daemon::forge::poll::Mode;
@@ -340,19 +341,21 @@ async fn the_single_request_route_answers_the_held_read_with_no_details_call() {
     );
 }
 
-/// `GET /v1/repositories/{id}/pull-requests/{number}` still reads the forge
-/// now, unlike the list, the search and the single-request route: the panel
-/// sees a change the held list has not caught up with yet (026).
+/// A request nobody works on has no held read, so
+/// `GET /v1/repositories/{id}/pull-requests/{number}` reads the forge now,
+/// unlike the list and the search: the panel sees a change the held list has
+/// not caught up with yet (026).
 #[tokio::test]
-async fn the_panel_route_still_reads_live() {
-    let stub = stub_forge_cli(script(&github_pull(1, "other")));
+async fn the_panel_route_reads_live_with_no_held_read() {
+    let mut pull = github_pull(1, "other");
+    pull["reviewRequests"] = json!([]);
+    let stub = stub_forge_cli(script(&pull));
     let h = harness().forge_cli(&stub).await;
     let id = enabled_repository(&h).await;
     eventually(TIMEOUT, "the first fetch", async || stub.fetches() >= 1).await;
 
-    let mut renamed = github_pull(1, "other");
-    renamed["title"] = json!("Fix widgets, renamed");
-    stub.reprogram(script(&renamed));
+    pull["title"] = json!("Fix widgets, renamed");
+    stub.reprogram(script(&pull));
 
     let dto: Value = h
         .get(&format!("/v1/repositories/{id}/pull-requests/1"))

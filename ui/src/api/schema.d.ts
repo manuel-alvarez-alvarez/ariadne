@@ -2807,9 +2807,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One open request of a repository, read off the forge now (026): its
-         *     own read, its checks and its comments, with what Ariadne keeps of it
-         *     where it works on it. What the desktop's panel shows.
+         * One open request of a repository (026): its own read, its checks and its
+         *     comments, with what Ariadne keeps of it where it works on it. What the
+         *     desktop's panel shows. Where the daemon holds a read of the request, the
+         *     route answers it at once and reads the forge behind the answer, and
+         *     `pull_requests_changed` says that the read found a change. With no held
+         *     read, and for a session, the route reads the forge before it answers.
          */
         get: operations["pull-requests_get_by_number"];
         put?: never;
