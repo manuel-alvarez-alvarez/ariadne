@@ -608,8 +608,10 @@ Out: the daemon endpoints themselves (012).
     ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
     change shows a toast, and the console reads the queue again. A later change
     of the queue takes no focus from another control. A message with no text
-    shows `(attachments only)`
-    (`ui/src/features/sessions/console/composer-attachments.test.tsx::names a queued message of attachments alone`,
+    shows `(attachments only)`. Edit gives back no attachment, so it is
+    disabled on that row, and Enter leaves the row in the queue
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::leaves a queued message of attachments alone in the queue on Edit`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::names a queued message of attachments alone`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
     `::removes, moves and sends a queued message from the keyboard`,
     `::takes a queued message back into the composer ahead of the draft`,
@@ -623,8 +625,10 @@ Out: the daemon endpoints themselves (012).
     each attachment of the draft by name, with a button that removes it. Send
     takes a message of attachments alone. A message with no attachment has no
     `attachments` field. The console's state keeps the attachments with the
-    draft (rule 99g)
-    (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    draft (rule 99g). A draft with an attachment is not an empty input: Enter
+    sends it, and answers no permission
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::answers no permission with Enter from a draft of attachments alone`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
     `::attaches the images chosen in the file dialog, and removes one`,
     `::keeps the attachments of the draft when the console is mounted again`,
     `ui/src/features/sessions/console/composer.test.tsx::sends with Enter and the Send control, and keeps a newline, a composition and a paste`).
@@ -634,8 +638,9 @@ Out: the daemon endpoints themselves (012).
     23c. A picked path completes the word to `@path` and becomes a file
     attachment. Removing the attachment leaves the text as it is. While the
     paths of the word are read, Enter picks nothing and sends nothing. A long
-    list scrolls inside itself
-    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::scrolls a long list of paths inside itself, and keeps the console in place`,
+    list scrolls inside itself. The caret stays on the line of the picked path
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the caret on the line of a path completed before a newline`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::scrolls a long list of paths inside itself, and keeps the console in place`,
     `ui/src/features/sessions/console/composer-attachments.test.tsx::picks no path of an older query while the new one is read`,
     `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
     `::completes a path on a click, and says where no file matches`).
@@ -644,12 +649,13 @@ Out: the daemon endpoints themselves (012).
     A paste that also holds text pastes the text too. A dropped or chosen file
     that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
     false, the button is disabled with the reason "This agent takes no images.",
-    and a paste or a drop says the same. The Tauri window leaves drops to the
+    and a paste or a drop says the same, also for a drop with other files. The Tauri window leaves drops to the
     webview (`dragDropEnabled: false`)
     (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
     `::lets the text beside a pasted image paste`,
     `::attaches a dropped image, and says why it takes no other file`,
     `::says why a chosen file that is no image is refused`,
+    `::says that the agent takes no images when a drop mixes them with other files`,
     `::disables the image control with a reason where the agent takes no image`,
     `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
 22m. A refused input shows its reason over the message box. It keeps the draft

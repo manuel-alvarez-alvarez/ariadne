@@ -988,6 +988,8 @@ function TrajectoryPane({
   /** Attach the images of dropped or chosen files, and say why no other file attaches. */
   function addFiles(files: File[]) {
     if (!live) return
+    // Where no image attaches, the reason says that, and not what attaches here.
+    if (!sessionState?.prompt_capabilities.image) return refuse(NO_IMAGES)
     const images = imagesOf(files)
     addImages(images)
     if (images.length < files.length) refuse("Only images attach here. Type @ to attach a file.")
@@ -1020,7 +1022,7 @@ function TrajectoryPane({
     const rest = end === -1 ? "" : after.slice(end)
     const head = `${draft.slice(0, mention.start)}@${path}`
     const gap = /^\s/.test(rest) ? "" : " "
-    fill(`${head}${gap}${rest}`, head.length + 1)
+    fill(`${head}${gap}${rest}`, head.length + (gap === " " || rest.startsWith(" ") ? 1 : 0))
     updateViewState(keyRef.current, { refusal: null })
     attach(keyRef.current, [{ id: `file:${path}`, type: "file", path }])
   }
@@ -1475,7 +1477,7 @@ function TrajectoryPane({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === "Enter" && event.shiftKey) return
     if (scrollKey(event)) return
-    if (draft.length === 0) {
+    if (draft.length === 0 && attachments.length === 0) {
       // An empty composer hands the permission card its keys.
       if (pickKey(event)) return
       const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
@@ -1516,7 +1518,7 @@ function TrajectoryPane({
     dismiss: () => setDismissed(true),
     lane: tab !== null,
     closeLane: () => setTab(null),
-    empty: draft.length === 0,
+    empty: draft.length === 0 && attachments.length === 0,
   }
   /** The keys of the transcript zone (008, rules 43 to 46, 52). */
   function onTranscriptKey(event: globalThis.KeyboardEvent) {

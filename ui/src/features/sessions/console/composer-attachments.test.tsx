@@ -12,7 +12,7 @@ import { beforeEach, expect, it } from "vitest"
 import type { TrajectorySnapshotDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
-import { aSnapshot, aTurn } from "@/test/trajectory"
+import { anId, aPermissionStep, aSnapshot, aToolStep, aTurn } from "@/test/trajectory"
 
 import { TrajectoryConsole } from "../trajectory/trajectory-console"
 import { consoleViewKey, updateViewState } from "./console-view-state"
@@ -20,6 +20,7 @@ import { consoleViewKey, updateViewState } from "./console-view-state"
 const SESSION_ID = "01JSESS0000000000000000009"
 const posts: unknown[] = []
 const queries: string[] = []
+const deletes: string[] = []
 let refusal: Response | undefined
 /** What holds the next answer of the input route back. */
 let held: Promise<void> | undefined
@@ -35,6 +36,7 @@ beforeEach(() => {
   })
   posts.length = 0
   queries.length = 0
+  deletes.length = 0
   refusal = undefined
   held = undefined
   heldFiles = undefined
@@ -42,6 +44,7 @@ beforeEach(() => {
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
+    if (request.method === "DELETE") deletes.push(url.pathname)
     if (url.pathname.endsWith("/console/files")) {
       const query = url.searchParams.get("query") ?? ""
       queries.push(query)
@@ -282,4 +285,60 @@ it("names a queued message of attachments alone", () => {
   mount(true, snapshot)
 
   screen.getByRole("listitem", { name: "Queued message: (attachments only)" })
+})
+
+it("answers no permission with Enter from a draft of attachments alone", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const permission = aPermissionStep(anId())
+  const call = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  mount(true, aSnapshot([{ ...turn, steps: [call], attention: [permission] }]))
+  // The call is in the fold of its closed run: open it, so the permission is in view.
+  fireEvent.click(document.querySelector("[data-run-handle]") as Element)
+  paste([png()])
+  await waitFor(() => expect(attached()).toEqual(["shot.png"]))
+
+  fireEvent.keyDown(input(), { key: "Enter" })
+
+  await act(async () => {})
+  expect(posts).toEqual([])
+  expect(attached()).toEqual(["shot.png"])
+})
+
+it("says that the agent takes no images when a drop mixes them with other files", () => {
+  mount(false)
+  const notes = new File(["a"], "notes.txt", { type: "text/plain" })
+
+  fireEvent.drop(input(), { dataTransfer: { files: [png(), notes], types: ["Files"] } })
+
+  expect(screen.getByRole("alert").textContent).toBe("This agent takes no images.")
+})
+
+it("leaves a queued message of attachments alone in the queue on Edit", async () => {
+  const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
+  snapshot.session.queued = [{ id: "01JQUEUED0000000000000000", text: "" }]
+  mount(true, snapshot)
+  const row = screen.getByRole("listitem", { name: "Queued message: (attachments only)" })
+  const edit = within(row).getByRole("button", { name: "Edit" }) as HTMLButtonElement
+
+  expect(edit.disabled).toBe(true)
+  fireEvent.keyDown(row, { key: "Enter" })
+
+  await act(async () => {})
+  expect(deletes).toEqual([])
+})
+
+it("keeps the caret on the line of a path completed before a newline", async () => {
+  mount()
+  fireEvent.change(input(), { target: { value: "@main\nsecond line", selectionStart: 5 } })
+  input().setSelectionRange(5, 5)
+  fireEvent.select(input())
+
+  fireEvent.click(await screen.findByRole("option", { name: "src/main.rs" }))
+
+  expect(input().value).toBe("@src/main.rs\nsecond line")
+  expect(input().selectionStart).toBe("@src/main.rs".length)
 })

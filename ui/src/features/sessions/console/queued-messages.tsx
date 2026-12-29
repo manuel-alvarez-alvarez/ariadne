@@ -42,6 +42,9 @@ export function QueuedMessages({
 
   if (queued.length === 0) return null
 
+  // Edit gives back the text alone, so a message with none would lose what it holds.
+  const editable = (id: string) => queued.some((one) => one.id === id && one.text.length > 0)
+
   function move(id: string, position: number) {
     if (position < 0 || position >= queued.length) return
     moved.current = id
@@ -61,8 +64,9 @@ export function QueuedMessages({
       if (key === "ArrowUp") move(id, at - 1)
       else if (key === "ArrowDown") move(id, at + 1)
       else return
-    } else if (key === "Enter") actions.edit(id)
-    else if (key === "Delete" || key === "Backspace") actions.remove(id)
+    } else if (key === "Enter") {
+      if (editable(id)) actions.edit(id)
+    } else if (key === "Delete" || key === "Backspace") actions.remove(id)
     else return
     event.preventDefault()
   }
@@ -97,6 +101,7 @@ export function QueuedMessages({
             size="icon-xs"
             icon={<PencilIcon />}
             label="Edit"
+            disabled={!editable(message.id)}
             onClick={() => actions.edit(message.id)}
           />
           <IconButton
