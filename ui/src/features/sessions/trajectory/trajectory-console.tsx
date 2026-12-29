@@ -15,6 +15,9 @@
  * place. The input always sends to the session. Escape in a subagent tab
  * shows main again.
  *
+ * While the agent waits for a login, its methods show above the input
+ * (`console/login-card.tsx`).
+ *
  * A pending permission draws its picker under its call, and an open question
  * holds its form in its message. One request is live (`live-request.ts`): the
  * oldest pending permission, else the oldest open question, unless a click
@@ -63,6 +66,7 @@ import {
   type Host,
   hostBaseUrl,
   hostUnreachable,
+  LOCAL_HOST,
   type QuestionDto,
   qk,
   type SessionDto,
@@ -92,6 +96,7 @@ import {
 } from "../console/console-view-state"
 import type { FormDraft } from "../console/form-card"
 import { listQuestions } from "../console/form-questions"
+import { LoginCard } from "../console/login-card"
 import {
   elapsedSeconds,
   FailedMessage,
@@ -1701,6 +1706,17 @@ function TrajectoryPane({
           </div>
         </RequestsContext.Provider>
       </LaneContext.Provider>
+      {live && sessionState?.login ? (
+        <LoginCard
+          key={key}
+          host={host}
+          sessionId={sessionId}
+          // A daemon calls its own host `local`: the session then runs on the
+          // host this console reads.
+          sessionHost={sessionState.host === LOCAL_HOST ? host : sessionState.host}
+          login={sessionState.login}
+        />
+      ) : null}
       <Composer
         fieldRef={field}
         menu={menu}

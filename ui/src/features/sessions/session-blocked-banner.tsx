@@ -10,7 +10,8 @@
  * The console holds the answer itself: a permission question comes with the
  * options the agent offered, drawn as a picker under its call, and a question
  * holds its form in its message (see `trajectory/trajectory-console.tsx`), so
- * this line only points at it.
+ * this line only points at it. A login wait raises the reason of a question,
+ * so the session state's `login` tells the two apart.
  */
 
 import { TriangleAlertIcon } from "lucide-react"
@@ -20,7 +21,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 
 import { isLiveStatus } from "./session-display"
 
-export function SessionBlockedBanner({ session }: { session: SessionDto }) {
+export function SessionBlockedBanner({
+  session,
+  login = false,
+}: {
+  session: SessionDto
+  /** The agent waits for a login, as the session state says. */
+  login?: boolean
+}) {
   const reason = session.attention_reason
   // Only the two the console itself is waiting on. `waiting_user` is
   // something else the user owes the session, not an answer in this console.
@@ -33,12 +41,18 @@ export function SessionBlockedBanner({ session }: { session: SessionDto }) {
     <Alert className="border-status-warn/40 bg-status-warn-soft/50">
       <TriangleAlertIcon className="text-status-warn-fg" />
       <AlertTitle>
-        {permission ? "Blocked on a permission prompt" : "The agent asked a question"}
+        {permission
+          ? "Blocked on a permission prompt"
+          : login
+            ? "The agent needs you to log in"
+            : "The agent asked a question"}
       </AlertTitle>
       <AlertDescription>
         {live ? (
           permission ? (
             <>Pick one of the options in the console below.</>
+          ) : login ? (
+            <>Use the login methods in the console below.</>
           ) : (
             <>Answer in its message in the console below.</>
           )
