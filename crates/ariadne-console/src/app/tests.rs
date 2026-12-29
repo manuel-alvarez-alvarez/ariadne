@@ -692,6 +692,24 @@ fn ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint() {
 }
 
 #[test]
+fn ctrl_x_answers_an_open_question_as_enter_does_and_shows_no_hint() {
+    let answered = |press: TermEvent| {
+        let mut app = App::new("s1");
+        app.frame(asking());
+        app.questions_read(vec![form()]);
+        let screen = draw(&app, WIDTH, HEIGHT);
+        (app.event(press), screen)
+    };
+
+    let (enter, _) = answered(key(KeyCode::Enter));
+    let (sent, screen) = answered(ctrl('x'));
+
+    assert!(matches!(enter, Action::Answer { .. }), "{enter:?}");
+    assert_eq!(sent, enter);
+    assert_eq!(count(&screen, "ctrl-x"), 0, "{screen:#?}");
+}
+
+#[test]
 fn a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued() {
     let mut app = busy("steer");
     typed(&mut app, "Use tabs");
