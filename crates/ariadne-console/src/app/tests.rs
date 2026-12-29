@@ -2273,6 +2273,63 @@ fn style_of(buffer: &Buffer, text: &str) -> ratatui::style::Style {
 }
 
 #[tokio::test]
+async fn an_open_command_a_signal_ended_says_so_and_that_its_output_was_cut() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "the end",
+                   "exit_code": null, "signal": "SIGKILL", "truncated": true}),
+        )],
+        ..Stub::default()
+    };
+    let mut bash = call("c1", "t1", "Bash", "failed");
+    bash["subject"] = json!("cargo test");
+
+    let (_, screen) = opened(&mut stub, vec![bash], vec![key(KeyCode::Enter)]).await;
+
+    for said in [
+        "… the start of the output was cut",
+        "the end",
+        "signal SIGKILL",
+    ] {
+        assert!(
+            screen.iter().any(|row| row.trim() == said),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_open_edit_that_ran_in_a_terminal_shows_its_diff_and_its_terminal() {
+    let (id, mut detail) = detail_of(
+        "e1",
+        "edit",
+        json!({"type": "diff", "files": [{"path": "a.txt",
+               "unified": "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-before\n+after\n"}]}),
+    );
+    detail.terminal = serde_json::from_value(
+        json!({"command": "sed -i a.txt", "output": "one file", "exit_code": 2,
+               "truncated": false}),
+    )
+    .unwrap();
+    let mut stub = Stub {
+        details: vec![(id, detail)],
+        ..Stub::default()
+    };
+    let edit = call("e1", "t1", "Edit", "completed");
+
+    let (_, screen) = opened(&mut stub, vec![edit], vec![key(KeyCode::Enter)]).await;
+
+    for said in ["+after", "$ sed -i a.txt", "one file", "exit 2"] {
+        assert!(
+            screen.iter().any(|row| row.contains(said)),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_open_command_shows_the_command_and_its_output_folded_then_whole() {
     let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let mut stub = Stub {

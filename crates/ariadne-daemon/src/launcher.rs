@@ -387,6 +387,10 @@ impl Launcher {
             })
             .await
             .context("spawning the ACP agent")?;
+        // What the next start is paced from (009, rule 53).
+        if crate::scheduler::is_paced(session) {
+            self.cfg.load.agent_started(tokio::time::Instant::now());
+        }
         // Stamped before the status, so that a session seen `running` is
         // always a session whose launch is dated: the scheduler measures a
         // resumed agent's silence from here, and a launch it cannot date is a
