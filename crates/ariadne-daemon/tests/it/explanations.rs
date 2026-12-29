@@ -16,7 +16,7 @@ use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
 };
 use ariadne_api::SESSION_HEADER;
-use ariadne_api::explanations::ExplanationDto;
+use ariadne_api::explanations::{ExplanationDto, ExplanationStatus};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::{Actor, AttentionReason, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
@@ -116,6 +116,28 @@ impl Changed {
     async fn newest(&self) -> ExplanationDto {
         self.h.get(&self.uri("explanation")).await
     }
+
+    /// Take the task's worktree off the disk, as a cleanup does.
+    fn remove_worktree(&self) {
+        sh(
+            &self.h.at("repo"),
+            &format!("git worktree remove --force '{}'", self.worktree.display()),
+        );
+    }
+
+    /// The worktrees cut for explanations that are on disk.
+    fn cuts(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.worktree.parent().unwrap().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("explain-")
+            })
+            .collect()
+    }
 }
 
 /// The stub's script with a turn that stays open until [`release`].
@@ -161,6 +183,15 @@ fn step(anchors: Value) -> Value {
 async fn ended(h: &Harness, session: &AgentSession) {
     eventually(TIMEOUT, "the explainer to end", async || {
         !h.session_status(session).await.is_live() && !h.agent_is_running(session)
+    })
+    .await;
+}
+
+async fn removed(h: &Harness, cut: &Path) {
+    let repo = h.at("repo");
+    eventually(TIMEOUT, "the cut worktree to go", async || {
+        !cut.exists()
+            && !sh(&repo, "git worktree list --porcelain").contains(&cut.display().to_string())
     })
     .await;
 }
@@ -269,27 +300,163 @@ async fn the_explainer_runs_on_the_pin_of_the_first_column() {
 }
 
 #[tokio::test]
-async fn a_task_with_nobody_on_its_first_column_or_with_no_worktree_starts_nothing() {
+async fn a_task_with_nobody_on_its_first_column_or_with_no_change_starts_nothing() {
     let t = Changed::new().await;
-    sh(
-        &t.h.at("repo"),
-        &format!("git worktree move '{}' ../moved", t.worktree.display()),
-    );
-    let refusal =
-        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
-            .await;
-    assert!(refusal.error.message.contains("worktree"));
-    sh(
-        &t.h.at("repo"),
-        &format!("git worktree move ../moved '{}'", t.worktree.display()),
-    );
     t.h.unstaff_column(&t.task, "develop").await;
     let refusal =
         t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
             .await;
     assert!(refusal.error.message.contains("no model"));
+    t.remove_worktree();
+    sh(
+        &t.h.at("repo"),
+        &format!("git branch -qD '{}'", t.task.branch),
+    );
+    let refusal =
+        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+            .await;
+    assert!(refusal.error.message.contains("does not exist"));
     t.h.error(get(&t.uri("explanation")), StatusCode::NOT_FOUND)
         .await;
+    assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+}
+
+#[tokio::test]
+async fn a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head() {
+    let t = Changed::on(harness().scheduler().await).await;
+    let repo = t.h.at("repo");
+    sh(
+        &repo,
+        &format!(
+            "git -c user.email=t@t -c user.name=t merge -q --no-ff -m land '{}'",
+            t.task.branch
+        ),
+    );
+    let merge = sh(&repo, "git rev-parse HEAD");
+    t.h.store
+        .transition_task(
+            &t.task.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            Some(&merge),
+        )
+        .await
+        .unwrap();
+    t.h.launcher
+        .cleanup_task(&t.task.id, true, true, false)
+        .await
+        .unwrap();
+    assert!(!t.worktree.exists());
+
+    let (explanation, session) = t.explained().await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert_eq!(t.cuts(), vec![cut.clone()]);
+    assert_eq!(explanation.head_sha, merge);
+    assert_eq!(sh(&cut, "git rev-parse HEAD"), merge);
+    assert_eq!(sh(&cut, "git rev-parse --abbrev-ref HEAD"), "HEAD");
+    let briefing = t.h.prompted(&session);
+    assert!(briefing.contains(&cut.display().to_string()), "{briefing}");
+    let task = t.h.store.get_task(&t.task.id).await.unwrap();
+    assert_eq!(task.worktree_path, None);
+    // A pass over the finished task cleans it up, and leaves the cut.
+    t.h.notify(&t.task.id);
+    t.h.flush_scheduler().await;
+    t.h.launcher
+        .cleanup_task(&t.task.id, true, true, false)
+        .await
+        .unwrap();
+    assert!(cut.exists());
+    assert!(t.h.agent_is_running(&session));
+
+    let steps = json!([step(json!([anchor("new.txt", 1, 4, "new")]))]);
+    let done: Value =
+        t.h.json(
+            submission(&explanation.id, &session.id, steps),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(done["status"], "done");
+    release(&t.h);
+    ended(&t.h, &session).await;
+    removed(&t.h, &cut).await;
+    assert_eq!(t.newest().await.status, ExplanationStatus::Done);
+}
+
+#[tokio::test]
+async fn a_cut_worktree_goes_when_its_explanation_fails() {
+    let t = Changed::on(harness().scheduler().await).await;
+    t.remove_worktree();
+    let (_, session) = t.explained().await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert!(cut.exists());
+    release(&t.h);
+    failed(&t.h, &t.uri("explanation")).await;
+    removed(&t.h, &cut).await;
+}
+
+#[tokio::test]
+async fn a_cut_worktree_goes_with_the_goal_of_its_task() {
+    let t = Changed::new().await;
+    t.remove_worktree();
+    let (_, session) = t.explained().await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    let goal = t.task.goal_id.clone().unwrap();
+    let (status, _) = t.h.send(post(&format!("/v1/goals/{goal}/cancel"))).await;
+    assert!(status.is_success());
+    assert!(cut.exists());
+    let (status, _) = t.h.send(delete(&format!("/v1/goals/{goal}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!cut.exists());
+}
+
+#[tokio::test]
+async fn a_start_that_fails_leaves_no_cut_worktree() {
+    let t = Changed::on(harness().scheduler().await).await;
+    t.remove_worktree();
+    let (_, session) = t.explained().await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(t.cuts(), vec![cut.clone()]);
+
+    release(&t.h);
+    failed(&t.h, &t.uri("explanation")).await;
+    removed(&t.h, &cut).await;
+
+    // Git adds the worktree, then its hook fails the command.
+    sh(
+        &t.h.at("repo"),
+        "printf '#!/bin/sh\necho refused-by-hook >&2\nexit 1\n' > .git/hooks/post-checkout && \
+         chmod +x .git/hooks/post-checkout",
+    );
+    let refusal =
+        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+            .await;
+    assert!(
+        refusal.error.message.contains("refused-by-hook"),
+        "{}",
+        refusal.error.message
+    );
+    assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+    let listed = sh(&t.h.at("repo"), "git worktree list --porcelain");
+    assert!(!listed.contains("explain-"), "{listed}");
+}
+
+#[tokio::test]
+async fn a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation() {
+    let t = Changed::new().await;
+    t.remove_worktree();
+    let (_, session) = t.explained().await;
+    let running = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    let left = running.with_file_name("explain-left");
+    sh(
+        &t.h.at("repo"),
+        &format!("git worktree add -q --detach '{}'", left.display()),
+    );
+    t.h.launcher.remove_stale_explanation_cuts().await.unwrap();
+    assert!(running.exists());
+    assert!(!left.exists());
 }
 
 /// The agent of the pin left the registry, so no process can start.

@@ -1379,12 +1379,26 @@ impl Launcher {
         }
         let (store, acp) = (self.store.clone(), self.acp.clone());
         let (session_id, task_id) = (session_id.to_string(), task_id.map(str::to_string));
+        // A submission ends its explainer here, and its cut worktree goes
+        // with the agent (044).
+        let cut = self
+            .store
+            .get_session(&session_id)
+            .await
+            .ok()
+            .and_then(|session| self.explanation_cut(&session));
+        let git = self.git.clone();
         tokio::spawn(async move {
             if let Some(turn_end) = turn_end {
                 turn_end.await;
             }
             match kill_gated_session(&store, &acp, &session_id).await {
-                Ok(reaped) => reaped.await,
+                Ok(reaped) => {
+                    reaped.await;
+                    if let Some(cut) = cut {
+                        remove_cut(&git, &cut).await;
+                    }
+                }
                 Err(e) => {
                     tracing::warn!(session = %session_id, error = %e, "killing the agent session failed");
                 }
@@ -1510,7 +1524,9 @@ impl Launcher {
             })
             .await?
         {
-            if self.acp.is_user_resumed(&session.id) {
+            // The worktree cut for an explanation goes with its
+            // explanation, not with its task (044).
+            if self.acp.is_user_resumed(&session.id) || self.explanation_cut(&session).is_some() {
                 continue;
             }
             if let Some(wt) = &session.worktree_path {
@@ -2350,6 +2366,73 @@ impl Launcher {
             .map_err(Into::into)
     }
 
+    /// Cut a detached worktree at `head` for an explanation of a task whose
+    /// own worktree is not on disk. A cut that fails leaves nothing behind.
+    pub(crate) async fn cut_explanation_worktree(
+        &self,
+        repo: &Path,
+        head: &str,
+    ) -> Result<PathBuf> {
+        let worktree = self.cfg.worktree_root.join(format!(
+            "{EXPLANATION_CUT_PREFIX}{}",
+            ariadne_core::id::new_id()
+        ));
+        std::fs::create_dir_all(&self.cfg.worktree_root)?;
+        if let Err(e) = self.git.add_detached_worktree(repo, &worktree, head).await {
+            // A failed hook leaves the worktree that Git added before it ran.
+            if worktree.exists() {
+                remove_cut(&self.git, &worktree).await;
+            }
+            self.git.prune_worktrees(repo).await.ok();
+            return Err(e);
+        }
+        Ok(worktree)
+    }
+
+    /// The worktree cut for the explanation of `session`, where it has one.
+    pub(crate) fn explanation_cut(&self, session: &AgentSession) -> Option<PathBuf> {
+        let worktree = PathBuf::from(session.worktree_path.as_deref()?);
+        self.is_explanation_cut(&worktree).then_some(worktree)
+    }
+
+    fn is_explanation_cut(&self, worktree: &Path) -> bool {
+        worktree.parent() == Some(self.cfg.worktree_root.as_path())
+            && worktree
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(EXPLANATION_CUT_PREFIX))
+    }
+
+    /// Remove the worktree of `cut`, whose explainer has no agent left.
+    pub(crate) async fn remove_explanation_cut(&self, cut: &Path) {
+        remove_cut(&self.git, cut).await;
+    }
+
+    /// Remove each cut worktree with no running explanation: what a daemon
+    /// that stopped left behind. Run once, before the daemon serves a start.
+    pub async fn remove_stale_explanation_cuts(&self) -> Result<()> {
+        let entries = match std::fs::read_dir(&self.cfg.worktree_root) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut running = Vec::new();
+        for session in self.store.unsettled_explainers().await? {
+            if let Some(explanation) = self.store.explanation_of_session(&session.id).await?
+                && explanation.is_running()
+            {
+                running.extend(self.explanation_cut(&session));
+            }
+        }
+        for entry in entries {
+            let worktree = entry?.path();
+            if self.is_explanation_cut(&worktree) && !running.contains(&worktree) {
+                remove_cut(&self.git, &worktree).await;
+            }
+        }
+        Ok(())
+    }
+
     /// End every explainer that reads in `worktree`, which is about to go.
     async fn end_explainers_in(&self, worktree: &Path) -> Result<()> {
         for session in self.store.unsettled_explainers().await? {
@@ -2370,7 +2453,24 @@ impl Launcher {
         kill_gated_session(&self.store, &self.acp, &session.id)
             .await?
             .await;
+        if let Some(cut) = self.explanation_cut(session) {
+            self.remove_explanation_cut(&cut).await;
+        }
         Ok(())
+    }
+}
+
+/// The start of the name of each worktree cut for an explanation (044).
+const EXPLANATION_CUT_PREFIX: &str = "explain-";
+
+/// Remove a worktree cut for an explanation. Git runs inside it, which needs
+/// no repository row. A failure waits for the next start of the daemon.
+async fn remove_cut(git: &GitManager, worktree: &Path) {
+    if !worktree.exists() {
+        return;
+    }
+    if let Err(e) = git.remove_worktree(worktree, worktree).await {
+        tracing::warn!(worktree = %worktree.display(), error = %e, "removing the explanation's worktree failed");
     }
 }
 
