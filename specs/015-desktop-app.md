@@ -452,8 +452,8 @@ Out: the daemon endpoints themselves (012).
 22b. The composer (`console/composer.tsx`) starts at one line and grows with
     newlines and pasted text to six lines, then scrolls inside. Send is an icon
     button with a tooltip at its right edge, aligned with its last line and never
-    wrapping under it, disabled while the draft is blank or the session is not
-    live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
+    wrapping under it, disabled while the draft is blank with no attachment (rule
+    22j) or the session is not live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
@@ -464,7 +464,8 @@ Out: the daemon endpoints themselves (012).
     of any newer draft, and gives the composer the keyboard. Refused messages are
     retained with the console's state (rule 99g), so Expand, Collapse and a
     change of tab keep them, and a send that fails after the pane was
-    replaced shows in the pane now mounted.
+    replaced shows in the pane now mounted. A refused message with attachments
+    goes back to the composer instead (rule 22m).
 22e. A plus menu beside the composer searches, by name and description, the
     agent's commands (rule 23c) and these actions: Switch agent/model, where
     the session's goal is not cancelled; Resume, only while the session is
@@ -582,7 +583,8 @@ Out: the daemon endpoints themselves (012).
     draft. Delete or Backspace removes it, Alt+Up and Alt+Down move it, and
     ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
     change shows a toast, and the console reads the queue again. A later change
-    of the queue takes no focus from another control
+    of the queue takes no focus from another control. A message with no text
+    shows `(attachments only)`
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
     `::removes, moves and sends a queued message from the keyboard`,
     `::takes a queued message back into the composer ahead of the draft`,
@@ -591,6 +593,43 @@ Out: the daemon endpoints themselves (012).
     `::shows a prompt typed during a turn only where the daemon lists it`,
     `::reads the queue again when a change is refused`,
     `::leaves the keyboard in the composer when the queue changes after a move`).
+22j. A message can carry attachments (rule 22 posts them as `attachments`, 012):
+    images, and paths of the session's working directory. The composer shows
+    each attachment of the draft by name, with a button that removes it. Send
+    takes a message of attachments alone. A message with no attachment has no
+    `attachments` field. The console's state keeps the attachments with the
+    draft (rule 99g)
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::attaches the images chosen in the file dialog, and removes one`,
+    `ui/src/features/sessions/console/composer.test.tsx::sends with Enter and the Send control, and keeps a newline, a composition and a paste`).
+22k. While the cursor is in a word that starts with `@`, a list shows the paths
+    that `GET /v1/sessions/{id}/console/files?query=` gives for the rest of the
+    word, or says "no matching file". The keys and the click are those of rule
+    23c. A picked path completes the word to `@path` and becomes a file
+    attachment. Removing the attachment leaves the text as it is
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
+    `::completes a path on a click, and says where no file matches`).
+22l. An image attaches by a paste in the composer, by a drop on the console, or
+    from the file dialog of the `Attach image` button, inside the message box.
+    A paste that also holds text pastes the text too. A drop of another file
+    says why it is refused. Where the session's `prompt_capabilities.image` is
+    false, the button is disabled with the reason "This agent takes no images.",
+    and a paste or a drop says the same. The Tauri window leaves drops to the
+    webview (`dragDropEnabled: false`)
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
+    `::lets the text beside a pasted image paste`,
+    `::attaches a dropped image, and says why it takes no other file`,
+    `::disables the image control with a reason where the agent takes no image`,
+    `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
+22m. A refused input shows its reason over the message box. It keeps the draft
+    and its attachments: a refused message with attachments goes back to the
+    composer, in front of any newer draft
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the draft and its attachments when the input is refused, and shows the reason`).
+22n. The transcript shows the images and the file rows of a sent message under
+    its text. In the packaged app, an image of the daemon shows from a `blob:`
+    URL, since rule 46 permits no image from the daemon's address
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::shows the attachments of a sent message in the transcript`,
+    `ui/src/features/sessions/trajectory/content-blocks.test.tsx::shows a daemon image of the packaged app from a blob: URL, which it frees after`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream
@@ -1300,6 +1339,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     from the app itself (`frame-src 'self'`), which is what lets the Dashboards
     screen's iframe (rule 37) open at all. It permits no objects, bases,
     embedded ancestors or evaluated script.
+46a. A file dropped where nothing takes it does not open in the webview
+    (`ui/src/hooks/use-ignore-file-drops.test.tsx::keeps the webview from opening a dropped file, and leaves a dragged text alone`).
 47. A click on an external `<a>`, anywhere in the app, opens it in the
     system's default browser instead of the webview, which otherwise ignores
     `target="_blank"` and has no opener wired in. The handler permits only

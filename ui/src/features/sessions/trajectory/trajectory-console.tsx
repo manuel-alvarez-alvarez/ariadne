@@ -42,7 +42,7 @@
  * loaded, then puts the place back.
  */
 
-import { skipToken, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query"
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -85,8 +85,17 @@ import { cn, describeError } from "@/lib/format"
 import { matchesShortcut } from "@/lib/shortcuts"
 import { useBaseUrl } from "@/stores/settings"
 
+import {
+  attachmentName,
+  type DraftAttachment,
+  imagesOf,
+  mentionAt,
+  NO_IMAGES,
+  readImage,
+  wireAttachment,
+} from "../console/attachments"
 import { PromptBox } from "../console/blocks"
-import { Composer, suggest } from "../console/composer"
+import { Composer, type Suggestions, suggest } from "../console/composer"
 import { ComposerMenu } from "../console/composer-menu"
 import {
   consoleViewKey,
@@ -303,6 +312,8 @@ function TrajectoryPane({
   const [suggested, setSuggested] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const [failed, setFailed] = useState<FailedSend[]>(() => readViewState(key).failed)
+  const [attachments, setAttachments] = useState(() => readViewState(key).attachments)
+  const [refusal, setRefusal] = useState(() => readViewState(key).refusal)
   // Another daemon or session in the same pane brings its own retained composer.
   const [loadedKey, setLoadedKey] = useState(key)
   if (loadedKey !== key) {
@@ -310,6 +321,8 @@ function TrajectoryPane({
     const kept = readViewState(key)
     setDraft(kept.draft)
     setFailed(kept.failed)
+    setAttachments(kept.attachments)
+    setRefusal(kept.refusal)
   }
   // A send that fails after this pane replaced another lands in the retained
   // state, and this pane follows it.
@@ -318,6 +331,10 @@ function TrajectoryPane({
     const read = () => {
       const kept = readViewState(key)
       setFailed(kept.failed)
+      // A refused input comes back to the draft, maybe from a pane now gone.
+      setDraft(kept.draft)
+      setAttachments(kept.attachments)
+      setRefusal(kept.refusal)
       setAnswering(kept.answering ?? null)
       setSeen(kept.permissions ?? NO_STEPS)
     }
@@ -547,9 +564,50 @@ function TrajectoryPane({
     description: command.description,
     hint: command.hint ?? undefined,
   }))
-  const suggestions =
-    live && !livePermission && !dismissed ? suggest(commands, draft, cursor) : undefined
-  const pickedSuggestion = Math.min(suggested, Math.max((suggestions?.length ?? 1) - 1, 0))
+  const offers = live && !livePermission && !dismissed
+  const matching = offers ? suggest(commands, draft, cursor) : undefined
+  const mention = offers && !matching ? mentionAt(draft, cursor) : undefined
+  const files = useQuery({
+    queryKey: qk.sessions.files(host, sessionId, mention?.query ?? ""),
+    queryFn: () =>
+      unwrap(
+        api(host).GET("/v1/sessions/{id}/console/files", {
+          params: { path: { id: sessionId }, query: { query: mention?.query ?? "" } },
+        }),
+      ),
+    enabled: mention !== undefined,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+  const suggestions: Suggestions | undefined = matching
+    ? {
+        label: "Slash commands",
+        empty: "no matching command",
+        items: matching.map((command) => ({
+          key: command.name,
+          title: `/${command.name}`,
+          description: command.description,
+          hint: command.hint,
+          pick: () => complete(command.name),
+        })),
+      }
+    : mention
+      ? {
+          label: "Files",
+          empty: files.isError
+            ? `could not list the files: ${describeError(files.error)}`
+            : files.data
+              ? "no matching file"
+              : "searching…",
+          waiting: files.isPending,
+          items: (files.data?.paths ?? []).map((path) => ({
+            key: path,
+            title: path,
+            pick: () => pickPath(path),
+          })),
+        }
+      : undefined
+  const pickedSuggestion = Math.min(suggested, Math.max((suggestions?.items.length ?? 1) - 1, 0))
 
   const loadOlder = useCallback(async () => {
     // The page starts at the history read whole, not at an older turn the
@@ -875,11 +933,15 @@ function TrajectoryPane({
   )
 
   const post = useCallback(
-    (text: string, now = false) =>
+    (text: string, now = false, attached: readonly DraftAttachment[] = []) =>
       unwrap(
         api(host).POST("/v1/sessions/{id}/console/input", {
           params: { path: { id: sessionId } },
-          body: now ? { text, delivery: "now" } : { text },
+          body: {
+            text,
+            ...(now ? { delivery: "now" as const } : {}),
+            ...(attached.length > 0 ? { attachments: attached.map(wireAttachment) } : {}),
+          },
         }),
       ),
     [host, sessionId],
@@ -910,22 +972,76 @@ function TrajectoryPane({
     }
   }, [draft])
 
-  /** Send one prompt: it shows queued until a turn holds it, and a refusal keeps it. */
-  function dispatch(text: string, now = false) {
+  /** Add to the draft of the console `owner`, shown or not. A path goes in once. */
+  function attach(owner: string, added: DraftAttachment[]) {
+    const held = readViewState(owner).attachments
+    const fresh = added.filter((one) => !held.some((other) => other.id === one.id))
+    updateViewState(owner, { attachments: [...held, ...fresh] })
+  }
+
+  function refuse(reason: string) {
+    updateViewState(keyRef.current, { refusal: reason })
+  }
+
+  /** Attach pasted, dropped or chosen images, where the agent takes them. */
+  function addImages(images: File[]) {
+    if (!live || images.length === 0) return
+    if (!sessionState?.prompt_capabilities.image) return refuse(NO_IMAGES)
+    const owner = keyRef.current
+    updateViewState(owner, { refusal: null })
+    Promise.all(images.map(readImage)).then(
+      (read) => attach(owner, read),
+      (error) => updateViewState(owner, { refusal: describeError(error) }),
+    )
+  }
+
+  function removeAttachment(id: string) {
+    const owner = keyRef.current
+    const kept = readViewState(owner).attachments.filter((one) => one.id !== id)
+    updateViewState(owner, { attachments: kept, refusal: null })
+    field.current?.focus()
+  }
+
+  /** Complete the `@word` at the cursor to `path`, and attach that path. */
+  function pickPath(path: string) {
+    if (!mention) return
+    const after = draft.slice(cursor)
+    const end = after.search(/\s/)
+    const rest = end === -1 ? "" : after.slice(end)
+    const head = `${draft.slice(0, mention.start)}@${path}`
+    const gap = /^\s/.test(rest) ? "" : " "
+    fill(`${head}${gap}${rest}`, head.length + 1)
+    updateViewState(keyRef.current, { refusal: null })
+    attach(keyRef.current, [{ id: `file:${path}`, type: "file", path }])
+  }
+
+  /**
+   * Send one prompt: it shows queued until a turn holds it. A refusal keeps it:
+   * with attachments it goes back to the composer, else it stays in the console.
+   */
+  function dispatch(text: string, now = false, attached: DraftAttachment[] = []) {
     sendCount += 1
     const id = `queued:${sendCount}`
-    setState((current) => queuePrompt(current, text, id, now))
+    setState((current) => queuePrompt(current, text, id, now, attached.map(attachmentName)))
     // The prompt shows at the end of main, and the tab that shows goes to its end too.
     scroll.follow("send")
     if (tabRef.current !== null) laneScroll(tabRef.current).follow("send")
     // A failure can land after the pane is gone: it goes to the retained state.
     const owner = keyRef.current
-    post(text, now).catch((error) => {
+    post(text, now, attached).catch((error) => {
       setState((current) => dequeuePrompt(current, id, text))
-      changeFailed(owner, (now) => [
-        ...now,
-        { id, text, message: `Could not send the prompt: ${describeError(error)}` },
-      ])
+      const message = `Could not send the prompt: ${describeError(error)}`
+      if (attached.length === 0) {
+        changeFailed(owner, (now) => [...now, { id, text, message }])
+        return
+      }
+      // In front of any newer draft, as Edit of a refused message puts it.
+      const newer = readViewState(owner)
+      updateViewState(owner, {
+        draft: [text, newer.draft].filter((one) => one.length > 0).join("\n"),
+        attachments: [...attached, ...newer.attachments],
+        refusal: message,
+      })
     })
   }
 
@@ -951,7 +1067,8 @@ function TrajectoryPane({
   function send(asked = false) {
     const text = draft
     if (!live) return
-    if (text.trim().length === 0) {
+    const blank = text.trim().length === 0
+    if (blank && attachments.length === 0) {
       // Sent now from an empty box, the first queued message goes. A request
       // that waits keeps its answer.
       const first = queued[0]
@@ -963,7 +1080,8 @@ function TrajectoryPane({
     if (heldForPermission()) return
     historyAt.current = null
     edit("", 0)
-    dispatch(text, asked && sendNow !== undefined)
+    updateViewState(keyRef.current, { attachments: [], refusal: null })
+    dispatch(blank ? "" : text, asked && sendNow !== undefined, attachments)
     field.current?.focus()
   }
 
@@ -1282,14 +1400,14 @@ function TrajectoryPane({
   /** The suggestion list's keys: Up and Down move, Enter completes. True when taken. */
   function suggestKey(event: KeyboardEvent): boolean {
     if (!suggestions) return false
-    const count = suggestions.length
+    const { items, waiting } = suggestions
+    const count = items.length
     if (event.key === "ArrowUp" && count > 0) setSuggested(Math.max(pickedSuggestion - 1, 0))
     else if (event.key === "ArrowDown" && count > 0)
       setSuggested(Math.min(pickedSuggestion + 1, count - 1))
     else if (event.key === "Enter" && !event.shiftKey && count > 0) {
-      const command = suggestions[pickedSuggestion]
-      if (command) complete(command.name)
-    } else return false
+      items[pickedSuggestion]?.pick()
+    } else if (!(event.key === "Enter" && !event.shiftKey && waiting)) return false
     event.preventDefault()
     return true
   }
@@ -1443,8 +1561,20 @@ function TrajectoryPane({
       })
     }
   }
-  const rootKeys = useRef({ onTranscriptKey })
-  rootKeys.current = { onTranscriptKey }
+  /** Files dropped anywhere on the console: the images attach (015, rule 22j). */
+  function onDrop(event: DragEvent) {
+    const dropped = Array.from(event.dataTransfer?.files ?? [])
+    if (dropped.length === 0) return
+    event.preventDefault()
+    if (!live) return
+    const images = imagesOf(dropped)
+    addImages(images)
+    if (images.length < dropped.length)
+      refuse("Only images can be dropped. Type @ to attach a file.")
+  }
+
+  const rootKeys = useRef({ onTranscriptKey, onDrop })
+  rootKeys.current = { onTranscriptKey, onDrop }
   useEffect(() => {
     const el = root.current
     if (!el) return
@@ -1503,12 +1633,20 @@ function TrajectoryPane({
     const onClick = (event: MouseEvent) => {
       if (event.target instanceof Element) items.select(event.target)
     }
+    const onDragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+    }
+    const onDrop = (event: DragEvent) => rootKeys.current.onDrop(event)
+    el.addEventListener("dragover", onDragOver)
+    el.addEventListener("drop", onDrop)
     el.addEventListener("keydown", onKey)
     el.addEventListener("keydown", onKeys)
     el.addEventListener("keydown", onSettings)
     el.addEventListener("focusin", onFocus)
     el.addEventListener("click", onClick)
     return () => {
+      el.removeEventListener("dragover", onDragOver)
+      el.removeEventListener("drop", onDrop)
       el.removeEventListener("keydown", onKey)
       el.removeEventListener("keydown", onKeys)
       el.removeEventListener("keydown", onSettings)
@@ -1549,7 +1687,9 @@ function TrajectoryPane({
   const prompts = useMemo(
     () => [
       ...typedPrompts(shown),
-      ...[...failed, ...(daemonQueued ?? []), ...state.queued].map((one) => one.text),
+      ...[...failed, ...(daemonQueued ?? []), ...state.queued]
+        .map((one) => one.text)
+        .filter((text) => text.length > 0),
     ],
     [shown, failed, daemonQueued, state.queued],
   )
@@ -1728,7 +1868,13 @@ function TrajectoryPane({
                 {/* The daemon's queue has its own list, over the composer. */}
                 {state.queued.map((prompt) => (
                   <div key={prompt.id} data-block="prompt">
-                    <PromptBox text={prompt.text} queued />
+                    <PromptBox text={prompt.text} queued>
+                      {prompt.attachments.length > 0 ? (
+                        <p className="font-mono text-xs break-words text-muted-foreground">
+                          {prompt.attachments.join(" · ")}
+                        </p>
+                      ) : null}
+                    </PromptBox>
                   </div>
                 ))}
                 {questionsError ? (
@@ -1803,10 +1949,14 @@ function TrajectoryPane({
         child={undefined}
         suggestions={suggestions}
         picked={pickedSuggestion}
+        attachments={attachments}
+        refusal={refusal}
+        takesImages={sessionState?.prompt_capabilities.image === true}
+        onImages={addImages}
+        onRemoveAttachment={removeAttachment}
         onChange={edit}
         onSelect={setCursor}
         onKeyDown={onFieldKey}
-        onPick={(command) => complete(command.name)}
         onSend={() => send()}
         sendNow={sendNow}
         onSendNow={() => send(true)}

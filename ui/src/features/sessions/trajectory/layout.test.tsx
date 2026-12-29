@@ -309,15 +309,35 @@ it("draws the description and the hint of a command at the full muted colour", (
       live
       running={false}
       child={undefined}
-      suggestions={[
-        { name: "first", description: "Does the first", hint: "<path>" },
-        { name: "second", description: "Does the second", hint: "<name>" },
-      ]}
+      suggestions={{
+        label: "Slash commands",
+        empty: "no matching command",
+        items: [
+          {
+            key: "first",
+            title: "/first",
+            description: "Does the first",
+            hint: "<path>",
+            pick() {},
+          },
+          {
+            key: "second",
+            title: "/second",
+            description: "Does the second",
+            hint: "<name>",
+            pick() {},
+          },
+        ],
+      }}
       picked={0}
+      attachments={[]}
+      refusal={null}
+      takesImages
+      onImages={() => {}}
+      onRemoveAttachment={() => {}}
       onChange={() => {}}
       onSelect={() => {}}
       onKeyDown={() => {}}
-      onPick={() => {}}
       onSend={() => {}}
       sendNow={undefined}
       onSendNow={() => {}}
