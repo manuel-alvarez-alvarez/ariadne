@@ -56,6 +56,14 @@ impl BaseFetches {
         }
     }
 
+    /// How many reads are at a fetch now, the one that runs it included.
+    /// A test waits for this before it lets a held fetch end.
+    pub fn readers(&self) -> usize {
+        let slots = self.slots.lock().expect("base fetches");
+        // The map holds each slot once; each read holds it once more.
+        slots.values().map(|slot| Arc::strong_count(slot) - 1).sum()
+    }
+
     /// The answer of the last fetch of `branch` while it stands, else of
     /// `fetch`, which runs once however many reads ask at the same time.
     pub(crate) async fn get(
@@ -127,6 +135,25 @@ mod tests {
         }
     }
 
+    /// [`gated`], then failing.
+    fn unreachable(
+        count: &Arc<AtomicUsize>,
+        open: watch::Receiver<bool>,
+    ) -> impl Future<Output = Result<Option<String>>> + use<> {
+        let fetch = gated(count, open);
+        async move {
+            fetch.await?;
+            Err(anyhow!("no route").context("cannot fetch"))
+        }
+    }
+
+    /// Wait until `readers` reads are at a fetch.
+    async fn arrived(fetches: &BaseFetches, readers: usize) {
+        while fetches.readers() < readers {
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_fetch_stands_for_30_seconds() {
         let fetches = BaseFetches::default();
@@ -180,6 +207,8 @@ mod tests {
             start(gated(&count, gate.clone())),
             start(gated(&count, gate)),
         ];
+        // The fetch of the read that went away, and the three that wait.
+        arrived(&fetches, 4).await;
         open.send(true).unwrap();
 
         for read in waiting {
@@ -188,20 +217,29 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_failed_fetch_answers_its_message_to_each_read_of_its_time() {
+    #[tokio::test]
+    async fn a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time() {
         let fetches = BaseFetches::default();
         let count = Arc::new(AtomicUsize::new(0));
-        for _ in 0..2 {
-            let fetch = counted(&count);
-            let failed = fetches
-                .get(main_branch(), async move {
-                    fetch.await?;
-                    Err(anyhow!("no route").context("cannot fetch"))
-                })
-                .await
-                .unwrap_err();
-            assert_eq!(format!("{failed:#}"), "cannot fetch: no route");
+        let (open, gate) = watch::channel(false);
+        let waiting = [(); 3].map(|()| {
+            let fetches = fetches.clone();
+            let fetch = unreachable(&count, gate.clone());
+            tokio::spawn(async move { fetches.get(main_branch(), fetch).await })
+        });
+        arrived(&fetches, 3).await;
+        open.send(true).unwrap();
+
+        let mut answers = Vec::new();
+        for read in waiting {
+            answers.push(read.await.unwrap());
+        }
+        answers.push(fetches.get(main_branch(), unreachable(&count, gate)).await);
+        for answer in answers {
+            assert_eq!(
+                format!("{:#}", answer.unwrap_err()),
+                "cannot fetch: no route"
+            );
         }
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }

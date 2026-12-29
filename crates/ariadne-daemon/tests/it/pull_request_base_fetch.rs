@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
-use crate::common::{Harness, QUIET, TIMEOUT, acp, eventually, get, post, sh};
+use crate::common::{Harness, TIMEOUT, acp, eventually, get, post, sh};
 use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, idle_session, push, repository, script, the_request,
 };
@@ -72,6 +72,34 @@ impl Reviewed {
     fn fetches(&self) -> usize {
         std::fs::read_to_string(self.h.at("fetches")).map_or(0, |log| log.lines().count())
     }
+
+    /// Read the diff three times and the tree once, all at the same time.
+    /// The fetch holds until every read is at it, then runs `serve`.
+    async fn simultaneous_reads(&self, serve: &str) -> ([String; 3], Value) {
+        let gate = self.h.at("gate");
+        // The held fetch also ends with the test's home.
+        self.count_fetches(&format!(
+            "while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.01; done && {serve}",
+            self.h.at("").display(),
+            gate.display()
+        ));
+        let open_the_gate = async {
+            eventually(TIMEOUT, "every read to reach the held fetch", async || {
+                self.h.state.base_fetches.readers() == 4 && self.fetches() > 0
+            })
+            .await;
+            std::fs::write(&gate, "").unwrap();
+        };
+        let tree_uri = self.uri("tree");
+        let (first, second, third, tree, ()) = tokio::join!(
+            self.diff(),
+            self.diff(),
+            self.diff(),
+            self.h.get::<Value>(&tree_uri),
+            open_the_gate,
+        );
+        ([first, second, third], tree)
+    }
 }
 
 /// Commit `name` on the head of the worktree at `dir`, and answer the commit.
@@ -116,35 +144,29 @@ async fn the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base() 
 #[tokio::test]
 async fn simultaneous_reads_of_a_request_run_one_fetch_of_its_base() {
     let r = reviewed().await;
-    let gate = r.h.at("gate");
-    // The fetch holds until the gate opens, and ends with the test's home.
-    r.count_fetches(&format!(
-        "while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.01; done && git-upload-pack",
-        r.h.at("").display(),
-        gate.display()
-    ));
 
-    let open_the_gate = async {
-        eventually(TIMEOUT, "the fetch to start", async || r.fetches() > 0).await;
-        tokio::time::sleep(QUIET).await;
-        assert_eq!(r.fetches(), 1, "the other reads wait for that fetch");
-        std::fs::write(&gate, "").unwrap();
-    };
-    let tree_uri = r.uri("tree");
-    let (first, second, third, tree, ()) = tokio::join!(
-        r.diff(),
-        r.diff(),
-        r.diff(),
-        r.h.get::<Value>(&tree_uri),
-        open_the_gate,
-    );
-    for diff in [first, second, third] {
+    let (diffs, tree) = r.simultaneous_reads("git-upload-pack").await;
+
+    for diff in diffs {
         assert!(diff.contains("+++ b/b.txt"), "{diff}");
     }
     assert_eq!(
         tree["entries"].as_array().map(|e| e.is_empty()),
         Some(false)
     );
+    assert_eq!(r.fetches(), 1);
+}
+
+#[tokio::test]
+async fn simultaneous_reads_of_a_request_share_a_failed_fetch_of_its_base() {
+    let r = reviewed().await;
+    // The tracking ref sits on the request's head, the local `main` behind it.
+    sh(&r.path, "git update-ref refs/remotes/origin/main fix");
+
+    let (diffs, tree) = r.simultaneous_reads("false").await;
+
+    assert_eq!(diffs, ["", "", ""], "the tracking ref stands");
+    assert_eq!(tree["base_sha"], tree["head_sha"]);
     assert_eq!(r.fetches(), 1);
 }
 

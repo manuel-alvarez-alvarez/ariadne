@@ -750,9 +750,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - Rule 27, reads at the same time run one fetch, though the first of them goes away:
   `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_run_one_fetch_of_its_base`,
   `base_fetch.rs::tests::a_read_that_goes_away_leaves_its_fetch_to_the_reads_that_wait`.
+- Rule 27, reads at the same time share a failed fetch:
+  `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_share_a_failed_fetch_of_its_base`.
 - Rule 27, a failed fetch stands too, and the read takes the refs on disk:
   `pull_request_base_fetch.rs::a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk`,
-  `base_fetch.rs::tests::a_failed_fetch_answers_its_message_to_each_read_of_its_time`.
+  `base_fetch.rs::tests::a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time`.
 - A checkout with no such remote reads the refs on disk:
   `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
 
