@@ -357,19 +357,28 @@ describe("pull request session events", () => {
 
   // The daemon answers `409` while no session holds a worktree: a session that starts ends it.
   it("reads again a worktree read that failed", async () => {
-    const queryClient = withPullRequest()
-    const key = qk.pullRequests.tree("local", "pull-7")
-    await queryClient.prefetchQuery({
-      queryKey: key,
-      queryFn: () => Promise.reject(new Error("no worktree")),
-    })
+    const watched = aSession({ pull_request_id: "pull-42" })
+    const events: DomainEvent[] = [
+      { event: "session_created", data: watched },
+      { event: "session_updated", data: watched },
+      { event: "pull_requests_changed", data: { repository_id: "repo" } },
+    ]
+    for (const event of events) {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const read = vi.fn(() => Promise.reject(new Error("no worktree")))
+      // As the Changes tab holds it: only an active read is fetched again.
+      const observer = new QueryObserver(queryClient, {
+        queryKey: qk.pullRequests.tree("local", "pull-42"),
+        queryFn: read,
+      })
+      const unsubscribe = observer.subscribe(() => {})
+      await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true))
 
-    dispatch(queryClient, {
-      event: "session_created",
-      data: aSession({ pull_request_id: "pull-7" }),
-    })
+      dispatch(queryClient, event)
 
-    expect(stale(queryClient, key)).toBe(true)
+      expect(read, event.event).toHaveBeenCalledTimes(2)
+      unsubscribe()
+    }
   })
 
   it("leaves the pull requests alone for a session that watches none", () => {
