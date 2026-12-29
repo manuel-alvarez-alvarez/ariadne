@@ -9,6 +9,7 @@ tests:
   - crates/ariadne-store/src/events.rs
   - crates/ariadne-store/tests/plan_facts_migration.rs
   - crates/ariadne-store/tests/notice_facts_migration.rs
+  - crates/ariadne-store/tests/permission_facts_migration.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/src/trajectory/fold.rs
   - crates/ariadne-daemon/src/trajectory/read.rs
@@ -67,8 +68,8 @@ Out:
    whether it gives a preview and carries diffs, never the output itself; a message's `item_id`; a subagent announcement's id and state; a
    question's or a legacy request's id; a diagnosis's error; a stop's
    reason; a compaction's id; a plan event's ACP `plan_id`; a notice's
-   severity; a permission request's options and whether it
-   names an Ariadne tool; and a reply's option, decider and label. Facts are
+   severity; a permission request's options, whether it
+   names an Ariadne tool, and whether the daemon answers it itself; and a reply's option, decider and label. Facts are
    ids, states and kinds alone: no attention step's content is copied there,
    so a permission, a question and an error show from their payloads. The
    user decided this, through the orchestrator.
@@ -86,7 +87,9 @@ Out:
    comes with a migration that clears the facts of that kind and the row of
    the fill, so the fill runs again on those rows alone. Migration 0032 does
    this for `plan_update` and `plan_removed`, whose facts now name the plan,
-   and migration 0033 for `notice`, whose facts now name its severity.
+   migration 0033 for `notice`, whose facts now name its severity, and
+   migration 0059 for `permission_request`, whose facts now say whether the
+   daemon answers it itself.
 7. The fill is safe to stop. It reads 500 rows a batch, each batch in a
    transaction of its own, through a partial index of the rows with no
    facts. A fill that stops keeps its finished batches and goes on from the
@@ -101,16 +104,19 @@ Out:
 9. A turn opens on each stored `user_prompt_submit`. The id of the turn is
    the id of that event. Its prompt carries the content the agent read and
    `text`, the text as it was submitted: the first turn of a launch carries
-   the seat brief in its content, ahead of that text. The events of a
+   the seat brief in its content, ahead of that text, where the agent takes
+   no system prompt (006 rule 2). The events of a
    session before its first prompt are a turn with no prompt, opened by the
    first event that is not a lifecycle note.
    Lifecycle notes alone before the first prompt open no turn.
    `brief` holds that seat brief, as its own field, for each prompt that
-   carried one, and is null for each other prompt. The prompt of the first
-   turn after a launch or a model switch carries one. The note of a
+   carried one, and is null for each other prompt. Where the brief goes in a
+   turn, the prompt of the first turn after a launch or a model switch
+   carries one. Where the brief goes as the system
+   prompt, the first prompt stores it as `brief`, and its content holds none. The note of a
    cancelled turn, which may stand before the brief in the content, is not
    part of it. `content` and `text` keep their values. The daemon reads
-   `brief` from the stored fields `prompt` and `text`: it is what `prompt`
+   `brief` from that stored field, else from `prompt` and `text`: it is what `prompt`
    holds ahead of `text`. So a prompt stored before this field has its
    `brief`, and no store migration runs.
 10. An event joins the running turn. Where no turn runs, it joins the newest
@@ -136,7 +142,7 @@ Out:
     It is null when no tool in the main lane is active or the turn ended.
 15. `answer` is the content of the newest message of the session's own agent
     in the turn. `answer_step_id` names that message step, or is null.
-    A `user_message` (021, rule 26) is a `message` step of its turn with the
+    A `user_message` (021, rule 28) is a `message` step of its turn with the
     `source` `console`. It opens no turn and is never the answer. The
     agent's own messages carry no `source`
     (`send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
@@ -206,7 +212,7 @@ Out:
     An update with no open call opens a step. A `tool_call_abandoned` ends
     its call `cancelled` for the reason `cancelled`, and `interrupted` for
     every other reason (rule 4). A pending call reads as `running` while its turn runs.
-    A call waiting for permission stays `pending`. A new open shows a running call with the
+    A call waiting for permission from a person stays `pending`. A new open shows a running call with the
     status of its newest stored progress and the preview of the newest
     stored update that gives one (rule 22).
 22. A call keeps the fields that an update does not send again. A cold
@@ -232,6 +238,11 @@ Out:
     call it asks about names it in `permission`. `permission.replied` answers
     the newest pending permission of the session. A daemon allow of one of
     Ariadne's own tools removes the step with an `item_remove`, as in 008.
+    A request with `waiting: false` is one the daemon answers itself (`auto`,
+    `ai`, `learned` or `plan`), and it waits on nobody. Its step opens
+    `answered` with a null `answer`, which the reply fills in. It is never in
+    `attention`, and its call stays `running`. `ariadne session logs
+    -f` prints it with its answer.
 24. A native `question` (021, rule 21) opens a `question` step. Its
     `question` is the message, and its `hint` and `options` are the title and
     the choices of the form's first field that offers choices.
@@ -309,7 +320,9 @@ Out:
     - A `plan` of the old kind carries no `plan_id`. It replaces the one
       old-form plan of its lane.
     - A `plan_removed` marks the plan of its lane and `plan_id` removed. A
-      later `plan_update` of that `plan_id` opens it again.
+      later `plan_update` of that `plan_id` opens it again. A `markdown`
+      plan is removed the same way, and keeps its text until then. The
+      consoles show an open `markdown` plan (008, rule 54; 015, rule 99a).
     - Each change is a `plan_upsert` with the whole plan, and the turn that
       made it.
 
@@ -325,7 +338,7 @@ Out:
       reads it after it follows the console, so a change after that read
       reaches it live.
     - `send_now` is `steer` where the `steering` of the display state is
-      true, and `interrupt` everywhere else (021, rule 26;
+      true, and `interrupt` everywhere else (021, rule 28;
       `send_now.rs::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`).
     - A live `display_state_update` sets each field it carries, and a
       change is a `session_patch`.
@@ -484,9 +497,13 @@ Out:
       input's `cwd`, `workdir` or `working_directory`; `output`, the
       call's output text (rule 51); `exit_code`, the
       `rawOutput`'s `exit_code`, `exitCode` or `metadata.exit`, else
-      `_meta.terminal_exit.exit_code`; and `truncated`. An output longer
+      `_meta.terminal_exit.exit_code`; `signal`, the
+      `_meta.terminal_exit.signal`, absent where the agent names none; and
+      `truncated`. Where the input names no directory, `cwd` is
+      `_meta.terminal_info.cwd`. An output longer
       than one megabyte keeps its last megabyte, where the result and the
-      errors are, and `truncated` is true.
+      errors are, and `truncated` is true. `truncated` is also true where
+      the output is the terminal's and the runtime cut it (021, rule 7).
       Remove a code fence that wraps the whole output, including an empty fenced block.
       Treat CRLF as a line ending.
       On each line, keep the text after its last remaining carriage return.
@@ -521,7 +538,21 @@ Out:
       the query of a title `Search for '<query>'` or `Search for '<query>'
       in <path>`, as Codex names a search it ran in a shell; and the output
       text. `fetch` is `fetch`: the input's `url`, and the output text.
-    - Every other kind is `generic`: the call's content blocks, with a
+    - A call of another kind that runs in a terminal keeps its `detail` by
+      its kind, and adds `terminal`: the fields of `command` without `type`.
+      Its `output` is the `_meta.terminal_output` data; empty data is no
+      terminal output. For `edit` and
+      `generic`, it is else the `rawOutput` text. It runs in a terminal where
+      its content has a `terminal` entry, or its `_meta` has
+      `terminal_info`, `terminal_output`, `terminal_output_delta` or
+      `terminal_exit`. The text of its `file`, `search` or `fetch` detail is
+      then what the call reports, never the terminal output. A call with no
+      terminal has no `terminal`.
+    - The `output` of `execute` with a terminal output is that output and
+      the text of the content entries: the longer one where one holds the
+      other, else the terminal output and then the text. `rawOutput` does
+      not add to it.
+    - Every other call is `generic`: the call's content blocks, with a
       `blob` URL that names the event that last set the content.
     - `language` is the name the web console's highlighter knows for the
       file's extension, such as `rust` or `typescript`, or none.
@@ -667,6 +698,11 @@ Out:
    `read.rs::a_cold_read_holds_the_commands_the_agent_offered`.
 12. Attention, permission answers and native questions (rules 16, 23, 24):
    `fold.rs::attention_keeps_what_waits_and_the_errors_of_closed_turns`.
+   A request the daemon answers itself never waits, warm, cold or in the
+   detail: `fold.rs::a_permission_the_daemon_answers_never_waits`,
+   `read.rs::a_cold_read_holds_no_permission_the_daemon_answers_as_waiting`,
+   `detail.rs::a_pending_call_executes_unless_it_waits_for_a_permission` and
+   `ariadne-console::trajectory::print::tests::a_step_is_settled_once_it_stops_changing`.
 13. Lifecycle notes stay in a running turn or start the next turn.
     Lifecycle notes alone before the first prompt create no turn (rules 9, 10, 11, 26):
     `fold.rs::lifecycle_events_are_notes_and_a_restart_interrupts_the_turn` and
@@ -772,6 +808,18 @@ Out:
     `detail.rs::an_edit_gives_each_file_its_texts_its_diff_and_its_language`,
     `detail.rs::a_read_gives_its_path_first_line_language_and_text` and
     `detail.rs::a_search_and_a_fetch_give_their_subject_and_their_result`.
+    A call of another kind that runs in a terminal gives its own detail and
+    its terminal (rule 50):
+    `tests/it/acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`,
+    `::an_edit_in_a_terminal_gives_its_diff_and_its_terminal` and
+    `::a_read_in_a_terminal_gives_its_file_and_its_terminal`. A command keeps
+    its terminal output beside a text block, and output over the limit says
+    it was cut:
+    `::a_command_with_a_text_block_keeps_its_terminal_output` and
+    `::terminal_output_over_one_megabyte_keeps_its_end`.
+    An empty terminal output leaves the `rawOutput` text (rule 50):
+    `::a_command_with_an_empty_terminal_output_gives_its_raw_output` and
+    `::an_edit_with_an_empty_terminal_output_gives_its_raw_output`.
 52. A call's events end with its turn and leave out other calls, and a
     long call loads its opener and its newest updates (rule 49):
     `detail.rs::a_call_ends_at_the_end_of_its_turn_and_skips_other_calls` and
@@ -883,6 +931,9 @@ Out:
     facts of the notices stored before it (rules 3, 6):
     `event_facts.rs::a_notice_names_its_severity` and
     `notice_facts_migration.rs::the_upgrade_fills_the_severity_of_older_notices`.
+    The upgrade marks each older request that the daemon answers itself
+    (rules 6, 23):
+    `permission_facts_migration.rs::the_upgrade_marks_the_older_requests_the_daemon_answers`.
 79. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold `notices` and
     `notices_more`: `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
 80. A compaction completed in a turn that a subagent query skips, behind
@@ -941,6 +992,8 @@ Out:
     the field reads the same (rule 9):
     `fold.rs::a_prompt_holds_the_seat_brief_ahead_of_its_text` and
     `seat_brief.rs::a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried`.
+    A brief that went as the system prompt is on the first prompt alone:
+    `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`.
 92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
     the schema requires each of them (rules 9, 33):
     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
@@ -1006,6 +1059,15 @@ their calls.
     proves each read path. `fold.rs::a_streamed_message_takes_its_place_at_its_whole`
     proves a streamed message against a replay. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
     proves older hosts. The committed API pair test proves the schema.
+104. Rule 11's reason for a `refusal`, `max_tokens` or `max_turn_requests`
+    stop: `fold.rs::a_turn_that_stops_for_a_limit_or_a_refusal_keeps_the_reason`
+    proves the state and the kept reason. The consoles show it as 008 rule 41
+    and 015 rule 90 give.
+
+104. Rule 32, a `markdown` plan: its text and path hold in the snapshot, and
+    a `plan_removed` removes it, a later update opens it again:
+    `fold.rs::a_markdown_plan_is_removed_by_its_plan_id_and_keeps_its_text_until_then`
+    and `trajectory_acp.rs::the_updates_of_a_plan_change_it_in_place_and_a_removed_plan_is_marked`.
 
 ## Known gap
 

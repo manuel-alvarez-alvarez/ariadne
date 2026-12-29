@@ -8,12 +8,13 @@ use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
-use ariadne_store::{AgentSession, SessionFilter, Task, TaskFilter};
+use ariadne_store::{AgentSession, SessionFilter, Store, StoreError, Task, TaskFilter};
 
 use crate::agents::prompts;
 use crate::launcher;
 
 use super::SPAWN_RETRY_BUDGET;
+use super::starts::{Item, Rank, Start};
 
 /// Why a task starts on the branches of its unfinished upstreams (001 rule
 /// 10): each one by title and branch.
@@ -26,6 +27,44 @@ fn stacked_start(upstreams: &[Task]) -> String {
         "every upstream passed review; the task starts on their branches: {}",
         named.join(", ")
     )
+}
+
+/// The upstreams a task starts stacked on (001 rule 10): every
+/// dependency that has not finished, once each of them stands in the
+/// last column of its workflow. `None` while one has still to pass its
+/// review, where one runs on a host or in another repository, whose
+/// branch is not in this task's repository, where every one finished,
+/// or where the workflow of one does not end in a `request-merged`
+/// column: such a task waits for every upstream to finish.
+pub(crate) async fn stacked_upstreams(
+    store: &Store,
+    task: &Task,
+) -> Result<Option<Vec<Task>>, StoreError> {
+    let unfinished = store.task_dependencies_unfinished(&task.id).await?;
+    if unfinished.is_empty()
+        || unfinished
+            .iter()
+            .any(|upstream| upstream.is_far() || upstream.repo_id != task.repo_id)
+    {
+        return Ok(None);
+    }
+    for id in store.list_task_dependencies(&task.id).await? {
+        let upstream = store.get_task(&id).await?;
+        let steps = store.task_steps(&upstream).await?;
+        let Some(last) = steps.last() else {
+            return Ok(None);
+        };
+        if last.gate.as_deref() != Some(StepGate::RequestMerged.as_str()) {
+            return Ok(None);
+        }
+        if upstream.status() != TaskStatus::Finished
+            && (upstream.status() != TaskStatus::InProgress
+                || upstream.step.as_ref() != Some(&last.id))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(unfinished))
 }
 
 /// Why a request column waits (030): its request opens once every upstream
@@ -68,6 +107,7 @@ impl super::Scheduler {
     /// owes.
     async fn reconcile_steps(&mut self, mut task: Task) -> anyhow::Result<()> {
         if task.status().is_terminal() {
+            self.starts.forget(&task.id);
             self.store.set_task_wait(&task.id, None).await?;
         }
         match task.status() {
@@ -131,10 +171,13 @@ impl super::Scheduler {
                 let reason = if self.store.task_dependencies_merged(&task.id).await? {
                     info!(task = %task.id, "dependencies finished, task ready");
                     None
-                } else if let Some(upstreams) = self.stacked_upstreams(&task).await? {
+                } else if let Some(upstreams) = stacked_upstreams(&self.store, &task).await? {
                     info!(task = %task.id, "every upstream passed review, task ready on their branches");
                     Some(stacked_start(&upstreams))
                 } else {
+                    // A task that was ready and waited for a host waits for
+                    // its dependencies again.
+                    self.store.set_task_wait(&task.id, None).await?;
                     return Ok(());
                 };
                 task = self
@@ -147,6 +190,14 @@ impl super::Scheduler {
                         None,
                     )
                     .await?;
+            }
+            // A task that waits for its host ends as one that waits for its
+            // dependencies does.
+            TaskStatus::Ready
+                if self.store.task_unplaced(&task.id).await?
+                    && self.fail_blocked(&task).await? =>
+            {
+                return Ok(());
             }
             // A task started on its upstream branches ends as a waiting one
             // does when one of them fails or is cancelled.
@@ -170,12 +221,19 @@ impl super::Scheduler {
         {
             return Ok(());
         }
+        // The host of a task that names none is chosen now, when it can start
+        // (037). The task comes back here once this daemon is its host.
+        if task.status() == TaskStatus::Ready && self.store.task_unplaced(&task.id).await? {
+            self.launcher.placements.ask(&task.id);
+            return Ok(());
+        }
         if task.status() == TaskStatus::Ready {
-            let _admission = self.launcher.cfg.portable.admission.read().await;
+            let portable = self.launcher.cfg.portable.clone();
+            let _admission = portable.admission.read().await;
             if !self.launcher.cfg.portable.allows_task(&task.id) {
                 return Ok(());
             }
-            if self.held_back(&task, true).await? {
+            if self.task_held(&task, true, None).await? {
                 return Ok(());
             }
             // A task starts on its first column and walks every one of them,
@@ -292,9 +350,19 @@ impl super::Scheduler {
         });
         // A column that has no agent up, or whose agent has not had its
         // briefing yet, starts here: a held host starts it once the hold
-        // lifts. An agent at work on its column goes on.
-        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
-        if self.held_back(&task, starts).await? {
+        // lifts. An agent at work on its column goes on, and so does one
+        // that has its briefing in its queue.
+        let starts = match live {
+            Some(session) => {
+                !self.starts.has_entry(&task.id, &entry.id, session)
+                    && !self.store.step_briefed(&entry.id).await?
+            }
+            None => true,
+        };
+        if self
+            .task_held(&task, starts, live.map(|s| s.id.as_str()))
+            .await?
+        {
             return Ok(());
         }
         let launched = live.is_none();
@@ -358,11 +426,7 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            let handed = self
-                .launcher
-                .acp
-                .send_step(&session.id, &entry.id, briefing);
-            self.handed(&session, handed);
+            self.hand_entry(&task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
         let resume =
@@ -425,8 +489,17 @@ impl super::Scheduler {
         let live = sessions.iter().rev().find(|s| {
             s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
         });
-        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
-        if self.held_back(task, starts).await? {
+        let starts = match live {
+            Some(session) => {
+                !self.starts.has_entry(&task.id, &entry.id, session)
+                    && !self.store.step_briefed(&entry.id).await?
+            }
+            None => true,
+        };
+        if self
+            .task_held(task, starts, live.map(|s| s.id.as_str()))
+            .await?
+        {
             return Ok(());
         }
         let launched = live.is_none();
@@ -471,11 +544,7 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            let handed = self
-                .launcher
-                .acp
-                .send_step(&session.id, &entry.id, briefing);
-            self.handed(&session, handed);
+            self.hand_entry(task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
         let resume = prompts::task_resume(task);
@@ -502,25 +571,41 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// Hold back a task that `starts` work while this host is over a hold
-    /// limit (037): keep why it waits, and answer true. Nothing is spent of
-    /// its launch budget and no watchdog runs for it, since nothing of it is
-    /// at work. Otherwise clear the wait and answer false.
-    pub(super) async fn held_back(&self, task: &Task, starts: bool) -> anyhow::Result<bool> {
-        let reason = self
-            .launcher
-            .cfg
-            .load
-            .held_reason()
-            .filter(|_| starts)
-            .map(|held| crate::host_load::waiting_reason(&held));
-        self.store
-            .set_task_wait(&task.id, reason.as_deref())
-            .await?;
-        if let Some(reason) = &reason {
-            debug!(task = %task.id, %reason, "the host holds new work, the task waits");
+    /// [`Self::held_back`] for a task that `starts` work on its column, in
+    /// the session `live` where its agent is up.
+    async fn task_held(
+        &mut self,
+        task: &Task,
+        starts: bool,
+        live: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let place = (Rank::of_task(task), Item::Task(task.id.clone()));
+        self.held_back(task, place, starts.then_some(Start::Work), live)
+            .await
+    }
+
+    /// Hand the agent of a column the briefing of the entry `entry`. A column
+    /// that an agent already up starts paces the next start, as the launch of
+    /// an agent does.
+    fn hand_entry(
+        &mut self,
+        task: &Task,
+        session: &AgentSession,
+        entry: &str,
+        briefing: String,
+        launched: bool,
+    ) {
+        let handed = self.launcher.acp.send_step(&session.id, entry, briefing);
+        if !self.handed(session, handed) || self.starts.has_entry(&task.id, entry, session) {
+            return;
         }
-        Ok(reason.is_some())
+        self.starts.entry_handed(&task.id, entry, session);
+        if !launched {
+            self.launcher
+                .cfg
+                .load
+                .agent_started(tokio::time::Instant::now());
+        }
     }
 
     /// Count an attempt at giving this task an agent that came to nothing, and
@@ -585,7 +670,7 @@ impl super::Scheduler {
     /// stack holds.
     async fn wait_for_dependencies(&self, task: &Task) -> anyhow::Result<bool> {
         if self.store.task_dependencies_merged(&task.id).await?
-            || self.stacked_upstreams(task).await?.is_some()
+            || stacked_upstreams(&self.store, task).await?.is_some()
         {
             return Ok(false);
         }
@@ -600,41 +685,6 @@ impl super::Scheduler {
             )
             .await?;
         Ok(true)
-    }
-
-    /// The upstreams a task starts stacked on (001 rule 10): every
-    /// dependency that has not finished, once each of them stands in the
-    /// last column of its workflow. `None` while one has still to pass its
-    /// review, where one runs on a host or in another repository, whose
-    /// branch is not in this task's repository, where every one finished,
-    /// or where the workflow of one does not end in a `request-merged`
-    /// column: such a task waits for every upstream to finish.
-    async fn stacked_upstreams(&self, task: &Task) -> anyhow::Result<Option<Vec<Task>>> {
-        let unfinished = self.store.task_dependencies_unfinished(&task.id).await?;
-        if unfinished.is_empty()
-            || unfinished
-                .iter()
-                .any(|upstream| upstream.is_far() || upstream.repo_id != task.repo_id)
-        {
-            return Ok(None);
-        }
-        for id in self.store.list_task_dependencies(&task.id).await? {
-            let upstream = self.store.get_task(&id).await?;
-            let steps = self.store.task_steps(&upstream).await?;
-            let Some(last) = steps.last() else {
-                return Ok(None);
-            };
-            if last.gate.as_deref() != Some(StepGate::RequestMerged.as_str()) {
-                return Ok(None);
-            }
-            if upstream.status() != TaskStatus::Finished
-                && (upstream.status() != TaskStatus::InProgress
-                    || upstream.step.as_ref() != Some(&last.id))
-            {
-                return Ok(None);
-            }
-        }
-        Ok(Some(unfinished))
     }
 
     /// Hold a task's request column until every upstream finishes, then
@@ -726,7 +776,7 @@ impl super::Scheduler {
     }
 
     /// The tasks waiting on `task`: pending ones, and with `started` also
-    /// those in progress on its branch (001 rule 10).
+    /// those ready to start on its branch or in progress there (001 rule 10).
     async fn dependents_of(&self, task: &Task, started: bool) -> anyhow::Result<Vec<String>> {
         let all = self
             .store
@@ -739,7 +789,7 @@ impl super::Scheduler {
         for candidate in all {
             let waits = match candidate.status() {
                 TaskStatus::Pending => true,
-                TaskStatus::InProgress => started,
+                TaskStatus::Ready | TaskStatus::InProgress => started,
                 _ => false,
             };
             if waits

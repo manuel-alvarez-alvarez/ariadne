@@ -71,6 +71,10 @@ pub struct Timeouts {
     /// How long a host metric at `hold` must stay below its hold level
     /// before it leaves `hold` (037).
     pub host_hold_settle: Duration,
+    /// How long the daemon waits after it starts an agent for a task or a
+    /// request before it starts the next one (009, rule 53). A newer load
+    /// sample must be in too.
+    pub agent_start_settle: Duration,
     /// The first wait before a failed push to a host is tried again (037).
     /// Each failure doubles it, up to 60 seconds; a push that succeeds
     /// resets it.
@@ -132,7 +136,7 @@ pub struct Timeouts {
     /// runs out, whichever comes first.
     pub turn_end_grace: Duration,
     /// How long a turn that ended waits for the agent to answer a message
-    /// sent into it (021, rule 26). An agent that never answers would
+    /// sent into it (021, rule 28). An agent that never answers would
     /// otherwise hold every later prompt.
     pub steering_answer: Duration,
     /// How long one discovery ACP exchange and its OpenCode delete may each
@@ -285,6 +289,7 @@ impl Default for Timeouts {
             host_connect: Duration::from_secs(15),
             host_unanswered: Duration::from_secs(15),
             host_hold_settle: Duration::from_secs(60),
+            agent_start_settle: Duration::from_secs(30),
             host_sync_retry: Duration::from_secs(1),
             sync_digest_interval: Duration::from_secs(60),
             fleet_settle: Duration::from_secs(1),

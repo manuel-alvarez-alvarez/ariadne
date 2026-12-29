@@ -1,4 +1,4 @@
-//! Console input with `delivery: "now"` (021, rule 26): a running turn takes
+//! Console input with `delivery: "now"` (021, rule 28): a running turn takes
 //! it where the agent steers, and elsewhere the turn is cancelled and the
 //! message is the next prompt.
 //!
@@ -47,14 +47,32 @@ impl Held {
         Self::start_on(scripted, Timeouts::default(), None).await
     }
 
-    async fn start_on(mut scripted: Value, timeouts: Timeouts, place: Option<&str>) -> Self {
+    async fn start_with(scripted: Value, extra: Value) -> Self {
+        Self::launch(scripted, extra, Timeouts::default(), None).await
+    }
+
+    async fn start_on(scripted: Value, timeouts: Timeouts, place: Option<&str>) -> Self {
+        Self::launch(scripted, json!({}), timeouts, place).await
+    }
+
+    /// Start with the keys of `extra` added to the turn that is held open.
+    async fn launch(
+        mut scripted: Value,
+        extra: Value,
+        timeouts: Timeouts,
+        place: Option<&str>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let finish = dir.path().join("finish");
-        let first = json!({
+        let mut first = json!({
             "updates": [chunk("agent_message_chunk", "Working.")],
             "wait_for": finish,
             "stop_reason": "end_turn",
         });
+        first
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         match scripted["prompts"].as_array_mut() {
             Some(prompts) => prompts.insert(0, first),
             None => scripted["prompts"] = json!([first]),
@@ -458,6 +476,80 @@ async fn a_message_with_no_answer_heads_the_queue_after_the_turn() {
 
     assert_eq!(held.later_prompts(2).await, ["now", "queued"]);
     assert_eq!(held.stored("notice").await.len(), 1);
+}
+
+/// A second message sent now, still behind the first when their turn ends,
+/// is a later prompt. It neither steers nor cancels the turn of the first.
+#[tokio::test]
+async fn a_message_left_when_its_turn_ends_leaves_the_next_turn_alone() {
+    for answer in [
+        json!({"error": {"code": -32601, "message": "unknown method"}}),
+        json!({"result": {"outcome": "promptRequired"}}),
+        json!({"result": {"outcome": "failed"}}),
+    ] {
+        let files = tempfile::tempdir().unwrap();
+        let second = files.path().join("second");
+        let mut steer = answer.clone();
+        steer["answer_at"] = json!("turn_end");
+        let mut scripted = steering(json!([steer]));
+        scripted["prompts"] = json!([{"wait_for": second}]);
+        let held = Held::start(scripted).await;
+        held.queue("queued").await;
+        held.now("first").await;
+        held.steers(1).await;
+        held.now("second").await;
+        held.finish();
+        eventually(TIMEOUT, "the second turn to be held open", || async {
+            files.path().join("second.reached").exists()
+        })
+        .await;
+        std::fs::write(&second, "go").unwrap();
+
+        assert_eq!(
+            held.later_prompts(3).await,
+            ["first", "second", "queued"],
+            "{answer}"
+        );
+        assert_eq!(held.stub.calls_of("_session/steering").len(), 1, "{answer}");
+        assert!(held.stub.calls_of("session/cancel").is_empty(), "{answer}");
+        let stops = held.stored("stop").await;
+        assert!(
+            stops.iter().all(|stop| stop["stop_reason"] == "end_turn"),
+            "{answer}: {stops:?}"
+        );
+    }
+}
+
+/// A prompt that login blocks ends the turn for the messages sent into it.
+/// They go out in order after the prompt that is tried again.
+#[tokio::test]
+async fn a_login_wait_keeps_the_messages_sent_now() {
+    let scripted = steering(json!([
+        {"result": {"outcome": "promptRequired"}, "answer_at": "turn_end"},
+    ]));
+    let held = Held::start_with(
+        scripted,
+        json!({"end_error": {"code": -32000, "message": "log in"}}),
+    )
+    .await;
+    held.queue("queued").await;
+    held.now("first").await;
+    held.steers(1).await;
+    held.now("second").await;
+    held.finish();
+    eventually(TIMEOUT, "the login wait", || async {
+        held.trajectory().await["session"]["login"].is_object()
+    })
+    .await;
+    let login = format!("/v1/sessions/{}/console/login", held.session.id);
+    let retry = post_json(&login, json!({"method_id": null}));
+    assert!(held.h.response(retry).await.status().is_success());
+
+    let prompts = held.later_prompts(4).await;
+    assert_eq!(prompts[0], held.stub.prompts_for(&held.session.id)[0]);
+    assert_eq!(prompts[1..], ["first", "second", "queued"]);
+    assert_eq!(held.stub.calls_of("_session/steering").len(), 1);
+    assert!(held.stub.calls_of("session/cancel").is_empty());
 }
 
 /// A daemon that reconnects to the relay of a steered turn stores the

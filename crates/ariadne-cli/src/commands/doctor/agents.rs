@@ -7,7 +7,7 @@
 
 use ariadne_api::agents::{AcpAgentDto, AcpAgentStatus};
 use ariadne_api::doctor::DaemonReportDto;
-use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
+use ariadne_api::permissions::{AiModelSource, AiPermissionsState, AiPermissionsStatusDto};
 
 use super::Check;
 use super::checks::{THERE, forge_check, required_tool};
@@ -168,14 +168,24 @@ pub(super) fn daemon_environment(
 fn ai_permissions_check(status: &AiPermissionsStatusDto) -> Check {
     match status.state {
         AiPermissionsState::Disabled => Check::ok("ai permissions", "disabled"),
-        AiPermissionsState::Ready => Check::ok(
-            "ai permissions",
-            format!(
-                "ready, {} on {}",
-                status.model.as_deref().unwrap_or("no model"),
-                status.gateway.as_deref().unwrap_or("no gateway")
-            ),
-        ),
+        AiPermissionsState::Ready => {
+            // A daemon that reports no model in use has only its own selection.
+            let used = status.in_use.as_ref();
+            let model = used.map_or(status.model.as_deref(), |used| Some(&used.model));
+            let gateway = used.map_or(status.gateway.as_deref(), |used| Some(&used.gateway));
+            let default = match used.map(|used| used.source) {
+                Some(AiModelSource::Default) => ", the default decision model",
+                _ => "",
+            };
+            Check::ok(
+                "ai permissions",
+                format!(
+                    "ready, {} on {}{default}",
+                    model.unwrap_or("no model"),
+                    gateway.unwrap_or("no gateway")
+                ),
+            )
+        }
         AiPermissionsState::Unavailable => Check::warn(
             "ai permissions",
             format!(
@@ -195,6 +205,7 @@ mod tests {
 
     use ariadne_api::agents::{AcpAgentSource, AcpCapabilitiesDto, AcpDegradation};
     use ariadne_api::doctor::PathStateDto;
+    use ariadne_api::permissions::AiModelInUseDto;
 
     use super::super::Status;
     use super::super::tests::{binary, by_name};
@@ -322,6 +333,11 @@ mod tests {
             deny_threshold: 0.8,
             gateway: Some("omlx".into()),
             model: Some("d3-ultra".into()),
+            in_use: Some(AiModelInUseDto {
+                gateway: "omlx".into(),
+                model: "d3-ultra".into(),
+                source: AiModelSource::Own,
+            }),
             state,
             unavailable_reason: None,
         }
@@ -338,6 +354,21 @@ mod tests {
         let ready = ai_permissions_check(&ai_permissions_status(AiPermissionsState::Ready));
         assert_eq!(ready.status, Status::Ok);
         assert_eq!(ready.detail, "ready, d3-ultra on omlx");
+
+        let default = ai_permissions_check(&AiPermissionsStatusDto {
+            gateway: None,
+            model: None,
+            in_use: Some(AiModelInUseDto {
+                gateway: "lab".into(),
+                model: "d3-lab".into(),
+                source: AiModelSource::Default,
+            }),
+            ..ai_permissions_status(AiPermissionsState::Ready)
+        });
+        assert_eq!(
+            default.detail,
+            "ready, d3-lab on lab, the default decision model"
+        );
 
         let check = ai_permissions_check(&AiPermissionsStatusDto {
             unavailable_reason: Some("AI gateway omlx does not exist".into()),

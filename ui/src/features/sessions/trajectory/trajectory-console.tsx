@@ -15,6 +15,9 @@
  * place. The input always sends to the session. Escape in a subagent tab
  * shows main again.
  *
+ * While the agent waits for a login, its methods show above the input
+ * (`console/login-card.tsx`).
+ *
  * A pending permission draws its picker under its call, and an open question
  * holds its form in its message. One request is live (`live-request.ts`): the
  * oldest pending permission, else the oldest open question, unless a click
@@ -63,6 +66,7 @@ import {
   type Host,
   hostBaseUrl,
   hostUnreachable,
+  LOCAL_HOST,
   type QuestionDto,
   qk,
   type SessionDto,
@@ -92,6 +96,7 @@ import {
 } from "../console/console-view-state"
 import type { FormDraft } from "../console/form-card"
 import { listQuestions } from "../console/form-questions"
+import { LoginCard } from "../console/login-card"
 import {
   elapsedSeconds,
   FailedMessage,
@@ -342,6 +347,7 @@ function TrajectoryPane({
   const [away, setAway] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [keysOpen, setKeysOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   /** The prompts sent here: the history holds them until a turn does. */
   const [sent, setSent] = useState<string[]>([])
   /** Where the box stands in the prompt history, and the draft that Down brings back. */
@@ -509,8 +515,8 @@ function TrajectoryPane({
   }, [answered])
 
   // Each permission the session shows is kept, at its newest version: the
-  // stream's over a page read, and a closed one over a pending one, as a page
-  // that answers late can hold a permission from before its answer.
+  // stream's over a page read, and one with its answer over one without, as a
+  // page that answers late can hold a permission from before its answer.
   useEffect(() => {
     const kept = readViewState(keyRef.current).permissions ?? NO_STEPS
     const next: Record<string, StepDto> = { ...kept }
@@ -519,8 +525,7 @@ function TrajectoryPane({
       if (step.type !== "permission") return
       const held = next[step.id]
       if (held === step) return
-      if (held?.type === "permission" && held.state !== "pending" && step.state === "pending")
-        return
+      if (held?.type === "permission" && held.answer && !step.answer) return
       next[step.id] = step
       changed = true
     }
@@ -980,6 +985,18 @@ function TrajectoryPane({
     )
   }, [host, sessionId])
 
+  /** Choose the mode (`optionId` null) or a config option; the session state says how it ends. */
+  function chooseSetting(optionId: string | null, value: string) {
+    unwrap(
+      api(host).POST("/v1/sessions/{id}/config", {
+        params: { path: { id: sessionId } },
+        body: { option_id: optionId, value },
+      }),
+    ).catch((error) =>
+      toast.error("Could not change the session", { description: describeError(error) }),
+    )
+  }
+
   function answer(permission: string, optionId: string) {
     // Kept with the session, so a pane mounted again holds it too.
     const owner = keyRef.current
@@ -1404,6 +1421,13 @@ function TrajectoryPane({
       }
     }
     const onKeys = (event: globalThis.KeyboardEvent) => rootKeys.current.onTranscriptKey(event)
+    // Ctrl+G opens the mode and the options, from every zone.
+    const onSettings = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "g" || !event.ctrlKey) return
+      if (event.metaKey || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      setSettingsOpen(true)
+    }
     // The cursor starts on the newest item, as the terminal's Tab gives it.
     const onFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.getAttribute("role") === "log")
@@ -1415,11 +1439,13 @@ function TrajectoryPane({
     }
     el.addEventListener("keydown", onKey)
     el.addEventListener("keydown", onKeys)
+    el.addEventListener("keydown", onSettings)
     el.addEventListener("focusin", onFocus)
     el.addEventListener("click", onClick)
     return () => {
       el.removeEventListener("keydown", onKey)
       el.removeEventListener("keydown", onKeys)
+      el.removeEventListener("keydown", onSettings)
       el.removeEventListener("focusin", onFocus)
       el.removeEventListener("click", onClick)
     }
@@ -1680,6 +1706,17 @@ function TrajectoryPane({
           </div>
         </RequestsContext.Provider>
       </LaneContext.Provider>
+      {live && sessionState?.login ? (
+        <LoginCard
+          key={key}
+          host={host}
+          sessionId={sessionId}
+          // A daemon calls its own host `local`: the session then runs on the
+          // host this console reads.
+          sessionHost={sessionState.host === LOCAL_HOST ? host : sessionState.host}
+          login={sessionState.login}
+        />
+      ) : null}
       <Composer
         fieldRef={field}
         menu={menu}
@@ -1715,6 +1752,11 @@ function TrajectoryPane({
         }
         session={sessionState}
         onKeys={() => setKeysOpen(true)}
+        settings={
+          live
+            ? { open: settingsOpen, onOpenChange: setSettingsOpen, onChoose: chooseSetting }
+            : undefined
+        }
       />
       <KeysOverlay open={keysOpen} onOpenChange={setKeysOpen} />
       {session ? (

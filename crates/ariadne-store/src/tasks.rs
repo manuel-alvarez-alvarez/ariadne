@@ -466,14 +466,56 @@ impl Store {
     /// them (003), and a number the store enforced afterwards could only
     /// refuse a plan they had already agreed.
     pub async fn create_task(&self, new: NewTask) -> Result<Task> {
-        self.create_task_on(new, None, None).await
+        self.create_task_on(new, None, None, false).await
+    }
+
+    /// Create a task as [`Store::create_task`] does, whose host the daemon
+    /// chooses when the task can start (037).
+    pub async fn create_unplaced_task(&self, new: NewTask) -> Result<Task> {
+        self.create_task_on(new, None, None, true).await
+    }
+
+    /// Whether the daemon has still to choose the host of task `id` (037).
+    pub async fn task_unplaced(&self, id: &str) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM unplaced_tasks WHERE task_id = ?)")
+                .bind(id)
+                .fetch_one(self.r())
+                .await?,
+        )
+    }
+
+    /// Give unplaced task `id` this daemon as its host (037). Refused where
+    /// the task has its host, or changed since `snapshot` was read.
+    pub async fn place_task_here(&self, id: &str, snapshot: &crate::MoveSnapshot) -> Result<Task> {
+        let placed = sqlx::query(
+            "DELETE FROM unplaced_tasks WHERE task_id = ?1 AND EXISTS \
+             (SELECT 1 FROM tasks WHERE id = ?1 AND status = ?2 AND updated_at = ?3)",
+        )
+        .bind(id)
+        .bind(&snapshot.status)
+        .bind(&snapshot.updated_at)
+        .execute(self.w())
+        .await?
+        .rows_affected();
+        if placed == 0 {
+            return Err(StoreError::Conflict(
+                "the task changed while its host was chosen; read it again".into(),
+            ));
+        }
+        let task = self.get_task(id).await?;
+        self.publish(Change::TaskUpdated {
+            task: task.clone(),
+            transition: None,
+        });
+        Ok(task)
     }
 
     /// Create a far task: a task that runs on `host`, not on this daemon
     /// (037). It is stored as [`Store::create_task`] stores a task, with the
     /// name of its host.
     pub async fn create_far_task(&self, new: NewTask, host: &str) -> Result<Task> {
-        self.create_task_on(new, Some(host), None).await
+        self.create_task_on(new, Some(host), None, false).await
     }
 
     /// Create the task of a linked goal that runs the far task
@@ -489,7 +531,10 @@ impl Store {
         if let Some(task) = self.linked_task_of(origin_task_id).await? {
             return Ok((task, false));
         }
-        match self.create_task_on(new, None, Some(origin_task_id)).await {
+        match self
+            .create_task_on(new, None, Some(origin_task_id), false)
+            .await
+        {
             Ok(task) => Ok((task, true)),
             // Two creates raced: the other one holds the task.
             Err(StoreError::Db(sqlx::Error::Database(db))) if db.is_unique_violation() => self
@@ -517,6 +562,7 @@ impl Store {
         mut new: NewTask,
         host: Option<&str>,
         origin_task_id: Option<&str>,
+        unplaced: bool,
     ) -> Result<Task> {
         let goal = self.get_goal(&new.goal_id).await?;
         self.check_workflow_staffing(&goal, &mut new.agents).await?;
@@ -571,6 +617,9 @@ impl Store {
         .execute(&mut *tx)
         .await?;
 
+        if unplaced {
+            Self::mark_unplaced_in_tx(&mut tx, &id).await?;
+        }
         Self::staff_agents_in_tx(&mut tx, &id, &new.agents).await?;
 
         if !new.depends_on.is_empty() {
@@ -581,6 +630,17 @@ impl Store {
         let task = self.get_task(&id).await?;
         self.publish(Change::TaskCreated(task.clone()));
         Ok(task)
+    }
+
+    pub(crate) async fn mark_unplaced_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO unplaced_tasks (task_id) VALUES (?)")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
     }
 
     /// Replace the dependency set of a task (orchestrator, pre-start only).
@@ -733,13 +793,21 @@ impl Store {
             .await
     }
 
-    /// How many tasks this daemon placed on each host that have not ended
-    /// (037), by host name, with `local` for its own. A task that another
-    /// daemon sent here, as a worker draft or in a linked goal, is not one.
+    /// How many tasks of this daemon run on each host or are free to start
+    /// there (037), by host name, with `local` for its own. A `pending` task
+    /// counts only where its goal is active and every dependency finished: a
+    /// far task stays `pending` until its worker takes the authorization. A
+    /// task with no host yet is not one, and neither is a task that another
+    /// daemon sent here, as a worker draft or in a linked goal.
     pub async fn active_tasks_by_host(&self) -> Result<HashMap<String, u64>> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT COALESCE(t.host, 'local'), COUNT(*) FROM task_index t \
-             WHERE t.status IN ('pending', 'ready', 'in_progress') \
+             WHERE (t.status IN ('ready', 'in_progress') OR (t.status = 'pending' \
+               AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.id = t.goal_id AND g.status <> 'active') \
+               AND NOT EXISTS (SELECT 1 FROM task_dependencies td \
+                 JOIN task_index dep ON dep.id = td.depends_on_task_id \
+                 WHERE td.task_id = t.id AND dep.status <> 'finished'))) \
+             AND NOT EXISTS (SELECT 1 FROM unplaced_tasks u WHERE u.task_id = t.id) \
              AND t.origin_task_id IS NULL \
              AND NOT EXISTS (SELECT 1 FROM remote_task_contexts r WHERE r.task_id = t.id) \
              GROUP BY 1",

@@ -77,12 +77,20 @@ pub struct TrajectorySnapshotDto {
 pub struct SessionStateDto {
     pub status: SessionStatus,
     pub attention_reason: Option<AttentionReason>,
+    /// The agent's login methods while an ACP action is blocked.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub login: Option<SessionLoginDto>,
     /// The turn that runs now, if one does.
     pub running_turn_id: Option<String>,
     /// The title the agent gave the session, where it gave one.
     pub title: Option<String>,
     pub mode: Option<ModeStateDto>,
     pub config_options: Vec<ConfigOptionDto>,
+    /// The choices of a user that the agent has not confirmed.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub choices: Vec<SessionChoiceDto>,
     pub context: Option<ContextWindowDto>,
     pub usage: TokenUsageDto,
     pub cost: Option<CostDto>,
@@ -131,9 +139,46 @@ pub enum SendNow {
     Interrupt,
 }
 
+/// Login methods available to a blocked ACP session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SessionLoginDto {
+    pub methods: Vec<LoginMethodDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct LoginMethodDto {
+    pub id: String,
+    pub name: String,
+    #[schema(required = true)]
+    pub description: Option<String>,
+    pub kind: LoginMethodKind,
+    /// The command for the user to run on the session's host.
+    #[schema(required = true)]
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginMethodKind {
+    Agent,
+    Terminal,
+}
+
 /// The host of a state that names none: the daemon's own.
 fn local_host() -> String {
     LOCAL_HOST.into()
+}
+
+/// A mode or config option a user chose: pending until the agent confirms
+/// it, or refused with the reason.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SessionChoiceDto {
+    pub id: String,
+    /// The id of the config option; null for the mode.
+    pub option_id: Option<String>,
+    pub value: String,
+    /// Why the agent refused the value; null while the choice is pending.
+    pub error: Option<String>,
 }
 
 /// The session's mode and the modes the agent offers.
@@ -294,12 +339,12 @@ pub struct PromptDto {
     pub source: Option<String>,
     /// The lifecycle kind of a daemon prompt, such as `agent_resume`.
     pub prompt_kind: Option<String>,
-    /// The text as it was submitted, without the seat brief that `content`
-    /// carries ahead of it on the first turn of a launch.
+    /// The text as it was submitted, without the seat brief.
     pub text: Option<String>,
     pub content: Vec<ContentBlockDto>,
-    /// The seat brief that `content` carries ahead of `text`, for a prompt
-    /// that carried one; null for each other prompt.
+    /// The seat brief of this prompt: the one `content` carries ahead of
+    /// `text`, or the one that went as the system prompt, on the first prompt
+    /// of the session. Null for each other prompt.
     #[serde(default)]
     #[schema(required = true)]
     pub brief: Option<String>,
@@ -400,7 +445,7 @@ pub struct MessageStepDto {
     /// The ACP `messageId`, where the agent sent one.
     pub message_id: Option<String>,
     /// `console` for a message the user sent into the running turn (021,
-    /// rule 26). None for the agent's own text.
+    /// rule 28). None for the agent's own text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -803,6 +848,10 @@ pub struct ToolCallDetailDto {
     /// The `detail_rev` of the step this detail stands at.
     pub detail_rev: u64,
     pub detail: ToolDetailDto,
+    /// The terminal of a call that runs in one and whose `detail` is no
+    /// `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<CommandDetailDto>,
     /// The raw input and the raw output, only with `raw=true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<RawToolDto>,
@@ -835,6 +884,9 @@ pub struct CommandDetailDto {
     /// What the command gave back, as far as it ran.
     pub output: Option<String>,
     pub exit_code: Option<i64>,
+    /// The signal that ended the command, where the agent names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
     /// The output was longer than a detail carries: `output` holds its end.
     pub truncated: bool,
 }

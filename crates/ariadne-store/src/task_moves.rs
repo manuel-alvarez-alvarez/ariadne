@@ -79,6 +79,16 @@ pub struct MoveSnapshot {
     pub updated_at: String,
 }
 
+impl MoveSnapshot {
+    /// The state of `task` as it was read.
+    pub fn of(task: &Task) -> Self {
+        Self {
+            status: task.status.clone(),
+            updated_at: task.updated_at.clone(),
+        }
+    }
+}
+
 /// The statuses that a task can move in.
 const MOVABLE: [&str; 3] = ["pending", "ready", "failed"];
 

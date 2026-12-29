@@ -224,6 +224,18 @@ it("says on the divider how a turn ended where it did not end well", () => {
   expect(done.container.querySelector("[data-turn-divider]")?.textContent).not.toMatch(/[✗⊘]/)
 })
 
+it("says on the divider why a completed turn stopped for a reason other than end_turn", () => {
+  for (const reason of ["refusal", "max_tokens", "max_turn_requests"]) {
+    const view = renderTurn(aTurn({ stop_reason: reason }))
+    expect(view.container.querySelector("[data-turn-divider]")?.textContent).toContain(
+      `⚠ ${reason}`,
+    )
+    view.unmount()
+  }
+  const ended = renderTurn(aTurn({ stop_reason: "end_turn" }))
+  expect(ended.container.querySelector("[data-turn-divider]")?.textContent).not.toContain("⚠")
+})
+
 it("marks each actor by its edge, and gives only a Developer and a Question a head row", () => {
   render(
     <>

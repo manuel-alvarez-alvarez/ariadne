@@ -423,8 +423,8 @@ does that (031).
 | Not focused | the rules and `❯` dim, no text cursor |
 | Empty | `Tell the agent what to do`, or `Enter answers the question` |
 | Multiline | grows to four rows, then scrolls with the cursor |
-| Running turn | `ctrl-x steer` or `ctrl-x interrupt and send` at the right end of the bottom rule (008 rule 70) |
-| Keys | Enter, Ctrl-X, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
+| Running turn | `ctrl-s steer` or `ctrl-s interrupt and send` at the right end of the bottom rule (008 rule 72) |
+| Keys | Enter, Ctrl-S, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
 
 ### Autocomplete (rule 49)
 

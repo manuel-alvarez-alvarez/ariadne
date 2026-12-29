@@ -24,6 +24,7 @@ tests:
   - crates/ariadne-daemon/tests/it/tunnel.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/tests/it/agent_starts.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/src/host_load.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
@@ -51,7 +52,7 @@ In: database host connections, their validation, the
 `HostDto`, the `host_updated` event, `ssh_bin`, the
 SSH forward the daemon keeps for each `ssh://` host, the push of the local
 catalogs and settings to each host, and the query routes under
-`/v1/hosts/{host}`, the placement of a new task, and the move of a task
+`/v1/hosts/{host}`, the placement of a task that names no host, and the move of a task
 with no running agent to another host. Out: a Rust SSH library, a move of a
 task whose agent runs, the agent conversation of a moved task, a reverse forward from the far
 daemon, a reconnect of every host in one request, and any write from a host back to this
@@ -288,7 +289,9 @@ picker, the Hosts screen and one stream per host — is spec
     `enabled`, `allow_threshold`, `deny_threshold`, `gateway` and `model`,
     with a `null` for a gateway or a model that is not selected. They go after
     the AI gateways (rule 145), so the host has the gateway that they name. A
-    status event that changes none of the five pushes nothing. A host that
+    status event that changes none of the five pushes nothing. A host that is
+    on already is sent no `enabled: true`. It takes the rest, and it is
+    `unavailable` where the model cannot answer there. A host that is off and
     cannot reach the model refuses `enabled: true` with a 422 (spec 022, rule
     9). That is a failed push: its reason is a problem of the host, the host
     keeps the settings it had, and the push is tried again as rule 25 states.
@@ -919,7 +922,7 @@ picker, the Hosts screen and one stream per host — is spec
      `memory_used_percent` (`100 × (total − available) / total`),
      `memory_total_bytes`, `memory_available_bytes`, `swap_used_bytes`, and
      `disk_free_bytes` and `disk_total_bytes` of the volume that holds the
-     Ariadne home.
+     Ariadne home. After a sample that fails, the next check samples again.
 113. `GET /v1/health` gives the latest sample in `stats`, and its levels in
      `pressure`. Both are null before the first sample, and absent from a
      daemon of an older version.
@@ -953,7 +956,8 @@ picker, the Hosts screen and one stream per host — is spec
      `ok`, `warn` or `hold`, and `level`, the worst of them. A metric at `hold`
      stays at `hold` until it has been below its hold level for
      `Timeouts::host_hold_settle` (60 seconds). A return to its hold level
-     starts that wait again.
+     starts that wait again. The daemon logs each start and each lift of a
+     hold, with the settings key of the metric, its value and its hold level.
 116. `HostDto.stats` and `HostDto.pressure` are what the host reported last:
      for `local` the latest sample, and for another host the `stats` and
      `pressure` of its last good health answer (rule 30). Both are null for
@@ -967,6 +971,21 @@ picker, the Hosts screen and one stream per host — is spec
 117. A host that is held starts no new task and no next column (spec 009,
      rules 46 to 49). This includes the session of a review or babysit
      operation (029, 032). Each worker applies its own hold to the work it starts.
+     After a lift, the waiting work starts one agent at a time (spec 009, rule 53).
+147. The settings key `host_agent_limit` is the most agents at work on one
+     host (spec 009, rule 54). 0 is no limit. Without the key, each host uses
+     half of its logical cores, and at least 2: 16 cores give 8. A host with
+     no load sample has no default limit.
+     One build of one agent can use every core. On a machine with 16 cores,
+     7 sessions gave no overload, and 10 worktrees that compiled at once
+     raised the load above 130. At least 2 lets a small machine run two
+     tasks side by side.
+     The daemon pushes the key to each host in
+     `PortableConfigDto.host_agent_limit` with the other settings (rule 64).
+     A push sends the field only where the key is set. So a worker of an
+     older version accepts the push without the key. It refuses a set limit,
+     and the host shows `failed`, as for the limits of rule 114. A push
+     without the field gives the default.
 118. `ariadne host ls` has the columns `cpu`, `load`, `memory`, `swap`, `disk`,
      `pressure` (the worst level) and `held` (the hold reason). A host with no
      stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
@@ -1107,6 +1126,12 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts::sync::tests::a_push_sends_the_default_host_limits` and
   `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
+  The log: `host_load::tests::each_start_and_lift_of_a_hold_is_logged_with_its_metric_and_value`.
+- Rule 147: `host_load::tests::the_default_agent_limit_is_half_of_the_cores_and_at_least_2`,
+  `agent_starts::the_default_limit_follows_the_cores_and_0_is_no_limit` and
+  `agent_starts::the_settings_file_holds_the_agent_limit`.
+  The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits` and
+  `hosts::sync::tests::an_older_worker_accepts_a_push_with_the_default_agent_limit`.
 - Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,
   `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
   `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
@@ -1206,30 +1231,57 @@ picker, the Hosts screen and one stream per host — is spec
 
 ### Placement
 
-128. The daemon places a new task that names no host: `POST /v1/goals/{id}/tasks`, in a
-     linked goal too, and `POST /v1/tasks`. `local` or a host name pins the task, with the
-     checks of rules 95 and 111. Placement happens at create time only. A create with
+128. The daemon chooses the host of a task that names none: a task of
+     `POST /v1/goals/{id}/tasks`, in a linked goal too, and of `POST /v1/tasks`. It chooses
+     when the task can start, not when the task is created: once the goal is `active` and the
+     dependencies let the task start, the scheduler makes the task `ready` and asks for its
+     host. Until then the task is a record of this daemon with `host_pending`. `local` or a
+     host name pins the task at its create, with the checks of rules 95 and 111. A create with
      `origin_task_id` takes no host but `local` (001 rule 15), so it is not placed: it
-     stays on the daemon that gets it. Placements run one at a time, and each lasts until
-     its task is saved, so creates that arrive together count each other.
+     stays on the daemon that gets it. One task is placed at a time, the oldest first, and each
+     placement lasts until the task has its host, so tasks that can start together count
+     each other and spread over the free hosts.
+     - On `local`, the task starts as any other local task.
+     - On a far host, the task goes there by the handoff of a move (rules 138 and 140), with
+       its id and branch. A host that does not take it is left out, and the next best one is
+       tried.
+     - A task that starts on the branches of its unfinished upstreams (001 rule 10) is placed
+       on `local` only, where those branches are. While it waits for `local`, an upstream that
+       fails or is cancelled fails it, an upstream that leaves its request column returns it to
+       `pending`, and once every upstream finished it can go to any host.
+     - Once a task has its host, a retry does not choose again. Rule 135 moves it.
+     - An edit of the staffing gets the checks of rule 132 while the task has no host. An edit
+       and a placement run one at a time. An edit that waits while the task goes to a far host
+       answers `409` and changes neither copy. Each other edit makes the daemon look at the
+       hosts again.
 129. A host is eligible only when all of these are true: its `status` is `ready`; it is not
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
      staffed model, turned on. A far host also speaks the protocol of rule 101: it is a
-     distinct `remote-tasks-v1` worker with `source-dependency-controls-v1`, and, for a
-     task with no goal, `goal-less-tasks-v1`. `local` holds its own repositories, and
-     lists the models of its own catalog. A model written by hand that no catalog lists
-     runs only on a pinned host. A host that does not answer these reads is not eligible.
+     distinct `remote-tasks-v1` worker with `source-dependency-controls-v1` and
+     `task-moves-v1`, and, for a task with no goal, `goal-less-tasks-v1`. `local` holds its
+     own repositories, and lists the models of its own catalog. A model written by hand that
+     no catalog lists runs only on a pinned host. A host that does not answer these reads is
+     not eligible.
 130. The eligible hosts rank in this order: the fewest active tasks per core; then pressure
      `ok` before `warn`; then the lowest `cpu_percent`; then the name. A host with no
      `stats` counts as one core, with a CPU use after every measured one, and a host with
      no `pressure` counts as `ok`.
-131. The active tasks of a host are the tasks that this daemon placed on that host, pinned
-     or not, and that have not ended: `pending`, `ready` or `in_progress`. A task that
-     another daemon sent here, as a worker draft or in a linked goal, is not one.
-132. Where no host is eligible, the create answers `409` and makes no task. The message
-     gives each host and the reason it is not eligible. A model that is not written
-     `<agent>:<model>` answers `400` first.
-133. The task of the answer gives the chosen host in `host` (001 rule 18).
+131. The active tasks of a host are the tasks of this daemon that run there or are free to
+     start there, pinned or not: `ready`, `in_progress`, or `pending` in an `active` goal, or
+     in none, with every dependency finished. A far task is `pending` until its worker takes
+     the authorization. A task that waits for its dependencies or for its plan is not one, nor
+     is a task with no host yet. A task that another daemon sent here, as a worker draft or in
+     a linked goal, is not one.
+132. A create that no host could ever run answers `409` and makes no task: a host is left out
+     for each reason of rule 129 but its hold. The message gives each host and the reason. A
+     model that is not written `<agent>:<model>` answers `400` first. A held host counts,
+     since its hold lifts. A task that can start while no host is eligible stays `ready` with
+     `host_pending` and the reason `Waiting: no host is free for this task.`, then each host
+     with its reason. A held host is named with its metrics and no values. The daemon looks
+     again when a host reports that it is `ready` and not held, and on each pass of the
+     scheduler. A daemon in maintenance places no new task.
+133. `TaskDto.host_pending` is true while the task has no host, and `host` is then `local`
+     (001 rule 18). `task_updated` publishes the task with the host it gets.
 134. The daemon's `place_task` takes the repository, the staffed models, whether the task
      has no goal, and the hosts to leave out. It gives the chosen host, or the reason for
      each host that is not eligible.
@@ -1238,8 +1290,9 @@ picker, the Hosts screen and one stream per host — is spec
 
 135. `POST /v1/tasks/{id}/move` with `MoveTaskRequest { host }` moves a task to another
      host and answers its `TaskDto`. `host` is `local` or a host name. An omitted `host`
-     calls `place_task` (rule 134) with the task's current host left out. A far host that it
-     gives can lack `task-moves-v1`, or be another name of the task's worker. The daemon then
+     calls `place_task` (rule 134) with the task's current host left out. A task with no host
+     yet is on none, so a move to any host, `local` too, pins it there. A far host that it
+     gives can be another name of the task's worker. The daemon then
      leaves that host out too, and calls `place_task` again. The orchestrator
      and the user can move a task. An orchestrator session moves only a task of its own goal.
      Moves and placements run one at a time, and each move reads the task under that lock.
@@ -1405,9 +1458,18 @@ picker, the Hosts screen and one stream per host — is spec
   `tools.rs::the_hosts_and_the_models_of_a_host_reach_the_orchestrator` proves the tool reads the route.
 - Rule 92: `docs/hosts.md` is the page.
 - Rule 128: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`,
+  `::a_batch_made_while_a_host_settles_spreads_once_both_are_free`,
+  `::a_task_gets_its_host_when_its_dependencies_finish`,
+  `::a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is`,
   `::a_named_host_pins_the_task`, `::a_task_with_no_goal_and_no_host_is_placed_too`,
   `::a_linked_goal_places_each_task_but_the_one_with_an_origin_task`,
-  `::creates_that_arrive_together_spread_over_the_hosts`.
+  `::creates_that_arrive_together_spread_over_the_hosts`,
+  `::an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_host`,
+  `::an_edit_that_meets_the_send_of_its_task_never_changes_one_copy_alone`,
+  `::an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again`,
+  `::a_task_that_waits_for_its_host_fails_when_its_upstream_is_cancelled`,
+  `::a_task_that_waits_for_its_host_looks_again_when_its_upstream_finishes`,
+  `::a_task_whose_upstream_went_back_waits_again_and_gets_no_host`.
 - Rule 129: `placement.rs::a_held_host_gets_no_task`,
   `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,
@@ -1419,13 +1481,17 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core`,
   `::the_fewest_active_tasks_per_core_rank_before_the_cpu_use`,
   `::the_lowest_cpu_use_breaks_a_tie_and_then_the_name`.
-- Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`.
+- Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`,
+  `::a_task_that_waits_for_dependencies_does_not_count_on_its_host`.
 - Rule 132: `placement.rs::a_task_that_no_host_can_run_is_refused_with_each_reason`,
-  `::a_refusal_names_the_host_whose_own_error_does_not`.
-- Rule 133: `crates/ariadne-cli/src/commands/mcp/tools.rs::a_created_task_answers_its_standing_and_its_staffing`.
+  `::a_refusal_names_the_host_whose_own_error_does_not`,
+  `::a_task_waits_with_a_reason_while_every_host_is_held`.
+- Rule 133: `placement.rs::a_task_with_no_goal_and_no_host_is_placed_too`,
+  `crates/ariadne-cli/src/commands/mcp/tools.rs::a_created_task_answers_its_standing_and_its_staffing`.
 - Rule 134: `placement.rs::placement_leaves_out_the_excluded_hosts`.
 - Rule 135: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
-  `::an_omitted_host_places_the_task_on_another_host`.
+  `::an_omitted_host_places_the_task_on_another_host`,
+  `placement.rs::a_move_gives_a_task_with_no_host_the_host_it_names`.
   `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves` and
   `::an_omitted_host_skips_another_name_of_the_same_worker` prove the hosts that placement skips.
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
@@ -1653,6 +1719,9 @@ picker, the Hosts screen and one stream per host — is spec
   too (`host_sync.rs::the_whole_ai_choice_reaches_the_host_after_its_gateway`),
   and a refused choice is reported and tried again
   (`host_sync.rs::a_host_that_refuses_the_ai_choice_reports_it_and_is_tried_again`).
+  A host that is on takes a choice that cannot answer there
+  (`host_sync.rs::a_host_that_is_on_takes_a_selection_cleared_with_no_default`,
+  `::a_host_that_is_on_takes_a_clear_to_a_default_that_cannot_answer`).
 
 - Rule 17
   (`host_queries.rs::a_named_host_answers_from_its_own_daemon_and_local_from_this_one`,

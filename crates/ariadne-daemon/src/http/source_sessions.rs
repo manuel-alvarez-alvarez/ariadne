@@ -258,6 +258,12 @@ pub(super) async fn route(
             "only the source orchestrator or user may control remote sessions",
         ));
     }
+    // The worker takes the forwarded call as the user's own.
+    if suffix == "config" && ctx.actor != ariadne_core::Actor::User {
+        return Err(ApiError::forbidden(
+            "only the user may change a session's mode or config options",
+        ));
+    }
     if request.method() != Method::GET
         && !matches!(suffix, "kill" | "console/cancel")
         && !reference.goal_id.is_empty()
@@ -293,6 +299,14 @@ pub(super) async fn route(
     if let Some(query) = request.uri().query() {
         target.push('?');
         target.push_str(query);
+    }
+    if suffix == "console/terminal" && ctx.actor != ariadne_core::Actor::User {
+        target.push(if request.uri().query().is_some() {
+            '&'
+        } else {
+            '?'
+        });
+        target.push_str(super::terminal::FOR_AGENT);
     }
     if matches!(suffix, "trajectory/stream") {
         let stream = client
@@ -464,6 +478,9 @@ fn rewrite(value: &mut serde_json::Value, task: &str, session: &str) {
     match value {
         serde_json::Value::Object(object) => {
             for (key, value) in object {
+                if key == "login" {
+                    continue;
+                }
                 if key == "blob"
                     && let Some(url) = value.as_str().map(str::to_owned)
                 {

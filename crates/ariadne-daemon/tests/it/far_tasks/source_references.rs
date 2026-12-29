@@ -736,6 +736,92 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     socket.close(None).await.unwrap();
 }
 
+/// The forwarder opens the worker's terminal as the user does, so it says when
+/// an agent is at the other end: that agent cannot change the mode (021, rule
+/// 26).
+#[tokio::test]
+async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let (p, goal) = setup().await;
+    let source = draft(&p, &goal, "Console", &[]).await;
+    let worker_task = p.far.store.get_task(&source.id).await.unwrap();
+    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
+    let session = p
+        .far
+        .session(
+            &worker_goal,
+            Some(&worker_task),
+            ariadne_core::Seat::Agent,
+            &source.agents[0].id,
+        )
+        .await;
+    p.far
+        .store
+        .set_session_launch(&session.id, "launch")
+        .await
+        .unwrap();
+    p.far
+        .store
+        .update_session_display_state(&session.id, "launch", |state| {
+            state.mode = Some(ariadne_store::SessionModes {
+                current_id: Some("code".into()),
+                available: vec![
+                    json!({"id": "code", "name": "Code"}),
+                    json!({"id": "yolo", "name": "Yolo"}),
+                ],
+            });
+        })
+        .await
+        .unwrap();
+    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_goal).await.id;
+    let source_address = Front::default().serve(&p.local).await;
+    let mut request = format!(
+        "ws://{source_address}/v1/sessions/far~{}~{}/console/terminal",
+        source.id, session.id
+    )
+    .into_client_request()
+    .unwrap();
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, orchestrator.parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let send = |message: Value| Message::Text(message.to_string().into());
+    let size = |n: u16| std::num::NonZeroU16::new(n).unwrap();
+    let mut emulator = vt100::Parser::new(size(24), size(80), 0);
+    socket
+        .send(send(json!({"type":"resize","cols":80,"rows":24})))
+        .await
+        .unwrap();
+    draw_until(&mut socket, &mut emulator, "the console", |screen| {
+        screen.contents().contains("? keys")
+    })
+    .await;
+
+    socket
+        .send(send(
+            json!({"type":"key","code":{"char":"g"},"modifiers":["control"]}),
+        ))
+        .await
+        .unwrap();
+    draw_until(&mut socket, &mut emulator, "the picker", |screen| {
+        screen.contents().contains("Session settings")
+    })
+    .await;
+    for code in ["enter", "down", "enter"] {
+        socket
+            .send(send(json!({"type":"key","code":code,"modifiers":[]})))
+            .await
+            .unwrap();
+    }
+    draw_until(&mut socket, &mut emulator, "the refusal", |screen| {
+        screen.contents().contains("only the user")
+    })
+    .await;
+    socket.close(None).await.unwrap();
+}
+
 /// A worker session serves its trajectory through the source's forwarder:
 /// the snapshot, a page of its steps, a call's detail, a blob, and the
 /// stream, each naming the session by its alias.
@@ -1886,6 +1972,100 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
         answer.error.message.contains("does not exist yet"),
         "{}",
         answer.error.message
+    );
+}
+
+#[tokio::test]
+async fn source_console_reads_and_answers_the_worker_login() {
+    let (p, goal) = setup().await;
+    let source = draft(&p, &goal, "Login", &[]).await;
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the worker draft to be authorized", async || {
+        let task: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
+        task.execution_context.unwrap().authorized
+    })
+    .await;
+    p.far.store.start_first_step(&source.id).await.unwrap();
+    let far_task = p.far.store.get_task(&source.id).await.unwrap();
+    let repo = p.far.store.get_repository(&far_task.repo_id).await.unwrap();
+    sh(
+        std::path::Path::new(&repo.path),
+        &format!("git remote set-url origin {}", repo.path),
+    );
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([{"id":"browser","name":"Browser"}]);
+    p.far.agent.reprogram(scripted);
+    let agent = p
+        .far
+        .store
+        .list_task_agents(&far_task.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let session = p
+        .far
+        .launcher
+        .start_step_agent(&far_task, &agent)
+        .await
+        .unwrap();
+    let alias = format!("far~{}~{}", source.id, session.id);
+    let trajectory = format!("/v1/sessions/{alias}/trajectory");
+    eventually(TIMEOUT, "the worker login on the source", || async {
+        let snapshot: Value = p.local.get(&trajectory).await;
+        snapshot["session"]["login"]["methods"][0]["id"] == "browser"
+            && snapshot["session"]["host"] == "far"
+    })
+    .await;
+    let address = Front::default().serve(&p.local).await;
+    let client = ariadne_client::Client::tcp(format!("http://{address}"));
+    let mut stream = client
+        .stream(&format!("{trajectory}/stream"))
+        .await
+        .unwrap();
+    let snapshot = tokio::time::timeout(TIMEOUT, stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot.event, "snapshot");
+    let snapshot: Value = serde_json::from_str(&snapshot.data).unwrap();
+    assert_eq!(snapshot["session"]["login"]["methods"][0]["id"], "browser");
+    assert_eq!(
+        p.local
+            .response(post_json(
+                &format!("/v1/sessions/{alias}/console/login"),
+                json!({"method_id":"browser"}),
+            ))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    tokio::time::timeout(TIMEOUT, async {
+        while let Some(frame) = stream.next().await {
+            let frame = frame.unwrap();
+            let update: Value = serde_json::from_str(&frame.data).unwrap();
+            if update["ops"].as_array().into_iter().flatten().any(|op| {
+                op["op"] == "session_patch" && op["session"].get("login") == Some(&Value::Null)
+            }) {
+                return;
+            }
+        }
+        panic!("worker login stream closed before login cleared");
+    })
+    .await
+    .expect("worker login clears on the source stream");
+    eventually(TIMEOUT, "the worker to retry session setup", async || {
+        p.far
+            .agent
+            .methods()
+            .windows(2)
+            .any(|pair| pair == ["authenticate", "session/new"])
+    })
+    .await;
+    assert_eq!(
+        p.far.agent.calls_of("authenticate")[0]["methodId"],
+        "browser"
     );
 }
 

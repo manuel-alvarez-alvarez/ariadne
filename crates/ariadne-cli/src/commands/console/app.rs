@@ -28,7 +28,8 @@ use tokio::time::{Instant, sleep_until};
 use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, ConsoleInputRequest, InputDelivery, QuestionDto, SessionDto,
+    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, InputDelivery, QuestionDto,
+    SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
@@ -287,6 +288,17 @@ impl Host for Posts<'_> {
             .map_err(|e| e.human())
     }
 
+    async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
+        self.client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/config", self.id),
+                Some(&SetSessionConfigRequest { option_id, value }),
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
     async fn cancel(&self) {
         // A turn that ended between the key and the post has nothing to
         // cancel, and says so with a 409: not a failure of the console.
@@ -296,6 +308,21 @@ impl Host for Posts<'_> {
                 http::Method::POST,
                 &format!("/v1/sessions/{}/console/cancel", self.id),
                 None,
+            )
+            .await;
+    }
+
+    async fn cancel_subagent(&self, subagent_id: &str) {
+        // The daemon refuses a subagent that ended or cannot be cancelled
+        // with a 409. The console shows nothing for it, as for the turn.
+        let _ = self
+            .client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/cancel", self.id),
+                Some(&ConsoleCancelRequest {
+                    subagent_id: Some(subagent_id.to_string()),
+                }),
             )
             .await;
     }
@@ -557,6 +584,8 @@ mod tests {
         }
 
         async fn cancel(&self) {}
+
+        async fn cancel_subagent(&self, _subagent_id: &str) {}
 
         async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
             Ok(Vec::new())

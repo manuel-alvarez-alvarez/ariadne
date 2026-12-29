@@ -169,11 +169,15 @@ pub(super) async fn update(
 
     let gateway = req.gateway.clone().unwrap_or(before.gateway);
     let model = req.model.clone().unwrap_or(before.model);
+    let in_use = state
+        .ai_permissions
+        .in_use(gateway.as_deref(), model.as_deref())
+        .await?;
     let unavailable = match req.enabled.unwrap_or(before.enabled) {
         true => {
             state
                 .ai_permissions
-                .unavailable(gateway.as_deref(), model.as_deref())
+                .unavailable(in_use.as_ref(), gateway.as_deref(), model.as_deref())
                 .await?
         }
         false => None,
@@ -196,7 +200,11 @@ pub(super) async fn update(
             model: req.model,
         })
         .await?;
-    Ok(Json(state.ai_permissions.announce(row, unavailable)))
+    Ok(Json(state.ai_permissions.announce(
+        row,
+        in_use,
+        unavailable,
+    )))
 }
 
 /// Score one request with the AI permission model without selecting an option

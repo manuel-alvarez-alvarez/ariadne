@@ -18,6 +18,7 @@ use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -411,10 +412,10 @@ async fn typed_keys_and_enter_reach_the_stub_agent_as_a_prompt() {
         .await;
 }
 
-/// Ctrl-X in the socket sends the typed message into the turn that runs: the
+/// Ctrl-S in the socket sends the typed message into the turn that runs: the
 /// agent that steers takes it, and the footer names the action first.
 #[tokio::test]
-async fn ctrl_x_sends_the_typed_message_into_the_running_turn() {
+async fn ctrl_s_sends_the_typed_message_into_the_running_turn() {
     let agent_dir = tempfile::tempdir().unwrap();
     let finish = agent_dir.path().join("finish");
     let mut scripted = script();
@@ -429,14 +430,14 @@ async fn ctrl_x_sends_the_typed_message_into_the_running_turn() {
     let mut client = Client::open(address, &session.id, 100, 30).await;
     client
         .read_until("the footer of the running turn", |screen| {
-            screen.contains("ctrl-x steer")
+            screen.contains("ctrl-s steer")
         })
         .await;
 
     for character in "use tabs".chars() {
         client.key(TerminalKey::Char(character)).await;
     }
-    client.ctrl('x').await;
+    client.ctrl('s').await;
 
     eventually(TIMEOUT, "the message to reach the running turn", || async {
         stub.calls_of("_session/steering").len() == 1
@@ -1034,4 +1035,92 @@ async fn the_terminal_endpoint_and_its_messages_are_in_the_openapi_document() {
     for kind in ["wheel_up", "wheel_down", "click"] {
         assert!(kinds.contains(kind), "{kind}: {kinds}");
     }
+}
+
+/// Ctrl-x in a subagent tab of the terminal console cancels that subagent
+/// with its own session id, and the session stays alive (008, rule 70).
+#[tokio::test]
+async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": [{
+        "sessionUpdate": "subagent_spawned", "subagentSessionId": "c1",
+        "name": "explorer", "task": "Look around", "capabilities": {"cancel": {}},
+    }]}]);
+    let agent_dir = tempfile::tempdir().unwrap();
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+
+    let mut client = Client::open(address, &session.id, 120, 40).await;
+    client
+        .read_until("the subagent to show in the strip", |screen| {
+            screen.contains("explorer")
+        })
+        .await;
+    client.ctrl('n').await;
+    client
+        .read_until("the tab of the subagent", |screen| {
+            screen.contains("Look around")
+        })
+        .await;
+    client.ctrl('x').await;
+
+    eventually(TIMEOUT, "the agent to read the cancel", || async {
+        !stub.calls_of("session/cancel").is_empty()
+    })
+    .await;
+    assert_eq!(
+        stub.calls_of("session/cancel"),
+        vec![json!({"sessionId": "c1"})]
+    );
+    assert_eq!(h.session_status(&session).await, SessionStatus::Idle);
+}
+
+/// An agent that opens the terminal of its own session cannot change its mode
+/// with the keys of the picker: only the user may (021, rule 27).
+#[tokio::test]
+async fn an_agent_cannot_choose_a_mode_through_the_terminal() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["modes"] = json!({
+        "currentModeId": "code",
+        "availableModes": [{"id": "code", "name": "Code"}, {"id": "yolo", "name": "Yolo"}],
+    });
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+    let mut request = format!("ws://{address}/v1/sessions/{}/console/terminal", session.id)
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut client = Client {
+        socket,
+        parser: vt100::Parser::new(nonzero(40), nonzero(100), 200),
+        statuses: Vec::new(),
+        raw: Vec::new(),
+    };
+    client.resize(100, 40).await;
+    client
+        .read_until("the console", |screen| screen.contains("? keys"))
+        .await;
+
+    client.ctrl('g').await;
+    client
+        .read_until("the picker", |screen| screen.contains("Session settings"))
+        .await;
+    client.key(TerminalKey::Enter).await;
+    client.key(TerminalKey::Down).await;
+    client.key(TerminalKey::Enter).await;
+
+    client
+        .read_until("the refusal", |screen| screen.contains("only the user"))
+        .await;
+    assert!(stub.calls_of("session/set_mode").is_empty());
 }

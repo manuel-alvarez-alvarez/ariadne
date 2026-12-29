@@ -266,9 +266,10 @@ place:
 Press Enter on the row to open the tab of the subagent. The tab shows the
 task of the subagent and a row for each of its steps, the same rows as an
 open turn shows. Press Ctrl-N for the next tab and Ctrl-P for the tab
-before. Press Escape in a subagent tab to go back to `main`. Each tab keeps
-its own scroll and its own cursor. The input box sends to the session from
-every tab.
+before. Press Escape in a subagent tab to go back to `main`. Press Ctrl-X in
+a subagent tab to cancel that subagent, while it runs and permits cancel; the
+turn of the session keeps running. Each tab keeps its own scroll and its own
+cursor. The input box sends to the session from every tab.
 
 Open one of those steps to see its detail. A permission from a subagent
 shows above the input with the name of the subagent:
@@ -383,7 +384,7 @@ cursor.
 | Key, in the input | What it does |
 | --- | --- |
 | Enter | Sends what you typed, or answers the permission question on screen. During a turn, the prompt waits in the queue |
-| Ctrl-X | Sends what you typed now. It does the same as Enter between turns and for a permission or a question |
+| Ctrl-S | Sends what you typed now. It does the same as Enter between turns and for a permission or a question |
 | Shift+Enter, Alt+Enter, Ctrl-J | Starts a new line without sending. Shift+Enter needs a terminal that reports it through the kitty keyboard protocol; Alt+Enter and Ctrl-J work in every terminal |
 | `\` then Enter | Removes the final backslash and starts a new line without sending |
 | ↑, ↓ | Moves by a wrapped row; at the first or last row, moves through prompt history |
@@ -396,9 +397,11 @@ cursor.
 | PgUp, PgDn | Scrolls the transcript a screen, in both zones |
 | Ctrl-O | Opens or closes the newest turn |
 | Ctrl-T | Opens or closes the checklist of the plan |
+| Ctrl-G | Picks the mode or a config option of the session: Enter opens and chooses, Escape goes back |
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
+| Ctrl-X | In a subagent tab, cancels that subagent while it runs and permits cancel; the turn of the session keeps running |
 | Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again |
 
 Pasting puts the text into the input box where the cursor is, line breaks
@@ -410,10 +413,10 @@ daemon.
 
 A typed prompt shows with its bar straight away. Until a turn holds it, it
 carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
-turn to end. Press Ctrl-X instead of Enter to send it now. The bottom rule of
-the input box then names what happens: `ctrl-x steer` puts the message into the
-running turn, and `ctrl-x interrupt and send` cancels the turn first. With an
-empty box, Ctrl-X does nothing. A prompt the daemon refuses leaves the queue, and the reason
+turn to end. Press Ctrl-S instead of Enter to send it now. The bottom rule of
+the input box then names what happens: `ctrl-s steer` puts the message into the
+running turn, and `ctrl-s interrupt and send` cancels the turn first. With an
+empty box, Ctrl-S does nothing. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
 is shown twice.
@@ -599,6 +602,12 @@ stays with Retry and Edit. If the daemon goes away mid-session, the console
 says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
 
+Change the mode or an option of the agent with Ctrl-G in either console. The
+desktop app also has a button at the start of the second status row. A choice
+made during a turn shows as pending until the turn ends. A refused choice
+shows the reason, and the old value stays. A choice lasts for this launch of
+the agent. It does not change the model or the effort of the task.
+
 The browser and desktop console have the keys of the terminal console. Escape
 from an idle, empty input moves the keys to the transcript. There ↑ and ↓
 (or `j` and `k`) move a cursor through the prompts, messages, questions,
@@ -729,16 +738,21 @@ output as formatted JSON. Only a permission decision writes a row, so there is n
 mode: see [Permission modes](permissions.md#the-ai-permission-model) for how to
 choose it and what each setting does.
 
+The mode asks the [default decision
+model](ai-gateways.md#choose-the-default-decision-model). `--gateway` and
+`--model` override it, and `--use-default` clears the override.
+
 ```sh
 ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne permissions ai set --use-default       # back to the default model
 ariadne permissions ai enable                  # refused when the model cannot answer
-ariadne permissions ai show                    # gateway, model, thresholds, state and reason
+ariadne permissions ai show                    # model in use, its source, thresholds, state
 ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
 ariadne permissions ai disable                 # keeps the settings
 ```
 
-`set` takes one or more of `--gateway`, `--model`, `--allow-threshold` and
-`--deny-threshold`, and changes only what you name. Each threshold must be
+`set` takes one or more of `--gateway`, `--model`, `--use-default`,
+`--allow-threshold` and `--deny-threshold`, and changes only what you name. Each threshold must be
 from 0 to 1, and the allow threshold must be lower than the deny threshold.
 The daemon refuses an invalid pair without changing either setting.
 
@@ -997,7 +1011,8 @@ An incompatible worker produces an upgrade instruction before task creation.
 `task ls` shows each task's current column in a `step` column, and `--step
 <id>` narrows the list to it. A task that runs on another host adds a `HOST`
 column after the title, which names that host. A host that cannot be reached
-shows `(unreachable)` after its name. A list with no such task has no `HOST`
+shows `(unreachable)` after its name. A task whose host the daemon has still to
+choose shows `not chosen`. A list with no such task has no `HOST`
 column. `task inspect` prints the workflow, the current
 column, and one line per column — its skills, its pin, and its session.
 On a worker, inspection uses the task’s saved workflow without a worker goal.

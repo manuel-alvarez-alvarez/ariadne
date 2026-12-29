@@ -13,7 +13,7 @@ use serde_json::Value;
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
     PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, SendNow, StepDto,
-    SubagentStepDto, ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
+    SubagentStepDto, ToolCallStatus, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -172,6 +172,7 @@ impl App {
                     self.plan_scroll.get(),
                     width,
                     most.min(room),
+                    &self.markdown,
                 );
                 self.plan_scroll.set(scroll);
                 self.plan_shown.set(shown);
@@ -180,6 +181,12 @@ impl App {
             None => Vec::new(),
         };
         let plan_rows = plan.len() as u16;
+        let mut choices = self.choice_lines(width);
+        choices.truncate(usize::from(
+            area.height.saturating_sub(below + plan_rows + 1),
+        ));
+        let choice_rows = choices.len() as u16;
+        let below = below + choice_rows;
         let room = area
             .height
             .saturating_sub(below + plan_rows)
@@ -205,6 +212,7 @@ impl App {
             .set(usize::from(transcript.saturating_sub(2)));
         let strip_area = next(strip_rows);
         let plan_area = next(plan_rows);
+        let choices_area = next(choice_rows);
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
@@ -238,12 +246,13 @@ impl App {
         }
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
+        frame.render_widget(Paragraph::new(Text::from(choices)), choices_area);
         self.draw_suggestions(frame, suggestions_area);
         self.input.draw(
             frame,
             input_area,
             self.hint(),
-            self.zone == Zone::Input && !self.keys_open,
+            self.zone == Zone::Input && !self.keys_open && self.picker.is_none(),
             self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
         if let Some(hint) = self.send_hint() {
@@ -256,6 +265,7 @@ impl App {
         if let Some(second) = second {
             frame.render_widget(Paragraph::new(second), second_area);
         }
+        self.draw_settings(frame, whole);
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
@@ -895,12 +905,11 @@ impl App {
                     let gap = BODY_INDENT.len() - 4;
                     // The command shows in its detail only where its row
                     // cut it.
-                    let cut = match &read.detail {
-                        ToolDetailDto::Command(command) => !self
+                    let cut = detail::command_of(read).is_some_and(|command| {
+                        !self
                             .row_text(item.turn(), step, depth, width)
-                            .contains(command.command.as_str()),
-                        _ => false,
-                    };
+                            .contains(command.command.as_str())
+                    });
                     let mut lines: Vec<Line<'static>> = detail::lines(
                         &self.markdown,
                         read,
@@ -1223,7 +1232,7 @@ impl App {
         )
     }
 
-    /// What Ctrl-X does with the draft while a turn runs. Between turns it
+    /// What Ctrl-S does with the draft while a turn runs. Between turns it
     /// is Enter, and with a permission or a question it answers.
     fn send_hint(&self) -> Option<&'static str> {
         let view = self.view.as_ref()?;
@@ -1232,8 +1241,8 @@ impl App {
             return None;
         }
         Some(match view.session().send_now {
-            SendNow::Steer => "ctrl-x steer",
-            SendNow::Interrupt => "ctrl-x interrupt and send",
+            SendNow::Steer => "ctrl-s steer",
+            SendNow::Interrupt => "ctrl-s interrupt and send",
         })
     }
 
@@ -1257,7 +1266,17 @@ impl App {
     /// groups stand in as many columns as the width holds, and the screen
     /// shows no text cursor under them.
     fn draw_keys(&self, frame: &mut Draw, area: Rect) {
-        let groups = KEYS
+        // The cancel of a subagent is listed only where it would act (008, rule 70).
+        let mut keys: Vec<(&str, Vec<(&str, &str)>)> = KEYS
+            .iter()
+            .map(|(zone, keys)| (*zone, keys.to_vec()))
+            .collect();
+        if self.cancellable_subagent().is_some()
+            && let Some((_, tabs)) = keys.iter_mut().find(|(zone, _)| *zone == "Tabs")
+        {
+            tabs.push(("ctrl-x", "in a subagent tab, cancel it"));
+        }
+        let groups = keys
             .iter()
             .map(|(zone, keys)| {
                 let mut lines = vec![Line::styled(format!(" {zone}"), QUESTION)];
@@ -1277,7 +1296,7 @@ impl App {
                 lines
             })
             .collect::<Vec<_>>();
-        let wide = KEYS
+        let wide = keys
             .iter()
             .flat_map(|(_, keys)| keys.iter())
             .map(|(_, what)| wrap::width(what))
@@ -1482,7 +1501,8 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("wheel", "scroll the transcript or the plan"),
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
-            ("ctrl-x", "send now: steer, or interrupt and send"),
+            ("ctrl-g", "pick the mode and the options"),
+            ("ctrl-s", "send now: steer, or interrupt and send"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
@@ -1667,7 +1687,7 @@ pub(super) fn permission_detail(permission: &PermissionStepDto) -> Vec<String> {
 
 /// The first line of a prompt that has text, without its Markdown block
 /// mark: a heading, a quote, a list bullet or a number.
-fn prompt_line(said: &str) -> &str {
+pub(super) fn prompt_line(said: &str) -> &str {
     for line in said.lines() {
         let mut line = line.trim();
         loop {
@@ -2127,7 +2147,12 @@ impl App {
             TurnState::Failed => Some((theme::CALL_FAILED, "failed", FAIL)),
             TurnState::Cancelled => Some((CANCELLED, "cancelled", DIM)),
             TurnState::Interrupted => Some((CANCELLED, "interrupted", DIM)),
-            TurnState::Running | TurnState::Completed => None,
+            TurnState::Completed => turn
+                .stop_reason
+                .as_deref()
+                .filter(|reason| *reason != "end_turn")
+                .map(|reason| (theme::STOP_NOTE, reason, WARNING)),
+            TurnState::Running => None,
         };
         let mut line = Line::styled(divider, Style::new());
         if let Some((mark, word, style)) = ended {

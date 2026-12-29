@@ -174,6 +174,36 @@ impl AiPermissionsState {
     }
 }
 
+/// Where the model that the AI permission mode asks comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AiModelSource {
+    /// The selection of the AI permission settings.
+    Own,
+    /// The default decision model, since the settings select nothing.
+    Default,
+}
+
+impl AiModelSource {
+    /// The spelling of the wire.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AiModelSource::Own => "own",
+            AiModelSource::Default => "default",
+        }
+    }
+}
+
+/// The model that the AI permission mode asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AiModelInUseDto {
+    /// The name of the AI gateway.
+    pub gateway: String,
+    /// The id of the model on that gateway.
+    pub model: String,
+    pub source: AiModelSource,
+}
+
 /// The AI permission settings, and whether the model can answer now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct AiPermissionsStatusDto {
@@ -185,12 +215,16 @@ pub struct AiPermissionsStatusDto {
     /// Danger at or above this value is denied, 0 to 1.
     #[schema(example = 0.6321)]
     pub deny_threshold: f64,
-    /// The name of the AI gateway to ask; null where none is selected.
+    /// The AI gateway of the own selection; null where none is selected.
     #[schema(required = true)]
     pub gateway: Option<String>,
-    /// The id of the model to ask on that gateway; null where none is selected.
+    /// The model id of the own selection; null where none is selected.
     #[schema(required = true)]
     pub model: Option<String>,
+    /// The model to ask: the own selection, or the default decision model
+    /// where both `gateway` and `model` are null. Null where there is none.
+    #[schema(required = true)]
+    pub in_use: Option<AiModelInUseDto>,
     pub state: AiPermissionsState,
     /// Why the model cannot answer; null unless `state` is `unavailable`.
     #[schema(required = true)]

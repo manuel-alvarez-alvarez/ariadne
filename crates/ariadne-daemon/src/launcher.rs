@@ -43,6 +43,8 @@ pub struct Launcher {
     /// What the forge said of each request Ariadne works on, on its last
     /// read (026): held here, never stored.
     pub live: crate::forge::live::LivePulls,
+    /// The tasks that can start and have no host yet (037).
+    pub placements: crate::http::placer::Placements,
 }
 
 impl Launcher {
@@ -371,6 +373,7 @@ impl Launcher {
                 program,
                 agent_id: agent_id.to_string(),
                 args,
+                agent_env: launched.env.clone(),
                 // What Ariadne sets comes last, over the same name.
                 env: launched.env.into_iter().chain(plan.env).collect(),
                 cwd: plan.cwd,
@@ -386,6 +389,10 @@ impl Launcher {
             })
             .await
             .context("spawning the ACP agent")?;
+        // What the next start is paced from (009, rule 53).
+        if crate::scheduler::is_paced(session) {
+            self.cfg.load.agent_started(tokio::time::Instant::now());
+        }
         // Stamped before the status, so that a session seen `running` is
         // always a session whose launch is dated: the scheduler measures a
         // resumed agent's silence from here, and a launch it cannot date is a
@@ -2546,7 +2553,7 @@ fn tail(id: &str) -> &str {
 /// call to `GitManager`: the remote and a forge-held branch name reach that
 /// line unescaped otherwise, and a branch name may hold `$`, `(`, `;`, `|`,
 /// `&` or a backtick.
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 

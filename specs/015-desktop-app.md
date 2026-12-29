@@ -787,7 +787,8 @@ Out: the daemon endpoints themselves (012).
     the enabled switch, and "Test a request" as an icon-only button,
     `variant="outline"` and `size="icon"`, with a tooltip and an `aria-label`
     carrying its full text. One line below the header says what the state
-    means: the model is off, the model and the gateway that answer, or that
+    means: the model is off, the model and the gateway that answer (and that
+    they are the default decision model, where they are), or that
     requests go to the console, with the daemon's reason. The switch is
     labelled "Enable the AI permission model" by its own `aria-label` rather
     than by visible text. A Model section holds the Gateway and Model selects
@@ -796,7 +797,12 @@ Out: the daemon endpoints themselves (012).
     select offers only the decision models of that gateway, and a pick sends
     the model alone. Each select shows a Skeleton until its list arrives
     (rule 113), keeps a selection that its list does not have, and says below
-    it why it offers nothing. A Thresholds section
+    it why it offers nothing. The selects show the own selection. Below them,
+    one line names the model in use and says when it is the default, or says
+    that no model is in use. The "Use the default" button beside it sends a
+    null gateway and a null model, and is disabled where both are null. The
+    card of another host names that host's model in use, with "(default)" for
+    the default. A Thresholds section
     holds the allow and deny thresholds as one range control, a two-handle
     slider from 0 to 1 in steps of 0.01 whose track is cut into a green Allow
     zone, an amber Ask zone and a red Deny zone the handles cannot cross,
@@ -2186,12 +2192,14 @@ history and the `?` overlay (rules 120 to 124).
 90. A turn shows as 008, rules 41, 42 and 59 state. Each turn starts with a
     divider: the start of the turn as the local time of day, `HH:MM`, its
     duration once it ended, and `✗ failed`, `⊘ cancelled` or `⊘ interrupted`
-    where it did not end well. The seat brief is one folded row, `System
-    instructions · N lines`, that opens to its whole text. Then come the
+    where it did not end well, in the forms 008, rule 41 gives. The seat
+    brief is one folded row, `System instructions · N lines`, that opens to
+    its whole text. Then come the
     prompt, and the messages and the questions of `TurnDto.segments` in
     order, each whole, with each run between them as one collapsible
     (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
     `::says on the divider how a turn ended where it did not end well`,
+    `::says on the divider why a completed turn stopped for a reason other than end_turn`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
     `::shows the seat brief as one folded row above the whole prompt, and keeps the untrusted highlights`,
     `::pages one open run by its cursor and keeps messages between run handles`).
@@ -2555,8 +2563,17 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     open checklist takes no more than half of the free height, and a longer
     one shows a window of its entries (rule 89a). A plan with every entry `completed` leaves the line
     and shows in the turn that last changed it, as the same line, closed. A
-    removed plan and a plan with no entries show nowhere
+    removed plan and a plan with no entries and no text show nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
+    A `markdown` plan with text has the same line, `Plan · <first line>`, and
+    no count. It is always open, so it stays above the input until a later
+    version replaces its text or a `plan_removed` removes it. A click opens
+    it to its text, rendered as a message is (`components/markdown.tsx`).
+    The text has no scroll box of its own: the open plan takes no more than
+    half of the free height, and a longer text is cut there (rule 89a). The
+    text is set in the prose font, no wider than 100 characters
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed`).
+    The layout is proven in real browsers: `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows a long open markdown plan in half of the free height, with one scroller, the prose font and the paragraphs cut`.
 99b. Two status rows show under the input, with the facts of 008, rule 57.
     Row 1 shows, in this order: the state icon, the state word with the count
     of the running tools and the title of the newest, the clock of the running
@@ -2817,13 +2834,18 @@ content blocks that are not text.
 101. The detail of a tool call is read from
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working
-     directory and the exit code. A `diff` shows each file in the task diff
+     directory, the exit code and the signal that ended it. Where the output
+     was cut, its section reads `output (its end)`. A call of another kind
+     that ran in a terminal shows its detail, then its `terminal` as a
+     command shows. A `diff` shows each file in the task diff
      viewer (`features/tasks/diff-editor.tsx`), with its line numbers and the
      colours of its language. A `file` shows the text read with its language
      and its line numbers from `line`. A `search` and a `fetch` show the query
      or the URL, and the result. A `generic` detail shows its content blocks,
      drawn by rule 118
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a command as its command and its output`,
+     `::names the signal that ended a command and says that its output was cut`,
+     `::draws the terminal of a call under its own detail`,
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).
@@ -3382,6 +3404,31 @@ content blocks that are not text.
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
+136. The status rows of the console change the mode and the config options of a
+     live session (021, rule 27).
+     - A button at the start of row 2 opens a menu: the mode first, then each
+       option that has values, each value as a radio item. `Ctrl+G` opens it
+       from the console. The arrow keys and Enter pick.
+     - A line under the rows shows each pending choice, and each refused one
+       with its reason, the value that stays and `Dismiss`.
+     - A value shows as current when the session state holds it.
+     - An ended session has no button.
+137. A session that waits for a login (021 rule 26) shows a login card above
+    the input of its console, while the session is live and its session state
+    has a `login`. The card closes when the state has no `login`.
+    - The card lists each method with its name and its description.
+    - An agent method has a **Log in** button. It posts the method id to
+      `POST /v1/sessions/{id}/console/login`.
+    - A terminal method shows its command, with a copy control, and the host of
+      the session. The desktop runs no command.
+    - **Retry** posts a null method id.
+    - The card shows the reason of the newest `session.login_required` event of
+      the session (`GET /v1/events`). It keeps the methods after a failed login.
+      It also shows why the daemon refused a request.
+    - The blocked banner of the session says that the agent needs a login, not
+      that it asked a question. It does so on each tab of the session.
+    - The attention list shows the console item of 031 rule 11b, with a link to
+      the console.
 
 ## Acceptance criteria
 
@@ -4195,6 +4242,16 @@ content blocks that are not text.
   says why the gateway lists none`,
   `::the gateway and model pickers > says that a gateway lists no decision
   model`).
+- The card names the model in use, and "Use the default" clears the own
+  selection
+  (`ui/src/features/permissions/permissions-page.test.tsx::the default
+  decision model > names the model in use and says that it is the default`,
+  `::the default decision model > names its own model, and clears the
+  selection on Use the default`,
+  `::the default decision model > says that no model is in use without a
+  selection and a default`,
+  `ui/src/features/permissions/permissions-hosts.test.tsx::shows each host's
+  own state and choice, with the settings on local's card alone`).
 - The switch sends `enabled` alone, and a refusal leaves it off
   (`ui/src/features/permissions/permissions-page.test.tsx::the enabled
   switch > sends enabled: true the moment it is turned on`,
@@ -4769,6 +4826,31 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
+- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
+  the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
+  `::shows a choice as pending until the agent confirms it` and
+  `::shows why a choice was refused beside the value that stays`.
+
+Acceptance for rule 137:
+- The methods, the agent request and the retry:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the login methods of the agent`,
+  `::sends the login request for the picked agent method`,
+  `::sends a null method on retry`.
+- A terminal method shows its command and the host, copies it and runs nothing:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the command and the host of a terminal method, copies it, and runs nothing`,
+  `::names the host of a session opened on a named host, which its daemon calls local`.
+- A failed login and a refused request keep the methods:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the reason of a failed login and keeps the methods`,
+  `::shows why the daemon refused a login request and keeps the methods`,
+  `::shows no reason of a login that is resolved`.
+- The card closes with no login:
+  `ui/src/features/sessions/console/login-card.test.tsx::closes when the session state has no login`.
+- The blocked banner:
+  `ui/src/features/sessions/session-blocked-banner.test.tsx::points a login wait at the methods, not at a question`,
+  `ui/src/features/sessions/session-detail-view.test.tsx::says a session that waits for a login needs a login`,
+  `::says on the activity tab that a session waits for a login`.
+- The attention list:
+  `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
 
 ## Known gap
 

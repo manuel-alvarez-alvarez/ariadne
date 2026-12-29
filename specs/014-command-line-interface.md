@@ -282,11 +282,12 @@ same binary also serves (013).
 32. `ariadne permissions ai` manages the AI permission model behind the `ai`
     permission mode (022); `ariadne permissions` prints the group help and
     accepts no flat command. `show` is a key-value block of the whole status:
-    the gateway, the model, the thresholds, the state and the reason of an
-    `unavailable` one. `--format json` prints the DTO unchanged. `enable` and
+    the gateway and the model in use, their `source` (`own` or `default`), the
+    thresholds, the state and the reason of an `unavailable` one. `--format json` prints the DTO unchanged. `enable` and
     `disable` turn the model on and off. `set` changes `--gateway`, `--model`,
-    `--allow-threshold` or `--deny-threshold`; at least one is required, and
-    only the flags given reach the daemon. Each of the three ends at once on
+    `--allow-threshold` or `--deny-threshold`; `--use-default` clears the own
+    gateway and model, and takes neither of the two. At least one flag is
+    required, and only the flags given reach the daemon. Each of the three ends at once on
     the state that the daemon answers. A bad threshold is refused locally, in
     the words the daemon would use, before anything is sent. The daemon's
     refusal of a model that cannot answer survives whole. An `ai_disabled`
@@ -307,7 +308,8 @@ same binary also serves (013).
 34. `ariadne doctor` reports the AI permission model next to the daemon's own
     environment (rule 19), and it never fails the report, since `ai` is one
     permission mode among four: `ai permissions` is `ok` for `disabled` and
-    `ready`, and a warning with the reason for `unavailable`.
+    `ready`, and a warning with the reason for `unavailable`. It judges the
+    model in use (022, rule 4), and says when that is the default.
 34b. Every command exports one command count and duration to the daemon's OTLP
     endpoints. The count has its command path and outcome. Warnings and
     errors export as OTLP logs. `ARIADNE_TELEMETRY=off` disables this pipeline.
@@ -553,10 +555,11 @@ same binary also serves (013).
 57. The three commands run on the local daemon of `--endpoint`.
     `--host all` is a usage error for them.
 58. `task ls` carries a `HOST` column after `title` when one task of the
-    list has a `host` other than `local`. Without such a task the table keeps
-    the columns it has without `HOST`.
+    list has a `host` other than `local`, or has `host_pending`. Without such a
+    task the table keeps the columns it has without `HOST`.
 59. A task with `host_unreachable` true shows its host followed by
-    `(unreachable)` in the `HOST` column.
+    `(unreachable)` in the `HOST` column. A task with `host_pending` (037 rule
+    133) shows `not chosen` there and as the host of `task inspect`.
 60. `task ls --format json` carries `host` and `host_unreachable` on each
     task.
 61. With `--host all`, the `HOST` column is the daemon that answered, as rule
@@ -729,7 +732,10 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   (`cli/tests.rs::every_permissions_verb_parses`,
   `::permissions_test_refuses_bad_json_locally`,
   `commands/permissions.rs::tests::test_prints_the_score_line_and_names_no_answer`).
-- `show` renders the gateway, the model, the state and the reason; each change
+- `show` renders the gateway, the model, the source, the state and the reason,
+  `--use-default` sends two nulls
+  (`commands/permissions.rs::set_use_default_clears_the_gateway_and_the_model`);
+  each change
   sends only its own fields and ends on the state, and a refusal prints whole
   (`commands/permissions.rs::show_prints_the_gateway_the_model_the_state_and_the_reason`,
   `::enable_sends_enabled_true_and_nothing_else`,
@@ -1034,12 +1040,16 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   `commands/query.rs::tests::a_host_moves_the_route_under_the_hosts_prefix`).
 
 - `task ls` carries a `HOST` column after `title` when one task of the list
-  runs on another host, and keeps its columns without one, rule 58
+  runs on another host or has no host yet, and keeps its columns without one,
+  rule 58
   (`crates/ariadne-cli/tests/task_hosts.rs::a_far_task_adds_a_host_column_after_the_title`,
+  `::a_task_with_no_host_yet_adds_the_host_column`,
   `::a_list_without_a_far_task_keeps_its_columns`).
 - A task with `host_unreachable` true shows `(unreachable)` after its host,
   rule 59
   (`crates/ariadne-cli/tests/task_hosts.rs::a_far_task_on_an_unreachable_host_is_marked`).
+- A task with no host yet shows `not chosen`, rule 59
+  (`commands/task.rs::a_task_with_no_host_yet_says_so`).
 - `task ls --format json` carries `host` and `host_unreachable` on each task,
   rule 60
   (`crates/ariadne-cli/tests/task_hosts.rs::json_carries_the_host_and_the_unreachable_flag_of_each_task`).

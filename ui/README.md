@@ -204,6 +204,7 @@ the chords above, under one heading for each zone:
 | Everywhere | `Tab` | the browser's focus order, never trapped |
 | Everywhere | `⌘Esc` | leave the console for the pane around it |
 | Everywhere | `Ctrl+F` | find text in the console |
+| Everywhere | `Ctrl+G` | pick the mode and the options |
 | Everywhere | `?` | open this list, from the transcript or an empty box |
 
 The arrows beside Find

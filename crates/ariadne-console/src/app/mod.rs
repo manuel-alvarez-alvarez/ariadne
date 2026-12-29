@@ -61,6 +61,7 @@ mod reads;
 mod runs;
 mod scroll;
 mod select;
+mod settings;
 mod status;
 mod tabs;
 
@@ -119,9 +120,26 @@ pub trait Host {
         answer: AnswerQuestionRequest,
     ) -> impl Future<Output = Result<(), String>> + Send;
 
+    /// Choose the value of the mode (`option_id` none) or of a config
+    /// option of the session. A host that cannot says so.
+    fn choose(
+        &self,
+        option_id: Option<String>,
+        value: String,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (option_id, value);
+        std::future::ready(Err("this console changes no session settings".to_string()))
+    }
+
     /// Cancel the running turn. A turn that ended between the key and the
     /// post has nothing to cancel, and that is not a failure.
     fn cancel(&self) -> impl Future<Output = ()> + Send;
+
+    /// Cancel the subagent `subagent_id` of the session, and leave the
+    /// session's own turn as it is (021). A host must cancel it, or say why it
+    /// cannot: the key that asks for it is offered wherever this host shows
+    /// subagent tabs.
+    fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send;
 
     /// Every step of a closed turn, oldest first: the view holds the steps
     /// of the running turn alone.
@@ -222,8 +240,16 @@ pub enum Action {
         question_id: String,
         answer: AnswerQuestionRequest,
     },
+    /// Choose the value of the mode (`option_id` none) or of a config
+    /// option.
+    Choose {
+        option_id: Option<String>,
+        value: String,
+    },
     /// Cancel the running turn.
     Cancel,
+    /// Cancel the subagent of this id, which the open tab shows.
+    CancelSubagent(String),
     /// Put this text on the clipboard.
     Copy(String),
     /// Leave the console. The session stays alive.
@@ -527,6 +553,10 @@ pub struct App {
     notices: Vec<String>,
     /// Every turn this attach showed, as it last saw it.
     shown: BTreeMap<String, TurnDto>,
+    /// The picker of the mode and the config options, while it is open.
+    picker: Option<settings::Picker>,
+    /// The refused choices the reader has put away, by their ids.
+    dismissed_choices: HashSet<String>,
     /// One Ctrl-C has been seen: the next one leaves.
     armed: bool,
     /// The list of keys is open over the screen.
@@ -605,6 +635,8 @@ impl App {
             known: HashSet::new(),
             notices: Vec::new(),
             shown: BTreeMap::new(),
+            picker: None,
+            dismissed_choices: HashSet::new(),
             armed: false,
             keys_open: false,
             keys_scroll: Cell::new(0),
@@ -1206,7 +1238,8 @@ impl App {
         })
     }
 
-    /// The plan above the input: the newest plan with an entry still open.
+    /// The plan above the input: the newest plan with an entry still open, or a
+    /// markdown plan with text, which never closes.
     fn plan(&self) -> Option<&PlanDto> {
         self.view
             .as_ref()?
@@ -1214,8 +1247,15 @@ impl App {
             .iter()
             .filter(|plan| {
                 !plan.removed
-                    && plan.variant == PlanVariant::Entries
-                    && plan.entries.iter().any(|entry| entry.status != "completed")
+                    && match plan.variant {
+                        PlanVariant::Entries => {
+                            plan.entries.iter().any(|entry| entry.status != "completed")
+                        }
+                        PlanVariant::Markdown => plan
+                            .markdown
+                            .as_deref()
+                            .is_some_and(|text| !text.trim().is_empty()),
+                    }
             })
             .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
     }
@@ -1490,8 +1530,15 @@ impl App {
             }
             return Action::None;
         }
-        // The list of keys takes every key until it closes, and the screen
-        // under it stays as it was.
+        // The picker and the list of keys each take every key until they
+        // close, and the screen under them stays as it was.
+        if ctrl && key.code == KeyCode::Char('g') && !self.keys_open {
+            self.toggle_settings();
+            return Action::None;
+        }
+        if self.picker.is_some() {
+            return self.settings_key(key);
+        }
         if !self.keys_open && ctrl && matches!(key.code, KeyCode::Char('n' | 'p')) {
             self.cycle(key.code == KeyCode::Char('n'));
             return Action::None;
@@ -1521,9 +1568,12 @@ impl App {
             self.keys_scroll.set(0);
             return Action::None;
         }
-        if key.code == KeyCode::Esc && !self.notices.is_empty() {
-            self.notices.clear();
-            return Action::None;
+        if key.code == KeyCode::Esc {
+            let dismissed = self.dismiss_refused();
+            if dismissed || !self.notices.is_empty() {
+                self.notices.clear();
+                return Action::None;
+            }
         }
         if key.code == KeyCode::Esc && self.tab.is_some() {
             self.show(None);
@@ -1553,6 +1603,12 @@ impl App {
             self.unfold.replace(None);
             self.follow();
             return Action::None;
+        }
+        if ctrl
+            && key.code == KeyCode::Char('x')
+            && let Some(subagent_id) = self.cancellable_subagent()
+        {
+            return Action::CancelSubagent(subagent_id);
         }
         match self.zone {
             Zone::Input => self.input_key(key),
@@ -1897,7 +1953,7 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) -> Action {
-        if self.keys_open {
+        if self.keys_open || self.picker.is_some() {
             return Action::None;
         }
         match mouse.kind {
@@ -2230,7 +2286,13 @@ where
                         app.failed(&reason);
                     }
                 }
+                Action::Choose { option_id, value } => {
+                    if let Err(reason) = host.choose(option_id, value).await {
+                        app.failed(&reason);
+                    }
+                }
                 Action::Cancel => host.cancel().await,
+                Action::CancelSubagent(subagent_id) => host.cancel_subagent(&subagent_id).await,
                 Action::Copy(text) => host.copy(text),
             },
             Step::Ended | Step::Closed => return Ok(()),
@@ -2239,10 +2301,10 @@ where
     }
 }
 
-/// Whether `key` is the one that sends the draft now: Ctrl-X, which every
-/// terminal can send.
+/// Whether `key` is the one that sends the draft now: Ctrl-S, which every
+/// terminal can send in raw mode.
 fn sends_now(key: KeyEvent) -> bool {
-    key.code == KeyCode::Char('x') && key.modifiers == KeyModifiers::CONTROL
+    key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL
 }
 
 /// Post `text`. A refused prompt is said under the transcript rather than

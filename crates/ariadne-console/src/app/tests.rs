@@ -218,6 +218,8 @@ struct Stub {
     sent: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<(String, AnswerQuestionRequest)>>>,
     cancels: Arc<Mutex<usize>>,
+    /// The subagent ids cancelled, in order.
+    subagent_cancels: Arc<Mutex<Vec<String>>>,
     copies: Arc<Mutex<Vec<String>>>,
     steps: Arc<Mutex<Steps>>,
     /// The turns whose steps were read.
@@ -261,6 +263,13 @@ impl Host for Stub {
 
     async fn cancel(&self) {
         *self.cancels.lock().unwrap() += 1;
+    }
+
+    async fn cancel_subagent(&self, subagent_id: &str) {
+        self.subagent_cancels
+            .lock()
+            .unwrap()
+            .push(subagent_id.to_string());
     }
 
     async fn subagent_steps(
@@ -597,13 +606,13 @@ fn busy(send_now: &str) -> App {
 }
 
 #[test]
-fn ctrl_x_sends_the_draft_now_and_enter_queues_it() {
+fn ctrl_s_sends_the_draft_now_and_enter_queues_it() {
     let mut app = busy("steer");
     typed(&mut app, "Later");
     let queued = app.event(key(KeyCode::Enter));
     typed(&mut app, "Now");
-    let now = app.event(ctrl('x'));
-    let empty = app.event(ctrl('x'));
+    let now = app.event(ctrl('s'));
+    let empty = app.event(ctrl('s'));
 
     assert_eq!(queued, Action::Send("Later".into()));
     assert_eq!(now, Action::SendNow("Now".into()));
@@ -612,13 +621,13 @@ fn ctrl_x_sends_the_draft_now_and_enter_queues_it() {
 }
 
 #[test]
-fn ctrl_x_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
+fn ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
     for send_now in ["steer", "interrupt"] {
         let mut app = busy(send_now);
         typed(&mut app, "one");
         app.event(key(KeyCode::Enter));
 
-        let sent = app.event(ctrl('x'));
+        let sent = app.event(ctrl('s'));
         let screen = draw(&app, WIDTH, HEIGHT);
 
         assert_eq!(sent, Action::None, "{send_now}");
@@ -627,25 +636,25 @@ fn ctrl_x_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() 
 }
 
 #[test]
-fn ctrl_x_sends_the_draft_from_the_transcript_zone_too() {
+fn ctrl_s_sends_the_draft_from_the_transcript_zone_too() {
     let mut app = busy("steer");
     typed(&mut app, "Now");
     app.event(key(KeyCode::Tab));
 
-    assert_eq!(app.event(ctrl('x')), Action::SendNow("Now".into()));
+    assert_eq!(app.event(ctrl('s')), Action::SendNow("Now".into()));
 }
 
 #[test]
-fn ctrl_x_between_turns_sends_as_enter_does() {
+fn ctrl_s_between_turns_sends_as_enter_does() {
     let mut app = app_with(vec![done("t1", "First", "a")]);
     typed(&mut app, "Second");
 
-    let action = app.event(ctrl('x'));
+    let action = app.event(ctrl('s'));
     let screen = draw(&app, WIDTH, HEIGHT);
 
     assert_eq!(action, Action::SendNow("Second".into()));
     assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "ctrl-x"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
 }
 
 /// The row of the screen that closes the input box.
@@ -654,7 +663,7 @@ fn footer(screen: &[String]) -> &str {
 }
 
 #[test]
-fn ctrl_x_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does() {
+fn ctrl_s_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does() {
     let queued_after = |press: TermEvent| {
         let mut app = app_with(vec![done("t1", "First", "a")]);
         typed(&mut app, "Again");
@@ -665,17 +674,17 @@ fn ctrl_x_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does() {
     };
 
     assert_eq!(queued_after(key(KeyCode::Enter)), 2);
-    assert_eq!(queued_after(ctrl('x')), 2);
+    assert_eq!(queued_after(ctrl('s')), 2);
 }
 
 #[test]
-fn the_footer_names_what_ctrl_x_does_while_a_turn_runs() {
+fn the_footer_names_what_ctrl_s_does_while_a_turn_runs() {
     let steer = draw(&busy("steer"), WIDTH, HEIGHT);
     let interrupt = draw(&busy("interrupt"), WIDTH, HEIGHT);
 
-    assert!(footer(&steer).ends_with(" ctrl-x steer ─"), "{steer:#?}");
+    assert!(footer(&steer).ends_with(" ctrl-s steer ─"), "{steer:#?}");
     assert!(
-        footer(&interrupt).ends_with(" ctrl-x interrupt and send ─"),
+        footer(&interrupt).ends_with(" ctrl-s interrupt and send ─"),
         "{interrupt:#?}"
     );
 }
@@ -688,7 +697,7 @@ fn a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it() {
 }
 
 #[test]
-fn ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint() {
+fn ctrl_s_answers_a_pending_permission_as_enter_does_and_shows_no_hint() {
     let mut app = busy("steer");
     let permission = step("permission", "p1", "t1", json!({}));
     let mut turn = running("t1", "Work", vec![permission.clone()]);
@@ -700,14 +709,14 @@ fn ctrl_x_answers_a_pending_permission_as_enter_does_and_shows_no_hint() {
     app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, 40);
 
-    let action = app.event(ctrl('x'));
+    let action = app.event(ctrl('s'));
 
-    assert_eq!(count(&screen, "ctrl-x"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
     assert_eq!(action, Action::Send("yes".into()));
 }
 
 #[test]
-fn ctrl_x_answers_an_open_question_as_enter_does_and_shows_no_hint() {
+fn ctrl_s_answers_an_open_question_as_enter_does_and_shows_no_hint() {
     let answered = |press: TermEvent| {
         let mut app = App::new("s1");
         app.frame(asking());
@@ -717,18 +726,18 @@ fn ctrl_x_answers_an_open_question_as_enter_does_and_shows_no_hint() {
     };
 
     let (enter, _) = answered(key(KeyCode::Enter));
-    let (sent, screen) = answered(ctrl('x'));
+    let (sent, screen) = answered(ctrl('s'));
 
     assert!(matches!(enter, Action::Answer { .. }), "{enter:?}");
     assert_eq!(sent, enter);
-    assert_eq!(count(&screen, "ctrl-x"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
 }
 
 #[test]
 fn a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued() {
     let mut app = busy("steer");
     typed(&mut app, "Use tabs");
-    app.event(ctrl('x'));
+    app.event(ctrl('s'));
     let said = |id: &str, text: &str, source: Value| {
         step(
             "message",
@@ -776,7 +785,7 @@ async fn a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue() {
     let mut events: Vec<TermEvent> = "a".chars().map(|c| key(KeyCode::Char(c))).collect();
     events.push(key(KeyCode::Enter));
     events.push(key(KeyCode::Char('b')));
-    events.push(ctrl('x'));
+    events.push(ctrl('s'));
 
     run(&mut app, &mut stub, vec![snap(1, vec![])], events).await;
 
@@ -992,6 +1001,134 @@ async fn escape_cancels_the_running_turn() {
     )
     .await;
 
+    assert_eq!(*stub.cancels.lock().unwrap(), 1);
+}
+
+/// One running subagent `Explore` of turn `t1`, which permits cancel or not.
+fn one_running_subagent(can_cancel: bool) -> Frame {
+    let mut explore = subagent("sub1", "t1", "Explore", "running", "2026-11-27T10:00:00Z");
+    explore["can_cancel"] = json!(can_cancel);
+    with_subagents(1, vec![done("t1", "Fix it", "Fixed.")], &[explore])
+}
+
+/// The running subagent `sub1` of turn `t1`, which permits cancel.
+fn cancellable_running_subagent() -> Value {
+    let mut explore = subagent("sub1", "t1", "Explore", "running", "2026-11-27T10:00:00Z");
+    explore["can_cancel"] = json!(true);
+    explore
+}
+
+#[tokio::test]
+async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_only() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![one_running_subagent(true)],
+        vec![ctrl('n'), ctrl('x')],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row.contains("Explore task")),
+        "{screen:#?}"
+    );
+
+    assert_eq!(*stub.subagent_cancels.lock().unwrap(), vec!["sub1"]);
+    assert_eq!(*stub.cancels.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![one_running_subagent(false)],
+        vec![ctrl('n'), ctrl('x')],
+    )
+    .await;
+
+    assert!(stub.subagent_cancels.lock().unwrap().is_empty());
+    assert_eq!(*stub.cancels.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let mut explore = subagent("sub1", "t1", "Explore", "completed", "2026-11-27T10:00:00Z");
+    explore["can_cancel"] = json!(true);
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(
+            1,
+            vec![done("t1", "Fix it", "Fixed.")],
+            &[explore],
+        )],
+        vec![ctrl('n'), ctrl('x')],
+    )
+    .await;
+
+    assert!(stub.subagent_cancels.lock().unwrap().is_empty());
+    assert_eq!(*stub.cancels.lock().unwrap(), 0);
+}
+
+/// The help overlay, opened in the tab on the screen: `?` in an empty box.
+/// It is drawn on a screen tall enough for every group.
+async fn help_over(frames: Vec<Frame>, events: Vec<TermEvent>) -> Vec<String> {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let mut keys = events;
+    keys.push(key(KeyCode::Char('?')));
+    run(&mut app, &mut stub, frames, keys).await;
+    draw(&app, 348, 120)
+}
+
+#[tokio::test]
+async fn help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel() {
+    let offered = help_over(vec![one_running_subagent(true)], vec![ctrl('n')]).await;
+    assert!(
+        offered.iter().any(|row| row.contains("cancel it")),
+        "{offered:#?}"
+    );
+
+    let refused = help_over(vec![one_running_subagent(false)], vec![ctrl('n')]).await;
+    assert!(
+        !refused.iter().any(|row| row.contains("cancel it")),
+        "{refused:#?}"
+    );
+
+    let main = help_over(vec![one_running_subagent(true)], vec![]).await;
+    assert!(
+        !main.iter().any(|row| row.contains("cancel it")),
+        "{main:#?}"
+    );
+}
+
+#[tokio::test]
+async fn ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(
+            1,
+            vec![running("t1", "Work", vec![])],
+            &[cancellable_running_subagent()],
+        )],
+        vec![ctrl('x'), key(KeyCode::Esc)],
+    )
+    .await;
+
+    assert!(stub.subagent_cancels.lock().unwrap().is_empty());
     assert_eq!(*stub.cancels.lock().unwrap(), 1);
 }
 
@@ -2315,6 +2452,63 @@ fn style_of(buffer: &Buffer, text: &str) -> ratatui::style::Style {
 }
 
 #[tokio::test]
+async fn an_open_command_a_signal_ended_says_so_and_that_its_output_was_cut() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "the end",
+                   "exit_code": null, "signal": "SIGKILL", "truncated": true}),
+        )],
+        ..Stub::default()
+    };
+    let mut bash = call("c1", "t1", "Bash", "failed");
+    bash["subject"] = json!("cargo test");
+
+    let (_, screen) = opened(&mut stub, vec![bash], vec![key(KeyCode::Enter)]).await;
+
+    for said in [
+        "… the start of the output was cut",
+        "the end",
+        "signal SIGKILL",
+    ] {
+        assert!(
+            screen.iter().any(|row| row.trim() == said),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_open_edit_that_ran_in_a_terminal_shows_its_diff_and_its_terminal() {
+    let (id, mut detail) = detail_of(
+        "e1",
+        "edit",
+        json!({"type": "diff", "files": [{"path": "a.txt",
+               "unified": "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-before\n+after\n"}]}),
+    );
+    detail.terminal = serde_json::from_value(
+        json!({"command": "sed -i a.txt", "output": "one file", "exit_code": 2,
+               "truncated": false}),
+    )
+    .unwrap();
+    let mut stub = Stub {
+        details: vec![(id, detail)],
+        ..Stub::default()
+    };
+    let edit = call("e1", "t1", "Edit", "completed");
+
+    let (_, screen) = opened(&mut stub, vec![edit], vec![key(KeyCode::Enter)]).await;
+
+    for said in ["+after", "$ sed -i a.txt", "one file", "exit 2"] {
+        assert!(
+            screen.iter().any(|row| row.contains(said)),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_open_command_shows_the_command_and_its_output_folded_then_whole() {
     let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let mut stub = Stub {
@@ -3068,6 +3262,128 @@ fn a_plan_with_an_open_entry_shows_one_line_above_the_input_that_opens_to_the_ch
     assert_eq!(count(&draw(&done_plan, WIDTH, HEIGHT), "plan"), 0);
 }
 
+fn planned_text(markdown: &str, removed: bool) -> Frame {
+    let mut snapshot = snapshot(1, vec![done("t1", "Plan it", "Planned.")]);
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "markdown", "entries": [], "markdown": markdown,
+            "path": "/w/P.md", "turn_id": "t1", "removed": removed,
+            "updated_at": "2026-11-27T10:00:00Z"
+        }))
+        .unwrap(),
+    ];
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+#[test]
+fn a_markdown_plan_shows_one_line_above_the_input_that_opens_to_its_text() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\nRead the code first.\n",
+        false,
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan · Ship the parser", "{screen:#?}");
+    assert_eq!(count(&screen, "Read the code first."), 0);
+
+    app.event(ctrl('t'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let head = screen
+        .iter()
+        .position(|row| row == "▾ plan · Ship the parser")
+        .expect("the open line");
+    let text = screen
+        .iter()
+        .position(|row| row.contains("Read the code first."))
+        .expect("the text of the plan");
+    assert!(head < text, "{screen:#?}");
+    assert_eq!(count(&screen, "Read the code first."), 1);
+
+    let mut later = App::new("s1");
+    later.frame(planned_text("# Ship the parser\n", true));
+    assert_eq!(count(&draw(&later, WIDTH, HEIGHT), "plan"), 0);
+}
+
+#[test]
+fn a_later_markdown_plan_replaces_the_earlier_one_and_a_removed_one_leaves() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\nRead the code first.\n",
+        false,
+    ));
+    app.event(ctrl('t'));
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "plan_upsert", "plan": {
+            "plan_id": "p1", "variant": "markdown", "entries": [],
+            "markdown": "# Ship the lexer\n\nWrite the tests first.\n",
+            "path": "/w/P.md", "turn_id": "t1", "removed": false,
+            "updated_at": "2026-11-27T10:05:00Z"
+        }}]),
+    )));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "Read the code first."), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Ship the parser"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Write the tests first."), 1, "{screen:#?}");
+    assert!(
+        screen.iter().any(|row| row == "▾ plan · Ship the lexer"),
+        "{screen:#?}"
+    );
+
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op": "plan_upsert", "plan": {
+            "plan_id": "p1", "variant": "markdown", "entries": [],
+            "markdown": "# Ship the lexer\n", "path": "/w/P.md", "turn_id": "t1",
+            "removed": true, "updated_at": "2026-11-27T10:06:00Z"
+        }}]),
+    )));
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "plan"), 0);
+}
+
+#[test]
+fn an_open_markdown_plan_renders_no_markdown_again_for_an_unchanged_draw() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\n```rust\nfn main() {}\n```\n\nRead the code first.\n",
+        false,
+    ));
+    app.event(ctrl('t'));
+    draw(&app, WIDTH, HEIGHT);
+    let before = renders();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(renders(), before, "an unchanged draw renders no markdown");
+    assert_eq!(count(&screen, "Read the code first."), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_markdown_plan_title_skips_its_trust_delimiters_and_an_empty_title_has_no_separator() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "<<<untrusted>>>\n# Ship the parser<<<end untrusted>>>\n\nBody",
+        false,
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan · Ship the parser", "{screen:#?}");
+
+    let mut blank = App::new("s1");
+    blank.frame(planned_text("#\n\n", false));
+    let screen = draw(&blank, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan", "{screen:#?}");
+}
+
 #[tokio::test]
 async fn warnings_and_compactions_show_in_their_turn_from_its_notices_without_a_step_read() {
     let mut closed = done("t1", "Work", "Done.");
@@ -3432,7 +3748,7 @@ fn a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone() {
         ("pgup pgdn", everywhere),
         ("ctrl-o", everywhere),
         ("ctrl-t", everywhere),
-        ("ctrl-x", everywhere),
+        ("ctrl-s", everywhere),
         ("ctrl-c ctrl-c", everywhere),
     ] {
         let row = screen
@@ -3491,7 +3807,7 @@ fn every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal() {
         "pgdn",
         "ctrl-o",
         "ctrl-t",
-        "ctrl-x",
+        "ctrl-s",
         "ctrl-c",
         "ctrl-d",
         "tab",
@@ -4127,6 +4443,8 @@ impl Host for Bare {
     }
 
     async fn cancel(&self) {}
+
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
 
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(self.0.clone())
@@ -5028,6 +5346,30 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
         );
         assert!(screen.iter().any(|row| row == "▎ Go"));
     }
+}
+
+#[test]
+fn a_turn_that_stopped_for_a_reason_other_than_end_turn_says_why_on_its_divider() {
+    let stopped = |reason: &str| {
+        turn(
+            "t1",
+            "completed",
+            json!({"prompt": {"id": "t1", "source": "console", "prompt_kind": null,
+                              "content": [{"type": "text", "text": "Go"}]},
+                   "stop_reason": reason,
+                   "ended_at": "2026-11-27T10:00:05Z"}),
+        )
+    };
+    for reason in ["refusal", "max_tokens", "max_turn_requests"] {
+        let screen = draw(&app_with(vec![stopped(reason)]), WIDTH, HEIGHT);
+        assert!(
+            screen[0].ends_with(&format!(" · 5s · ⚠ {reason}")),
+            "{reason}: {screen:?}"
+        );
+    }
+    let screen = draw(&app_with(vec![stopped("end_turn")]), WIDTH, HEIGHT);
+    assert!(screen[0].ends_with(" · 5s"), "{screen:?}");
+    assert!(!screen[0].contains('⚠'), "{screen:?}");
 }
 
 #[tokio::test]
@@ -6858,6 +7200,8 @@ impl Host for Held {
 
     async fn cancel(&self) {}
 
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         std::future::pending().await
     }
@@ -7065,6 +7409,8 @@ impl Host for Late {
 
     async fn cancel(&self) {}
 
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
+
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         let release = self.release.lock().unwrap().take();
         let title = match release {
@@ -7145,6 +7491,8 @@ impl Host for Racing {
     }
 
     async fn cancel(&self) {}
+
+    async fn cancel_subagent(&self, _subagent_id: &str) {}
 
     async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(vec![
@@ -10619,4 +10967,122 @@ async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "◇ permission waiting"), 0, "{screen:#?}");
     assert!(count(&screen, "Later text") > 0, "{screen:#?}");
+}
+
+/// A console on a session whose agent offers two modes and an effort option,
+/// with `choices` not yet confirmed.
+fn configurable(mode_option: bool, choices: Value) -> App {
+    let value = |v: &str, name: &str| json!({"value": v, "name": name, "description": null});
+    let mut snapshot = snapshot(1, Vec::new());
+    let mut options = vec![ariadne_api::trajectory::ConfigOptionDto {
+        id: "effort-id".into(),
+        name: "Effort".into(),
+        description: None,
+        category: Some("thought_level".into()),
+        current_value: Some("low".into()),
+        values: serde_json::from_value(json!([value("low", "Low"), value("high", "High")]))
+            .unwrap(),
+    }];
+    let modes = json!([value("code", "Code"), value("ask", "Ask")]);
+    if mode_option {
+        options.push(ariadne_api::trajectory::ConfigOptionDto {
+            id: "mode-id".into(),
+            name: "Approval".into(),
+            description: None,
+            category: Some("mode".into()),
+            current_value: Some("code".into()),
+            values: serde_json::from_value(modes).unwrap(),
+        });
+    } else {
+        snapshot.session.mode = serde_json::from_value(json!({
+            "current_id": "code",
+            "available": [{"id": "code", "name": "Code", "description": null},
+                          {"id": "ask", "name": "Ask", "description": null}],
+        }))
+        .unwrap();
+    }
+    snapshot.session.config_options = options;
+    snapshot.session.choices = serde_json::from_value(choices).unwrap();
+    let mut app = App::new("s1");
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app
+}
+
+fn ctrl_g(app: &mut App) {
+    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+}
+
+#[test]
+fn ctrl_g_lists_the_modes_and_sets_the_picked_one() {
+    for mode_option in [false, true] {
+        let mut app = configurable(mode_option, json!([]));
+        ctrl_g(&mut app);
+        let list = draw(&app, 60, 20);
+        assert_eq!(count(&list, "Mode    Code"), 1, "{list:?}");
+
+        press(&mut app, KeyCode::Enter);
+        let values = draw(&app, 60, 20);
+        assert_eq!(count(&values, "Code · current"), 1, "{values:?}");
+        assert_eq!(count(&values, "Ask"), 1, "{values:?}");
+
+        press(&mut app, KeyCode::Down);
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            Action::Choose {
+                option_id: None,
+                value: "ask".into()
+            }
+        );
+        assert_eq!(count(&draw(&app, 60, 20), "Session settings"), 0);
+    }
+}
+
+#[test]
+fn ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one() {
+    let mut app = configurable(false, json!([]));
+    ctrl_g(&mut app);
+    let list = draw(&app, 60, 20);
+    assert_eq!(count(&list, "Effort  Low"), 1, "{list:?}");
+
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    let values = draw(&app, 60, 20);
+    assert_eq!(count(&values, "Low · current"), 1, "{values:?}");
+    assert_eq!(count(&values, "High"), 1, "{values:?}");
+
+    // Escape goes back to the list, and then closes the picker.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(count(&draw(&app, 60, 20), "Session settings"), 1);
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::Choose {
+            option_id: Some("effort-id".into()),
+            value: "high".into()
+        }
+    );
+}
+
+#[test]
+fn an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason() {
+    let app = configurable(
+        false,
+        json!([{"id": "c1", "option_id": "effort-id", "value": "high", "error": null}]),
+    );
+    let screen = draw(&app, 80, 20);
+    assert_eq!(count(&screen, "◇ Effort → High · pending"), 1, "{screen:?}");
+
+    let mut app = configurable(
+        false,
+        json!([{"id": "c2", "option_id": null, "value": "ask", "error": "not here"}]),
+    );
+    let screen = draw(&app, 80, 20);
+    assert_eq!(
+        count(&screen, "✗ Mode → Ask refused, stays Code: not here"),
+        1,
+        "{screen:?}"
+    );
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(count(&draw(&app, 80, 20), "refused"), 0);
 }

@@ -5,7 +5,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use ariadne_api::trajectory::{
-    PermissionState, PlanDto, QuestionState, SessionStateDto, StepDto, ToolCallStatus, TurnState,
+    PermissionState, PlanDto, PlanVariant, QuestionState, SessionStateDto, StepDto, ToolCallStatus,
+    TurnState,
 };
 use ariadne_core::{Seat, SessionStatus};
 
@@ -13,51 +14,111 @@ use crate::theme::{self, ACCENT, ACTIVE, DIM, FAIL, SUCCESS, WARNING};
 use crate::trajectory::View;
 use crate::wrap;
 
-use super::draw::{FOLDED, UNFOLDED, WAITS, took};
+use super::draw::{FOLDED, UNFOLDED, WAITS, prompt_line, took};
 
 /// The plan above the input: one line while it is closed, and the line with
 /// the checklist under it while it is open, no more than `most` rows. A
 /// checklist taller than its room shows the entry lines from `scroll` on,
 /// and a last row that counts the lines above and below. The answer holds
-/// `scroll` kept in range, and how many entry lines show.
+/// `scroll` kept in range, and how many entry lines show. A `markdown` plan
+/// has its text where a checklist has its entries, and its first line as
+/// its head.
 pub(super) fn plan_lines(
     plan: &PlanDto,
     open: bool,
     scroll: usize,
     width: usize,
     most: usize,
+    memo: &crate::markdown::Memo,
 ) -> (Vec<Line<'static>>, usize, usize) {
     if most == 0 {
         return (Vec::new(), 0, 0);
     }
-    let done = plan
-        .entries
-        .iter()
-        .filter(|entry| entry.status == "completed")
-        .count();
-    let current = plan
-        .entries
-        .iter()
-        .find(|entry| entry.status == "in_progress")
-        .or_else(|| {
-            plan.entries
-                .iter()
-                .find(|entry| entry.status != "completed")
-        })
-        .map(|entry| entry.content.clone())
-        .unwrap_or_default();
-    let lead = format!(
-        "{}plan {done}/{}{}",
-        if open { UNFOLDED } else { FOLDED },
-        plan.entries.len(),
-        theme::SEPARATOR
-    );
-    let room = width.saturating_sub(wrap::width(&lead));
-    let mut head = crate::markdown::brief(&current, room, Style::new());
-    head.spans.insert(0, Span::styled(lead, ACCENT));
-    let mut lines = vec![head];
+    let mut lines = vec![head_of(plan, open, width)];
     if !open {
         return (lines, 0, 0);
+    }
+    let entries = body_of(plan, width, memo);
+    if entries.len() < most {
+        let shown = entries.len();
+        lines.extend(entries);
+        return (lines, 0, shown);
+    }
+    // The head and the count take two rows; the entries get the rest, and
+    // at least one.
+    let shown = most.saturating_sub(2).max(1);
+    let scroll = scroll.min(entries.len() - shown);
+    let below = entries.len() - shown - scroll;
+    lines.extend(entries.into_iter().skip(scroll).take(shown));
+    if lines.len() < most {
+        lines.push(Line::styled(
+            wrap::clip(
+                &format!("  {scroll} above · {below} below · the wheel scrolls the plan"),
+                width,
+            ),
+            DIM,
+        ));
+    }
+    (lines, scroll, shown)
+}
+
+/// The head of a plan's line: its lead, then its counts and current entry;
+/// for a `markdown` plan, its first line of words. The title is picked from
+/// the text after its trust delimiters go, and it takes no separator when it
+/// has no words.
+fn head_of(plan: &PlanDto, open: bool, width: usize) -> Line<'static> {
+    let fold = if open { UNFOLDED } else { FOLDED };
+    match plan.variant {
+        PlanVariant::Markdown => {
+            let lead = format!("{fold}plan");
+            let room = width.saturating_sub(wrap::width(&lead) + wrap::width(theme::SEPARATOR));
+            let mut title = crate::markdown::brief_selected(
+                plan.markdown.as_deref().unwrap_or_default(),
+                room,
+                Style::new(),
+                prompt_line,
+            );
+            let lead = match title.width() {
+                0 => lead,
+                _ => format!("{lead}{}", theme::SEPARATOR),
+            };
+            title.spans.insert(0, Span::styled(lead, ACCENT));
+            title
+        }
+        PlanVariant::Entries => {
+            let done = plan
+                .entries
+                .iter()
+                .filter(|entry| entry.status == "completed")
+                .count();
+            let current = plan
+                .entries
+                .iter()
+                .find(|entry| entry.status == "in_progress")
+                .or_else(|| {
+                    plan.entries
+                        .iter()
+                        .find(|entry| entry.status != "completed")
+                })
+                .map(|entry| entry.content.clone())
+                .unwrap_or_default();
+            let lead = format!(
+                "{fold}plan {done}/{}{}",
+                plan.entries.len(),
+                theme::SEPARATOR
+            );
+            let room = width.saturating_sub(wrap::width(&lead));
+            let mut head = crate::markdown::brief(&current, room, Style::new());
+            head.spans.insert(0, Span::styled(lead, ACCENT));
+            head
+        }
+    }
+}
+
+/// The lines under a plan's line: its markdown, or its checklist's entries.
+fn body_of(plan: &PlanDto, width: usize, memo: &crate::markdown::Memo) -> Vec<Line<'static>> {
+    if plan.variant == PlanVariant::Markdown {
+        return memo.render(plan.markdown.as_deref().unwrap_or_default(), width);
     }
     let mut entries = Vec::new();
     for entry in &plan.entries {
@@ -80,27 +141,7 @@ pub(super) fn plan_lines(
             entries.push(line);
         }
     }
-    if entries.len() < most {
-        let shown = entries.len();
-        lines.extend(entries);
-        return (lines, 0, shown);
-    }
-    // The head and the count take two rows; the entries get the rest, and
-    // at least one.
-    let shown = most.saturating_sub(2).max(1);
-    let scroll = scroll.min(entries.len() - shown);
-    let below = entries.len() - shown - scroll;
-    lines.extend(entries.into_iter().skip(scroll).take(shown));
-    if lines.len() < most {
-        lines.push(Line::styled(
-            wrap::clip(
-                &format!("  {scroll} above · {below} below · the wheel scrolls the plan"),
-                width,
-            ),
-            DIM,
-        ));
-    }
-    (lines, scroll, shown)
+    entries
 }
 
 /// What the status row says of the session: its mark, its state word and, while a
@@ -509,7 +550,24 @@ fn cost_of(session: &SessionStateDto) -> Option<String> {
 
 /// The name of the current mode of the session, else its id.
 fn mode_of(session: &SessionStateDto) -> Option<String> {
-    let mode = session.mode.as_ref()?;
+    let Some(mode) = session
+        .mode
+        .as_ref()
+        .filter(|mode| mode.current_id.is_some())
+    else {
+        let option = session
+            .config_options
+            .iter()
+            .find(|option| option.category.as_deref() == Some("mode"))?;
+        let current = option.current_value.as_deref()?;
+        return Some(
+            option
+                .values
+                .iter()
+                .find(|held| held.value == current)
+                .map_or(current.to_string(), |held| held.name.clone()),
+        );
+    };
     let current = mode.current_id.as_deref()?;
     Some(
         mode.available

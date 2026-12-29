@@ -218,6 +218,9 @@ async fn ingest_event_inner(
             store.set_session_attention(&session.id, reason).await?;
         }
     } else if session.status().is_live() {
+        if req.kind == "session.login_resolved" {
+            store.clear_agent_attention(&session.id).await?;
+        }
         match status {
             Some(ariadne_core::SessionStatus::Running) => {
                 store.clear_agent_attention(&session.id).await?;
