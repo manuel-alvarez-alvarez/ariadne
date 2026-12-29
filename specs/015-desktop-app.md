@@ -3636,7 +3636,7 @@ content blocks that are not text.
        offers no second start.
 
 134. The AI Gateways models table reads the default decision model from
-     `local` when a gateway opens (042, rule 28). Each row opens its detail
+     `local` when the screen opens (042, rule 28). Each row opens its detail
      by pointer, Enter, Space or its first menu item, **Open**. Once the
      selection loads, a decision model offers **Set as default**. The row
      matching both selection fields shows a `default` badge and **Clear
@@ -3702,12 +3702,12 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
-    - Hosts, AI Gateways and gateway models scroll sideways with the menu
+    - Hosts and gateway models scroll sideways with the menu
       pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
-      setup. A gateway menu offers Show models or Hide models, Edit and Remove.
-      The models open in a table below the gateway's row. When the first read
+      setup. The table of a gateway's models is in the section of the gateway
+      (042, rule 23), which draws the border. When the first read
       of the hosts fails, the Hosts table says "Could not load the hosts" with
       the reason and a Retry, and keeps the row of `local` and the saved
       setups. Rows that mount do not read the hosts again after that failure.
@@ -3804,7 +3804,7 @@ content blocks that are not text.
   `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
-  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
