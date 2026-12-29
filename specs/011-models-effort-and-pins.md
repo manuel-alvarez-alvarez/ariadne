@@ -105,18 +105,30 @@ orchestrator decides (003).
     runs at flagged as the default. An option whose id or name says model or
     effort counts as one when its category does not.
 17. Discovery supplies a model's description and efforts. The user can set
-    its rank to `frontier`, `balanced`, `fast` or `local`.
+    its rank to `flagship`, `frontier`, `balanced`, `fast` or `local`.
+    `fast`, `balanced`, `frontier` and `flagship` are a ladder of capability
+    and cost, from `fast` up; `local` is off it and says where a model runs.
+    Each rank has one sentence of meaning (`ModelRank::meaning`): `flagship`
+    is the most capable and most costly model of its vendor, for the hardest
+    work only; `frontier` is a highly capable model, for hard work that a
+    balanced model would get wrong; `balanced` is an everyday model; `fast`
+    is small, quick and cheap, for simple and well-defined work; `local` runs
+    on the user's own machine at no usage cost. That sentence is what
+    `list_models` gives with each model (013) and what the ranking of rule
+    17a asks by.
     `GET /v1/models` returns that rank, or `null` for an unranked model.
     `PUT /v1/models/rank` takes the model `id` and `rank` in its body.
     A `null` rank clears the stored rank. An unknown id is refused by name.
-    An unknown rank is refused with the four allowed words.
+    An unknown rank is refused with the allowed words.
     The store keeps ranks separately from discovery and the enabled flag.
     Turning a model off and on preserves its rank. A newly discovered model
     arrives unranked, until a refresh ranks it (rule 17a). Rank does not
     change how the orchestrator chooses models.
     An agent discovery has not accepted offers no model. No agent is listed bare.
-17a. A `POST /v1/acp-agents/refresh` on `local` ranks after its probe, when a
-    default decision model is set (spec 042). It asks that model about each
+17a. A `POST /v1/acp-agents/refresh` on `local` starts a ranking after its
+    probe, when a default decision model is set (spec 042). The refresh
+    answers without waiting for it: the ranking runs in the background until
+    its last question ends or the daemon stops. It asks that model about each
     model with no rank, of `local` and of each `ready` host. The ranking
     skips a model that `local` ranks, or that an answering host lists with a
     rank. A rank that the user sets on `local` while the ranking runs stays.
@@ -124,16 +136,23 @@ orchestrator decides (003).
     as the push of a user rank does (037, rule 120): a host whose models were
     not read, a rank that the host got after the read, or a rank of a model
     that the host does not list. Each question is a `choice` of `fast`, `balanced` or
-    `frontier`, never `local`, about the model id, its agent and its
-    description. The questions go out together. A failed call or an invalid
-    answer leaves that model unranked. A host that is not `ready`, or does not
-    answer, adds no model. The refresh answers when the ranking ends or its one
-    time limit passes (`Timeouts::model_ranking`, 10 seconds), and succeeds
-    either way. The limit covers the whole ranking, its reads and its write of
-    the ranks included. The host reads get at most half of that time, and the
-    questions end at nine tenths of it. Where the write cannot end by the
-    limit, the models stay unranked. `local` then pushes the new ranks as it
-    pushes a user rank (rule 25). With no default
+    `frontier`, each with its meaning as its criterion, never `flagship` or
+    `local`, which are the user's to give, about the model id, its agent and its
+    description. At most three questions wait at the gateway together, and
+    each has its own time limit (`Timeouts::model_ranking_question`, 60
+    seconds), so a slow answer costs only its own model. A failed call, an
+    invalid answer or a question past its limit leaves that model unranked.
+    A host that is not `ready`, or does not answer for its models in
+    `Timeouts::model_ranking_hosts` (10 seconds), adds no model. Each rank is
+    stored when its answer arrives, and `local` then pushes it as it pushes a
+    user rank (rule 25). One ranking runs at a time: a refresh during it
+    starts no second one, and the ranking runs once more when it ends, for the
+    models that refresh found.
+    `GET /v1/models/ranking` answers how far the ranking is, or how the last
+    one ended: `running`, the `total` of models that had no rank, how many are
+    `ranked`, and the ids that `failed`. A daemon that ran no ranking answers
+    zeros. Each change of it is the event `model_ranking_updated`, with the
+    same body. With no default
     decision model, a refresh ranks nothing and calls no gateway. A host that
     a source manages (043, rule 60) ranks nothing, and so does a daemon start.
     The switch of the `ai` permission mode has no effect on the ranking.
@@ -187,14 +206,14 @@ orchestrator decides (003).
 
 - The catalog lists user ranks and explicit nulls for unranked models
   (`models.rs::the_catalog_lists_user_ranks_and_null_for_unranked_models`).
-- The rank endpoint sets each of the four ranks
-  (`models.rs::each_of_the_four_ranks_can_be_set`).
+- The rank endpoint sets each of the ranks
+  (`models.rs::each_of_the_ranks_can_be_set`).
 - A null rank clears the stored rank
   (`models.rs::a_null_rank_clears_the_stored_rank`).
 - A model outside the catalog cannot be ranked or cleared, and the refusal names its id
   (`models.rs::a_model_outside_the_catalog_cannot_be_ranked`).
-- An unknown rank is refused with the four allowed words
-  (`models.rs::an_unknown_rank_is_refused_with_the_four_allowed_words`).
+- An unknown rank is refused with the allowed words
+  (`models.rs::an_unknown_rank_is_refused_with_the_allowed_words`).
 - A rank survives turning a model off and on; setting rank preserves enabled
   (`models.rs::a_rank_survives_turning_a_model_off_and_on`).
 - Rule 17a: a model gained on refresh gets a rank from the default decision
@@ -207,14 +226,20 @@ orchestrator decides (003).
 - Rule 17a: a failed call, `local` and any other invalid answer leave the
   model unranked, and the refresh succeeds
   (`model_ranking.rs::a_failed_or_invalid_answer_leaves_the_model_unranked`).
-- Rule 17a: the questions go out together
-  (`model_ranking.rs::the_questions_of_a_refresh_go_out_together`), and the
-  refresh answers at the time limit with the ranks it has
-  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has`),
-  also while another write holds the model settings
-  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_settings`)
-  or the store stalls
-  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_while_the_store_stalls`).
+- Rule 17a: the refresh answers before the ranking ends, and each rank
+  shows when its answer arrives
+  (`model_ranking.rs::the_refresh_answers_first_and_each_rank_shows_as_it_arrives`).
+  At most three questions wait together
+  (`model_ranking.rs::a_few_questions_wait_at_the_gateway_together`), and a
+  question past its time limit leaves only its own model unranked
+  (`model_ranking.rs::a_question_that_runs_out_of_time_costs_only_its_own_model`).
+- Rule 17a: a refresh during the ranking ranks its models next, with no
+  second ranking
+  (`model_ranking.rs::a_refresh_during_the_ranking_ranks_its_models_next`).
+- Rule 17a: the status names the models that failed
+  (`model_ranking.rs::a_failed_or_invalid_answer_leaves_the_model_unranked`),
+  and the route and the event are in the OpenAPI document
+  (`model_ranking.rs::openapi_carries_the_ranking_route_and_its_event`).
 - Rule 17a: the push of a new rank replaces a host's rank that `local` did not
   read
   (`model_ranking.rs::a_new_rank_replaces_a_host_rank_that_local_did_not_read`).

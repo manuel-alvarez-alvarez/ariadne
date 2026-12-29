@@ -76,8 +76,10 @@ agent. The tab of an agent has **Upgrade** and **Uninstall**, and **Refresh**
 reads the newest registry.
 
 With a [default decision model](ai-gateways.md#choose-the-default-decision-model),
-a refresh on `local` also ranks each model that has no rank. It ranks the
-models of `local` and of each ready host as `fast`, `balanced` or `frontier`.
+a refresh on `local` also ranks each model that has no rank, in the
+background. It ranks the
+models of `local` and of each ready host as `fast`, `balanced` or `frontier`. Promote a vendor's top model to `flagship`
+yourself.
 It skips each model that has a rank on `local` or on a host that answers, and
 you can change each new rank. A new rank replaces a host's own rank that
 `local` could not read.

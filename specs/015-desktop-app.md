@@ -160,7 +160,7 @@ Out: the daemon endpoints themselves (012).
    `ranks:` in a column with `session:`, `session:` in a column with
    `ranks:`, and `session:` where no earlier column can be named. It offers
    no value on a line of a key it would not offer. After `ranks:`, or after a comma in its
-   capability band, it offers each eligible `fast`, `balanced`, `frontier` or
+   capability band, it offers each eligible `fast`, `balanced`, `frontier`, `flagship` or
    `local` rank that the line does not already name. A capability band has no
    preference order. After `gate:` it offers `committed`, `pushed`, `merged`
    and `request-merged`. After `session:` it offers the id of each earlier
@@ -786,13 +786,20 @@ Out: the daemon endpoints themselves (012).
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
     calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
-    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
+    `local`, so that the ranking it starts reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
     control shows a pending state until every host has answered, and only then
-    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
-    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
-    refresh ranks each unranked model when a default decision model is set.
+    are the three reloaded, also where a call failed. A failed call is toasted.
+    The ranking that `local` starts (011, rule 17a) goes on after that: a note
+    beside the control, from `GET /v1/models/ranking` of `local` and
+    `model_ranking_updated`, says "Ranking models: N of M" while it runs, with
+    N the questions that ended. Each such event reloads the models of `local`,
+    so a rank shows when its answer arrives. Once it ends, the note says how
+    many models got no rank, and its tooltip names them; it shows nothing
+    where none failed. Its tooltip says that the
+    refresh ranks each unranked model in the background when a default
+    decision model is set.
     It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
@@ -811,9 +818,11 @@ Out: the daemon endpoints themselves (012).
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
     or both beside a host whose copy is not `local`'s yet. A model `local` does
-    not list has no difference to show.
+    not list has no difference to show. A `host_updated` of `local`'s stream
+    whose `sync.last_in_sync_at` moved reloads the models of that host, so the
+    note goes when the push of `local`'s rank has landed.
 30c. A filter bar above the table narrows its rows on the client: a text search
-    over the id and the description, Rank (All, Frontier, Balanced, Fast, Local,
+    over the id and the description, Rank (All, Flagship, Frontier, Balanced, Fast, Local,
     Unranked), Available (All, Available, Off) and, where several hosts are
     selected, Host. Every control must agree for a row to stay. Clear filters
     shows while one is on and resets them all, and the table says no model
@@ -826,7 +835,7 @@ Out: the daemon endpoints themselves (012).
     A row a filter hides is let go. The selection belongs to the open tab and
     ends when the tab changes.
 30e. Selecting a row shows a bulk bar with the count of selected models, a
-    Rank control (Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
+    Rank control (Flagship, Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
     row order: `rank` as its lowercase word or `null`, or `enabled`. A single
@@ -896,8 +905,8 @@ Out: the daemon endpoints themselves (012).
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
 33. Beside each model's switch, a picker shows its `rank` from `GET
-    /v1/models`: `frontier`, `balanced`, `fast`, `local`, or unranked where it
-    is `null`. Picking one of the four, or Unranked to clear it, sends `PUT
+    /v1/models`: `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
+    is `null`. Picking one of the five, or Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
     `:` and, for opencode's, `/`. The picker's own list says what each rank
@@ -4070,7 +4079,15 @@ content blocks that are not text.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
   `local` where a host's refresh failed
   (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
-  hosts, and shows its ranks where a host's refresh failed`), and the
+  hosts, and shows its ranks where a host's refresh failed`), the note
+  follows the ranking
+  (`ui/src/features/agents/agents-hosts.test.tsx::shows how far the ranking
+  is, then how many models it left unranked`,
+  `ui/src/events/dispatch.test.ts::keeps the ranking and reads the models
+  again on model_ranking_updated`), a host's models are read again when its
+  sync ends
+  (`ui/src/events/dispatch.test.ts::reads a host's models again when
+  host_updated says its sync ended`), and the
   tooltip names the ranking
   (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
   and puts the turned-off count in its hint`).
@@ -4082,7 +4099,7 @@ content blocks that are not text.
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
 - Each model's rank picker shows its rank or Unranked, names what each of the
-  four ranks means in its own list, sends each pick as its lowercase word and
+  ranks means in its own list, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked

@@ -613,6 +613,20 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
+        DomainEvent::ModelRankingUpdated(r) => Line {
+            at: String::new(),
+            kind,
+            subject: String::new(),
+            detail: format!(
+                "{} of {} models ranked, {} failed{}",
+                r.ranked,
+                r.total,
+                r.failed.len(),
+                if r.running { ", running" } else { "" }
+            ),
+            session: None,
+            status: None,
+        },
         DomainEvent::DecisionModelUpdated(selection) => Line {
             at: String::new(),
             kind,

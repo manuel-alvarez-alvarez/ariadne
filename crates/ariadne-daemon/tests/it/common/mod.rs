@@ -677,6 +677,7 @@ impl HarnessBuilder {
             closing: Default::default(),
             fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),
+            model_ranking: Default::default(),
         };
         // The scheduler asks it for the host of each task that names none.
         let placer = sched.is_some().then(|| http::placer::start(&state));

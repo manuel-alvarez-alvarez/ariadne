@@ -658,9 +658,9 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   the way `--model` does
   (`cli/tests.rs::models_ls_takes_an_agent_to_narrow_the_catalogue`,
   `::models_show_takes_a_model_in_the_spelling_dash_dash_model_takes`).
-- `models rank` takes each of the four ranks or `--clear` in place of one, and
+- `models rank` takes each of the ranks or `--clear` in place of one, and
   refuses an unknown word by name and naming neither
-  (`cli/tests.rs::models_rank_takes_each_of_the_four_ranks_or_clears_it`,
+  (`cli/tests.rs::models_rank_takes_each_of_the_ranks_or_clears_it`,
   `::models_rank_refuses_an_unknown_word_and_naming_neither_rank_nor_clear`).
   Setting a rank puts the id and the rank whole, `--clear` puts a `null`
   rank, and an unknown model id keeps the daemon's own refusal
