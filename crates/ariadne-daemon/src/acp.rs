@@ -4721,10 +4721,8 @@ async fn apply_choice(
             return;
         }
     };
-    let reported = reported_options(&state);
-    if !reported.is_empty() {
-        *options = reported;
-    }
+    // An empty list is what the agent reports too: it dropped every option.
+    *options = reported_options(&state);
     let value = choice.value.clone();
     let chosen = chosen_option(options, choice.option_id.as_deref(), &value);
     // An option can change while its choice waits, its values or its type.

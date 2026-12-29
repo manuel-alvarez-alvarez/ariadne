@@ -378,3 +378,40 @@ async fn a_queued_value_the_option_no_longer_offers_is_refused() {
     );
     assert_eq!(sent(&stub, "session/set_config_option").len(), before);
 }
+
+#[tokio::test]
+async fn a_queued_choice_is_refused_where_the_agent_dropped_every_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("go");
+    let drop = dir.path().join("drop");
+    let (_dir, stub, h, session) = started(json!({
+        "prompts": [{"updates": [], "wait_for": marker, "stop_reason": "end_turn",
+                     "updates_when": {"file": drop, "updates": [{
+                         "sessionUpdate": "config_option_update", "configOptions": [],
+                     }]}}],
+    }))
+    .await;
+    eventually(TIMEOUT, "the turn to start", || async {
+        marker.with_extension("reached").exists()
+    })
+    .await;
+    choose(&h, &session, json!("effort-id"), "high").await;
+    let before = sent(&stub, "session/set_config_option").len();
+
+    std::fs::write(&drop, "").unwrap();
+    eventually(TIMEOUT, "the options to go", || async {
+        state(&h, &session).await["config_options"] == json!([])
+    })
+    .await;
+    std::fs::write(&marker, "").unwrap();
+    eventually(TIMEOUT, "the refusal", || async {
+        state(&h, &session).await["choices"][0]["error"].is_string()
+    })
+    .await;
+
+    assert_eq!(
+        state(&h, &session).await["choices"][0]["error"],
+        "the agent no longer offers this option"
+    );
+    assert_eq!(sent(&stub, "session/set_config_option").len(), before);
+}

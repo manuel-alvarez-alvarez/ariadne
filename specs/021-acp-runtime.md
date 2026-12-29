@@ -1289,7 +1289,8 @@ it leaves nothing to delete.
   sets no mode
   (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), a
   dropped value is not sent
-  (`::a_queued_value_the_option_no_longer_offers_is_refused`), and
+  (`::a_queued_value_the_option_no_longer_offers_is_refused`,
+  `::a_queued_choice_is_refused_where_the_agent_dropped_every_option`), and
   a mode option moves the shown mode
   (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
   says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
