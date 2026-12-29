@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -70,26 +70,32 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      call that ends its work, what Ariadne adds to each skill in this seat,
      then the skills this agent was staffed with (017) — for the
      orchestrator, the one skill its seat fixes by name. It reaches the
-     agent through the MCP instructions and in a turn (rule 2);
+     agent through the MCP instructions, and on `session/new` or in a turn
+     (rule 2);
    - the **lifecycle briefing**, which carries the values of one goal, task
      or column and whatever is only true of this moment: the column's
      instructions and the summary of the column before it (030), who sent a
      post, the task it names and where to answer it (039).
-2. A turn carries its own text alone, except the first turn of a launch and
-   the first turn after a model switch: those carry the system prompt ahead
-   of their own text. A session switch and a relaunch are new launches, so
-   their first turn carries it too. A slash command the agent offers never
-   carries it (021). Every agent takes this path, because none is proven to
-   keep the MCP instructions in its real system prompt through a compaction:
-   - `claude-acp`: claude-agent-acp 0.81.3-preview.1, on claude-agent-sdk
-     0.3.280, passes the MCP servers to the SDK. The SDK hands their
-     instructions to the model as an `mcp_instructions_delta` attachment, a
-     meta message with the user role, not as part of the system prompt;
-   - `codex-acp` and `opencode`: no section of their system prompt that
-     holds the MCP instructions could be shown;
-   - an agent nobody named is one nobody proved.
-   An agent that is proven later can skip the turn copy; until then the MCP
-   instructions are a second copy, not the only one.
+2. The daemon reads `agentCapabilities.sessionCapabilities.systemPrompt`
+   from the answer to `initialize`. For an agent that advertises it,
+   `session/new` carries the system prompt as `systemPrompt`, in `append`
+   mode, as one text block. No turn of such an agent carries a copy, not
+   the first one and not one after a model switch. For each other agent, the
+   first turn of a session and the first turn after a model switch carry the
+   system prompt ahead of their own text, and each other turn carries its
+   own text alone. A slash command the agent offers never carries it (021).
+   - A resumed or loaded session is sent no system prompt again: none on
+     `session/resume` or `session/load`, and none in a turn. A session that
+     no prompt went out on yet still gets it with its first turn, where its
+     agent takes it in a turn.
+   - A restart with `session/new`, such as after a failed resume or a
+     session switch, is a new session: it gets the system prompt again.
+   - No setting turns the `systemPrompt` path off.
+   - The MCP instructions are a second copy, not the only one, because no
+     adapter is proven to keep them in its real system prompt through a
+     compaction. claude-agent-acp hands them to the model as a user-role
+     attachment, and no such section could be shown for `codex-acp` or
+     `opencode`.
 3. The system prompt is the code's, one text per seat. Nothing an agent runs
    under carries a lifecycle text of its own: what makes one agent differ
    from another in the same seat is the skills it holds. No seat text carries
@@ -630,12 +636,21 @@ they describe (003, 030) — what a skill is (017), and the switch itself
 - Each seat's MCP instructions hold its seat text and its skill index after
   the session rules
   (`mcp.rs::each_seat_is_told_its_seat_text_and_its_skill_index_after_the_rules`).
-- The first turn and the first turn after a model switch carry the system
-  prompt, and no other turn does: a nudge reaches the agent word for word
+- For an agent that takes no system prompt, the first turn and the first
+  turn after a model switch carry it, and no other turn does: a nudge reaches
+  the agent word for word
   (`seat_brief.rs::an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch`,
-  `prompts.rs::a_return_and_a_nudge_assemble_word_for_word`). A
-  `claude-acp` agent takes the same path
+  `prompts.rs::a_return_and_a_nudge_assemble_word_for_word`). A `claude-acp`
+  agent without the capability takes the same path
   (`seat_brief.rs::a_claude_agent_gets_the_seat_brief_first_and_each_later_turn_word_for_word`).
+- For an agent that advertises `systemPrompt`, `session/new` carries the
+  system prompt and no turn does
+  (`seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`).
+- A resumed session is sent no system prompt again
+  (`seat_brief.rs::a_resumed_session_is_sent_no_seat_brief_again`).
+- A restart with `session/new` after a failed resume gets the system prompt
+  again, by the path of its agent
+  (`seat_brief.rs::a_restart_after_a_failed_resume_gets_the_seat_brief_again`).
 - Every shipped skill holds to the STE limit with each wrapped sentence read
   whole, and a closing quote ends with its sentence
   (`defaults.rs::the_ste_rules_are_read_off_a_text_line_by_line`).
@@ -786,6 +801,6 @@ switch),
 `crates/ariadne-core/src/lib.rs` (`PromptKind`, placeholder validation),
 `crates/ariadne-cli/src/commands/mcp.rs` (session rules, and the seat text,
 the supplements and the skill index in the instructions),
-`crates/ariadne-daemon/src/acp.rs` (`seat_brief_in_turns`, which turn
-carries the system prompt),
+`crates/ariadne-daemon/src/acp.rs` (`seat_brief_of`, what carries the
+system prompt),
 `crates/ariadne-daemon/src/agents/mod.rs` (`link_skills`).

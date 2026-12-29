@@ -1,7 +1,7 @@
 ---
 id: trajectory
 status: current
-updated: 2026-11-28
+updated: 2026-12-29
 areas: [api, core, daemon, store]
 commits: []
 tests:
@@ -99,17 +99,20 @@ Out:
 
 9. A turn opens on each stored `user_prompt_submit`. The id of the turn is
    the id of that event. Its prompt carries the content the agent read and
-   `text`, the text as it was submitted: the first turn of a launch carries
-   the seat brief in its content, ahead of that text. The events of a
+   `text`, the text as it was submitted: the first turn of a session carries
+   the seat brief in its content, ahead of that text, where the agent takes
+   no system prompt (006 rule 2). The events of a
    session before its first prompt are a turn with no prompt, opened by the
    first event that is not a lifecycle note.
    Lifecycle notes alone before the first prompt open no turn.
    `brief` holds that seat brief, as its own field, for each prompt that
    carried one, and is null for each other prompt. The prompt of the first
-   turn after a launch or a model switch carries one. The note of a
+   turn of a session carries one, and so does the first turn after a model
+   switch where the brief goes in a turn. Where `session/new` carried the
+   brief, the first prompt stores it as `brief`, and its content holds none. The note of a
    cancelled turn, which may stand before the brief in the content, is not
    part of it. `content` and `text` keep their values. The daemon reads
-   `brief` from the stored fields `prompt` and `text`: it is what `prompt`
+   `brief` from that stored field, else from `prompt` and `text`: it is what `prompt`
    holds ahead of `text`. So a prompt stored before this field has its
    `brief`, and no store migration runs.
 10. An event joins the running turn. Where no turn runs, it joins the newest
@@ -933,6 +936,8 @@ Out:
     the field reads the same (rule 9):
     `fold.rs::a_prompt_holds_the_seat_brief_ahead_of_its_text` and
     `seat_brief.rs::a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried`.
+    A brief that `session/new` carried is on the first prompt alone:
+    `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`.
 92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
     the schema requires each of them (rules 9, 33):
     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.

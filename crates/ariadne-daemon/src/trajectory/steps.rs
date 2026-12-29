@@ -119,6 +119,10 @@ pub(super) fn content_of(
 /// has the same fields, so it reads the same, and a prompt with no brief,
 /// or whose parts do not fit this form, has none.
 pub(super) fn brief_of(payload: &Value) -> Option<String> {
+    // A brief that went out as the system prompt is in no turn's content.
+    if let Some(brief) = string_at(payload, "/brief") {
+        return Some(brief.to_string());
+    }
     let text = string_at(payload, "/text")?;
     let read = string_at(payload, "/prompt")?;
     let head = read.strip_suffix(text.as_str())?;

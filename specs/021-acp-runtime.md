@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-11
+updated: 2026-12-29
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -126,9 +126,14 @@ it leaves nothing to delete.
    (`::a_refused_same_agent_option_keeps_the_old_pin`).
    After the pins, and before the first prompt, a launch can set the plan
    mode of rule 22.
-4. A prompt the runtime sends is its own text. The first prompt of a launch
-   and the first after a model switch carry the system prompt and a blank
-   line ahead of that text (006 rule 2). A command never carries it: where text from any
+4. A prompt the runtime sends is its own text. For an agent that advertises
+   `systemPrompt`, `session/new` carries the system prompt, and no prompt
+   does. For each other agent, the first prompt of a session and the first
+   after a model switch carry the system prompt and a blank line ahead of
+   that text. A resume or a load sends none again (006 rule 2,
+   `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`,
+   `::a_resumed_session_is_sent_no_seat_brief_again`,
+   `::a_restart_after_a_failed_resume_gets_the_seat_brief_again`). A command never carries it: where text from any
    source starts with `/` and its first word, without `/`, equals the `name`
    of a command the agent last offered, the runtime sends the text alone,
    and the brief waits for the next turn. The first prompt of a launch is
@@ -1080,7 +1085,8 @@ it leaves nothing to delete.
   its own text alone
   (`acp_console.rs::only_available_slash_commands_skip_the_system_prompt`,
   `::console_input_is_reported_as_its_text_from_the_console`). The seat brief
-  rides the first turn and the first after a model switch, on every agent
+  rides the first turn and the first after a model switch, on every agent that
+  takes no system prompt
   (`seat_brief.rs::an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch`,
   `::a_claude_agent_gets_the_seat_brief_first_and_each_later_turn_word_for_word`).
 - An unknown session update leaves the session running

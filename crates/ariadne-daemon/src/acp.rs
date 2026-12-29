@@ -2454,7 +2454,7 @@ impl AcpRuntime {
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
-                    rpc.seat_brief = seat_brief_in_turns(&launch.config.system_prompt);
+                    rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
@@ -3129,6 +3129,9 @@ struct Rpc {
     /// The seat text and skill index this launch sends in a turn (006).
     /// None for a session with no seat.
     seat_brief: Option<String>,
+    /// The brief `session/new` carried as the system prompt, until the first
+    /// prompt records it.
+    system_brief: Option<String>,
     /// Whether the last turn ended cancelled: the next daemon prompt then
     /// says the calls the cancel cut off were not refused (021).
     after_cancel: bool,
@@ -3173,6 +3176,7 @@ impl Rpc {
             reports,
             in_flight: MessageInFlight::default(),
             seat_brief: None,
+            system_brief: None,
             brief: None,
             after_cancel: false,
             reconnected: false,
@@ -4227,6 +4231,25 @@ async fn run_protocol(
         cwd.to_path_buf(),
     );
     let resumed = config.resume_session_id.is_some();
+    // The brief goes out once in a session: on `session/new` where the agent
+    // takes a system prompt, else ahead of the first turn (006 rule 2).
+    let prompted = rpc
+        .sink
+        .runtime
+        .inner
+        .store
+        .count_session_events(&rpc.sink.session_id, "user_prompt_submit")
+        .await?
+        > 0;
+    if takes_system_prompt(&initialized) {
+        if !resumed && !prompted {
+            rpc.system_brief = rpc.seat_brief.clone();
+        }
+        rpc.seat_brief = None;
+        rpc.brief = None;
+    } else if resumed && prompted {
+        rpc.brief = None;
+    }
     let baseline = rpc
         .effects
         .as_ref()
@@ -4614,7 +4637,13 @@ async fn session_setup(
 ) -> Result<OpenedSession> {
     let mcp_servers = crate::acp_schema::mcp_servers(config);
     let Some(session_id) = &config.resume_session_id else {
-        let request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        let mut request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        if takes_system_prompt(initialized)
+            && let Some(brief) = seat_brief_of(&config.system_prompt)
+        {
+            let content = vec![v1::ContentBlock::from(brief)];
+            request = request.system_prompt(v1::SystemPrompt::new(content));
+        }
         let opened = rpc.call("session/new", request).await?;
         return Ok(OpenedSession {
             session_id: opened.session_id.to_string(),
@@ -5092,12 +5121,17 @@ async fn enter_plan_mode(
 /// The seat brief a launch sends in a turn: its seat text and skill index,
 /// or None for a session with no seat text.
 ///
-/// The MCP server's instructions carry the brief too, but no adapter is
-/// proven to keep them in its real system prompt through a compaction
-/// (006 rule 2). claude-agent-acp hands them to the model as a user-role
-/// attachment, and codex-acp and opencode show no such section. So every
-/// agent gets the brief in a turn.
-fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
+/// Whether the agent accepts `systemPrompt` on `session/new`.
+fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
+    let session = &initialized.agent_capabilities.session_capabilities;
+    session.system_prompt.is_some()
+}
+
+/// The seat brief of a launch, None where it has none. The MCP server's
+/// instructions carry it too, but no adapter is proven to keep them in its
+/// real system prompt through a compaction (006 rule 2). So the daemon sends
+/// it itself.
+fn seat_brief_of(system_prompt: &str) -> Option<String> {
     (!system_prompt.is_empty()).then(|| system_prompt.to_string())
 }
 
@@ -5106,9 +5140,9 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// response is in, the last run stored, then the `stop`. A turn that fails
 /// stores its last run too, before the error ends the driver.
 ///
-/// A turn sends its own text alone. The first turn after a launch or a model
-/// switch carries the seat brief ahead of it; a slash command the agent
-/// offers never carries it.
+/// A turn sends its own text alone. For an agent that takes no system prompt,
+/// the first turn of a session and the first after a model switch carry the
+/// seat brief ahead of it; a slash command the agent offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
@@ -5183,6 +5217,8 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                     "text": prompt.text,
                     "source": prompt.source.as_str(),
                     "prompt_kind": prompt.kind.map(|kind| kind.as_str()),
+                    // The brief that `session/new` carried, for the trajectory.
+                    "brief": rpc.system_brief.take(),
                 }),
             )
             .await;
