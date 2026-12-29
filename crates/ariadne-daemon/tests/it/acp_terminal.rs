@@ -1040,6 +1040,57 @@ async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
     assert_eq!(h.session_status(&session).await, SessionStatus::Idle);
 }
 
+/// The console the daemon hosts shows the login methods, starts the picked
+/// one, shows why it failed, and closes the view after a login.
+#[tokio::test]
+async fn the_terminal_logs_the_agent_in_with_the_picked_method() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([
+        {"id": "decline", "name": "Decline"},
+        {"id": "browser", "name": "Browser"},
+    ]);
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness()
+        .home(home_with_stub(&dir, &stub))
+        .discover_agents()
+        .await;
+    discovery_settled(&h, &stub).await;
+    let cast = acp_cast(&h).await;
+    h.store
+        .transition_task(&cast.task.id, TaskStatus::Ready, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    let session = h.start_agent(&cast.task, "develop").await;
+    let address = serve(&h).await;
+    let mut client = Client::open(address, &session.id, 100, 40).await;
+    client
+        .read_until("the login methods", |screen| screen.contains("1. Decline"))
+        .await;
+
+    client.key(TerminalKey::Enter).await;
+    client
+        .read_until("the reason of the failed login", |screen| {
+            screen.contains("Login was declined") && screen.contains("2. Browser")
+        })
+        .await;
+
+    client.key(TerminalKey::Down).await;
+    client.key(TerminalKey::Enter).await;
+    eventually(TIMEOUT, "the picked method to authenticate", || async {
+        stub.calls_of("authenticate")
+            .iter()
+            .any(|call| call["methodId"] == "browser")
+    })
+    .await;
+    client
+        .read_until("the login view to close", |screen| {
+            !screen.lines().any(|row| row.contains("2. Browser"))
+        })
+        .await;
+}
+
 /// An agent that opens the terminal of its own session cannot change its mode
 /// with the keys of the picker: only the user may (021, rule 27).
 #[tokio::test]

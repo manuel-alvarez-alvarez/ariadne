@@ -542,6 +542,19 @@ terminal, the exact call and the picked choice always stay in sight. Where
 they do not fit, the console says `the call does not fit · a taller terminal
 answers it`, and Enter does nothing until the terminal is taller. See [Permission
 modes](permissions.md).
+
+When the agent of a session needs a login, the console shows a `◇ login` view
+at the end of the transcript. It shows why, and each login method of the
+agent. Do one of these:
+
+- Pick an agent method with the arrows or its number, and press Enter, or click it.
+- For a terminal method, run the shown command on the shown host. Then pick `Retry`.
+- After a login outside the console, pick `Retry`.
+
+The input box must be empty for these keys. The console never runs a command.
+A failed login shows its reason, and the methods stay. The view closes after
+the login.
+
 When an agent asks you a question, it uses the question tool of its own
 client: the question, the options you can pick, the option it recommends
 first, and why. The console draws the question as a form above the input,

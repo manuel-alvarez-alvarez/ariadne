@@ -36,16 +36,20 @@ use futures_util::stream::{SplitSink, SplitStream, unfold};
 use futures_util::{SinkExt, Stream, StreamExt};
 use tokio::sync::mpsc;
 
+use ariadne_api::Page;
+use ariadne_api::events::{EventListQuery, EventOrder};
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, InputDelivery, QuestionDto, TerminalClientMessage, TerminalKey,
-    TerminalModifier, TerminalMouse, TerminalServerMessage,
+    AnswerQuestionRequest, ConsoleLoginRequest, InputDelivery, QuestionDto, TerminalClientMessage,
+    TerminalKey, TerminalModifier, TerminalMouse, TerminalServerMessage,
 };
 use ariadne_api::trajectory::{
     StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
     TrajectoryStepsQuery,
 };
 use ariadne_console::ansi::{FULL_SCREEN_OFF, FULL_SCREEN_ON, TITLE_RESTORE, title};
-use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
+use ariadne_console::app::{
+    App, Frame, HISTORY_PAGE, Host, LoginReport, drive, login_report, reach_back, session_name,
+};
 use ariadne_console::trajectory::Printer;
 use ariadne_console::{AnsiBackend, Window};
 use ariadne_core::{Actor, Seat, SessionStatus};
@@ -53,7 +57,7 @@ use ariadne_core::{Actor, Seat, SessionStatus};
 use super::AppState;
 use super::caller::call_ctx;
 use super::console;
-use super::error::ApiResult;
+use super::error::{ApiResult, Json};
 use super::trajectory::{self, Subscription};
 use crate::http::convert::session_dto_of;
 use crate::trajectory::step_id;
@@ -408,6 +412,32 @@ impl Host for Posts {
         super::questions::take_answer(&self.state, &self.id, question_id, &answer)
             .await
             .map_err(|error| error.body.error.message)
+    }
+
+    async fn login(&self, method_id: Option<String>) -> Result<(), String> {
+        console::login(
+            State(self.state.clone()),
+            Path(self.id.clone()),
+            Json(ConsoleLoginRequest { method_id }),
+        )
+        .await
+        .map(drop)
+        .map_err(|error| error.body.error.message)
+    }
+
+    async fn login_report(&self) -> Result<Option<LoginReport>, String> {
+        let events = super::events::list(
+            State(self.state.clone()),
+            Query(EventListQuery {
+                session: Some(self.id.clone()),
+                order: Some(EventOrder::Desc),
+                ..Default::default()
+            }),
+            Query(Page::default()),
+        )
+        .await
+        .map_err(|error| error.body.error.message)?;
+        Ok(login_report(&events.0))
     }
 
     async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
