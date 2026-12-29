@@ -1847,7 +1847,7 @@ async fn far_events_name_a_different_worker_or_an_unreachable_one_by_error() {
 
 /// The worker sees no caller of a forwarded start, so the source refuses a
 /// session itself: only the user starts an explanation (044). The user's call
-/// reaches the worker, which has no worktree of the task to explain in.
+/// reaches the worker, which has no branch of the task to explain.
 #[tokio::test]
 async fn only_the_user_starts_an_explanation_of_a_far_task() {
     let l = listed().await;
@@ -1863,7 +1863,7 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
         .await;
     let answer = l.p.local.error(post(&uri), StatusCode::CONFLICT).await;
     assert!(
-        answer.error.message.contains("worktree"),
+        answer.error.message.contains("does not exist yet"),
         "{}",
         answer.error.message
     );

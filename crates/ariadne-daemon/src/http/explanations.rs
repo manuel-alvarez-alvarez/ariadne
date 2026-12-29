@@ -25,11 +25,12 @@ use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
 
 /// Start an explanation of the task's change: a fresh explainer session in
-/// the task's worktree, on the pin of the task's first column.
+/// the task's worktree, or in one cut at the head of the change, on the pin
+/// of the task's first column.
 #[utoipa::path(post, path = "/v1/tasks/{id}/explanations", tag = "explanations",
     params(("id" = String, Path, description = "task id")),
     responses((status = 202, body = ExplanationDto), (status = 403), (status = 404),
-        (status = 409, description = "one runs already, or there is no change, worktree or model")))]
+        (status = 409, description = "one runs already, there is no change or model, or no worktree can be cut")))]
 pub(super) async fn start_of_task(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -37,13 +38,27 @@ pub(super) async fn start_of_task(
 ) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
     only_the_user(&state, &headers).await?;
     let task = state.store.get_task(&id).await?;
-    let worktree = task_worktree(&task)
-        .ok_or_else(|| ApiError::conflict("the task has no worktree to read the change in"))?;
     let change = task_subject(&state, &id).await?;
     let pin = first_column_pin(&state, &task)
         .await?
         .ok_or_else(|| no_model("the task has no agent on its first column"))?;
-    start(
+    // The task row never names a cut worktree: it is the explanation's own.
+    let (worktree, cut) = match task_worktree(&task) {
+        Some(worktree) => (worktree, None),
+        None => {
+            let cut = state
+                .launcher
+                .cut_explanation_worktree(&change.dir, &change.head)
+                .await
+                .map_err(|e| {
+                    ApiError::conflict(format!(
+                        "cannot cut a worktree to read the change in: {e:#}"
+                    ))
+                })?;
+            (cut.clone(), Some(cut))
+        }
+    };
+    let started = start(
         &state,
         ExplanationSubject::Task(task.id),
         change,
@@ -52,7 +67,11 @@ pub(super) async fn start_of_task(
         &task.title,
         &task.description,
     )
-    .await
+    .await;
+    if let (Err(_), Some(cut)) = (&started, &cut) {
+        state.launcher.remove_explanation_cut(cut).await;
+    }
+    started
 }
 
 /// Start an explanation of the request's change: a fresh explainer session

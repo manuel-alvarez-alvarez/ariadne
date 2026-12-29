@@ -60,7 +60,13 @@ impl super::Scheduler {
             self.store.clear_session_attention(&session.id).await?;
         }
         // A submission holds its own kill until the turn is over.
-        if session.status().is_live() && !self.launcher.acp.is_kill_held(&session.id) {
+        if self.launcher.acp.is_kill_held(&session.id) {
+            return Ok(());
+        }
+        // A cut worktree goes once its agent is reaped, so that end waits.
+        if self.launcher.explanation_cut(session).is_some() {
+            self.launcher.end_explainer(session, why).await?;
+        } else if session.status().is_live() {
             self.launcher.kill_session(&session.id).await?;
         }
         Ok(())
