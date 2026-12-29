@@ -31,6 +31,7 @@ const FOLD = [
 const PINNED_END = [
   "[&_tr>:last-child:not([colspan])]:sticky [&_tr>:last-child:not([colspan])]:right-0",
   "[&_tr>:last-child:not([colspan])]:z-20 [&_tr>:last-child:not([colspan])]:bg-background",
+  "[&_tbody>tr[data-state=selected]:not(:hover)>td:last-child:not([colspan])]:bg-muted",
   "[&_tbody>tr:not([data-table-loading]):hover>td:last-child:not([colspan])]:bg-[linear-gradient(var(--pinned-hover),var(--pinned-hover))]",
   "[--pinned-hover:color-mix(in_oklab,var(--muted)_50%,transparent)]",
 ].join(" ")
@@ -50,6 +51,8 @@ interface DataColumn {
 type ListQuery<T> = {
   data?: T[]
   isPending: boolean
+  /** Whether `data` holds an earlier answer. False for rows that need no read, such as `local`. */
+  cached?: boolean
 } & ({ isError: boolean; error: unknown; refetch: () => unknown } | { isError?: false })
 
 export function DataTable<T>({
@@ -60,6 +63,7 @@ export function DataTable<T>({
   empty,
   rowKey,
   renderRow,
+  loadingLabel,
   keepRowsWhilePending = false,
   pinnedEnd = false,
   fold = false,
@@ -67,6 +71,8 @@ export function DataTable<T>({
 }: {
   query: ListQuery<T>
   label?: string
+  /** What the loading rows wait for, for a screen reader: "Loading hosts". */
+  loadingLabel?: string
   /** Keep partial multi-host answers above the loading rows. */
   keepRowsWhilePending?: boolean
   /** "Could not load profiles" — the alert's heading when the read fails. */
@@ -83,6 +89,7 @@ export function DataTable<T>({
   /** The host the list is read from; its name goes on the error. */
   host?: Host
 }) {
+  // Rows on screen stay there, whether they were read before or need no read.
   const stale = query.isError && query.data !== undefined
   if (query.isError && !stale) {
     return (
@@ -134,7 +141,10 @@ export function DataTable<T>({
               {columns.map((_column, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells have no identity
                 <TableCell key={index}>
-                  <Skeleton className="h-4 w-full" />
+                  <Skeleton
+                    aria-label={row === 0 && index === 0 ? loadingLabel : undefined}
+                    className="h-4 w-full"
+                  />
                 </TableCell>
               ))}
             </TableRow>
@@ -159,6 +169,7 @@ export function DataTable<T>({
         <RefreshWarning
           what={errorTitle.replace(/^Could not load /, "")}
           error={query.error}
+          cached={query.cached}
           onRetry={() => void query.refetch()}
         />
       ) : null}

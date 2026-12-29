@@ -71,7 +71,7 @@ const COLUMNS = [
 type Row = { host: HostView; setup?: never } | { host?: never; setup: HostSetup }
 
 export function HostsPage() {
-  const { hosts, error, isPending, refetch } = useHosts()
+  const { hosts, loaded, error, isPending, refetch } = useHosts()
   const setupQuery = useHostSetups()
   const setups = setupQuery.data ?? []
   const rows: Row[] = [
@@ -108,9 +108,11 @@ export function HostsPage() {
       <DataTable
         pinnedEnd
         keepRowsWhilePending
+        loadingLabel={isPending ? "Loading hosts" : "Loading saved setups"}
         columns={COLUMNS}
         query={{
           data: rows,
+          cached: loaded,
           isPending: isPending || setupQuery.isPending,
           isError: Boolean(error),
           error,

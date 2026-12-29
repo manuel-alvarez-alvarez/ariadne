@@ -17,9 +17,7 @@
  * a matching option to exist.
  *
  * A row opens the same detail every field of it deserves
- * (`learned-permission-detail.tsx`); its own Delete stops that click
- * from reaching the row underneath, the way every other table's row actions do
- * (`features/sessions/sessions-list.tsx`). The row is a Tab stop of its own
+ * (`learned-permission-detail.tsx`). Its menu has Open and Remove. The row is a Tab stop of its own
  * too, opening the same detail on Enter or Space, since a click is not the
  * only way in.
  *

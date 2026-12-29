@@ -51,6 +51,29 @@ it("pins the opaque final header, loading cells and row cells while the table sc
   expectPinned()
 })
 
+it("draws the pinned cell of a selected row in the color of the row", async () => {
+  render(
+    <DataTable
+      pinnedEnd
+      columns={[{ header: "Item" }, {}]}
+      query={{ data: ["Item A"], isPending: false }}
+      errorTitle="Could not load items"
+      empty="No items"
+      rowKey={(row) => row}
+      renderRow={(row) => (
+        <TableRow data-table-row data-state="selected">
+          <TableCell>{row}</TableCell>
+          <TableCell>Menu</TableCell>
+        </TableRow>
+      )}
+    />,
+  )
+  const row = screen.getByRole("row", { name: "Item A Menu" }) as HTMLTableRowElement
+  const color = (element: Element) => getComputedStyle(element).backgroundColor
+  await expect.poll(() => color(row.cells[1] as Element)).toBe(color(row))
+  expect(color(row)).not.toBe(color(screen.getAllByRole("columnheader")[1] as Element))
+})
+
 it("keeps the loading and empty rows inside the folded table frame and shows a retry on failure", () => {
   const view = (state: "loading" | "empty" | "error") => (
     <div style={{ width: "33.9rem" }}>

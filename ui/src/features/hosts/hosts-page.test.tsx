@@ -9,7 +9,7 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createBrowserRouter, RouterProvider } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { useHosts } from "@/api"
+import { qk, useHosts } from "@/api"
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { HostPicker } from "@/components/host-picker"
 import { Toaster } from "@/components/ui/sonner"
@@ -453,4 +453,71 @@ it("shows the agents that a host is blocked on, failed to install or cannot take
   expect(hostRow("broken")[3]).toBe("Sync failed · 1 problem")
   expect(hostRow("broken")[6]).toBe(failed)
   expect(hostRow("older")[6]).toBe(older)
+})
+
+it("says the hosts did not load after a failed first read, and keeps local and the saved setups usable", async () => {
+  const setup = {
+    name: "builder",
+    operation: "setup",
+    ssh: "me@builder",
+    state: "failed",
+    steps: [],
+  }
+  let down = true
+  const seen = stubHosts({
+    local: {
+      "/v1/host-setups": [setup],
+      "/v1/hosts": () =>
+        down
+          ? errorResponse(500, "internal", "the registry is locked")
+          : jsonResponse([LOCAL, BOX]),
+    },
+  })
+  const user = userEvent.setup({ delay: null })
+  renderScreen(<HostsPage />)
+
+  const alert = await screen.findByRole("alert")
+  expect(alert.textContent).toContain("Could not load the hosts")
+  expect(alert.textContent).toContain("the registry is locked")
+  expect(alert.textContent).not.toMatch(/refresh|outdated/)
+  const reads = () => seen.filter((request) => request.url.pathname === "/v1/hosts").length
+  expect(reads()).toBe(1)
+
+  const local = await openRowMenu("local")
+  await user.click(local.getByRole("menuitem", { name: "View logs" }))
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  const builder = await openRowMenu("builder setup")
+  await user.click(builder.getByRole("menuitem", { name: "Discard setup" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  await user.click(dialog.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(reads()).toBe(1)
+
+  down = false
+  await user.click(within(alert).getByRole("button", { name: "Retry" }))
+  await waitFor(() => expect(hostRow("box")[0]).toBe("box"))
+  expect(screen.queryByRole("alert")).toBeNull()
+})
+
+it("keeps the hosts it read under a warning when a refresh fails", async () => {
+  let down = false
+  stubHosts({
+    local: {
+      "/v1/hosts": () =>
+        down
+          ? errorResponse(500, "internal", "the registry is locked")
+          : jsonResponse([LOCAL, BOX]),
+    },
+  })
+  const { queryClient } = renderScreen(<HostsPage />)
+  await waitFor(() => expect(hostRow("box")[0]).toBe("box"))
+
+  down = true
+  await act(() => queryClient.refetchQueries({ queryKey: qk.hosts.list("local") }))
+
+  const alert = await screen.findByRole("alert")
+  expect(alert.textContent).toContain("Could not refresh the hosts")
+  expect(alert.textContent).toContain("may be outdated")
+  expect(alert.textContent).toContain("the registry is locked")
+  expect(hostRow("box")[0]).toBe("box")
 })

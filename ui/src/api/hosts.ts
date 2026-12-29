@@ -82,6 +82,10 @@ export function rememberHosts(rows: readonly HostDto[]): void {
 function hostsQueryOptions(daemon: Host = LOCAL_HOST) {
   return queryOptions({
     queryKey: qk.hosts.list(daemon),
+    // Each `HostLabel` reads this list. After a failed first read, a row that
+    // mounts one would read again, go back to loading, and unmount it, forever.
+    // Retry and the next stream connection read it again.
+    retryOnMount: false,
     queryFn: async ({ client }) => {
       const rows = await unwrap(api(daemon).GET("/v1/hosts"))
       if (daemon !== LOCAL_HOST) return rows
@@ -111,6 +115,8 @@ function hostsQueryOptions(daemon: Host = LOCAL_HOST) {
  */
 export function useHosts(enabled = true): {
   hosts: HostView[]
+  /** Whether the daemon ever answered: `hosts` holds `local` without it. */
+  loaded: boolean
   isPending: boolean
   error: Error | null
   refetch: () => void
@@ -118,6 +124,7 @@ export function useHosts(enabled = true): {
   const query = useQuery({ ...hostsQueryOptions(), enabled })
   return {
     hosts: hostViews(query.data),
+    loaded: query.data !== undefined,
     isPending: query.isPending,
     error: query.error,
     refetch: () => void query.refetch(),

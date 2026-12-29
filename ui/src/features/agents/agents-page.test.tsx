@@ -544,7 +544,7 @@ describe("ranking a model", () => {
     expect(await modelCell(LOCAL.id, "Unranked")).toBeDefined()
   })
 
-  it("says what each rank means, in the picker's own list", async () => {
+  it("says what each rank means, in the Rank submenu", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 

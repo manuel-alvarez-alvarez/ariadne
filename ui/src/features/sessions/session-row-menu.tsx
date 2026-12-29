@@ -1,11 +1,9 @@
 import { ArrowRightLeftIcon, PlayIcon, SkullIcon } from "lucide-react"
 import { useRef, useState } from "react"
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import type { Host, SessionDto } from "@/api"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { sessionMenuEntries } from "@/lib/clipboard"
-import { sessionTerminalFrom } from "@/routes/paths"
 
 import {
   KillSessionDialog,
@@ -14,6 +12,7 @@ import {
   useSessionGoalCancelled,
 } from "./session-actions"
 import { isLiveStatus } from "./session-display"
+import { useWebConsole } from "./web-console"
 
 export type SessionRowDialog = {
   kind: "switch" | "kill"
@@ -40,12 +39,8 @@ export function SessionRowMenu({
   const { cancelled, checking } = useSessionGoalCancelled(host, session, readActions)
   const resume = useResumeAction(host, onSelect)
   const live = isLiveStatus(session.status)
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-  const [search] = useSearchParams()
-  const entries = sessionMenuEntries(session.id, host, {
-    open: () => void navigate(sessionTerminalFrom(pathname, search, session.id, host)),
-  })
+  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
+  const entries = sessionMenuEntries(session.id, host, webConsole)
 
   function openDialog(kind: SessionRowDialog["kind"]) {
     onDialog({ kind, host, session, trigger: trigger.current, onSelect })

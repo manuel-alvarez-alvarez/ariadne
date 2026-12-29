@@ -776,8 +776,8 @@ Out: the daemon endpoints themselves (012).
     on any of them, the configs first in the daemons' order. 043 rule 50 says
     which agents have no tab. A tab is every
     selected host at once, with no switcher chip per host, and `local` is read
-    beside the selected hosts, since it owns the flags, the rank and the switch
-    of every agent (037). Each tab holds the agent's extra flags and the
+    beside the selected hosts, since it owns the flags, the rank and the
+    availability of every model (037). Each tab holds the agent's extra flags and the
     models of the catalog whose `agent_id` is that agent, one row for each
     model `id`. The flags shown are `local`'s where it lists the agent, else
     the first selected host's, and a Skeleton stands for them, and disables
@@ -838,7 +838,7 @@ Out: the daemon endpoints themselves (012).
     host offers. Each answer is written into the cached model list of every
     host read, so a control does not flicker back, and only `local`'s list is
     refetched. An outcome is toasted, and a refusal is toasted with the
-    daemon's message, `409` for a switch that would leave no model on
+    daemon's message, `409` for a Turn off that would leave no model on
     included, and leaves the selection as it was.
     Tests in `ui/src/features/agents/agents-hosts.test.tsx`:
     “makes one tab and one row of an agent and a model two hosts share, with no switcher chips”,
@@ -898,18 +898,20 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
-33. Beside each model's switch, a picker shows its `rank` from `GET
-    /v1/models`: `frontier`, `balanced`, `fast`, `local`, or unranked where it
-    is `null`. Picking one of the four, or Unranked to clear it, sends `PUT
+33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
+    `frontier`, `balanced`, `fast`, `local`, or unranked where it is `null`.
+    The Available cell beside it shows a badge. The Rank submenu of the row
+    menu marks the current rank. A pick of one of the four there, or of
+    Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
-    `:` and, for opencode's, `/`. The picker's own list says what each rank
+    `:` and, for opencode's, `/`. The submenu says what each rank
     means, in one line apiece: the orchestrator staffs the smallest ranked
     model a task earns, with `local` off that ladder — staffed only where a
     task names it — and an unranked model still usable. A write patches the
-    row from the daemon's answer through the same `models` query key a switch
-    write uses, and a refusal is toasted rather than swallowed, springing the
-    picker back to what the daemon still says.
+    row from the daemon's answer through the same `models` query key that Turn on
+    and Turn off use, and a refusal is toasted rather than swallowed, and the
+    cell keeps what the daemon still says.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -947,8 +949,8 @@ Out: the daemon endpoints themselves (012).
     moment it is made, there is no Save button, and a handle sends once, on
     release, never on every drag step — and a refusal is toasted with the
     daemon's own message and puts the control back to the row the daemon
-    still holds, the same as the agents screen's flag editor and rank
-    picker. The `ai_permissions_updated` event (012, 022) patches the same
+    still holds, the same as the agents screen's flag editor and Rank
+    submenu. The `ai_permissions_updated` event (012, 022) patches the same
     query key any of those writes does, since the row has no list beside it. An
     AI gateway event reads the status again, since its state is what the
     gateway answers
@@ -968,8 +970,8 @@ Out: the daemon endpoints themselves (012).
     daemon's own CLI-flavoured words.
 35. The Permissions screen's Learned tab lists every learned approval
     (`GET /v1/permissions/learned`, filtered by `?repository=` when the URL
-    carries one), its actions column pinned to the trailing edge the way
-    `models/model-table.tsx`'s Available column is: the repository by its
+    carries one), its actions column pinned to the trailing edge (rule 138):
+    the repository by its
     folder name — the last path segment, a `title` of the full path on the
     cell — the tool name and the kind each cut with an ellipsis and a `title`
     of the full value, a Request column after Kind reading the `command` of a
@@ -989,15 +991,11 @@ Out: the daemon endpoints themselves (012).
     than the trigger's own width, and a `?repository=` id the registry does
     not carry still shows a readable label instead of an empty trigger. A
     filtered empty state offers Clear filter, which drops `?repository=`. The
-    tab shows no row count above the table. Add
-    approval opens a form for the repository, the tool name and the kind
-    (`POST /v1/permissions/learned`), whose own repository picker follows the
-    same folder-name-with-path convention; each row's Edit changes the tool
-    name and the kind (`PUT .../{id}`) and Delete removes it
-    (`DELETE .../{id}`) after a confirm naming the repository's folder and the
-    row's own request rather than only the tool name, and a refusal from any
-    of the three is toasted with the daemon's own message rather than held on
-    the dialog. A row opens a detail panel with every field, the repository's
+    tab shows no row count above the table. The row menu's Open shows the
+    detail, and its Remove removes the row (`DELETE .../{id}`) after a confirm
+    naming the repository's folder and the row's own request rather than only
+    the tool name. A refusal is toasted with the daemon's own message rather
+    than held on the dialog. A row opens a detail panel with every field, the repository's
     full path as a `title` on its cut fact, its level, family, normalized key,
     risk tags and scope, the stored `tool_call` and
     `options` pretty-printed for a console row (a manual row says none was
@@ -3589,7 +3587,11 @@ content blocks that are not text.
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
       setup. A gateway menu offers Show models or Hide models, Edit and Remove.
-      The models open in a table below the gateway's row.
+      The models open in a table below the gateway's row. When the first read
+      of the hosts fails, the Hosts table says "Could not load the hosts" with
+      the reason and a Retry, and keeps the row of `local` and the saved
+      setups. Rows that mount do not read the hosts again after that failure.
+      When a later read fails, it shows the refresh warning of rule 20.
     - Repositories, Learned permissions and agent models also scroll sideways
       with their menus pinned. Repository menus offer Edit and Remove. Learned
       permission menus offer Open and Remove. A pointer click, Enter or Space
@@ -3608,6 +3610,9 @@ content blocks that are not text.
 ## Acceptance criteria
 
 - Rule 138:
+  `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
+  `::keeps the hosts it read under a warning when a refresh fails`,
+  `ui/src/components/data-table.browser.test.tsx::draws the pinned cell of a selected row in the color of the row`,
   `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
   `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
   `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
@@ -4132,8 +4137,8 @@ content blocks that are not text.
   The webview's `img-src` allows `'self'`, `blob:`, and
   `https://cdn.agentclientprotocol.com` and no other host
   (`ui/src/lib/tauri-config.test.ts::lets images load from the app, proxied blobs, and the ACP registry CDN alone`).
-- Each model has a switch, and the screen says why where the daemon refuses
-  one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
+- Each model's row menu turns it on or off, and the screen says why where the
+  daemon refuses (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
@@ -4156,7 +4161,7 @@ content blocks that are not text.
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
   model, and an unranked model as unranked`,
-  `::says what each rank means, in the picker's own list`,
+  `::says what each rank means, in the Rank submenu`,
   `::sends %s as its lowercase word, with the id in the body`,
   `::sends null to clear a rank back to unranked`,
   `::refreshes the catalog through the models query key after a change`,

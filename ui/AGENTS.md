@@ -462,15 +462,15 @@ Which host a screen reads follows who owns what it shows:
   the forge name (`features/forge/forge-hosts.ts`). `usePullRequestLists`
   merges one infinite query per host.
 - The agents screen is both. A tab is one agent over every selected host, with
-  `local` read beside them, because the agents' flags, ranks and switches are
+  `local` read beside them, because the agents' flags, ranks and availability are
   `local`'s and are pushed (037). `ModelTable` merges each model into one row
   (`features/models/merge-models.ts`): `local`'s `rank` and `enabled` where
   `local` lists the model, else the host's, with the Efforts and Hosts columns
-  and a filter bar over the rows. The checkboxes select rows for a bulk rank or
-  switch. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
+  and a filter bar over the rows. The Rank and Available cells show values,
+  and the row menu changes them. The checkboxes select rows for a bulk change. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
-  rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
+  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
