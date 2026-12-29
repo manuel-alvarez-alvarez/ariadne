@@ -432,6 +432,37 @@ async fn a_host_that_uses_the_default_follows_its_changes() {
     assert_eq!(published.state, AiPermissionsState::Unavailable);
 }
 
+/// A host that has the model on takes a selection cleared with no default,
+/// and is `unavailable` as `local` is.
+#[tokio::test]
+async fn a_host_that_is_on_takes_a_selection_cleared_with_no_default() {
+    let stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json(
+                "/v1/permissions/ai",
+                json!({"gateway": null, "model": null}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    eventually(TIMEOUT, "the cleared selection on the host", || async {
+        let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+        ai.enabled
+            && ai.model.is_none()
+            && ai.gateway.is_none()
+            && ai.state == AiPermissionsState::Unavailable
+    })
+    .await;
+    until_in_sync(&local).await;
+}
+
 /// A host that cannot turn the model on says why in its sync, keeps its own
 /// settings, and takes the choice at a later try, once it can.
 #[tokio::test]

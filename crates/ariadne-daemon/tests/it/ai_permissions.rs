@@ -574,3 +574,65 @@ async fn a_change_of_the_default_publishes_the_status_that_uses_it() {
     };
     assert_eq!(published.in_use, None);
 }
+
+/// A status names one model and its readiness, though the default goes away
+/// while the gateway lists its models.
+#[tokio::test]
+async fn a_status_keeps_one_model_when_the_default_changes_during_its_listing() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    gateway::set_default(&h, Some(MODEL)).await;
+    updated(&h, json!({"enabled": true})).await;
+
+    let held = stub.hold().await;
+    let asked = stub.asked();
+    let mut read = std::pin::pin!(status(&h));
+    tokio::select! {
+        _ = &mut read => panic!("the status did not wait for the gateway"),
+        () = eventually(TIMEOUT, "the status asks the gateway", async || {
+            stub.asked() > asked
+        }) => {}
+    }
+    // A clear asks no gateway, so it ends while the read is held.
+    gateway::set_default(&h, None).await;
+    drop(held);
+
+    let read = read.await;
+    assert_eq!(read.state, AiPermissionsState::Ready, "{read:?}");
+    assert_eq!(read.in_use.unwrap().model, MODEL);
+}
+
+/// A change of the default waits for the settings change before it.
+#[tokio::test]
+async fn a_change_of_the_default_waits_for_an_update() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    gateway::set_default(&h, Some(MODEL)).await;
+
+    let held = stub.hold().await;
+    let asked = stub.asked();
+    let mut on = std::pin::pin!(updated(&h, json!({"enabled": true})));
+    tokio::select! {
+        _ = &mut on => panic!("the update did not wait for the gateway"),
+        () = eventually(TIMEOUT, "the update asks the gateway", async || {
+            stub.asked() > asked
+        }) => {}
+    }
+    let mut clear = std::pin::pin!(gateway::set_default(&h, None));
+    let early = tokio::time::timeout(QUIET, async {
+        tokio::select! {
+            _ = &mut on => "update",
+            () = &mut clear => "clear",
+        }
+    })
+    .await;
+    assert_eq!(early.ok(), None, "a change ended while the update was held");
+    drop(held);
+
+    let (on, ()) = tokio::join!(on, clear);
+    assert_eq!(on.state, AiPermissionsState::Ready);
+    assert_eq!(on.in_use.unwrap().model, MODEL);
+    assert_eq!(status(&h).await.in_use, None);
+}

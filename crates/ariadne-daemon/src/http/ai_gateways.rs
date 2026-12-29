@@ -227,6 +227,8 @@ pub(super) async fn set_default_model(
             ));
         }
     };
+    // One turn with the settings changes, which check the default (022).
+    let _change = s.ai_permissions.change().await;
     s.store.set_default_decision_model(pair).await?;
     s.events.decision_model_updated(body.clone());
     // The AI permission mode can use the default (022).

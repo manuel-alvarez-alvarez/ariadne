@@ -2455,12 +2455,40 @@ impl Pusher<'_> {
         Ok(status.agents)
     }
 
+    /// The switch to send with `choice`. A host refuses `enabled: true` with no
+    /// model to ask, so a host that is on already is not sent the switch: it
+    /// then takes the rest, and is `unavailable` as `local` is.
+    async fn ai_switch(&self, choice: &AiChoice) -> Result<Option<bool>, String> {
+        let has_model = match (&choice.gateway, &choice.model) {
+            (Some(_), Some(_)) => true,
+            (None, None) => self
+                .inner
+                .store
+                .default_decision_model()
+                .await
+                .map_err(|error| {
+                    format!("AI permission settings: reading the local store: {error}")
+                })?
+                .is_some(),
+            _ => false,
+        };
+        if !choice.enabled || has_model {
+            return Ok(Some(choice.enabled));
+        }
+        let host: AiPermissionsStatusDto = self
+            .client
+            .get_json("/v1/permissions/ai")
+            .await
+            .map_err(|error| format!("AI permission settings: {error}"))?;
+        Ok((!host.enabled).then_some(true))
+    }
+
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {
         if self.last_ai.as_ref() == Some(choice) {
             return Ok(());
         }
         let request = UpdateAiPermissionsRequest {
-            enabled: Some(choice.enabled),
+            enabled: self.ai_switch(choice).await?,
             allow_threshold: Some(choice.allow_threshold),
             deny_threshold: Some(choice.deny_threshold),
             gateway: Some(choice.gateway.clone()),

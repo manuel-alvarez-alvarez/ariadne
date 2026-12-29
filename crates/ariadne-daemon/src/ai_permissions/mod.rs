@@ -38,7 +38,8 @@ pub struct AiPermissions {
     store: Store,
     events: EventBus,
     timeouts: Timeouts,
-    /// Held by a change from its read of the row to its write.
+    /// Held by a change from its read of the row to its write, and by a change
+    /// of the default decision model.
     changes: Arc<tokio::sync::Mutex<()>>,
     /// The one advisory failure-diagnosis request now reaching this model,
     /// if any (024, `crate::failure_diagnosis`). A permission decision
@@ -60,8 +61,9 @@ impl AiPermissions {
         }
     }
 
-    /// The turn of one change of the settings. A change checks the row it read
-    /// against the gateway, so no other change may write the row meanwhile.
+    /// The turn of one change of the settings or of the default decision
+    /// model. A change checks what it read against the gateway, so no other
+    /// change may write meanwhile.
     pub(crate) async fn change(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.changes.lock().await
     }
@@ -69,7 +71,7 @@ impl AiPermissions {
     /// The model to ask with the own selection `gateway` and `model`: that
     /// selection, or the default decision model where both are absent. `None`
     /// where there is no whole pair.
-    async fn in_use(
+    pub(crate) async fn in_use(
         &self,
         gateway: Option<&str>,
         model: Option<&str>,
@@ -95,41 +97,34 @@ impl AiPermissions {
     /// The settings, and whether the gateway lists the model now.
     pub(crate) async fn status(&self) -> Result<AiPermissionsStatusDto, StoreError> {
         let row = self.store.ai_permission_settings().await?;
-        let unavailable_reason = match row.enabled {
-            true => {
-                self.unavailable(row.gateway.as_deref(), row.model.as_deref())
-                    .await?
-            }
-            false => None,
-        };
-        self.status_of(row, unavailable_reason).await
-    }
-
-    async fn status_of(
-        &self,
-        row: AiPermissionSettings,
-        unavailable_reason: Option<String>,
-    ) -> Result<AiPermissionsStatusDto, StoreError> {
         let in_use = self
             .in_use(row.gateway.as_deref(), row.model.as_deref())
             .await?;
+        let unavailable_reason = match row.enabled {
+            true => {
+                self.unavailable(
+                    in_use.as_ref(),
+                    row.gateway.as_deref(),
+                    row.model.as_deref(),
+                )
+                .await?
+            }
+            false => None,
+        };
         Ok(status_dto(row, in_use, unavailable_reason))
     }
 
-    /// Why the model in use with the own selection `gateway` and `model`
-    /// cannot answer, or `None` where the gateway lists it as a decision
-    /// model. Asks the gateway, for no longer than
+    /// Why `in_use`, the model in use with the own selection `gateway` and
+    /// `model`, cannot answer, or `None` where its gateway lists it as a
+    /// decision model. Asks the gateway, for no longer than
     /// `Timeouts::ai_gateway_models`.
     pub(crate) async fn unavailable(
         &self,
+        in_use: Option<&AiModelInUseDto>,
         gateway: Option<&str>,
         model: Option<&str>,
     ) -> Result<Option<String>, StoreError> {
-        let in_use = self.in_use(gateway, model).await?;
-        let name = in_use
-            .as_ref()
-            .map(|used| used.gateway.as_str())
-            .or(gateway);
+        let name = in_use.map(|used| used.gateway.as_str()).or(gateway);
         let Some(name) = name else {
             return Ok(Some(match model {
                 Some(_) => "no AI gateway is selected".into(),
@@ -143,7 +138,7 @@ impl AiPermissions {
             }
             Err(error) => return Err(error),
         };
-        let Some(model) = in_use.as_ref().map(|used| used.model.as_str()) else {
+        let Some(model) = in_use.map(|used| used.model.as_str()) else {
             return Ok(Some("no model is selected".into()));
         };
         let listed =
@@ -224,20 +219,21 @@ impl AiPermissions {
     }
 
     /// Publish `row` as the status a change left, and answer it.
-    pub(crate) async fn announce(
+    pub(crate) fn announce(
         &self,
         row: AiPermissionSettings,
+        in_use: Option<AiModelInUseDto>,
         unavailable_reason: Option<String>,
-    ) -> Result<AiPermissionsStatusDto, StoreError> {
-        let status = self.status_of(row, unavailable_reason).await?;
+    ) -> AiPermissionsStatusDto {
+        let status = status_dto(row, in_use, unavailable_reason);
         self.events.ai_permissions_updated(status.clone());
-        Ok(status)
+        status
     }
 
     /// Publish the status again after a change of the default decision model,
-    /// where the settings select nothing of their own.
+    /// where the settings select nothing of their own. The caller holds the
+    /// turn of [`Self::change`].
     pub(crate) async fn default_changed(&self) -> Result<(), StoreError> {
-        let _change = self.change().await;
         let row = self.store.ai_permission_settings().await?;
         if row.gateway.is_none() && row.model.is_none() {
             let status = self.status().await?;
