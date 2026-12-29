@@ -1568,14 +1568,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     picker (rule 14) has the host column while a named host is listed, and
     stays the last field. The picker opens on the picked host when the app can
     reach it, else on `local`. Its repositories, workflows and models read that
-    host. A host change in the picker clears the repositories and the workflow
-    and reloads them for the new host. The dialog shows no sync warning
+    host. A host change in the picker reloads them for the new host, keeps the
+    picked repositories and clears the workflow (rule 79). The dialog shows no sync warning
     (rule 79). Tests in
     `ui/src/features/goals/create-goal-hosts.test.tsx`: “defaults the goal dialog to the
     picked host, and reads that host only”, “reloads the lists of the new host
-    when the goal dialog's host changes”, “clears the
-    repositories and the workflow when the picker's host changes, and keeps the
-    picker last”, “clears the model and the effort when the goal dialog's host
+    when the goal dialog's host changes”, “keeps the
+    picked repository when the host changes, and creates on the new host's
+    checkout of it”, “clears the model and the effort when the goal dialog's host
     changes”, “sends no effort for a model picked again after the goal dialog's host changes”, “shows no sync warning for a picked host whose sync is
     failed, and creates”, “opens the goal dialog on local under All”; and in
     `ui/src/features/unreachable-hosts.test.tsx`: “opens the goal dialog on
@@ -1907,8 +1907,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     panel with `local` alone.
 
 79. The goal dialog sends only what the chosen host has, and says where the
-    new goal is. A change of host clears the repositories, the workflow, the
-    model and the effort. The dialog shows no sync warning for the chosen host,
+    new goal is. A change of host clears the workflow, the model and the
+    effort. It keeps the picked repositories: each becomes the new host's
+    checkout of the same forge repository, matched as 037 rule 26 matches. One
+    checkout stands for one pick, also for picks made on different hosts. The
+    workflow starts again from the first one. A picked repository that the host
+    has no checkout of stays in the field, marked, and can be removed. The
+    dialog names it and the host under the field, and sends nothing until it
+    is removed or the host changes. A repository with no forge matches none on
+    another host. The dialog shows no sync warning for the chosen host,
     whatever its sync state, and the goal can be created. The toast after a create on a named host names the host. When the
     pick leaves the new goal's host out, the toast has a "Show all hosts"
     action that sets the pick to All hosts.
@@ -1992,7 +1999,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     machine. It sits directly above the staffing rows. Each row's model picker
     offers the models of the picked host (its `GET /v1/models`), and a host
     change clears the picked model and effort of every row. The repositories
-    and workflows stay `local`'s. The dialog posts to `POST /v1/tasks` of the
+    and workflows stay `local`'s, so a host change keeps the picked repository
+    and workflow. The daemon refuses a host with no checkout of the repository
+    before it creates the task (037 rule 95). The dialog posts to `POST /v1/tasks` of the
     settings daemon, with `host` only for a host other than `local`, and shows
     the daemon's reason where the daemon refuses the host.
 88. The panel of a task with no goal has no goal breadcrumb and reads no goal.
@@ -3303,8 +3312,10 @@ content blocks that are not text.
        so and shows no text. Wrap, Raw and Expand stay: Raw shows the whole
        diff exactly as the daemon sent it, with no tree, and Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
-       picked. A request with no changed file shows the empty state and
-       cannot be expanded.
+       picked. The dialog has the size of the expanded console, whatever the
+       length of the file, so a move between files does not resize it. A
+       request with no changed file shows the empty state and cannot be
+       expanded.
      - The file on show stays on show when the toggle changes, and a change
        that empties leaves Raw and keeps the expanded dialog open with its
        Collapse button. Another task or request opens in its own default view.
@@ -3358,14 +3369,15 @@ content blocks that are not text.
      `local` when a gateway opens (042, rule 28). A Skeleton stands in for
      the decision model actions while the read is pending. A decision model
      has a **Set as default** action. The row matching both selection fields
-     shows a `default` badge. Its action becomes **Clear default**. Other
-     model types have no action. The actions write the pair or two nulls to
-     `local`. The desktop updates the selection on `decision_model_updated`
-     (042, rule 30).
+     shows a `default` badge and **Clear default**, even if its model type
+     changes. Unselected models of other types have no action. The actions
+     write the pair or two nulls to `local`. The desktop updates the selection
+     on `decision_model_updated` (042, rule 30).
 
 ## Acceptance criteria
 
-- Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`
+- Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
+  `::can clear a stored default when its model stops being a decision model`,
   and `::updates the matching gateway row when decision_model_updated arrives`.
 
 - Rule 133, the action and the running state:
@@ -3511,6 +3523,10 @@ content blocks that are not text.
   (`ui/src/features/command-palette/command-palette.test.tsx::offers a task with no goal over a screen with no goal open, and opens its dialog`; `::offers the goal-less task beside the goal's own when a goal is open`).
 - The dialog offers "No workflow" first with one row and no column, one row per column with a workflow, no dependency field, and the ready hosts starting on this machine
   (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::offers No workflow first, and one staffing row with no column under it`; `::staffs one row for each column of the picked workflow`; `::has no dependency field`; `::offers the ready hosts, starting on this machine`; `::shows the host picker directly above the staffing rows`; `::offers the models of the picked host in each staffing row`; `::clears the picked model and effort of each row when the host changes`).
+- A host change keeps the picked repository (rule 87)
+  (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::keeps the picked repository when the host changes`),
+  and the daemon refuses a host that lacks it, with no task created
+  (`far_tasks/source_references.rs::a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository`).
 - The dialog picks its repository by search in the goal dialog's field
   (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::picks the repository by search in the field the goal dialog uses`).
 - The dialog posts the repository, the one agent and no workflow, and refuses a missing repository
@@ -4456,6 +4472,9 @@ content blocks that are not text.
   `::offers no tree in the raw view`,
   `::shows the empty state without a tree when the open expanded diff becomes empty`,
   `::shows the tree beside the file in the compact view too`).
+- The expanded diff fills the window less its margin for a short file and for a
+  long one, and the file scrolls inside it
+  (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
 - The pull request panel's Changes tab mounts the browser on the request,
   says the change shows while a session runs with Start review beside it,
   and reads nothing for a request Ariadne holds no row of
@@ -4698,7 +4717,13 @@ content blocks that are not text.
   `ui/dashboard/src/page-params.test.ts::reads the daemon, the dashboard and the theme off the query string`).
 - The goal dialog follows rule 79
   (`ui/src/features/goals/create-goal-hosts.test.tsx::clears the model and the effort when the goal dialog's host changes`,
-  `::shows no sync warning for a picked host whose sync is failed, and creates`,
+  `::keeps the picked repository when the host changes, and creates on the new host's checkout of it`,
+  `::refuses to create on a host with %s in place of the picked one, and keeps the pick`,
+  `::removes a picked repository that the new host lacks`,
+  `::matches a repository with no forge to none on another host, and names its path`,
+  `::matches one checkout to one of two picks made on different hosts, and names the other`,
+  `ui/src/features/repositories/pairing.test.ts::leaves a checkout to the repository of the pick's host that is on its branch, picked or not`,
+  `ui/src/features/goals/create-goal-hosts.test.tsx::shows no sync warning for a picked host whose sync is failed, and creates`,
   `::shows no sync warning for a picked host whose sync is pending, and creates`,
   `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`).
 

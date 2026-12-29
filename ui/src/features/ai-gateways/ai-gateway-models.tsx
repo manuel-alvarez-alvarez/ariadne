@@ -92,7 +92,7 @@ export function AiGatewayModels({ name }: { name: string }) {
                     className="ml-auto h-6 w-24"
                   />
                 ) : null}
-                {model.decision && selection.data ? (
+                {(model.decision || isDefault) && selection.data ? (
                   <Button
                     size="xs"
                     variant="ghost"

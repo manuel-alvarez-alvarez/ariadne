@@ -287,6 +287,9 @@ The push also carries these settings of `local`, with no restart of the host:
 - Each AI gateway, with its address and its key. A gateway that you remove on
   `local` is removed on the host. A gateway that only the host has stays. See
   [AI gateways](ai-gateways.md).
+- The default decision model, after the AI gateways. A clear on `local` also
+  clears the host's default. Hosts that lack the route still sync the other
+  settings. See [Choose the default decision model](ai-gateways.md#choose-the-default-decision-model).
 - `ai_failure_diagnosis`, as part of the portable configuration below.
 - The agents that are installed on `local`, with their versions. Each host
   installs the same versions for its own system, and removes a registry agent

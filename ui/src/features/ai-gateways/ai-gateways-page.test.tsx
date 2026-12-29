@@ -533,3 +533,31 @@ it("updates the matching gateway row when decision_model_updated arrives", async
   await within(office).findByRole("button", { name: "Set as default" })
   expect(writes(seen)).toEqual([])
 })
+
+it("can clear a stored default when its model stops being a decision model", async () => {
+  const user = userEvent.setup({ delay: null })
+  const empty = { gateway: null, model: null }
+  let selection: unknown = { gateway: "omlx", model: "d3-ultra" }
+  const seen = stubDaemon(
+    [OMLX],
+    (sent) => {
+      if (sent.method === "PUT") {
+        selection = sent.body
+        return jsonResponse(selection)
+      }
+      return jsonResponse({
+        items: [{ id: "d3-ultra", model_type: "llm", decision: false, details: {} }],
+      })
+    },
+    () => jsonResponse(selection),
+  )
+
+  mount()
+  const table = await openModels(user)
+  await within(table).findByText("default", { exact: true })
+  await user.click(within(table).getByRole("button", { name: "Clear default" }))
+  await waitFor(() => expect(within(table).queryByText("default", { exact: true })).toBeNull())
+  expect(within(table).queryByRole("button", { name: "Set as default" })).toBeNull()
+  expect(within(table).queryByRole("button", { name: "Clear default" })).toBeNull()
+  expect(writes(seen)).toEqual([{ method: "PUT", path: "/v1/decision-model", body: empty }])
+})

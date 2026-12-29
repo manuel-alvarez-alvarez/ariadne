@@ -1,7 +1,7 @@
 ---
 id: explanations
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [api, store, daemon, mcp, prompts, core]
 commits: []
 tests:
@@ -40,10 +40,14 @@ comments, which an explanation never writes.
    A start after the end of the first makes a new explanation and keeps the old one.
 3. Only the user starts an explanation. A call from a session answers `403`.
    For a task on another host, the source refuses the session before it sends the call.
-4. The explainer of a task runs in the task's worktree.
+4. The explainer of a task runs in the task's worktree, where that one is on disk.
+   Where it is absent, the daemon cuts a detached worktree at the pinned head, under `worktree_root`.
+   The explainer runs there, and its briefing names it. The task row never records it.
+   A start that cannot cut it answers `409` with the reason, and leaves no worktree.
+   A task with no branch and no merge commit answers `409` (012).
    The explainer of a request runs in the request's `pr-<id>` worktree (029).
    Where that one is absent, it runs in the worktree of the task that opened the request.
-   With no worktree on disk, the start answers `409`.
+   With no worktree on disk, the start of a request answers `409`.
 5. The model and effort are those of the agent on the task's first column.
    For a request that a task opened, they are that task's.
    For any other request, they are those of its review.
@@ -85,8 +89,11 @@ comments, which an explanation never writes.
     `error` holds the reason, and the last error of the session where it has one.
 17. The daemon never resumes, relaunches or switches an explainer. A resume and a switch by the user are refused.
     A daemon that starts again fails each running explanation whose process is gone.
-18. An explainer outlives the end of its task while the worktree stays. The removal of the worktree ends it.
+18. An explainer outlives the end of its task while its worktree stays. The removal of the worktree ends it.
     An explanation that still runs then is `failed`.
+    The cleanup of a task leaves a cut worktree (rule 4).
+    The daemon removes it after the explanation ends, in `done` or `failed`, and its agent is gone.
+    A daemon that starts again removes each cut worktree that has no running explanation.
 19. An explanation goes with its task and with its pull request row. A running explainer is ended.
 
 ### Read
@@ -116,10 +123,14 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rule 3, a task on another host:
   `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::only_the_user_starts_an_explanation_of_a_far_task`.
 - Rules 4, 8 and 10, a task: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`.
+  Rules 4, 15 and 18, a landed task with no worktree:
+  `a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head`.
+  Rule 4, a cut that fails: `a_start_that_fails_leaves_no_cut_worktree`.
   Rules 4, 5 and 10, a request under review: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
   Rules 4 and 5, a request of a task: `a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_task`.
 - Rule 5: `the_explainer_runs_on_the_pin_of_the_first_column`.
-  Rules 4 and 5, the refusals: `a_task_with_nobody_on_its_first_column_or_with_no_worktree_starts_nothing`.
+  Rules 4 and 5, the refusals: `a_task_with_nobody_on_its_first_column_or_with_no_change_starts_nothing`.
+  Rule 4, a request with no worktree: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`.
 - Rules 9 and 10, the texts: `crates/ariadne-store/src/defaults.rs::the_agreed_texts_ship_word_for_word`,
@@ -138,6 +149,10 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `an_explainer_whose_process_is_gone_fails_at_the_next_pass`.
 - Rule 18: `a_failed_task_is_explained_while_its_worktree_stays`,
   `a_cleanup_ends_the_explainer_only_with_its_worktree`.
+  Rule 18, a cut worktree: `a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head`,
+  `a_cut_worktree_goes_when_its_explanation_fails`, `a_cut_worktree_goes_with_the_goal_of_its_task`,
+  `a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation`,
+  `a_daemon_that_starts_again_removes_a_cut_whose_repository_is_gone`.
 - Rule 19: `deleting_the_goal_of_a_task_ends_the_explainer_and_removes_the_explanation`,
   `removing_the_request_row_removes_its_explanations_and_ends_the_explainer`,
   `crates/ariadne-store/tests/store.rs::an_explanation_goes_with_its_pull_request_row`.
