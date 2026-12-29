@@ -16,6 +16,7 @@ import { HOST_COLORS } from "@/lib/host-colors"
 import { useSettingsStore } from "@/stores/settings"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { HostsPage } from "./hosts-page"
 
 const NEW_BOX = { ...BOX, name: "new-box", endpoint: "ssh://me@new-box", kind: "ssh" as const }
@@ -129,7 +130,7 @@ it("sends only the changed fields of a named host, an emptied remote as null and
     [LOCAL, { ...SSH_BOX, color: "teal" }],
   )
   mount()
-  await user.click(await screen.findByRole("button", { name: "Edit far" }))
+  await user.click((await openRowMenu("far")).getByRole("menuitem", { name: "Edit" }))
   const dialog = await screen.findByRole("dialog")
   expect((screen.getByLabelText("Name") as HTMLInputElement).readOnly).toBe(true)
 
@@ -140,7 +141,7 @@ it("sends only the changed fields of a named host, an emptied remote as null and
   expect(bodies(seen, "PATCH")[0]).toEqual({ color: null })
 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  await user.click(screen.getByRole("button", { name: "Edit far" }))
+  await user.click((await openRowMenu("far")).getByRole("menuitem", { name: "Edit" }))
   const again = await screen.findByRole("dialog")
   type("Remote", "")
   type("Endpoint", "ssh://me@elsewhere")
@@ -161,7 +162,7 @@ it("edits the colour of local alone", async () => {
     [LOCAL, BOX],
   )
   mount()
-  await user.click(await screen.findByRole("button", { name: "Edit local" }))
+  await user.click((await openRowMenu("local")).getByRole("menuitem", { name: "Edit" }))
   const dialog = await screen.findByRole("dialog")
   expect(screen.queryByLabelText("Name")).toBeNull()
   expect(screen.queryByLabelText("Endpoint")).toBeNull()
@@ -240,9 +241,11 @@ it("removes a named host after a confirmation that says the far daemon keeps run
   )
   const { queryClient } = mount()
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
-  expect(screen.queryByRole("button", { name: "Remove local" })).toBeNull()
+  const local = await openRowMenu("local")
+  expect(local.queryByRole("menuitem", { name: "Remove" })).toBeNull()
+  await user.keyboard("{Escape}")
 
-  await user.click(screen.getByRole("button", { name: "Remove box" }))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
   expect(within(dialog).getByText(/daemon on it keeps running/)).toBeTruthy()
   expect(seen.some((one) => one.method === "DELETE")).toBe(false)
@@ -269,7 +272,7 @@ it("shows the error of a failed removal in a toast", async () => {
     [LOCAL, BOX],
   )
   mount()
-  await user.click(await screen.findByRole("button", { name: "Remove box" }))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
   await user.click(within(dialog).getByRole("button", { name: "Remove host" }))
   expect(await screen.findByText("Could not remove box")).toBeTruthy()

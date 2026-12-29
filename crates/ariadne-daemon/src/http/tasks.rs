@@ -15,7 +15,7 @@ use ariadne_store::{Goal, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
 use super::caller::{CallCtx, call_ctx, ensure_task_scope};
-use super::convert::{task_dto_of, transition_dto};
+use super::convert::{task_dto_of, task_dtos_of, transition_dto};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
 use super::placement;
@@ -379,11 +379,7 @@ pub(super) async fn list(
             && (!q.no_goal || task.goal_id.is_none())
             && q.status.is_none_or(|status| task.status() == status)
     });
-    let mut out = Vec::with_capacity(tasks.len());
-    for task in tasks {
-        out.push(task_dto_of(&state.store, task).await?);
-    }
-    Ok(Json(out))
+    Ok(Json(task_dtos_of(&state.store, tasks).await?))
 }
 
 /// Inspect a task.

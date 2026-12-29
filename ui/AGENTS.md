@@ -470,15 +470,15 @@ Which host a screen reads follows who owns what it shows:
   the forge name (`features/forge/forge-hosts.ts`). `usePullRequestLists`
   merges one infinite query per host.
 - The agents screen is both. A tab is one agent over every selected host, with
-  `local` read beside them, because the agents' flags, ranks and switches are
+  `local` read beside them, because the agents' flags, ranks and availability are
   `local`'s and are pushed (037). `ModelTable` merges each model into one row
   (`features/models/merge-models.ts`): `local`'s `rank` and `enabled` where
   `local` lists the model, else the host's, with the Efforts and Hosts columns
-  and a filter bar over the rows. The checkboxes select rows for a bulk rank or
-  switch. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
+  and a filter bar over the rows. The Rank and Available cells show values,
+  and the row menu changes them. The checkboxes select rows for a bulk change. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
-  rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
+  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
@@ -519,11 +519,11 @@ which its row in the header's host picker and the Hosts screen's table read.
 - **invalidate the lists** with `qk.<entity>.lists(host)`, because list
   responses are filtered and paginated and cannot be patched blind.
 
-The sessions lists are the one exception. Each holds every session the host
-ever ran, and sessions move several times a second while agents work, so a
-refetch on each move kept the daemon re-reading the whole history. Their
-filters are fields on the row itself, so `patchSessionLists` writes the
-event's row into each cached list it belongs in, newest activity first.
+The sessions lists and `task_updated` are the exceptions. Their lists are
+large, and their rows move often while agents work. Their filters are fields
+on the row itself, so `patchSessionLists` (newest activity first) and
+`patchTaskLists` (by id) write the event's row into each cached list it belongs
+in, and take it out of each list whose filter it left.
 
 | event | effect |
 |---|---|
@@ -531,7 +531,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the row into every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
@@ -999,6 +999,16 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
+Hosts, AI Gateways, expanded gateway models, Repositories, Learned
+permissions, agent models and both sessions tables use horizontal scrolling
+with `pinnedEnd`.
+A gateway expands through **Show models** in its menu. An interactive detail
+row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
+is **Open**. A model's Rank and Available cells show values. Its menu changes
+availability or opens the Rank submenu, and the select-all checkbox, row
+checkboxes and bulk actions keep their places.
+Both sessions tables use `SessionRowMenu`. The table holds its
+`SessionRowDialogs`, so a dialog stays open when its row leaves the list.
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

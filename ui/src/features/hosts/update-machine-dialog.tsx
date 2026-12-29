@@ -15,6 +15,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { ComponentProps } from "react"
 import { type FormEvent, useState } from "react"
 import { api, LOCAL_HOST, unwrap } from "@/api/client"
 import { qk } from "@/api/query-keys"
@@ -37,8 +38,10 @@ interface UpdateDraft {
 
 export function UpdateMachineDialog({
   setup,
+  finalFocus,
   onOpenChange,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   /** The saved setup of the machine; null while the dialog is closed. */
   setup: HostSetup | null
   onOpenChange: (open: boolean) => void
@@ -50,14 +53,18 @@ export function UpdateMachineDialog({
     setLast(setup?.name ?? null)
     if (setup) setSession((n) => n + 1)
   }
-  return setup ? <UpdateFlow key={session} setup={setup} onOpenChange={onOpenChange} /> : null
+  return setup ? (
+    <UpdateFlow key={session} setup={setup} onOpenChange={onOpenChange} finalFocus={finalFocus} />
+  ) : null
 }
 
 function UpdateFlow({
+  finalFocus,
   setup,
   onOpenChange,
 }: {
   setup: HostSetup
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   onOpenChange: (open: boolean) => void
 }) {
   const client = useQueryClient()
@@ -109,6 +116,7 @@ function UpdateFlow({
   return (
     <FormDialog open onOpenChange={onOpenChange} dirty={false}>
       <FormDialogContent
+        finalFocus={finalFocus}
         className="sm:max-w-2xl"
         title={`Update ${name}`}
         description={

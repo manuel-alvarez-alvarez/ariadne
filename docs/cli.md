@@ -912,9 +912,10 @@ yours, and the `ariadne` column says whether Ariadne keeps it for a task,
 reviews it, babysits it by hand, both of the last two together, or does
 nothing with it; `branches` reads `head → base`, and `session` links the
 request's newest session.
-`ariadne pr inspect <repo> <number>` prints every field of one request,
-read off the forge now, as a key-value block in a fixed reading order, the
-body last after a `---` line. `ariadne pr search` searches an enabled
+`ariadne pr inspect <repo> <number>` prints every field of one request as a
+key-value block in a fixed reading order, the body last after a `---` line.
+Where the daemon holds a read of the request, it prints that read and reads
+the forge again in the background. Else it reads the forge first. `ariadne pr search` searches an enabled
 repository's last fetched open requests, by number, title or author, your
 own left out. `ariadne pr refresh` requests an immediate fetch for one
 repository, or every enabled one. It returns after it wakes the fetch, not

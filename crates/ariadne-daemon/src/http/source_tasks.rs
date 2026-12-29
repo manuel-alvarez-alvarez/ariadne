@@ -204,14 +204,26 @@ pub(crate) async fn project_reference(
     id: &str,
     reference: SourceTaskReference,
 ) -> Result<TaskDto, StoreError> {
+    let depends_on = store.list_task_dependencies(id).await?;
+    let stacked_on = store.task_stacked_on(id).await?;
+    reference_dto(id, reference, depends_on, stacked_on)
+}
+
+/// [`project_reference`] with the dependencies the caller loaded.
+pub(crate) fn reference_dto(
+    id: &str,
+    reference: SourceTaskReference,
+    depends_on: Vec<String>,
+    stacked_on: Vec<String>,
+) -> Result<TaskDto, StoreError> {
     let mut dto: TaskDto =
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.host = reference.host;
     dto.host_daemon_id = reference.worker_id;
     dto.repo_id = reference.repo_id;
     dto.host_unreachable = reference.stale != 0;
-    dto.depends_on = store.list_task_dependencies(id).await?;
-    dto.stacked_on = store.task_stacked_on(id).await?;
+    dto.depends_on = depends_on;
+    dto.stacked_on = stacked_on;
     for agent in &mut dto.agents {
         if let Some(session) = &mut agent.session_id {
             *session = format!("far~{id}~{session}");

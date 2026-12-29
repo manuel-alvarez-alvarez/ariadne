@@ -9,8 +9,8 @@
  * 2. **Invalidate the lists.** List responses are paginated and filtered, so
  *    they are refetched rather than patched. Only `<entity>.lists()` is
  *    invalidated, which by the key convention never disturbs detail entries.
- *    The sessions lists are the exception: they are patched from the event's
- *    row (see `patchSessionLists`).
+ *    Two events patch the lists from their row instead: `task_updated` (see
+ *    `patchTaskLists`) and the session events (see `patchSessionLists`).
  *
  * Screens therefore need no event handling of their own: read with the keys in
  * `src/api/query-keys.ts` and the cache stays live.
@@ -43,6 +43,7 @@ import {
   qk,
   rememberHosts,
   type SessionDto,
+  type TaskDto,
 } from "@/api"
 
 /** The host list with `host` in place of its row, or added to it. */
@@ -114,7 +115,7 @@ export function dispatchDomainEvent(
     case "task_updated": {
       const { task, transition } = event.data
       queryClient.setQueryData(qk.tasks.detail(host, task.id), task)
-      void queryClient.invalidateQueries({ queryKey: qk.tasks.lists(host) })
+      patchTaskLists(queryClient, host, task)
       if (task.execution_context && task.goal_id) {
         void queryClient.invalidateQueries({ queryKey: qk.goals.detail(host, task.goal_id) })
         void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
@@ -431,6 +432,64 @@ function invalidateWatchedPullRequest(
     predicate: (query) => !holdsWorktreeRead(query),
   })
   void queryClient.invalidateQueries({ queryKey: qk.pullRequests.lists(host) })
+}
+
+/** The daemon-side filters a task list key carries (`TaskListFilters`). */
+interface TaskListKeyFilters {
+  goal?: string
+  status?: string
+}
+
+/**
+ * Write a changed task into every cached task list, in place.
+ *
+ * A list reads every task with all its parts, and tasks move often while
+ * agents work. The event carries the whole row, and a list is narrowed only by
+ * fields on that row. So the row goes into each list whose filter holds it, in
+ * the daemon's order (by id), and leaves each list whose filter it left.
+ *
+ * Two lists are read again, not patched:
+ *
+ * - A list in a read, because that read can land after the patch with the
+ *   older row. A read that a screen waits for lands, and one more read follows
+ *   it for all the events that arrived in it. A cancel on each event could keep
+ *   it from ever landing, and the daemon still answers each cancelled read.
+ * - A list marked stale (a gap in the stream, a failed read), because a patch
+ *   would clear the mark and keep what the list misses.
+ */
+function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: qk.tasks.lists(host) })) {
+    const { fetchStatus, isInvalidated } = query.state
+    const rows = query.state.data as TaskDto[] | undefined
+    const key = { queryKey: query.queryKey, exact: true }
+    if (fetchStatus === "fetching" && query.isActive()) {
+      void queryClient
+        .invalidateQueries(key, { cancelRefetch: false })
+        .then(() => queryClient.invalidateQueries(key, { cancelRefetch: false }))
+      continue
+    }
+    if (fetchStatus === "fetching" || isInvalidated) {
+      // The cancel stops a read that no screen waits for. Such a read would
+      // land after the mark and clear it.
+      void queryClient
+        .cancelQueries(key)
+        .then(() => queryClient.invalidateQueries(key, { cancelRefetch: false }))
+      continue
+    }
+    if (!rows) continue
+    const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
+    const belongs =
+      (!filters.goal || task.goal_id === filters.goal) &&
+      (!filters.status || task.status === filters.status)
+    const others = rows.filter((row) => row.id !== task.id)
+    if (!belongs && others.length === rows.length) continue
+    queryClient.setQueryData(query.queryKey, belongs ? [...others, task].sort(byId) : others)
+  }
+}
+
+/** The daemon's task list order. */
+function byId(a: TaskDto, b: TaskDto): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 /** The daemon-side filters a sessions list key carries (`SessionListFilters`). */

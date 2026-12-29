@@ -13,7 +13,7 @@
  * `ConfirmDialog`'s own error slot.
  */
 
-import { type ReactNode, useEffect, useState } from "react"
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react"
 
 import { ApiError } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -30,6 +30,7 @@ export function DeleteDialog({
   inUseTitle,
   inUseDescription,
   className,
+  finalFocus,
   onDelete,
   onDeleted,
 }: {
@@ -47,6 +48,7 @@ export function DeleteDialog({
   inUseDescription: ReactNode
   /** Sizing for the dialog box, where the question needs more than the default. */
   className?: string
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
   /** Does the delete, and says what to toast about it. */
   onDelete: () => Promise<void>
   /** What the screen does once the row is gone and the dialog has closed. */
@@ -82,6 +84,7 @@ export function DeleteDialog({
       open={open}
       onClose={() => onOpenChange(false)}
       className={className}
+      finalFocus={finalFocus}
       title={title}
       description={description}
       confirmLabel={confirmLabel}

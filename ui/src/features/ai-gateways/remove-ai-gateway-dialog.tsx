@@ -1,5 +1,6 @@
 /** "Remove this gateway?": `DELETE /v1/ai-gateways/{name}`. A refusal is a toast. */
 
+import type { ComponentProps } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -10,7 +11,9 @@ export function RemoveAiGatewayDialog({
   open,
   onOpenChange,
   name,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   name: string | null
@@ -18,6 +21,7 @@ export function RemoveAiGatewayDialog({
   const deleteGateway = useDeleteAiGateway()
   return (
     <ConfirmDialog
+      finalFocus={finalFocus}
       open={open}
       onClose={() => onOpenChange(false)}
       title={`Remove ${name}?`}
