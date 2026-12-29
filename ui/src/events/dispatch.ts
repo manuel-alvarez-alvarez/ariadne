@@ -448,8 +448,9 @@ interface TaskListKeyFilters {
  * Two lists are read again, not patched:
  *
  * - A list in a read, because that read can land after the patch with the
- *   older row. An invalidation only joins a first read, so that list is read
- *   again after it lands.
+ *   older row. A read that a screen waits for lands, and one more read follows
+ *   it for all the events that arrived in it. A cancel on each event could keep
+ *   it from ever landing, and the daemon still answers each cancelled read.
  * - A list marked stale (a gap in the stream, a failed read), because a patch
  *   would clear the mark and keep what the list misses.
  */
@@ -458,18 +459,18 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     const { fetchStatus, isInvalidated } = query.state
     const rows = query.state.data as TaskDto[] | undefined
     const key = { queryKey: query.queryKey, exact: true }
-    if (fetchStatus === "fetching" && rows === undefined && query.isActive()) {
-      // A screen waits for this first read. A cancel on each event could keep
-      // it from ever landing, so it lands, and one more read follows it.
+    if (fetchStatus === "fetching" && query.isActive()) {
       void queryClient
-        .invalidateQueries(key)
+        .invalidateQueries(key, { cancelRefetch: false })
         .then(() => queryClient.invalidateQueries(key, { cancelRefetch: false }))
       continue
     }
     if (fetchStatus === "fetching" || isInvalidated) {
       // The cancel stops a read that no screen waits for. Such a read would
       // land after the mark and clear it.
-      void queryClient.cancelQueries(key).then(() => queryClient.invalidateQueries(key))
+      void queryClient
+        .cancelQueries(key)
+        .then(() => queryClient.invalidateQueries(key, { cancelRefetch: false }))
       continue
     }
     if (!rows) continue

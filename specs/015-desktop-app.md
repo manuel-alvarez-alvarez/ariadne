@@ -1600,7 +1600,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `task_updated` writes the task into each cached task list whose `goal`
     and `status` filters hold it, in id order, and takes it out of each one
     whose filter it left. It reads no task list for that. A list in a read, or
-    marked stale, is read again instead. The
+    marked stale, is read again instead. A read that a screen waits for is not
+    cancelled: it lands, and one more read follows it for all the events that
+    arrived in it. The
     connection banner and status stay about `local`; a named host's state is
     its row in the host picker.
 54. Every query key starts with its host: `[host, entity, "list" | "detail",

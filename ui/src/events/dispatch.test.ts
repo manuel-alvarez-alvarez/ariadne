@@ -270,7 +270,8 @@ describe("task lists", () => {
 
   /** A task list on a screen, answered by `queryFn`. */
   function show(client: QueryClient, queryFn: () => Promise<TaskDto[]>): void {
-    new QueryObserver(client, { queryKey: qk.tasks.list("local"), queryFn }).subscribe(() => {})
+    const options = { queryKey: qk.tasks.list("local"), queryFn, retry: false }
+    new QueryObserver(client, options).subscribe(() => {})
   }
 
   /** A read of the daemon that the test answers. */
@@ -327,31 +328,46 @@ describe("task lists", () => {
     expect(client.getQueryData(qk.tasks.list("local", { goal: "other" }))).toBe(elsewhere)
   })
 
-  it.each(["first read", "read again"])("reads again a task list in its %s", async (read) => {
-    const client = createQueryClient()
-    if (read === "read again") client.setQueryData(qk.tasks.list("local"), [TASK])
-    const older = held()
-    const queryFn = vi
-      .fn<() => Promise<TaskDto[]>>()
-      .mockReturnValueOnce(older.promise)
-      .mockResolvedValue([{ ...TASK, title: "Renamed" }])
-    show(client, queryFn)
-    if (read === "read again") void client.invalidateQueries({ queryKey: qk.tasks.lists("local") })
-    expect(queryFn).toHaveBeenCalledTimes(1)
+  /** Runs every pending promise step, as the gap between two events does. */
+  async function betweenEvents(): Promise<void> {
+    for (let step = 0; step < 20; step++) await Promise.resolve()
+  }
 
-    moved(client, { ...TASK, title: "Renamed" })
-    moved(client, { ...TASK, title: "Renamed" })
-    older.answer([TASK])
+  it.each(["first read", "read again", "retry of a failed read"])(
+    "reads again a task list in its %s",
+    async (read) => {
+      const client = createQueryClient()
+      const key = qk.tasks.list("local")
+      if (read !== "first read") client.setQueryData(key, [TASK])
+      const older = held()
+      const queryFn = vi.fn<() => Promise<TaskDto[]>>()
+      if (read === "retry of a failed read") queryFn.mockRejectedValueOnce(new Error("down"))
+      queryFn.mockReturnValueOnce(older.promise).mockResolvedValue([{ ...TASK, title: "Renamed" }])
+      show(client, queryFn)
+      if (read === "read again") void client.invalidateQueries({ queryKey: key })
+      if (read === "retry of a failed read") {
+        await client.invalidateQueries({ queryKey: key })
+        queryFn.mockClear()
+      }
 
-    await vi.waitFor(() => {
-      const rows = client.getQueryData<TaskDto[]>(qk.tasks.list("local"))
-      expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
-      expect(client.isFetching()).toBe(0)
-    })
-    // The first event's read and one for both events together, never one each.
-    expect(queryFn.mock.calls.length).toBeLessThanOrEqual(read === "first read" ? 2 : 3)
-    client.clear()
-  })
+      for (let event = 0; event < 5; event++) {
+        moved(client, { ...TASK, title: "Renamed" })
+        await betweenEvents()
+      }
+      // No event cancels the read under way, so it can land.
+      expect(queryFn).toHaveBeenCalledTimes(1)
+      older.answer([TASK])
+
+      await vi.waitFor(() => {
+        const rows = client.getQueryData<TaskDto[]>(key)
+        expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
+        expect(client.isFetching()).toBe(0)
+      })
+      // One more read follows it for all the events together.
+      expect(queryFn).toHaveBeenCalledTimes(2)
+      client.clear()
+    },
+  )
 
   it("leaves a read that no screen waits for marked, so the older row does not stay", async () => {
     const client = createQueryClient()
