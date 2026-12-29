@@ -19,11 +19,11 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-
 import { type AgentConfigDto, type ModelDto, qk } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { aModel, anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { openRowMenu } from "@/test/row-menu"
 import { AgentsPage } from "./agents-page"
 
 /** Customized: the default is there, with one flag added after it. */
@@ -144,20 +144,24 @@ function stubDaemon(
   })
 }
 
-/** The switch on one model's row, by the accessible name it carries. */
-function toggle(id: string): Promise<HTMLElement> {
-  return screen.findByRole("switch", { name: `${id} available` })
+async function modelCell(id: string, value: string) {
+  const row = (await screen.findByRole("cell", { name: id })).closest("tr") as HTMLElement
+  return within(row).findByRole("cell", { name: value })
 }
 
-/** The rank picker on one model's row, by the accessible name it carries. */
-function rankPicker(id: string): Promise<HTMLElement> {
-  return screen.findByRole("combobox", { name: `${id} rank` })
+async function toggle(id: string, name: "Turn on" | "Turn off") {
+  return (await openRowMenu(id)).getByRole("menuitem", { name })
 }
 
-/** Opens a rank picker and picks the option whose label starts with `label`. */
+async function openRank(user: ReturnType<typeof userEvent.setup>, id: string) {
+  const menu = await openRowMenu(id)
+  menu.getByRole("menuitem", { name: "Rank" }).focus()
+  await user.keyboard("{ArrowRight}")
+}
+
 async function pickRank(user: ReturnType<typeof userEvent.setup>, id: string, label: string) {
-  await user.click(await rankPicker(id))
-  await user.click(await screen.findByRole("option", { name: new RegExp(`^${label}`) }))
+  await openRank(user, id)
+  await user.click(await screen.findByRole("menuitemradio", { name: label }))
 }
 
 /**
@@ -453,9 +457,9 @@ describe("the models under each agent", () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
-    expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("true")
+    expect(await modelCell(OPUS.id, "Available")).toBeDefined()
     await selectAgent(user, "opencode-acp")
-    expect((await toggle(LOCAL.id)).getAttribute("aria-checked")).toBe("false")
+    expect(await modelCell(LOCAL.id, "Off")).toBeDefined()
   })
 
   it("sends the id in the body, so a model named with a slash still travels", async () => {
@@ -463,7 +467,7 @@ describe("the models under each agent", () => {
     renderScreen(<AgentsPage />)
 
     await selectAgent(user, "opencode-acp")
-    await user.click(await toggle(LOCAL.id))
+    await user.click(await toggle(LOCAL.id, "Turn on"))
 
     await waitFor(() => expect(lastWrite()).toBeDefined())
     const write = lastWrite()
@@ -473,21 +477,17 @@ describe("the models under each agent", () => {
     expect(write?.path).toBe("/v1/models/enabled")
     expect(write?.body).toEqual({ id: LOCAL.id, enabled: true })
 
-    await waitFor(async () =>
-      expect((await toggle(LOCAL.id)).getAttribute("aria-checked")).toBe("true"),
-    )
+    await waitFor(async () => expect(await modelCell(LOCAL.id, "Available")).toBeDefined())
   })
 
   it("turns a model off", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
-    await user.click(await toggle(OPUS.id))
+    await user.click(await toggle(OPUS.id, "Turn off"))
 
     await waitFor(() => expect(lastWrite()?.body).toEqual({ id: OPUS.id, enabled: false }))
-    await waitFor(async () =>
-      expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("false"),
-    )
+    await waitFor(async () => expect(await modelCell(OPUS.id, "Off")).toBeDefined())
   })
 
   /**
@@ -507,10 +507,10 @@ describe("the models under each agent", () => {
       </>,
     )
 
-    await user.click(await toggle(OPUS.id))
+    await user.click(await toggle(OPUS.id, "Turn off"))
 
     expect(await screen.findByText(refusal)).toBeDefined()
-    expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("true")
+    expect(await modelCell(OPUS.id, "Available")).toBeDefined()
   })
 
   /**
@@ -522,7 +522,7 @@ describe("the models under each agent", () => {
     stubDaemon([CLAUDE_CODE], [])
     renderScreen(<AgentsPage />)
 
-    expect(await screen.findByText(/the daemon reported none for this agent/)).toBeDefined()
+    expect(await screen.findByText(/the daemon reported none for this agent/i)).toBeDefined()
     expect(screen.getByText("ariadne models ls")).toBeDefined()
     // The flags are still there: only the catalog was empty.
     expect(screen.getByText("--verbose")).toBeDefined()
@@ -543,17 +543,17 @@ describe("ranking a model", () => {
     renderScreen(<AgentsPage />)
 
     // OPUS is fixtured with rank "frontier", LOCAL with none.
-    expect((await rankPicker(OPUS.id)).textContent).toContain("Frontier")
+    expect(await modelCell(OPUS.id, "Frontier")).toBeDefined()
     const user = userEvent.setup({ delay: null })
     await selectAgent(user, "opencode-acp")
-    expect((await rankPicker(LOCAL.id)).textContent).toContain("Unranked")
+    expect(await modelCell(LOCAL.id, "Unranked")).toBeDefined()
   })
 
-  it("says what each rank means, in the picker's own list", async () => {
+  it("says what each rank means, in the Rank submenu", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
-    await user.click(await rankPicker(OPUS.id))
+    await openRank(user, OPUS.id)
 
     expect(
       await screen.findByText(
@@ -566,32 +566,26 @@ describe("ranking a model", () => {
     expect(screen.getByText("off the ladder — staffed only where a task names it")).toBeDefined()
   })
 
-  it("sends each rank as its lowercase word, with the id in the body", async () => {
+  it.each([
+    ["Flagship", "flagship"],
+    ["Frontier", "frontier"],
+    ["Balanced", "balanced"],
+    ["Fast", "fast"],
+    ["Local", "local"],
+  ])("sends %s as its lowercase word, with the id in the body", async (label, rank) => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
-    // LOCAL rather than OPUS: its id carries a `/`, the same reason the
-    // enabled-switch tests pick it for their own round trip.
     await selectAgent(user, "opencode-acp")
+    await pickRank(user, LOCAL.id, label)
 
-    const picks: [string, string][] = [
-      ["Flagship", "flagship"],
-      ["Frontier", "frontier"],
-      ["Balanced", "balanced"],
-      ["Fast", "fast"],
-      ["Local", "local"],
-    ]
-    for (const [label, word] of picks) {
-      await pickRank(user, LOCAL.id, label)
-      await waitFor(() => expect(lastWrite()).toBeDefined())
-      // Not just the body: the endpoint and the method are the acceptance
-      // criterion's own words, and a wrong one would still leave this body
-      // looking right.
-      expect(lastWrite()).toMatchObject({ method: "PUT", path: "/v1/models/rank" })
-      expect(lastWrite()?.body).toEqual({ id: LOCAL.id, rank: word })
-    }
-    // Four picks through a select, each a round trip: on a loaded machine
-    // that is past the default five seconds.
-  }, 15_000)
+    await waitFor(() => {
+      expect(lastWrite()).toMatchObject({
+        method: "PUT",
+        path: "/v1/models/rank",
+        body: { id: LOCAL.id, rank },
+      })
+    })
+  })
 
   it("sends null to clear a rank back to unranked", async () => {
     const user = userEvent.setup({ delay: null })
@@ -602,7 +596,7 @@ describe("ranking a model", () => {
     await waitFor(() => expect(lastWrite()).toBeDefined())
     expect(lastWrite()).toMatchObject({ method: "PUT", path: "/v1/models/rank" })
     expect(lastWrite()?.body).toEqual({ id: OPUS.id, rank: null })
-    expect((await rankPicker(OPUS.id)).textContent).toContain("Unranked")
+    expect(await modelCell(OPUS.id, "Unranked")).toBeDefined()
   })
 
   it("refreshes the catalog through the models query key after a change", async () => {
@@ -637,7 +631,7 @@ describe("ranking a model", () => {
     await pickRank(user, OPUS.id, "Fast")
 
     expect(await screen.findByText(refusal)).toBeDefined()
-    expect((await rankPicker(OPUS.id)).textContent).toContain("Frontier")
+    expect(await modelCell(OPUS.id, "Frontier")).toBeDefined()
   })
 })
 
@@ -659,9 +653,7 @@ describe("editing several models at once", () => {
         { id: "claude-agent-acp:haiku", enabled: false },
       ],
     })
-    await waitFor(async () =>
-      expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("false"),
-    )
+    await waitFor(async () => expect(await modelCell(OPUS.id, "Off")).toBeDefined())
   })
 
   it("says the daemon's refusal of a batch, and leaves the rows selected", async () => {
@@ -689,7 +681,7 @@ describe("editing several models at once", () => {
 
     expect(await screen.findByText(/it would leave no model enabled/)).toBeDefined()
     expect(screen.getByText("1 model selected")).toBeDefined()
-    expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("true")
+    expect(await modelCell(OPUS.id, "Available")).toBeDefined()
   })
 })
 

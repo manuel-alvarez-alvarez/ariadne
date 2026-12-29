@@ -8,6 +8,7 @@
  * the dialog.
  */
 
+import type { ComponentProps } from "react"
 import { useEffect } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -35,7 +36,9 @@ export function HostFormDialog({
   open,
   onOpenChange,
   host,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The host being edited, or null while no row has opened the dialog. */
@@ -89,6 +92,7 @@ export function HostFormDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         className="sm:max-w-lg"
         title="Edit host"
         description={

@@ -26,6 +26,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, latestSource, stubEventSource } from "@/test/event-source"
 import { startAt } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 
 vi.mock("@/hooks/use-connection", () => ({
   useConnection: (): Connection => ({
@@ -260,13 +261,13 @@ it("opens with the host of a Hosts row's View logs picked, and from the footer a
   const footerButton = mountShell(<HostsPage />)
 
   // A host the app cannot reach is still the pick, and the drawer says why.
-  await user.click(await screen.findByRole("button", { name: "View logs of box" }))
+  await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "View logs" }))
   expect(await screen.findByText(byContent("Host box is not reachable: ssh closed"))).toBeTruthy()
   expect(FakeEventSource.instances).toHaveLength(0)
   expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("box")
   await user.keyboard("{Escape}")
 
-  await user.click(screen.getByRole("button", { name: "View logs of local" }))
+  await user.click((await openRowMenu("local")).getByRole("menuitem", { name: "View logs" }))
   expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
   expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("local")
   await user.keyboard("{Escape}")

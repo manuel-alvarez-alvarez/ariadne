@@ -19,6 +19,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { ComponentProps } from "react"
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import { toast } from "sonner"
 import type { CreateHost } from "@/api"
@@ -76,7 +77,9 @@ export function AddMachineDialog({
   open,
   onOpenChange,
   continueSetup = null,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The name of a saved setup: the dialog then opens on its Install step. */
@@ -95,6 +98,7 @@ export function AddMachineDialog({
       open={open}
       onOpenChange={onOpenChange}
       continueSetup={continueSetup}
+      finalFocus={finalFocus}
     />
   )
 }
@@ -119,7 +123,9 @@ function AddMachineFlow({
   open,
   onOpenChange,
   continueSetup,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   continueSetup: string | null
@@ -329,6 +335,7 @@ function AddMachineFlow({
       discardDescription="Closing now drops what you entered."
     >
       <FormDialogContent
+        finalFocus={finalFocus}
         className={phase === "daemon" ? "sm:max-w-lg" : "sm:max-w-2xl"}
         title="Add machine"
         description={view.description}

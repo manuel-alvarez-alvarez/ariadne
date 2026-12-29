@@ -10,6 +10,7 @@
  * does not say which one is about to go.
  */
 
+import type { ComponentProps } from "react"
 import { toast } from "sonner"
 
 import type { LearnedPermissionDto, RepositoryDto } from "@/api"
@@ -22,8 +23,10 @@ export function DeleteLearnedPermissionDialog({
   open,
   onOpenChange,
   learned,
+  finalFocus,
   repositories,
 }: {
+  finalFocus?: ComponentProps<typeof ConfirmDialog>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   learned: LearnedPermissionDto | null
@@ -40,6 +43,7 @@ export function DeleteLearnedPermissionDialog({
 
   return (
     <ConfirmDialog
+      finalFocus={finalFocus}
       open={open}
       onClose={() => onOpenChange(false)}
       title={
