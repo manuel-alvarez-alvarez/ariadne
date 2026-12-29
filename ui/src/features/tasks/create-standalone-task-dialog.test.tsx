@@ -183,7 +183,7 @@ it("shows the daemon's reason when it refuses the host", async () => {
         "/v1/acp-agents": [],
         "/v1/tasks": (_url: URL, request: Request) =>
           request.method === "POST"
-            ? errorResponse(400, "bad_request", "a goal-less task requires the local host")
+            ? errorResponse(409, "conflict", "host box lacks repository acme/ariadne")
             : undefined,
       },
       box: { "/v1/models": [MODEL], "/v1/acp-agents": [] },
@@ -205,7 +205,7 @@ it("shows the daemon's reason when it refuses the host", async () => {
   )
   fireEvent.click(screen.getByRole("button", { name: "Create task" }))
 
-  expect(await screen.findByText(/a goal-less task requires the local host/)).toBeTruthy()
+  expect(await screen.findByText(/host box lacks repository acme\/ariadne/)).toBeTruthy()
   expect(onCreated).not.toHaveBeenCalled()
 })
 
@@ -293,6 +293,20 @@ it("clears the picked model and effort of each row when the host changes", async
     expect(text).not.toContain("high")
   }
   expect(screen.getByRole("button", { name: "Create task" }).hasAttribute("disabled")).toBe(true)
+})
+
+it("keeps the picked repository when the host changes", async () => {
+  stubTwoHosts()
+  renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
+  fireEvent.click(await screen.findByRole("combobox", { name: "Repository" }))
+  fireEvent.click(await screen.findByRole("option", { name: /^\/work\/ariadne/ }))
+
+  await pickHost("box")
+
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("box"),
+  )
+  expect(screen.getByText("/work/ariadne")).toBeTruthy()
 })
 
 it("keeps Create task disabled while the hosts list loads, with the form filled", async () => {
