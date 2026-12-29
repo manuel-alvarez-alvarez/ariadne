@@ -11,7 +11,3 @@ GIT_CONFIG_KEY_0 = "commit.gpgsign"
 GIT_CONFIG_VALUE_0 = "false"
 GIT_CONFIG_KEY_1 = "tag.gpgsign"
 GIT_CONFIG_VALUE_1 = "false"
-
-# A daemon that a test or `cargo run` starts fetches nothing from models.dev
-# (specs/045-model-prices.md). `ARIADNE_PRICE_FETCH=on` turns it on again.
-ARIADNE_PRICE_FETCH = "off"

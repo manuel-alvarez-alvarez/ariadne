@@ -35,7 +35,7 @@ CLI, the desktop app and the metrics. A second price source.
    not kept.
 5. A model with no cost is not in the table. A cost is malformed where it is not
    an object, where input or output is absent, or where a value is not a number
-   of zero or more.
+   of zero or more. An explicit `null` cost or price is malformed, not absent.
 
 ### Snapshot and fetch
 
@@ -58,7 +58,8 @@ CLI, the desktop app and the metrics. A second price source.
 14. A snapshot newer than the kept fetch goes over it, as after an upgrade with
     no network.
 15. `ARIADNE_PRICE_FETCH=off` in the daemon's environment stops the daily fetch.
-    `.cargo/config.toml` sets it, so no test and no `cargo run` fetches.
+    Each test that starts the binary sets it, over any value it inherits. A
+    daemon that `cargo run` or a user starts fetches.
 
 ### The lookup
 

@@ -513,6 +513,14 @@ async fn a_failed_or_malformed_fetch_keeps_the_last_table_and_warns() {
         Ok(with_one(
             json!({"cost": {"input": 1, "output": 1, "cache_read": "0.1"}}),
         )),
+        // An explicit null is a value, not an absent one.
+        Ok(with_one(json!({"cost": null}))),
+        Ok(with_one(
+            json!({"cost": {"input": 1, "output": 1, "cache_read": null}}),
+        )),
+        Ok(with_one(
+            json!({"cost": {"input": 1, "output": 1, "cache_write": null}}),
+        )),
     ];
     let attempts = bad.len();
     let models_dev = ModelsDev::new(Err("no answer".into()));
@@ -620,7 +628,8 @@ struct Proxied {
 }
 
 impl Proxied {
-    async fn start(env: &[(&str, &str)]) -> Self {
+    /// Start `ariadned` through `spawn`, with a proxy of this test.
+    async fn start(spawn: fn(&std::path::Path, &[(&str, &str)]) -> Daemon) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
@@ -630,13 +639,14 @@ impl Proxied {
         proxy.set_nonblocking(true).unwrap();
         let url = format!("http://{}", proxy.local_addr().unwrap());
         let user_home = dir.path().display().to_string();
-        let mut all = vec![
-            ("HOME", user_home.as_str()),
-            ("HTTPS_PROXY", url.as_str()),
-            ("NO_PROXY", ""),
-        ];
-        all.extend_from_slice(env);
-        let daemon = Daemon::spawn(&home, &all);
+        let daemon = spawn(
+            &home,
+            &[
+                ("HOME", user_home.as_str()),
+                ("HTTPS_PROXY", url.as_str()),
+                ("NO_PROXY", ""),
+            ],
+        );
         let client = ariadne_client::Client::for_home(Some(home));
         eventually(TIMEOUT, "the daemon to answer", async || {
             client.health().await.is_ok()
@@ -662,18 +672,16 @@ impl Proxied {
 
 #[tokio::test]
 async fn the_daemon_binary_fetches_models_dev_when_it_starts() {
-    let daemon = Proxied::start(&[("ARIADNE_PRICE_FETCH", "on")]).await;
+    let daemon = Proxied::start(Daemon::spawn_fetching).await;
 
     let asked = eventually_some(TIMEOUT, "a request", async || daemon.request()).await;
 
     assert_eq!(asked, "CONNECT models.dev:443 HTTP/1.1");
 }
 
-/// `.cargo/config.toml` turns the fetch off, so no test that runs the binary
-/// reaches models.dev.
 #[tokio::test]
 async fn a_daemon_binary_that_a_test_starts_fetches_nothing() {
-    let daemon = Proxied::start(&[]).await;
+    let daemon = Proxied::start(Daemon::spawn).await;
 
     tokio::time::sleep(QUIET).await;
 

@@ -44,10 +44,25 @@ pub struct Price {
 struct Cost {
     input: f64,
     output: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     cache_read: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     cache_write: Option<f64>,
+}
+
+/// A cache price that is there is a number: a `null` is not an absent one.
+fn present<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> std::result::Result<Option<f64>, D::Error> {
+    f64::deserialize(value).map(Some)
 }
 
 impl Cost {
@@ -101,10 +116,9 @@ fn reduce(document: &str) -> Result<Providers> {
             {
                 let malformed = || format!("the price of {provider} {id} is malformed");
                 anyhow::ensure!(model.is_object(), "{}", malformed());
-                let cost = &model["cost"];
-                if cost.is_null() {
+                let Some(cost) = model.get("cost") else {
                     continue;
-                }
+                };
                 // A list would read as the fields of a cost in their order.
                 anyhow::ensure!(cost.is_object(), "{}", malformed());
                 let cost = Cost::deserialize(cost).with_context(malformed)?;

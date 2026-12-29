@@ -252,7 +252,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // `.cargo/config.toml` turns it off for every test that runs this binary.
+    // A test that runs this binary turns it off (045).
     if std::env::var_os("ARIADNE_PRICE_FETCH").is_none_or(|value| value != "off") {
         ariadne_daemon::prices::start(
             prices.clone(),

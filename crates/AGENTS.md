@@ -27,9 +27,7 @@ runs every test, the daemon integration tests included, on one thread per
 core, and writes JUnit output.
 Install it with `cargo install cargo-nextest --locked` or
 `cargo binstall cargo-nextest`. [`../.cargo/config.toml`](../.cargo/config.toml)
-sets the Git environment for every Cargo process. It also sets
-`ARIADNE_PRICE_FETCH=off`, so no test and no `cargo run` fetches models.dev
-([spec 045](../specs/045-model-prices.md)).
+sets the Git environment for every Cargo process.
 
 `cargo audit` ([cargo-audit](https://github.com/rustsec/rustsec)) scans
 `Cargo.lock` against the RustSec advisory database; install it with `cargo
@@ -108,6 +106,11 @@ The daemon's integration tests are one test binary, `it`: every file under
 `crates/ariadne-daemon/tests/it/` is a module that `tests/it/main.rs`
 declares, and a new file runs only once it is declared there. Keep one binary
 to avoid rebuilding `common` and relinking the daemon for every file.
+
+A test starts the `ariadned` binary through `tests/it/common/daemon.rs`:
+`Daemon::spawn`, or `daemon::command` for a command of its own. Both set
+`ARIADNE_PRICE_FETCH=off`, so no test reaches models.dev
+([spec 045](../specs/045-model-prices.md)).
 
 A daemon test does not wait on a clock. Wait for the thing itself:
 
