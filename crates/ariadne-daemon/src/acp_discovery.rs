@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures_util::future::{BoxFuture, join_all};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use ariadne_api::agents::{
@@ -73,6 +73,10 @@ pub struct AgentRegistry {
     /// Who is told that an agent changed; nobody before the daemon has a bus.
     events: Option<EventBus>,
 }
+
+/// A held list read says that it waits, then waits for its release.
+#[doc(hidden)]
+pub type ListHold = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 #[derive(Clone)]
 struct RegistryEntry {
@@ -708,7 +712,29 @@ impl AgentRegistry {
     /// Every installed and configured agent, then every other agent of the
     /// index, as `GET /v1/acp-agents` lists them.
     pub async fn agents(&self) -> Vec<AcpAgentDto> {
+        self.agents_held(None).await
+    }
+
+    /// [`Self::agents`], where a test holds the read after it read the records.
+    #[doc(hidden)]
+    pub async fn agents_held(&self, mut hold: Option<ListHold>) -> Vec<AcpAgentDto> {
+        // An operation that starts or ends during a read can leave it with no
+        // operation and the old record. Then the read starts again (043).
+        loop {
+            let turns = self.operations.turns();
+            let agents = self.read_agents(hold.take()).await;
+            if self.operations.turns() == turns {
+                return agents;
+            }
+        }
+    }
+
+    async fn read_agents(&self, hold: Option<ListHold>) -> Vec<AcpAgentDto> {
         let facts = self.facts().await;
+        if let Some((waits, released)) = hold {
+            let _ = waits.send(());
+            let _ = released.await;
+        }
         let mut agents: Vec<AcpAgentDto> = self
             .results
             .read()
@@ -746,10 +772,6 @@ impl AgentRegistry {
     /// Everything the list says that no probe measured. What the store cannot
     /// give back is left out, so a fault there never hides an agent.
     async fn facts(&self) -> Facts {
-        // Before the records and the probes. An upgrade writes both and then
-        // ends its operation: the other order can show no operation with the
-        // old version (043).
-        let operations = self.operations.shown();
         let records = self.store.installed_agents().await.unwrap_or_else(|error| {
             tracing::warn!(error = %error, "reading the installed agents failed");
             Vec::new()
@@ -765,7 +787,7 @@ impl AgentRegistry {
                 .map(|record| (record.id.clone(), record))
                 .collect(),
             pinned,
-            operations,
+            operations: self.operations.shown(),
         }
     }
 

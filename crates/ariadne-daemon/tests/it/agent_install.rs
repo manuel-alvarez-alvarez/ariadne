@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
 
 use axum::http::StatusCode;
 use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 
 use ariadne_api::agents::{AcpAgentDto, AcpAgentStatus, AgentOperationPhase, AgentOperationState};
 use ariadne_api::stream::DomainEvent;
@@ -1503,17 +1502,29 @@ async fn an_upgrade_replaces_the_record_after_its_probe_passes() {
     runs(&new, &session).await;
 }
 
-/// The list reads more than one thing, and an upgrade can end between any two.
-/// So the upgrade ends at each wait of one read, each on a harness of its own.
+/// The list reads more than one thing, and a whole upgrade, or its end, can
+/// come between two. The read is held after it read the old record.
 #[tokio::test]
-async fn a_list_read_across_the_end_of_an_upgrade_keeps_the_operation_or_the_new_version() {
+async fn a_list_read_that_an_upgrade_ends_inside_answers_the_new_version() {
     let (_dir, stub) = stub(script());
-    // More waits than one read has. A busy machine gives a read fewer of them.
-    for waits in 1..=8 {
+    for read_starts_before_the_upgrade in [true, false] {
         let gate = Arc::new(Semaphore::new(0));
         let archives = Archives::of(URL, archive(&stub).gated(&gate));
         let h = outdated(&stub, &archives).await;
         refresh(&h).await;
+        let held_read = || async {
+            let (waits, held) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            let registry = h.launcher.registry.clone();
+            let list =
+                tokio::spawn(async move { registry.agents_held(Some((waits, released))).await });
+            held.await.expect("the read is held");
+            (list, release)
+        };
+        let early = match read_starts_before_the_upgrade {
+            true => Some(held_read().await),
+            false => None,
+        };
         let _: AcpAgentDto = h
             .json(post(&uri("goose", "upgrade")), StatusCode::ACCEPTED)
             .await;
@@ -1521,33 +1532,20 @@ async fn a_list_read_across_the_end_of_an_upgrade_keeps_the_operation_or_the_new
             archives.asked().len() == 1
         })
         .await;
-        let mut list = std::pin::pin!(h.launcher.registry.agents());
-        let mut polls = 0;
-        let early = std::future::poll_fn(|cx| match list.as_mut().poll(cx) {
-            Poll::Ready(agents) => Poll::Ready(Some(agents)),
-            Poll::Pending => {
-                polls += 1;
-                if polls == waits {
-                    Poll::Ready(None)
-                } else {
-                    Poll::Pending
-                }
-            }
-        })
-        .await;
-        // The read ended first, so no upgrade can end inside it.
-        if early.is_some() {
-            continue;
-        }
+        let (list, release) = match early {
+            Some(read) => read,
+            None => held_read().await,
+        };
         gate.add_permits(1);
         assert_eq!(ready(&ended(&h, "goose").await), "2.0.0");
+        release.send(()).unwrap();
 
-        let agents = list.await;
+        let agents = list.await.unwrap();
         let goose = agents.iter().find(|agent| agent.id == "goose").unwrap();
-        let version = &goose.install.as_ref().unwrap().version;
-        assert!(
-            goose.operation.is_some() || version == "2.0.0",
-            "wait {waits}: no operation, and still {version}"
+        assert_eq!(
+            ready(goose),
+            "2.0.0",
+            "read before the upgrade: {read_starts_before_the_upgrade}"
         );
     }
 }
