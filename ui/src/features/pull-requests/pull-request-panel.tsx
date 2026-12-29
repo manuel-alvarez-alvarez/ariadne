@@ -397,6 +397,7 @@ export function PullRequestHeader({
   onSessionStarted: (seat: Seat, startedOn: Host, started: PullRequestDto) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
+  const [openingPanel, setOpeningPanel] = useState(false)
   const ask = useAskReview()
   const round = useReviewRound()
   const keeperTurn = useKeeperTurn()
@@ -510,12 +511,25 @@ export function PullRequestHeader({
           name={`#${pull.number} ${pull.title}`}
           triggerRef={trigger}
           busy={ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending}
-          dialogOpen={starting || babysitting}
+          restoreFocus={!openingPanel && !starting && !babysitting}
           onOpenChange={(open) => {
-            if (open) rowMenu.onOpen()
+            if (!open) return
+            setOpeningPanel(false)
+            rowMenu.onOpen()
+          }}
+          onOpenChangeComplete={(open) => {
+            if (open || !openingPanel) return
+            // The menu must finish closing before the panel takes focus.
+            // PanelSheet records the active element as its opener on mount.
+            trigger.current?.focus({ preventScroll: true })
+            rowMenu.onInspect()
           }}
         >
-          <RowMenuItem label="Open" icon={<PanelRightOpenIcon />} onClick={rowMenu.onInspect} />
+          <RowMenuItem
+            label="Open"
+            icon={<PanelRightOpenIcon />}
+            onClick={() => setOpeningPanel(true)}
+          />
           {pull.state === "open" ? (
             <>
               <DropdownMenuSeparator />

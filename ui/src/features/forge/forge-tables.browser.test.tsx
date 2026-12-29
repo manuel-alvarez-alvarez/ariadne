@@ -14,6 +14,7 @@ import { afterEach, expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
 import type { IssueDto, PullRequestDto } from "@/api"
+import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { IssuesPage } from "@/features/issues/issues-page"
 import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
@@ -90,7 +91,7 @@ const issue: IssueDto = {
  * Answer both daemons: one repository each, its requests and its issues. The
  * worker works on request 42, so its sessions carry the worker's long name.
  */
-function answer(readCopy: () => Promise<Response>) {
+function answer(readCopy: () => Promise<Response>, readWorkerIssues: () => Promise<Response>) {
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
@@ -101,7 +102,8 @@ function answer(readCopy: () => Promise<Response>) {
     if (path === "/v1/pull-requests")
       return Response.json({ pull_requests: worker ? [worked] : [quiet], next_cursor: null })
     if (path.startsWith("/v1/repositories/repo/pull-requests/")) return readCopy()
-    if (path === "/v1/repositories/repo/issues") return Response.json([issue])
+    if (path === "/v1/repositories/repo/issues")
+      return worker ? readWorkerIssues() : Response.json([issue])
     return Response.json([])
   })
 }
@@ -111,11 +113,15 @@ async function mount(
   tab: "pulls" | "issues",
   width: number,
   theme: "light" | "dark" = "light",
-  readCopy = async () => Response.json(quiet),
+  {
+    readCopy = async () => Response.json(quiet),
+    readWorkerIssues = async () => Response.json([issue]),
+    panels = false,
+  } = {},
 ) {
   await page.viewport(Math.max(width + 40, 640), 900)
   if (theme === "dark") document.documentElement.classList.add("dark")
-  answer(readCopy)
+  answer(readCopy, readWorkerIssues)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   render(
     <QueryClientProvider client={client}>
@@ -126,6 +132,7 @@ async function mount(
           <div data-testid="overview" className="bg-background" style={{ width: `${width}px` }}>
             {tab === "pulls" ? <PullRequestsPage /> : <IssuesPage />}
             <PanelLocation />
+            {panels ? <DetailPanels /> : null}
           </div>
         </MemoryRouter>
       </TooltipProvider>
@@ -390,9 +397,11 @@ it("loads request actions on first open and returns keyboard focus after the men
     resolve = done
   })
   let reads = 0
-  await mount("pulls", NARROWEST, "light", () => {
-    reads += 1
-    return promise
+  await mount("pulls", NARROWEST, "light", {
+    readCopy: () => {
+      reads += 1
+      return promise
+    },
   })
   const trigger = page.getByRole("button", { name: `Actions for #7 ${quiet.title}` })
   expect(reads).toBe(0)
@@ -433,3 +442,87 @@ it("returns focus to the issue actions after dismissing Create goal", async () =
   await expect.element(dialog).not.toBeInTheDocument()
   await expect.element(trigger).toHaveFocus()
 })
+
+it("lets global shortcuts reach the window from a closed row menu", async () => {
+  await mount("issues", NARROWEST)
+  const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
+  const listener = new AbortController()
+  const keys: string[] = []
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if ((event.ctrlKey || event.metaKey) && (event.key === "k" || event.key === ","))
+        keys.push(event.key)
+    },
+    { signal: listener.signal },
+  )
+  try {
+    const button = trigger.element() as HTMLButtonElement
+    button.focus()
+    await userEvent.keyboard("{Control>}k{/Control}{Meta>},{/Meta}")
+    expect(keys).toEqual(["k", ","])
+  } finally {
+    listener.abort()
+  }
+})
+
+it.each(["pointer", "keyboard"] as const)(
+  "returns focus from a request panel opened through the row menu by %s",
+  async (input) => {
+    await mount("pulls", NARROWEST, "light", { panels: true })
+    const trigger = page.getByRole("button", { name: `Actions for #7 ${quiet.title}` })
+    if (input === "keyboard") {
+      const button = trigger.element() as HTMLButtonElement
+      button.focus()
+      await userEvent.keyboard("{Enter}")
+      await expect.element(page.getByRole("menuitem", { name: "Open", exact: true })).toHaveFocus()
+      await userEvent.keyboard("{Enter}")
+    } else {
+      await trigger.click()
+      await page.getByRole("menuitem", { name: "Open", exact: true }).click()
+    }
+
+    const pane = page.getByRole("region", { name: `#7 ${quiet.title}` })
+    await expect.element(pane).toBeVisible()
+    await expect.poll(() => pane.element().contains(document.activeElement)).toBe(true)
+    await userEvent.keyboard("{Escape}")
+    await expect.element(pane).not.toBeInTheDocument()
+    await expect.element(trigger).toHaveFocus()
+  },
+)
+
+it.each([
+  { surface: "menu", result: "returns issues" },
+  { surface: "dialog", result: "returns issues" },
+  { surface: "dialog", result: "fails its read" },
+] as const)(
+  "keeps the issue action opener when another host $result with the $surface open",
+  async ({ surface, result }) => {
+    let finish!: (response: Response) => void
+    const workerIssues = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    await mount("issues", NARROWEST, "light", { readWorkerIssues: () => workerIssues })
+    const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
+    await trigger.click()
+    const item = page.getByRole("menuitem", { name: "Create goal" })
+    const dialog = page.getByRole("dialog", { name: "New goal" })
+    if (surface === "dialog") await item.click()
+    const open = surface === "menu" ? item : dialog
+    await expect.element(open).toBeVisible()
+
+    const succeeds = result === "returns issues"
+    finish(
+      succeeds
+        ? Response.json([{ ...issue, number: 13, title: "Worker issue" }])
+        : Response.json({ error: { message: "Worker read failed" } }, { status: 500 }),
+    )
+    // A modal menu or dialog hides other content from the accessibility tree.
+    const answer = succeeds ? "Worker issue" : "Could not refresh issues"
+    await expect.element(page.getByText(answer, { exact: true })).toBeVisible()
+    await expect.element(open).toBeVisible()
+    await userEvent.keyboard("{Escape}")
+    await expect.element(open).not.toBeInTheDocument()
+    await expect.element(trigger).toHaveFocus()
+  },
+)

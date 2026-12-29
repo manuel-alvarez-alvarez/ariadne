@@ -769,7 +769,8 @@ Out: the daemon endpoints themselves (012).
     keyboard. The
     held ⌘ chords (⌘K, ⌘,) are not: they fire from a field or a session's
     console too, the same as every browser's own ⌘K, but neither fires
-    while a dialog or a menu is up.
+    while a dialog or a menu is up. A focused trigger for a closed row menu
+    passes these chords to the window.
 30. The agents screen has one tab per agent of the selected hosts, named by its
     agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents` reports
     on any of them, the configs first in the daemons' order. 043 rule 50 says
@@ -3576,8 +3577,11 @@ content blocks that are not text.
       use the destructive style.
     - The Forge tabs fold without horizontal scrolling down to 33.9rem.
       Pull requests open their panel from the row or the first menu item,
-      **Open**. The first menu opening loads the request's actions. The Issues
-      menu offers **Create goal** with the existing issue prefill.
+      **Open**. Closing a panel opened from the menu returns focus to the
+      trigger. The first menu opening loads the request's actions. The Issues
+      menu offers **Create goal** with the existing issue prefill. Rows already
+      shown keep their open menu or dialog opener when another host's read
+      completes.
 
 ## Acceptance criteria
 
@@ -3587,6 +3591,9 @@ content blocks that are not text.
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::loads request actions on first open and returns keyboard focus after the menu or its dialog`,
   `::returns focus to the issue actions after dismissing Create goal`,
+  `::lets global shortcuts reach the window from a closed row menu`,
+  `::returns focus from a request panel opened through the row menu by %s`,
+  `::keeps the issue action opener when another host $result with the $surface open`,
   `ui/src/components/data-table.browser.test.tsx::pins the opaque final header, loading cells and row cells while the table scrolls`,
   `::keeps the loading and empty rows inside the folded table frame and shows a retry on failure`,
   `ui/src/features/pull-requests/pull-requests-page.test.tsx::opens the same request panel from the first menu item`,

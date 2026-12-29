@@ -97,6 +97,8 @@ export function DataTable<T>({
     )
   }
 
+  // Keep data rows in the same child slot when the loading rows disappear.
+  const rows = !query.isPending || keepRowsWhilePending ? query.data : undefined
   const table = (
     // A screen this narrow for its columns scrolls sideways, and says so:
     // macOS draws no scrollbar until something moves, so the fade at the edge
@@ -120,9 +122,9 @@ export function DataTable<T>({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {keepRowsWhilePending && query.isPending
-          ? query.data?.map((row) => <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>)
-          : null}
+        {rows?.map((row) => (
+          <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>
+        ))}
         {query.isPending ? (
           PLACEHOLDER_ROWS.map((row) => (
             <TableRow key={row} data-table-loading className="hover:bg-transparent">
@@ -134,29 +136,29 @@ export function DataTable<T>({
               ))}
             </TableRow>
           ))
-        ) : query.data?.length ? (
-          query.data.map((row) => <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>)
-        ) : (
+        ) : !rows?.length ? (
           <TableRow className="hover:bg-transparent">
             {/* The table's own frame is the box around the empty state. */}
             <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
               {empty}
             </TableCell>
           </TableRow>
-        )}
+        ) : null}
       </TableBody>
     </ScrollableTable>
   )
 
   const layout = fold ? <div className="@container/table">{table}</div> : table
-  if (!stale) return layout
+  // A refresh warning can appear while a cached row's menu is open.
   return (
-    <div className="flex flex-col gap-3">
-      <RefreshWarning
-        what={errorTitle.replace(/^Could not load /, "")}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-      />
+    <div className={stale ? "flex flex-col gap-3" : "contents"}>
+      {stale ? (
+        <RefreshWarning
+          what={errorTitle.replace(/^Could not load /, "")}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      ) : null}
       {layout}
     </div>
   )

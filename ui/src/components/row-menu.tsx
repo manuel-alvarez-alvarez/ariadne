@@ -14,21 +14,23 @@ export function RowMenu({
   children,
   triggerRef,
   onOpenChange,
+  onOpenChangeComplete,
   busy = false,
-  dialogOpen = false,
+  restoreFocus = true,
 }: {
   name: string
   children: ReactNode
   /** Pass this to a dialog's finalFocus when an item opens that dialog. */
   triggerRef?: RefObject<HTMLButtonElement | null>
   onOpenChange?: (open: boolean) => void
+  onOpenChangeComplete?: (open: boolean) => void
   busy?: boolean
-  /** Let the dialog take focus when it opens from the menu. */
-  dialogOpen?: boolean
+  /** Disable restoration when an action moves focus to a panel or dialog. */
+  restoreFocus?: boolean
 }) {
   const busyId = useId()
   return (
-    <DropdownMenu onOpenChange={onOpenChange}>
+    <DropdownMenu onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
       <DropdownMenuTrigger
         ref={triggerRef}
         aria-describedby={busy ? busyId : undefined}
@@ -39,7 +41,6 @@ export function RowMenu({
             aria-label={`Actions for ${name}`}
             title="Actions"
             onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
           />
         }
       >
@@ -53,7 +54,7 @@ export function RowMenu({
       <DropdownMenuContent
         align="end"
         className="w-max min-w-40 max-w-64 text-left"
-        finalFocus={dialogOpen ? false : undefined}
+        finalFocus={restoreFocus ? undefined : false}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
