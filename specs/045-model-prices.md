@@ -58,8 +58,11 @@ CLI, the desktop app and the metrics. A second price source.
 14. A snapshot newer than the kept fetch goes over it, as after an upgrade with
     no network.
 15. `ARIADNE_PRICE_FETCH=off` in the daemon's environment stops the daily fetch.
-    Each test that starts the binary sets it, over any value it inherits. A
-    daemon that `cargo run` or a user starts fetches.
+    Each test that starts a daemon sets it, over any value it inherits. The one
+    exception is the test of the fetch itself: its daemon has the variable unset
+    and a proxy of the test, so no request leaves the machine. A `relay` or
+    `--help` run starts no daemon and fetches nothing. A daemon that `cargo run`
+    or a user starts without the variable fetches.
 
 ### The lookup
 
@@ -101,9 +104,9 @@ CLI, the desktop app and the metrics. A second price source.
   `crates/ariadne-daemon/tests/it/prices.rs::the_daemon_fetches_once_in_an_interval_and_not_again_after_a_restart`.
 - A failed attempt counts after a restart (rule 10):
   `crates/ariadne-daemon/tests/it/prices.rs::a_restart_after_a_failed_fetch_does_not_fetch_within_the_interval`.
-- The daemon binary starts the fetch (rules 9, 11):
+- The daemon binary starts the fetch (rules 9, 11, 15):
   `crates/ariadne-daemon/tests/it/prices.rs::the_daemon_binary_fetches_models_dev_when_it_starts`.
-- No test that runs the binary fetches (rule 15):
+- A daemon that a test starts fetches nothing (rule 15):
   `crates/ariadne-daemon/tests/it/prices.rs::a_daemon_binary_that_a_test_starts_fetches_nothing`.
 - The fetch is kept in the store (rules 9, 13):
   `crates/ariadne-daemon/tests/it/prices.rs::a_fetch_is_kept_in_the_store_and_each_row_names_its_source`.

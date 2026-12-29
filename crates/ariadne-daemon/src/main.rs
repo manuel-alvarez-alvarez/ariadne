@@ -252,7 +252,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // A test that runs this binary turns it off (045).
+    // A test that starts a daemon turns it off (045, rule 15).
     if std::env::var_os("ARIADNE_PRICE_FETCH").is_none_or(|value| value != "off") {
         ariadne_daemon::prices::start(
             prices.clone(),
