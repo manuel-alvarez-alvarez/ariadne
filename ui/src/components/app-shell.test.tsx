@@ -17,7 +17,7 @@
  * nothing about the rail depends on one.
  */
 
-import { fireEvent, screen, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import { createBrowserRouter, RouterProvider } from "react-router-dom"
@@ -26,10 +26,12 @@ import { beforeEach, expect, it } from "vitest"
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { PageHeader } from "@/components/page-header"
 import { PanelSheet } from "@/components/panel-sheet"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { PALETTE_SHORTCUT } from "@/hooks/use-global-shortcuts"
 import { shortcutLabel } from "@/lib/shortcuts"
 import { useSettingsStore } from "@/stores/settings"
-import { renderScreen, startAt } from "@/test/harness"
+import { aTask } from "@/test/fixtures"
+import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
 
 // The store is a module singleton, and the rail is persisted: without this,
 // the first test to fold it away folds it for every test after it.
@@ -48,8 +50,12 @@ function mountShell(screenElement: ReactNode = <div />) {
   ])
   // The tree brings its own router, so the harness only wraps it in the query
   // client and the tooltip provider the shell's own pieces need.
-  renderScreen(<RouterProvider router={router} />, { route: null })
-  return { user: userEvent.setup({ delay: null }), aside: () => document.querySelector("aside") }
+  const { queryClient } = renderScreen(<RouterProvider router={router} />, { route: null })
+  return {
+    queryClient,
+    user: userEvent.setup({ delay: null }),
+    aside: () => document.querySelector("aside"),
+  }
 }
 
 it("shows the navigation in full until it is folded away", () => {
@@ -91,6 +97,33 @@ it("ends the navigation with dashboards, and lists Forge beside the other screen
   expect(screen.getByRole("link", { name: "Permissions" }).getAttribute("href")).toBe(
     "/permissions",
   )
+})
+
+it("reads no task, goal or session list on a screen that shows none", async () => {
+  const paths: string[] = []
+  daemonFetch.mockImplementation((request: Request) => {
+    const { pathname } = new URL(request.url)
+    paths.push(pathname)
+    if (pathname === "/v1/hosts") return Promise.resolve(jsonResponse([]))
+    if (pathname === "/v1/attention") {
+      return Promise.resolve(jsonResponse({ items: [], complete: false }))
+    }
+    // No list ever answers: the shell must not wait for one.
+    return new Promise(() => {})
+  })
+  const { queryClient } = mountShell()
+  // The attention route alone ends the loading state.
+  await screen.findByRole("button", { name: "Needs attention, 0 items" })
+
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "task_updated",
+      data: { task: aTask(), transition: null },
+    }),
+  )
+  await waitFor(() => expect(paths.filter((path) => path === "/v1/attention")).toHaveLength(2))
+
+  expect(paths.filter((path) => /^\/v1\/(tasks|goals|sessions)$/.test(path))).toEqual([])
 })
 
 it("folds down to an icon rail from the header, and back", async () => {

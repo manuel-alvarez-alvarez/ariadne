@@ -385,9 +385,8 @@ export function CommandPalette({
  * typed.
  *
  * It is a child rather than part of the palette so that {@link useAttention}'s
- * three lists are only observed while the dialog is up — the palette is
- * unmounted while closed — and those three are the same keys the palette
- * already reads, so the group costs no request of its own.
+ * list is only observed while the dialog is up: the palette is unmounted while
+ * closed.
  *
  * It shows only for an empty query, which is what keeps its rows from being a
  * second copy of whatever the `Tasks` and `Sessions` groups are already

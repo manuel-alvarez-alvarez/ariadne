@@ -10,11 +10,11 @@ const goal = aGoal()
 const task = aTask({ goal_id: goal.id })
 let recovery: AttentionItemDto[]
 let complete = true
-let failSessions = false
+let failAttention = false
 beforeEach(() => {
   recovery = []
   complete = true
-  failSessions = false
+  failAttention = false
   daemonFetch.mockImplementation((input: Request | string | URL) => {
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input : input.url,
@@ -29,8 +29,11 @@ beforeEach(() => {
       return Promise.resolve(new Response(null, { status: 204 }))
     }
     if (url.pathname === "/v1/attention")
-      return Promise.resolve(jsonResponse({ items: recovery, complete }))
-    if (failSessions) return Promise.resolve(jsonResponse({ message: "offline" }, 503))
+      return Promise.resolve(
+        failAttention
+          ? jsonResponse({ message: "offline" }, 503)
+          : jsonResponse({ items: recovery, complete }),
+      )
     return Promise.resolve(jsonResponse(aSessionPage([])))
   })
 })
@@ -55,14 +58,31 @@ it("hides after a complete successful empty read", async () => {
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(screen.queryByRole("button", { name: /Needs attention/ })).toBeNull()
 })
-it("shows unavailable retry and keeps partial items visible", async () => {
-  failSessions = true
+it("shows a failed attention read with a Retry that reads it again", async () => {
+  failAttention = true
   const { queryClient } = renderScreen(<AttentionPopover />, { route: "/profiles" })
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-  expect(screen.getByRole("button", { name: /Needs attention/ })).not.toBeNull()
   fireEvent.click(screen.getByRole("button", { name: /Needs attention/ }))
   expect(await screen.findByText(/Could not load attention/)).not.toBeNull()
-  expect(screen.getByRole("button", { name: "Retry" })).not.toBeNull()
+
+  failAttention = false
+  recovery = [item()]
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  expect(await screen.findByText("Resource limit reached")).not.toBeNull()
+  expect(screen.queryByText(/Could not load attention/)).toBeNull()
+})
+it("reads an incomplete attention list again on Retry", async () => {
+  complete = false
+  const { queryClient } = renderScreen(<AttentionPopover />, { route: "/profiles" })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  fireEvent.click(screen.getByRole("button", { name: /Needs attention/ }))
+  expect(await screen.findByText(/Could not load attention/)).not.toBeNull()
+
+  complete = true
+  recovery = [item()]
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  expect(await screen.findByText("Resource limit reached")).not.toBeNull()
+  expect(screen.queryByText(/Could not load attention/)).toBeNull()
 })
 it("opens the item target, closes on selection, and closes on Escape", async () => {
   recovery = [item()]
@@ -137,14 +157,14 @@ it("narrows the drawer list by reason and counts what is shown", async () => {
 })
 it("keeps items and reports a partial read in the drawer", async () => {
   recovery = [item()]
-  failSessions = true
+  complete = false
   renderScreen(<AttentionPopover />, { route: "/profiles" })
   await openDrawer()
   expect(await screen.findByText(/Some items could not load/)).not.toBeNull()
   expect(screen.getByText("Showing 1 of 1")).not.toBeNull()
 })
 it("reports a failed read in the drawer when nothing loaded", async () => {
-  failSessions = true
+  failAttention = true
   renderScreen(<AttentionPopover />, { route: "/profiles" })
   await openDrawer()
   expect(await screen.findByText(/Could not load attention/)).not.toBeNull()

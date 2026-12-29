@@ -1,9 +1,8 @@
 /**
- * The shared daemon list supplies the attention rows, counts and board badges.
- * Goal, task and session queries keep their loading and retry state, but raw
- * statuses cannot restore an item that the daemon omitted. The SSE dispatcher
- * keeps these shared queries current. The board's filters narrow its groups,
- * never this list.
+ * The shared daemon list supplies the attention rows, counts and board badges,
+ * and its own loading and error state. Raw task statuses and session flags
+ * cannot restore an item that the daemon omitted. The SSE dispatcher keeps the
+ * list current. The board's filters narrow its groups, never this list.
  */
 
 import { queryOptions, useQueries } from "@tanstack/react-query"
@@ -21,7 +20,6 @@ import {
   type SessionDto,
   type TaskDto,
   unwrap,
-  useHostLists,
   useHosts,
 } from "@/api"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
@@ -31,7 +29,6 @@ import {
   seatLabel,
   sessionAttention,
 } from "@/features/sessions/session-display"
-import { taskListQueryOptions } from "@/features/tasks/queries"
 import { STALLED_META } from "@/features/tasks/stalled"
 import { TASK_STATUS_META } from "@/features/tasks/status"
 import { sessionColumn } from "@/features/tasks/steps"
@@ -39,8 +36,6 @@ import { useReachableHosts } from "@/hooks/use-host-filter"
 import { shortId } from "@/lib/format"
 import { paths, sessionPanelFrom, sessionTerminalFrom, taskPanelFrom } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
-
-import { goalsQueryOptions } from "./queries"
 
 /** `GET /v1/attention` of one host: that daemon's own authoritative recovery list. */
 export function attentionListQueryOptions(host: Host) {
@@ -137,17 +132,16 @@ interface Attention {
   /** One entry per host whose read failed or was incomplete; the other hosts' items stay. */
   errors: AttentionHostError[]
   /**
-   * The hosts whose list is a full answer: it came, and none of its queries
-   * failed. Only they can tell news from a hole.
+   * The hosts whose list is a full answer: it came, and it is complete. Only
+   * they can tell news from a hole.
    */
   readyHosts: Host[]
   /**
-   * Something failed, but the queries that answered still produced items.
+   * Something failed, but the reads that answered still produced items.
    *
-   * The three lists are independent — a failed `GET /v1/tasks` says nothing
-   * about the sessions — so the usual case for a list this size is one that
-   * rendered with a hole in it rather than one that failed. Reporting both as
-   * the same "could not load" is what made a readable list look empty.
+   * Each host's list is independent, so the usual case is a list with a hole
+   * in it rather than one that failed. Reporting both as the same "could not
+   * load" is what made a readable list look empty.
    */
   partial: boolean
   refetch: () => void
@@ -169,11 +163,6 @@ const INCOMPLETE_RECOVERY_READ = new Error(
 export function useAttention(): Attention {
   const { isPending: hostsPending } = useHosts()
   const hosts = useReachableHosts()
-  const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
-  const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
-  // Keep the shared queries' loading and retry state. Their raw statuses
-  // cannot restore rows that the attention endpoint omitted.
-  const sessions = useHostLists(hosts, (host) => sessionsQueryOptions(host))
   const recovery = useAttentionLists(hosts)
 
   const lists = recovery.map((result) => result.data)
@@ -186,14 +175,8 @@ export function useAttention(): Attention {
   const errors: AttentionHostError[] = []
   const readyHosts: Host[] = []
   hosts.forEach((host, index) => {
-    const failed =
-      goals.errors.find((entry) => entry.host === host) ??
-      tasks.errors.find((entry) => entry.host === host) ??
-      sessions.errors.find((entry) => entry.host === host)
     const error =
-      failed?.error ??
-      recovery[index]?.error ??
-      (lists[index]?.complete === false ? INCOMPLETE_RECOVERY_READ : null)
+      recovery[index]?.error ?? (lists[index]?.complete === false ? INCOMPLETE_RECOVERY_READ : null)
     if (error) errors.push({ host, error })
     // A list read again is not an answer yet: a host that came back holds its
     // cache from before it left, and only the fresh read tells what it raised since.
@@ -202,21 +185,15 @@ export function useAttention(): Attention {
 
   return {
     items,
-    isPending:
-      hostsPending ||
-      goals.pending.length > 0 ||
-      tasks.pending.length > 0 ||
-      sessions.pending.length > 0 ||
-      recovery.some((result) => result.isPending),
+    isPending: hostsPending || recovery.some((result) => result.isPending),
     error: errors[0]?.error ?? null,
     errors,
     readyHosts,
     partial: errors.length > 0 && items.length > 0,
     refetch: () => {
-      goals.refetch()
-      tasks.refetch()
-      sessions.refetch()
-      for (const result of recovery) if (result.error) void result.refetch()
+      for (const result of recovery) {
+        if (result.error || result.data?.complete === false) void result.refetch()
+      }
     },
   }
 }
@@ -272,10 +249,9 @@ function sessionAttentionAt(session: SessionDto): string {
  *
  * The strip answers "what is waiting for me"; this answers the same question
  * where the work itself is, so a blocked task is recognisable in its row
- * without reading the list above it. It is the sessions query the strip
- * already holds — same shared key, so the board costs no extra request and
- * goes live off the same SSE invalidation — narrowed to the one thing a card
- * can show.
+ * without reading the list above it. It reads the shared sessions list, which
+ * the SSE dispatcher keeps current, narrowed to the one thing a card can
+ * show.
  */
 export interface BoardAttention {
   /** Task id → why one of its sessions wants a person. */
