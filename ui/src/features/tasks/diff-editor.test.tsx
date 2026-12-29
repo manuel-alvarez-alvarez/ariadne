@@ -6,10 +6,10 @@
  *
  * The document CodeMirror shows is the file's hunks stitched together, so
  * neither column can be inferred from it: the new numbers are carried
- * alongside, the old ones with them, and the deleted lines — which are not in
- * the document at all — are numbered from the old side of the merge view's own
- * chunks. That last one is the case with nothing pure to assert, which is why
- * this renders the editor rather than testing `buildDiffDocuments` again.
+ * alongside, the old ones with them, and the deleted lines are widgets between
+ * the lines of the document. What the editor draws from those has nothing pure
+ * to assert, which is why this renders it rather than testing
+ * `buildDiffDocuments` again.
  */
 
 import { render } from "@testing-library/react"
@@ -51,12 +51,10 @@ function column(container: HTMLElement, which: "old" | "new"): string[] {
 it("numbers both sides, and leaves the added lines out of the old one", () => {
   const { container } = render(<DiffEditor file={fileOf(DIFF)} wrap={false} />)
 
-  // The old column has a row for the deleted chunk's widget as well as one per
-  // line: the context line, the two deleted lines stacked in the one marker a
-  // gutter may put beside a block widget, then the two added lines, which the
-  // old file has no numbers for. The new column has only the document's own
-  // lines — it puts nothing beside the widget — and is spaced against them.
-  expect(column(container, "old")).toEqual(["10", "1112", "", ""])
+  // The old column has a row for each deleted line as well as one per line of
+  // the document, blank for the two added ones. The new column has only the
+  // document's own lines, and is spaced against them.
+  expect(column(container, "old")).toEqual(["10", "11", "12", "", ""])
   expect(column(container, "new")).toEqual(["10", "11", "12"])
 })
 
@@ -237,4 +235,93 @@ it("keeps both sides of a change to or from one blank line", () => {
     <DiffEditor file={fileOf(change("", "text"))} wrap={false} blocks={blocks} />,
   )
   expect(drawn(filled.container)).toEqual(["@@", "[above old 1]", "", "[above new 1]", "text"])
+})
+
+it("draws the rows of the hunks among repeated lines, with each block at its own", () => {
+  // Another diff of the same text can pair the lines so that old line 14 is the deleted one.
+  const repeated = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1,6 +1,7 @@
+ a
+ a
+ a
++a
+ b
+ c
+ a
+@@ -13,4 +14,3 @@
+ c
+ a
+ a
+-a
+`
+  const blocks = [block("new", 4), block("old", 16), block("old", 16, "below")]
+  const { container } = render(<DiffEditor file={fileOf(repeated)} wrap={false} blocks={blocks} />)
+
+  expect(drawn(container)).toEqual([
+    ...["@@", "a", "a", "a", "[above new 4]", "a", "b", "c", "a"],
+    ...["@@", "c", "a", "a", "[above old 16]", "a", "[below old 16]"],
+  ])
+  expect([...container.querySelectorAll(".cm-deletedLine")]).toHaveLength(1)
+  expect(column(container, "old").filter(Boolean)).toEqual(
+    [1, 2, 3, 4, 5, 6, 13, 14, 15, 16].map(String),
+  )
+})
+
+it("draws the deleted lines at the end of a hunk above the header of the next one", () => {
+  const tight = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1 @@
+ one
+-two
+@@ -8,2 +7 @@
+ eight
+-nine
+`
+  const { container } = render(
+    <DiffEditor file={fileOf(tight)} wrap={false} blocks={[block("old", 2, "below")]} />,
+  )
+  expect(drawn(container)).toEqual(["@@", "one", "two", "[below old 2]", "@@", "eight", "nine"])
+})
+
+it("draws each hunk of deleted lines alone under its own header", () => {
+  const bare = `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -2 +1,0 @@
+-two
+@@ -8 +6,0 @@
+-eight
+`
+  const { container } = render(<DiffEditor file={fileOf(bare)} wrap={false} />)
+  expect(drawn(container)).toEqual(["@@", "two", "@@", "eight"])
+})
+
+it("keeps one row for each line that ends in a carriage return", () => {
+  const { container } = render(
+    <DiffEditor
+      file={fileOf(DIFF.replaceAll(/^([ +-](?!-|\+).*)$/gm, "$1\r"))}
+      wrap={false}
+      blocks={[block("new", 12)]}
+    />,
+  )
+  expect(drawn(container)).toEqual([
+    ...["@@", "keep", "gone", "also gone", "added", "[above new 12]", "more"],
+  ])
+  expect(column(container, "new")).toEqual(["10", "11", "12"])
+})
+
+it("marks what changed within the lines of one change", () => {
+  const { container } = render(
+    <DiffEditor
+      file={fileOf(DIFF.replace("-gone", "-let count = 1").replace("+added", "+let count = 2"))}
+      wrap={false}
+    />,
+  )
+  const texts = (of: string) => [...container.querySelectorAll(of)].map((each) => each.textContent)
+  expect(texts(".cm-deletedText")[0]).toBe("1")
+  expect(texts(".cm-changedText")[0]).toBe("2")
+  expect(texts(".cm-changedLine")).toEqual(["let count = 2", "more"])
 })

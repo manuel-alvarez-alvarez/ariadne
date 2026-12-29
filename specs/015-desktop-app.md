@@ -3474,6 +3474,10 @@ content blocks that are not text.
        plain text behind its "Show anyway" button. Text that the parser
        cannot read as a file diff shows as plain text above the file. A
        response with such text and no hunk shows whole.
+     - The diff editor draws the rows of the hunks as git wrote them, also
+       among repeated lines, and compares the two sides no second time. So
+       each line that a hunk holds has one row, on its side, with its number.
+       The deleted lines at the end of a hunk stand above the next header.
      - A card of the app can stand between two lines of a diff, above or below
        its line. It stays in view under a sideways scroll, as wide as the part
        of the diff that shows. A card of a deleted line stands between that
@@ -3606,7 +3610,8 @@ content blocks that are not text.
   `::lists a comment with no shown line above its file, and none that is on no file`,
   `::shows a thread of a deleted file below its line`,
   `::shows a thread of line 11 of the $side side below that line`,
-  `::lists an outdated thread above its file, though the diff shows a line of its number`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
+  `ui/src/features/tasks/review-threads.test.tsx::lists an outdated thread above its file, though the diff shows a line of its number`,
   `::keeps a resolved thread open when a newer comment arrives`.
 - Rule 138, the read:
   `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
@@ -4699,6 +4704,13 @@ content blocks that are not text.
   `::shows text that is no file diff as plain text, above the file where there is one`,
   `::shows a response of $what as plain text, whole`,
   `::shows the text after a hunk that is no part of it, above the lines of the file`).
+- The diff editor draws the rows that git wrote, each with its number
+  (`ui/src/features/tasks/diff-editor.test.tsx::draws the rows of the hunks among repeated lines, with each block at its own`,
+  `::draws the deleted lines at the end of a hunk above the header of the next one`,
+  `::draws each hunk of deleted lines alone under its own header`,
+  `::keeps one row for each line that ends in a carriage return`,
+  `::marks what changed within the lines of one change`,
+  `::numbers both sides, and leaves the added lines out of the old one`).
 - A card stands at its line of the diff, as wide as the part that shows, and a
   new one leaves the editor and the reader's place as they are
   (`ui/src/features/tasks/diff-editor.test.tsx::draws a block above or below its line, on either side, and under the header of its hunk`,
@@ -4707,6 +4719,7 @@ content blocks that are not text.
   `::moves and removes the blocks among deleted lines, and leaves the lines`,
   `::draws a block at a deleted line with nothing after it`,
   `::keeps both sides of a change to or from one blank line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the reader's place when a comment arrives late $where`,
   `::keeps a card as wide as the diff that shows, at $width px with wrap $wrap`).
 - It opens a path at a line range on a side, marks it and scrolls it into

@@ -362,7 +362,7 @@ it.each([{ wrap: true }, { wrap: false }])(
     await expect.poll(() => between("Second", "gone one", "gone two")).toBe(true)
     const numberGaps = () =>
       ["gone one", "gone two", "gone three"].map((text, index) => {
-        const number = document.querySelectorAll(".cm-deletedLineNumbers > div")[index]
+        const number = document.querySelectorAll(".cm-deletedLineNumber")[index]
         return Math.abs((number?.getBoundingClientRect().top ?? 0) - lineBox(text).top) <= 1
       })
     await expect.poll(numberGaps).toEqual([true, true, true])
@@ -380,6 +380,43 @@ it.each([{ wrap: true }, { wrap: false }])(
     }
   },
 )
+
+it("puts a step and a thread at the deleted line of the hunk among repeated lines", async () => {
+  const diff = [
+    "diff --git a/src/big.ts b/src/big.ts",
+    "--- a/src/big.ts",
+    "+++ b/src/big.ts",
+    "@@ -1,6 +1,7 @@",
+    ...[" a", " a", " a", "+a", " b", " c", " a"],
+    "@@ -13,4 +14,3 @@",
+    ...[" c", " a", " a", "-a"],
+    "",
+  ].join("\n")
+  mount({
+    explained: true,
+    diff,
+    steps: [aStep("Gone", 16, "old")],
+    comments: async () => [{ ...COMMENT, line: 16, side: "old" }],
+  })
+  const step = await screen.findByRole("article", { name: "Gone" })
+  const thread = await screen.findByRole("region", { name: /Review thread/ })
+  await frames()
+
+  const rect = (element: Element) => element.getBoundingClientRect()
+  const deleted = document.querySelectorAll(".cm-deletedLine")
+  expect(deleted).toHaveLength(1)
+  const line = rect(deleted[0] as Element)
+  // Old line 16 is the last row: line 15 is above the step, and the thread is below them all.
+  const above = rect([...document.querySelectorAll(".cm-line")].at(-1) as Element)
+  expect(rect(step).top).toBeGreaterThanOrEqual(above.bottom)
+  expect(line.top - rect(step).bottom).toBeGreaterThanOrEqual(0)
+  expect(line.top - rect(step).bottom).toBeLessThan(16)
+  expect(rect(thread).top - line.bottom).toBeGreaterThanOrEqual(0)
+  expect(rect(thread).top - line.bottom).toBeLessThan(16)
+  const number = document.querySelector(".cm-deletedLineNumber") as Element
+  expect(number.textContent).toBe("16")
+  expect(Math.abs(rect(number).top - line.top)).toBeLessThanOrEqual(1)
+})
 
 it("fills the window with the expanded view, whatever the length of the file", async () => {
   mount({ open: { path: "src/small.ts" } })

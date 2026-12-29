@@ -53,6 +53,8 @@ struct ReviewComment {
     original_line: Option<i64>,
     /// `LEFT` for a line before the change, `RIGHT` for one after it.
     side: Option<String>,
+    /// `file` for a comment on the whole file, which never has a line.
+    subject_type: Option<String>,
     created_at: String,
     /// The review this comment belongs to: GitHub's own undocumented
     /// behavior answers a comment of a still-pending review here too, not
@@ -257,7 +259,7 @@ impl Github {
                     Some("RIGHT") => Some(CommentSide::New),
                     _ => None,
                 },
-                outdated: c.line.is_none(),
+                outdated: c.line.is_none() && c.subject_type.as_deref() != Some("file"),
                 in_reply_to: c.in_reply_to_id.map(review_comment_id),
                 created_at: c.created_at,
                 resolved,
@@ -561,7 +563,8 @@ sys.exit(1)
 
     /// GitHub names the side of a review comment, and answers a null `line`
     /// for one it no longer places on the diff: the line it was written on
-    /// stays its `line`, and `outdated` says so (026 rule 10).
+    /// stays its `line`, and `outdated` says so. A comment on the whole file
+    /// has no line either, and is not outdated for that (026 rule 10).
     #[tokio::test]
     async fn a_review_comment_keeps_its_side_and_says_when_it_is_outdated() {
         let dir = tempfile::tempdir().unwrap();
@@ -577,7 +580,11 @@ sys.exit(1)
             {"id":2,"user":{"login":"alice"},"body":"on a new line","path":"a.rs",
              "line":12,"original_line":9,"side":"RIGHT","created_at":"2026-10-01T00:01:00Z"},
             {"id":3,"user":{"login":"alice"},"body":"on a line that is gone","path":"a.rs",
-             "line":null,"original_line":7,"side":"RIGHT","created_at":"2026-10-01T00:02:00Z"}
+             "line":null,"original_line":7,"side":"RIGHT","subject_type":"line",
+             "created_at":"2026-10-01T00:02:00Z"},
+            {"id":5,"user":{"login":"alice"},"body":"on the whole file","path":"a.rs",
+             "line":null,"original_line":null,"side":"RIGHT","subject_type":"file",
+             "created_at":"2026-10-01T00:02:30Z"}
         ]"#;
         let talk = r#"[{"id":4,"user":{"login":"alice"},"body":"on the conversation",
             "created_at":"2026-10-01T00:03:00Z"}]"#;
@@ -617,6 +624,7 @@ sys.exit(1)
                 ("rc-1", Some(11), Some(CommentSide::Old), false),
                 ("rc-2", Some(12), Some(CommentSide::New), false),
                 ("rc-3", Some(7), Some(CommentSide::New), true),
+                ("rc-5", None, Some(CommentSide::New), false),
                 ("ic-4", None, None, false),
             ]
         );

@@ -159,7 +159,8 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     `kind` is `review_comment`, `issue_comment` or `review`. A review with no body is no comment.
     Comments on the conversation and review bodies share one thread, `conversation`.
     A review comment has a `path`, a `line` and a `side`: `old` for a line before the change (GitHub's `LEFT`), `new` for one after it (`RIGHT`), and null where the forge names none.
-    `outdated` is true for a review comment that the forge answers with no current line. Its `line` is then the line it was written on (`original_line`), or null for a comment on the whole file.
+    `outdated` is true for a review comment on a line that the forge answers with no current line. Its `line` is then the line it was written on (`original_line`).
+    A comment on the whole file (GitHub's `subject_type` `file`) never has a current line, so it is not `outdated` for that.
     `answered` holds where a later comment in the thread is the integration login's own side's.
     What the database keeps of one is a mark (`pull_request_comment_marks`): `told_at`, once its session was told of it, `from_review`, once an Ariadne review posted it (029), and `escalated_at`, `escalation_reason` and `escalated_after`, once the keeping agent escalated its thread (rule 15, migration `0010_escalated_comments.sql`). Reviewer reply delivery uses a separate `reviewer_told_at` mark (029 rule 8). The marks go with their row.
     What Ariadne posts itself is held beside the last read until the next fetch reads it back.
@@ -642,7 +643,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `kept_requests.rs::the_pr_agent_replies_once_to_a_conversation_comment_of_the_other_side`.
 - The posting API exposes no supervision controls or pending-post routes:
   `kept_requests.rs::the_posting_api_has_no_supervision_controls`.
-- A review comment names its side, and an outdated one says so and keeps its original line (rule 10):
+- A review comment names its side, and an outdated one says so and keeps its original line, and one on the whole file is not outdated (rule 10):
   `forge/github/details.rs::tests::a_review_comment_keeps_its_side_and_says_when_it_is_outdated`,
   `pull_requests.rs::the_comments_route_names_the_side_of_a_line_and_an_outdated_comment`.
 - A user's unsubmitted review stays outside the comments and agent news:
