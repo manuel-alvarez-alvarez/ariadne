@@ -34,22 +34,27 @@ const LOGIN: NonNullable<TrajectorySnapshotDto["session"]["login"]> = {
 }
 
 const posts: unknown[] = []
+const eventReads: URLSearchParams[] = []
 let events: ReturnType<typeof anAgentEvent>[] = []
 let loginReply: () => Response
 
 beforeEach(() => {
   stubEventSource()
   posts.length = 0
+  eventReads.length = 0
   events = []
   loginReply = () => new Response(null, { status: 204 })
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
-    const { pathname } = new URL(request.url)
+    const { pathname, searchParams } = new URL(request.url)
     if (pathname === `/v1/sessions/${SESSION_ID}/console/login`) {
       posts.push(JSON.parse(await request.text()))
       return loginReply()
     }
-    if (pathname === "/v1/events") return Response.json(events)
+    if (pathname === "/v1/events") {
+      eventReads.push(searchParams)
+      return Response.json(events)
+    }
     return Response.json([])
   })
 })
@@ -134,6 +139,25 @@ it("shows the reason of a failed login and keeps the methods", async () => {
 
   await within(card()).findByText("the browser sign-in was declined")
   within(card()).getByRole("button", { name: "Log in with Browser" })
+  // The newest events of this session: the reason is read from the first one.
+  expect(Object.fromEntries(eventReads[0] ?? [])).toMatchObject({
+    session: SESSION_ID,
+    order: "desc",
+  })
+})
+
+it("shows no reason of a login that is resolved", async () => {
+  // Newest first, as `order=desc` answers.
+  events = [
+    anAgentEvent({ kind: "session.login_resolved", payload: {} }),
+    anAgentEvent({ kind: "session.login_required", payload: { reason: "an old refusal" } }),
+  ]
+  const { queryClient } = renderConsole()
+
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+
+  expect(eventReads).toHaveLength(1)
+  expect(screen.queryByText("an old refusal")).toBeNull()
 })
 
 it("shows why the daemon refused a login request and keeps the methods", async () => {

@@ -189,3 +189,25 @@ it("says a session that waits for a login needs a login", () => {
 
   expect(screen.getByText(/login methods in the console below/)).toBeTruthy()
 })
+
+it("says on the activity tab that a session waits for a login", async () => {
+  const snapshot = aSnapshot([aTurn()])
+  daemonFetch.mockImplementation(async (input: Request | string | URL) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input)
+    return jsonResponse(
+      pathname === `/v1/sessions/${session.id}/trajectory`
+        ? { ...snapshot, session: { ...snapshot.session, login: { methods: [] } } }
+        : [],
+    )
+  })
+
+  renderScreen(
+    <SessionDetailView
+      host="local"
+      session={{ ...session, status: "running", attention_reason: "waiting_input" }}
+    />,
+    { route: "/sessions?tab=activity" },
+  )
+
+  expect(await screen.findByText(/login methods in the console below/)).toBeTruthy()
+})

@@ -51,7 +51,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { type ReactNode, useCallback, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
-import type { Host, SessionDto, TrajectorySnapshotDto } from "@/api"
+import { api, type Host, qk, type SessionDto, type TrajectorySnapshotDto, unwrap } from "@/api"
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
@@ -264,6 +264,19 @@ export function SessionDetailView({
       setReading({ key: currentKey.current, session: next }),
     [],
   )
+  // A login wait and a question raise the same reason: the session state tells them apart. Only
+  // the Console tab mounts the console, so another tab reads the state itself.
+  const loginRead = useQuery({
+    queryKey: qk.sessions.login(host, session.id, session.attention_since ?? null),
+    queryFn: () =>
+      unwrap(
+        api(host).GET("/v1/sessions/{id}/trajectory", {
+          params: { path: { id: session.id }, query: { limit: 1 } },
+        }),
+      ),
+    enabled: tab !== "terminal" && session.attention_reason === "waiting_input",
+  })
+  const login = tab === "terminal" ? live?.login : loginRead.data?.session.login
   const seat = live?.seat ?? session.seat
   const step = live?.step ?? session.step
   const agent = live?.agent ?? session.model.split(":")[0]
@@ -287,7 +300,7 @@ export function SessionDetailView({
     >
       {/* Under the header rather than beside the badge: what to do about a
           blocked agent is a sentence, and the console it is about is below. */}
-      <SessionBlockedBanner session={session} login={!!live?.login} />
+      <SessionBlockedBanner session={session} login={!!login} />
 
       <div className="flex flex-col gap-2">
         {factsOpen ? (

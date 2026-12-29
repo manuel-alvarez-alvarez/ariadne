@@ -3426,7 +3426,7 @@ content blocks that are not text.
       the session (`GET /v1/events`). It keeps the methods after a failed login.
       It also shows why the daemon refused a request.
     - The blocked banner of the session says that the agent needs a login, not
-      that it asked a question.
+      that it asked a question. It does so on each tab of the session.
     - The attention list shows the console item of 031 rule 11b, with a link to
       the console.
 
@@ -4841,12 +4841,14 @@ Acceptance for rule 137:
   `::names the host of a session opened on a named host, which its daemon calls local`.
 - A failed login and a refused request keep the methods:
   `ui/src/features/sessions/console/login-card.test.tsx::shows the reason of a failed login and keeps the methods`,
-  `::shows why the daemon refused a login request and keeps the methods`.
+  `::shows why the daemon refused a login request and keeps the methods`,
+  `::shows no reason of a login that is resolved`.
 - The card closes with no login:
   `ui/src/features/sessions/console/login-card.test.tsx::closes when the session state has no login`.
 - The blocked banner:
   `ui/src/features/sessions/session-blocked-banner.test.tsx::points a login wait at the methods, not at a question`,
-  `ui/src/features/sessions/session-detail-view.test.tsx::says a session that waits for a login needs a login`.
+  `ui/src/features/sessions/session-detail-view.test.tsx::says a session that waits for a login needs a login`,
+  `::says on the activity tab that a session waits for a login`.
 - The attention list:
   `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
 
