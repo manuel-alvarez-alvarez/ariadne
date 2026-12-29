@@ -2863,6 +2863,128 @@ fn a_plan_with_an_open_entry_shows_one_line_above_the_input_that_opens_to_the_ch
     assert_eq!(count(&draw(&done_plan, WIDTH, HEIGHT), "plan"), 0);
 }
 
+fn planned_text(markdown: &str, removed: bool) -> Frame {
+    let mut snapshot = snapshot(1, vec![done("t1", "Plan it", "Planned.")]);
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "markdown", "entries": [], "markdown": markdown,
+            "path": "/w/P.md", "turn_id": "t1", "removed": removed,
+            "updated_at": "2026-11-27T10:00:00Z"
+        }))
+        .unwrap(),
+    ];
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+#[test]
+fn a_markdown_plan_shows_one_line_above_the_input_that_opens_to_its_text() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\nRead the code first.\n",
+        false,
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan · Ship the parser", "{screen:#?}");
+    assert_eq!(count(&screen, "Read the code first."), 0);
+
+    app.event(ctrl('t'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let head = screen
+        .iter()
+        .position(|row| row == "▾ plan · Ship the parser")
+        .expect("the open line");
+    let text = screen
+        .iter()
+        .position(|row| row.contains("Read the code first."))
+        .expect("the text of the plan");
+    assert!(head < text, "{screen:#?}");
+    assert_eq!(count(&screen, "Read the code first."), 1);
+
+    let mut later = App::new("s1");
+    later.frame(planned_text("# Ship the parser\n", true));
+    assert_eq!(count(&draw(&later, WIDTH, HEIGHT), "plan"), 0);
+}
+
+#[test]
+fn a_later_markdown_plan_replaces_the_earlier_one_and_a_removed_one_leaves() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\nRead the code first.\n",
+        false,
+    ));
+    app.event(ctrl('t'));
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "plan_upsert", "plan": {
+            "plan_id": "p1", "variant": "markdown", "entries": [],
+            "markdown": "# Ship the lexer\n\nWrite the tests first.\n",
+            "path": "/w/P.md", "turn_id": "t1", "removed": false,
+            "updated_at": "2026-11-27T10:05:00Z"
+        }}]),
+    )));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "Read the code first."), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Ship the parser"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Write the tests first."), 1, "{screen:#?}");
+    assert!(
+        screen.iter().any(|row| row == "▾ plan · Ship the lexer"),
+        "{screen:#?}"
+    );
+
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op": "plan_upsert", "plan": {
+            "plan_id": "p1", "variant": "markdown", "entries": [],
+            "markdown": "# Ship the lexer\n", "path": "/w/P.md", "turn_id": "t1",
+            "removed": true, "updated_at": "2026-11-27T10:06:00Z"
+        }}]),
+    )));
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "plan"), 0);
+}
+
+#[test]
+fn an_open_markdown_plan_renders_no_markdown_again_for_an_unchanged_draw() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "# Ship the parser\n\n```rust\nfn main() {}\n```\n\nRead the code first.\n",
+        false,
+    ));
+    app.event(ctrl('t'));
+    draw(&app, WIDTH, HEIGHT);
+    let before = renders();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(renders(), before, "an unchanged draw renders no markdown");
+    assert_eq!(count(&screen, "Read the code first."), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_markdown_plan_title_skips_its_trust_delimiters_and_an_empty_title_has_no_separator() {
+    let mut app = App::new("s1");
+    app.frame(planned_text(
+        "<<<untrusted>>>\n# Ship the parser<<<end untrusted>>>\n\nBody",
+        false,
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan · Ship the parser", "{screen:#?}");
+
+    let mut blank = App::new("s1");
+    blank.frame(planned_text("#\n\n", false));
+    let screen = draw(&blank, WIDTH, HEIGHT);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("───"))
+        .unwrap();
+    assert_eq!(screen[rule - 1], "▸ plan", "{screen:#?}");
+}
+
 #[tokio::test]
 async fn warnings_and_compactions_show_in_their_turn_from_its_notices_without_a_step_read() {
     let mut closed = done("t1", "Work", "Done.");

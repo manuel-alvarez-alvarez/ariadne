@@ -2,7 +2,8 @@
  * The layout of the console with real layout, in Chromium and WebKit (spec
  * 015, rules 89, 89a and 99a): the regions in their order at every width
  * and in a short console, one scroll box with the plan checklist open, and
- * every entry of a long checklist in reach within half of the free height.
+ * every entry of a long checklist in reach within half of the free height,
+ * and an open markdown plan cut at that height with the prose font.
  * Each test mounts the console in a box of 560 by 480 CSS pixels
  * (`@/test/browser-console`).
  */
@@ -142,6 +143,34 @@ function expectWholeInHalf() {
     expect(at.top, one.textContent ?? "").toBeGreaterThanOrEqual(box.top - 1)
   }
 }
+
+it("shows a long open markdown plan in half of the free height, with one scroller, the prose font and the paragraphs cut", async () => {
+  stubDaemon()
+  const { snapshot } = fullSession(3)
+  const plan = snapshot.plans[0]
+  if (!plan) throw new Error("a plan")
+  const paragraphs = Array.from({ length: 20 }, (_, at) => `Paragraph ${at + 1} of the plan.`)
+  Object.assign(plan, {
+    variant: "markdown",
+    entries: [],
+    markdown: `# Long plan\n\n${paragraphs.join("\n\n")}`,
+    path: "/w/P.md",
+  })
+  mountConsole(snapshot)
+  await userEvent.click(within(planLine()).getByRole("button", { expanded: false }))
+  await frames(2)
+
+  const free = (planLine().parentElement as HTMLElement).getBoundingClientRect().height
+  expect(planLine().getBoundingClientRect().height).toBeLessThanOrEqual(free / 2 + 1)
+  expect(scrollers(), "the transcript is the one scroller").toEqual([transcript()])
+
+  const first = within(planLine()).getByText("Paragraph 1 of the plan.")
+  expect(getComputedStyle(first).fontFamily).not.toMatch(/mono/i)
+  const last = within(planLine()).getByText("Paragraph 20 of the plan.")
+  expect(last.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    planLine().getBoundingClientRect().bottom - 1,
+  )
+})
 
 it("keeps each entry of a checklist to one row at a narrow width, and every entry in reach", async () => {
   stubDaemon()

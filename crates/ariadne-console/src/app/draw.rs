@@ -172,6 +172,7 @@ impl App {
                     self.plan_scroll.get(),
                     width,
                     most.min(room),
+                    &self.markdown,
                 );
                 self.plan_scroll.set(scroll);
                 self.plan_shown.set(shown);
@@ -1631,7 +1632,7 @@ pub(super) fn permission_detail(permission: &PermissionStepDto) -> Vec<String> {
 
 /// The first line of a prompt that has text, without its Markdown block
 /// mark: a heading, a quote, a list bullet or a number.
-fn prompt_line(said: &str) -> &str {
+pub(super) fn prompt_line(said: &str) -> &str {
     for line in said.lines() {
         let mut line = line.trim();
         loop {
