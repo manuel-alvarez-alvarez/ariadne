@@ -80,7 +80,8 @@ state: the hosts drop down is the one place for sync problems. The AI tab also s
 device and install. The daemon logs drawer and the dashboards screen have a
 host select of their own, defaulting to the pick. A goal lives on one host: the
 goal dialog's model picker has a host column that says which, and its tasks and
-agents run there.
+agents run there. A change of host keeps the picked repositories, and the dialog
+creates nothing while the host has no checkout of one of them.
 
 The sidebar's last child carries the connection state, and it has exactly one
 source: the event stream. Green while it is open and the daemon is beating,

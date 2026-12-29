@@ -1,12 +1,13 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
   - crates/ariadne-cli/src/commands/workflow.rs
   - crates/ariadne-cli/src/cli/tests.rs
+  - crates/ariadne-cli/tests/ai_gateways.rs
   - crates/ariadne-cli/src/output.rs
   - crates/ariadne-cli/src/commands/models.rs
   - crates/ariadne-cli/src/commands/permissions.rs
@@ -424,12 +425,14 @@ same binary also serves (013).
     one ID; a read that every host answers (`version`, `doctor`,
     `completions`, `forge tunnel` with no argument, `workflow check`,
     `permissions ai test`, `permissions ai show`, `daemon status`,
-    `models show`, `ai-gateway models`, `skill get`, `skill inspect`, `workflow show`); a stream
+    `models show`, `ai-gateway models`, `ai-gateway default` with no arguments,
+    `skill get`, `skill inspect`, `workflow show`); a stream
     (`events`, `session logs`, `task logs`, `daemon logs`); a write; a
     host-owned write (`repo add`, `repo update`, `repo rm`); and local only. `forge tunnel on|off`,
     `models rank|enable|disable`, `dashboard set|rm|reset`,
     `agent install|upgrade|uninstall` (043, rule 48) and
-    `ai-gateway add|edit|rm` (042) are local only:
+    `ai-gateway add|edit|rm`, `ai-gateway default GATEWAY MODEL` and
+    `ai-gateway default --clear` (042) are local only:
     `local` writes them and syncs them to every host (037, rule 126).
 46. With `all`, the CLI reads a list from each ready host at the same time,
     and prints one list in registry order (rule 46a). A host that is not
@@ -596,6 +599,10 @@ does not parse `keeper`. `Seat::Keeper` is a valid value. The core seat test
 lists all four values. Add a CLI parser test before relying on this coverage.
 
 ## Acceptance criteria
+
+- Rule 45, default decision model: `tests/ai_gateways.rs::default_reads_sets_and_clears_the_pair`
+  and `::default_refuses_writes_to_other_hosts`. The output and model marker
+  follow 042, rules 31 and 32.
 
 - `ariadne query` accepts instant and range flags, and refuses `--at` with
   `--since` and `--step` without `--since`

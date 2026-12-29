@@ -2,7 +2,8 @@
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use ariadne_api::ai_gateways::{
-    AiGatewayDto, AiGatewayModelsResponse, CreateAiGatewayRequest, UpdateAiGatewayRequest,
+    AiGatewayDto, AiGatewayModelDto, AiGatewayModelsResponse, CreateAiGatewayRequest,
+    DecisionModelDto, UpdateAiGatewayRequest,
 };
 use ariadne_api::error::ErrorBody;
 use ariadne_store::{StoreError, StoredAiGateway};
@@ -161,14 +162,72 @@ pub(super) async fn models(
     Path(name): Path<String>,
 ) -> ApiResult<Json<AiGatewayModelsResponse>> {
     let gateway = s.store.get_ai_gateway(&name).await.map_err(gateway_error)?;
-    let items = crate::ai_gateways::models(&gateway, s.hosts.timeouts().ai_gateway_models)
+    let items = listed_models(&s, &gateway).await?;
+    Ok(Json(AiGatewayModelsResponse { items }))
+}
+
+async fn listed_models(
+    s: &AppState,
+    gateway: &StoredAiGateway,
+) -> ApiResult<Vec<AiGatewayModelDto>> {
+    crate::ai_gateways::models(gateway, s.hosts.timeouts().ai_gateway_models)
         .await
         .map_err(|error| {
             ApiError::new(
                 StatusCode::BAD_GATEWAY,
                 "ai_gateway_unreachable",
-                format!("AI gateway {name}: {error}"),
+                format!("AI gateway {}: {error}", gateway.name),
             )
-        })?;
-    Ok(Json(AiGatewayModelsResponse { items }))
+        })
+}
+
+#[utoipa::path(get, path = "/v1/decision-model", tag = "ai-gateways",
+    responses((status = 200, body = DecisionModelDto)))]
+pub(super) async fn default_model(State(s): State<AppState>) -> ApiResult<Json<DecisionModelDto>> {
+    Ok(Json(s.store.default_decision_model().await?.into()))
+}
+
+#[utoipa::path(put, path = "/v1/decision-model", tag = "ai-gateways",
+    request_body = DecisionModelDto,
+    responses(
+        (status = 200, body = DecisionModelDto),
+        (status = 400, body = ErrorBody, description = "the gateway or decision model is invalid"),
+        (status = 422, body = ErrorBody, description = "the request fields are missing or malformed"),
+        (status = 502, body = ErrorBody, description = "the gateway could not list its models"),
+    ))]
+pub(super) async fn set_default_model(
+    State(s): State<AppState>,
+    Json(body): Json<DecisionModelDto>,
+) -> ApiResult<Json<DecisionModelDto>> {
+    let pair = match (body.gateway.as_deref(), body.model.as_deref()) {
+        (None, None) => None,
+        (Some(name), Some(model)) => {
+            let gateway = s
+                .store
+                .get_ai_gateway(name)
+                .await
+                .map_err(|error| match error {
+                    StoreError::NotFound { .. } => ApiError::bad_request(error.to_string()),
+                    other => other.into(),
+                })?;
+            let models = listed_models(&s, &gateway).await?;
+            if !models
+                .iter()
+                .any(|entry| entry.decision && entry.id == model)
+            {
+                return Err(ApiError::bad_request(format!(
+                    "{model} is not a decision model of AI gateway {name}"
+                )));
+            }
+            Some((name, model))
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "gateway and model must both be set or both be null",
+            ));
+        }
+    };
+    s.store.set_default_decision_model(pair).await?;
+    s.events.decision_model_updated(body.clone());
+    Ok(Json(body))
 }

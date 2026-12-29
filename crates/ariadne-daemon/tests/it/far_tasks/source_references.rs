@@ -1362,6 +1362,26 @@ async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
 }
 
 #[tokio::test]
+async fn a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository() {
+    let p = pair().await;
+    let lacking = forge_repository(&p.local, "lacking", "acme/gadgets").await;
+    let body = json!({"title":"Gadgets", "repo_id":lacking.id, "host":"far",
+        "agents":[{"model":p.model}]});
+
+    let (status, bytes) = p.local.send(post_json("/v1/tasks", body)).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    let reason: Value = serde_json::from_slice(&bytes).unwrap();
+    let message = reason["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("host far lacks repository acme/gadgets"),
+        "{message}"
+    );
+    let tasks: Vec<TaskDto> = p.local.get("/v1/tasks").await;
+    assert!(tasks.is_empty());
+}
+
+#[tokio::test]
 async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/admission").await;
@@ -1847,7 +1867,7 @@ async fn far_events_name_a_different_worker_or_an_unreachable_one_by_error() {
 
 /// The worker sees no caller of a forwarded start, so the source refuses a
 /// session itself: only the user starts an explanation (044). The user's call
-/// reaches the worker, which has no worktree of the task to explain in.
+/// reaches the worker, which has no branch of the task to explain.
 #[tokio::test]
 async fn only_the_user_starts_an_explanation_of_a_far_task() {
     let l = listed().await;
@@ -1863,7 +1883,7 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
         .await;
     let answer = l.p.local.error(post(&uri), StatusCode::CONFLICT).await;
     assert!(
-        answer.error.message.contains("worktree"),
+        answer.error.message.contains("does not exist yet"),
         "{}",
         answer.error.message
     );

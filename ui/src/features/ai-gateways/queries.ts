@@ -11,6 +11,7 @@ import {
   api,
   type CreateAiGatewayRequest,
   cacheRow,
+  type DecisionModelDto,
   dropRow,
   LOCAL_HOST,
   qk,
@@ -82,5 +83,22 @@ export function useDeleteAiGateway() {
     mutationFn: (name: string) =>
       unwrap(api(LOCAL_HOST).DELETE("/v1/ai-gateways/{name}", { params: { path: { name } } })),
     onSuccess: (_result, name) => dropRow(queryClient, qk.aiGateways, LOCAL_HOST, name),
+  })
+}
+
+export function decisionModelQueryOptions() {
+  return queryOptions({
+    queryKey: qk.aiGateways.defaultModel(LOCAL_HOST),
+    queryFn: () => unwrap(api(LOCAL_HOST).GET("/v1/decision-model")),
+  })
+}
+
+export function useUpdateDecisionModel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: DecisionModelDto) =>
+      unwrap(api(LOCAL_HOST).PUT("/v1/decision-model", { body })),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: qk.aiGateways.defaultModel(LOCAL_HOST) }),
   })
 }

@@ -30,6 +30,19 @@ A gateway that gives no type has no decision model.
 When the gateway does not answer or refuses, the command prints the reason in
 the gateway's own words.
 
+## Choose the default decision model
+
+```sh
+ariadne ai-gateway default omlx d3-ultra
+ariadne ai-gateway default
+ariadne ai-gateway default --clear
+```
+
+Ariadne accepts a model that the named gateway lists as a decision model.
+The models table marks the default. Removing the gateway keeps the selection
+until you clear it or choose another model. The AI permission mode uses its
+own selection.
+
 ## Change or remove a gateway
 
 ```sh
@@ -53,6 +66,8 @@ Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
 - The arrow shows the models of a gateway in a table: the ID, the type, the
   context window and the owner. Each decision model has a **decision** badge.
   When the gateway does not answer, it shows the reason.
+- Select **Set as default** on a decision model. The selected model shows a
+  **default** badge and a **Clear default** action.
 - Select a model to open its details in a side panel. The panel shows every
   field that the gateway gives for the model.
 
@@ -66,9 +81,14 @@ for a gateway with no key.
 
 ## Other hosts
 
-`local` pushes each gateway to every host, with its key. Make your changes on
-`local`. An address such as `http://127.0.0.1:8000/v1` means the host's own
-machine there. For a gateway that every host must reach, give an address that
+`local` pushes each gateway to every host, with its key. Then it pushes the
+default decision model. Older hosts that lack this route still take the other
+settings. A host that supports the route but lacks the selected gateway
+reports a sync error for the default. Clear the default or select another
+model to let sync finish.
+
+Make your changes on `local`. An address such as `http://127.0.0.1:8000/v1`
+means the host's own machine there. For a gateway that every host must reach, give an address that
 works from each one. See [what this daemon pushes to each
 host](configuration.md#what-this-daemon-pushes-to-each-host).
 

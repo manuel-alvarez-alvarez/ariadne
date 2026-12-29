@@ -19,7 +19,7 @@ use ariadne_api::agents::{
     AcpAgentDto, AgentOperationPhase, AgentOperationState, AgentSetDto, AgentSetRowDto,
     AgentSetState, AgentSetStatusDto,
 };
-use ariadne_api::ai_gateways::{AiGatewayDto, UpdateAiGatewayRequest};
+use ariadne_api::ai_gateways::{AiGatewayDto, DecisionModelDto, UpdateAiGatewayRequest};
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
     ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto,
@@ -144,6 +144,7 @@ enum Push {
     /// carries its key (042).
     AiGateway(String),
     AiGatewayDeleted(String),
+    DecisionModel,
     /// The installed agents (043, rule 58). Read afresh when pushed.
     Agents,
     /// The same, where a record can have changed: it sends nothing where the
@@ -188,6 +189,7 @@ enum Item<'a> {
     Dashboard(&'a str),
     Tunnel,
     AiGateway(&'a str),
+    DecisionModel,
     Agents,
     AgentStatus,
     Agent(&'a str),
@@ -226,6 +228,7 @@ impl Push {
             Push::DashboardDeleted(name) => format!("dashboard {name}"),
             Push::Tunnel(_) => "tunnel switch".into(),
             Push::AiGateway(name) | Push::AiGatewayDeleted(name) => format!("AI gateway {name}"),
+            Push::DecisionModel => "default decision model".into(),
             Push::Agents | Push::AgentsMoved => "installed agents".into(),
             Push::AgentStatus => "agent status".into(),
             Push::Agent(id) => format!("agent {id}"),
@@ -253,6 +256,7 @@ impl Push {
             Push::DashboardDeleted(name) => Item::Dashboard(name),
             Push::Tunnel(_) => Item::Tunnel,
             Push::AiGateway(name) | Push::AiGatewayDeleted(name) => Item::AiGateway(name),
+            Push::DecisionModel => Item::DecisionModel,
             Push::Agents | Push::AgentsMoved => Item::Agents,
             Push::AgentStatus => Item::AgentStatus,
             Push::Agent(id) => Item::Agent(id),
@@ -661,6 +665,7 @@ impl Pushes {
             DomainEvent::DashboardDeleted(dashboard) => {
                 Push::DashboardDeleted(dashboard.name.clone())
             }
+            DomainEvent::DecisionModelUpdated(_) => Push::DecisionModel,
             DomainEvent::AiGatewayUpdated(gateway) => Push::AiGateway(gateway.name.clone()),
             DomainEvent::AiGatewayDeleted(gateway) => Push::AiGatewayDeleted(gateway.name.clone()),
             DomainEvent::ForgeSettingsUpdated(tunnel) => Push::Tunnel(tunnel.enabled),
@@ -1275,6 +1280,7 @@ impl Pusher<'_> {
                 .delete(&format!("/v1/ai-gateways/{}", path_segment(name)))
                 .await
                 .map_err(|error| format!("AI gateway {name}: {error}")),
+            Push::DecisionModel => self.decision_model().await,
             Push::Agents | Push::AgentsMoved => self.agents(pushes).await,
         }
     }
@@ -1283,7 +1289,8 @@ impl Pusher<'_> {
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
     /// learned permissions. The settings follow in the order of spec 037,
-    /// rule 23: models, dashboards, tunnel, AI gateways, agents, AI permissions,
+    /// rule 23: models, dashboards, tunnel, AI gateways, default decision model,
+    /// agents, AI permissions,
     /// configuration.
     async fn everything(&mut self, agents_again: bool) -> Result<Vec<Push>, String> {
         if self.digest.mode != Mode::Absent
@@ -1315,6 +1322,7 @@ impl Pusher<'_> {
         for gateway in store.list_ai_gateways().await.map_err(local)? {
             pushes.push(Push::AiGateway(gateway.name));
         }
+        pushes.push(Push::DecisionModel);
         pushes.push(Push::Agents);
         let settings = store.ai_permission_settings().await.map_err(local)?;
         self.last_ai = None;
@@ -1558,6 +1566,14 @@ impl Pusher<'_> {
                 &digest::ai_gateway(&gateway),
             ) {
                 pushes.push(Push::AiGateway(gateway.name));
+            }
+        }
+        // A host with the route digests even a cleared selection. A missing
+        // key means this host predates the route, so there is no drift to fix.
+        if let Some(current) = host.get("decision_model") {
+            let selection = store.default_decision_model().await.map_err(local)?.into();
+            if *current != digest::decision_model(&selection) {
+                pushes.push(Push::DecisionModel);
             }
         }
         // A set that cannot be read is pushed, so its failure shows.
@@ -2370,6 +2386,27 @@ impl Pusher<'_> {
                 "the host has no AI gateways; update the host".into(),
             )),
             Err(error) => Err(failed(error.to_string())),
+        }
+    }
+
+    /// Read the current selection so a retry sends the latest set or clear.
+    async fn decision_model(&self) -> Result<(), String> {
+        let selection: DecisionModelDto = self
+            .inner
+            .store
+            .default_decision_model()
+            .await
+            .map_err(|error| format!("default decision model: reading the local store: {error}"))?
+            .into();
+        match self
+            .client
+            .put_json::<DecisionModelDto, _>("/v1/decision-model", &selection)
+            .await
+        {
+            Ok(_) => Ok(()),
+            // This route uses 400 for an unknown gateway. A 404 is an older host.
+            Err(error) if not_found(&error) => Ok(()),
+            Err(error) => Err(format!("default decision model: {error}")),
         }
     }
 

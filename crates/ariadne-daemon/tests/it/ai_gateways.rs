@@ -344,6 +344,17 @@ async fn a_refusal_is_a_502_with_the_gateways_own_words() {
     ))
     .await;
     let message = unreachable(&h, &refusing.base_url).await;
+    let error = h
+        .error(
+            put_json(
+                "/v1/decision-model",
+                json!({"gateway": "gw", "model": "chosen"}),
+            ),
+            StatusCode::BAD_GATEWAY,
+        )
+        .await;
+    assert_eq!(error.error.code, "ai_gateway_unreachable");
+    assert_eq!(error.error.message, message);
     assert!(message.contains("401"), "{message}");
     assert!(message.contains("Invalid API key provided"), "{message}");
 
@@ -427,6 +438,7 @@ async fn openapi_carries_the_routes_the_dtos_and_the_events() {
         ("/v1/ai-gateways", vec!["get", "post"]),
         ("/v1/ai-gateways/{name}", vec!["get", "put", "delete"]),
         ("/v1/ai-gateways/{name}/models", vec!["get"]),
+        ("/v1/decision-model", vec!["get", "put"]),
     ] {
         for method in methods {
             assert!(
@@ -442,6 +454,7 @@ async fn openapi_carries_the_routes_the_dtos_and_the_events() {
         "UpdateAiGatewayRequest",
         "AiGatewayModelDto",
         "AiGatewayModelsResponse",
+        "DecisionModelDto",
     ] {
         assert!(schemas[name].is_object(), "{name}");
     }
@@ -449,4 +462,71 @@ async fn openapi_carries_the_routes_the_dtos_and_the_events() {
     let event = schemas["DomainEvent"].to_string();
     assert!(event.contains("ai_gateway_updated"), "{event}");
     assert!(event.contains("ai_gateway_deleted"), "{event}");
+    assert!(event.contains("decision_model_updated"), "{event}");
+}
+
+#[tokio::test]
+async fn the_default_can_be_set_and_cleared_even_after_gateway_deletion() {
+    use crate::common::gateway::{self, Listing, MODEL};
+    let h = harness().await;
+    let stub = Listing::start().await;
+    gateway::register(&h, &stub.base_url).await;
+    let mut events = h.bus.subscribe();
+    let route = "/v1/decision-model";
+    let blank = json!({"gateway": null, "model": null});
+    let chosen = json!({"gateway": "stub", "model": MODEL});
+    assert_eq!(h.get::<Value>(route).await, blank);
+    for expected in [chosen.clone(), chosen.clone(), blank.clone()] {
+        if expected == blank {
+            let (status, _) = h.send(delete("/v1/ai-gateways/stub")).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            assert_eq!(h.get::<Value>(route).await, chosen);
+        }
+        let answer: Value = h
+            .json(put_json(route, expected.clone()), StatusCode::OK)
+            .await;
+        assert_eq!(answer, expected);
+        let event = next_event(&mut events, |e| e.event.kind() == "decision_model_updated").await;
+        assert_eq!(event.event.payload(), expected);
+        assert_eq!(h.get::<Value>(route).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn only_a_complete_pair_from_the_gateways_decision_models_is_accepted() {
+    use crate::common::gateway::{self, CHAT_MODEL, Listing, MODEL};
+    let h = harness().await;
+    let stub = Listing::start().await;
+    gateway::register(&h, &stub.base_url).await;
+    for (body, reason) in [
+        (json!({"gateway": "missing", "model": MODEL}), "missing"),
+        (
+            json!({"gateway": "stub", "model": CHAT_MODEL}),
+            "not a decision model",
+        ),
+        (
+            json!({"gateway": "stub", "model": "unlisted"}),
+            "not a decision model",
+        ),
+        (json!({"gateway": null, "model": MODEL}), "both"),
+    ] {
+        let error = h
+            .error(
+                put_json("/v1/decision-model", body),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        assert!(error.error.message.contains(reason), "{error:?}");
+    }
+    let error = h
+        .error(
+            put_json("/v1/decision-model", json!({"gateway": "stub"})),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert!(error.error.message.contains("model"));
+    assert_eq!(
+        h.get::<Value>("/v1/decision-model").await,
+        json!({"gateway": null, "model": null})
+    );
 }
