@@ -1097,13 +1097,14 @@ fn attention_turns(
     pairs: &[EventHead],
     first_shown: Option<usize>,
 ) -> BTreeSet<usize> {
-    let mut pending: Vec<&str> = Vec::new();
+    // A request the daemon answers itself is here for its reply alone.
+    let mut pending: Vec<Option<&str>> = Vec::new();
     let mut open: BTreeMap<String, &str> = BTreeMap::new();
     let mut errors: Vec<&str> = Vec::new();
     for pair in pairs {
         let facts: EventFacts = serde_json::from_str(&pair.facts).unwrap_or_default();
         match pair.kind.as_str() {
-            "permission_request" => pending.push(&pair.id),
+            "permission_request" => pending.push((!facts.automatic).then_some(pair.id.as_str())),
             "permission.replied" => {
                 pending.pop();
             }
@@ -1132,6 +1133,7 @@ fn attention_turns(
     };
     let mut turns: BTreeSet<usize> = pending
         .into_iter()
+        .flatten()
         .chain(open.into_values())
         .filter_map(turn_of)
         .collect();
@@ -1418,6 +1420,49 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "a call opens no turn"
+        );
+    }
+
+    /// A cold read between a request the daemon answers itself and its reply
+    /// holds no waiting permission, in the turn it shows or outside it, and a
+    /// person's request beside it still waits (rules 16, 23, 39).
+    #[tokio::test]
+    async fn a_cold_read_holds_no_permission_the_daemon_answers_as_waiting() {
+        let (store, session, _dir) = session().await;
+        for (waiting, held) in [(false, 0), (true, 1)] {
+            prompt(&store, &session).await;
+            commit(
+                &store,
+                &session,
+                "permission_request",
+                json!({"tool_name": "Bash", "acp": {"toolCallId": "c"}, "waiting": waiting,
+                       "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]}),
+            )
+            .await;
+            let read = read_turns(&store, &session, None, 1, None, 500)
+                .await
+                .unwrap();
+            let snapshot = folded(&session, read).snapshot(0, 1, None);
+            assert_eq!(
+                snapshot.turns[0].attention.len(),
+                held,
+                "waiting: {waiting}"
+            );
+            assert_eq!(snapshot.turns[0].attention_more, 0, "waiting: {waiting}");
+        }
+
+        let heads = async |kinds: &[&str]| {
+            store
+                .session_event_heads(&session, None, None, kinds)
+                .await
+                .unwrap()
+        };
+        let starts = heads(&["user_prompt_submit"]).await;
+        let pairs = heads(super::PAIR_KINDS).await;
+        assert_eq!(
+            super::attention_turns(&starts, &pairs, None),
+            std::collections::BTreeSet::from([1]),
+            "only the turn that waits on a person is held"
         );
     }
 

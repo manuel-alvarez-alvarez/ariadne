@@ -113,3 +113,18 @@ pub(crate) async fn select(h: &Harness, base_url: &str) {
         )
         .await;
 }
+
+/// Make `model` of the gateway `stub` the default decision model, or clear
+/// the default with `None`.
+pub(crate) async fn set_default(h: &Harness, model: Option<&str>) {
+    let gateway = model.map(|_| "stub");
+    let _: Value = h
+        .json(
+            put_json(
+                "/v1/decision-model",
+                json!({"gateway": gateway, "model": model}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+}

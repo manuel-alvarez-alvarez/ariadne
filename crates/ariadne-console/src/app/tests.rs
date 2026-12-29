@@ -4823,6 +4823,30 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
     }
 }
 
+#[test]
+fn a_turn_that_stopped_for_a_reason_other_than_end_turn_says_why_on_its_divider() {
+    let stopped = |reason: &str| {
+        turn(
+            "t1",
+            "completed",
+            json!({"prompt": {"id": "t1", "source": "console", "prompt_kind": null,
+                              "content": [{"type": "text", "text": "Go"}]},
+                   "stop_reason": reason,
+                   "ended_at": "2026-11-27T10:00:05Z"}),
+        )
+    };
+    for reason in ["refusal", "max_tokens", "max_turn_requests"] {
+        let screen = draw(&app_with(vec![stopped(reason)]), WIDTH, HEIGHT);
+        assert!(
+            screen[0].ends_with(&format!(" · 5s · ⚠ {reason}")),
+            "{reason}: {screen:?}"
+        );
+    }
+    let screen = draw(&app_with(vec![stopped("end_turn")]), WIDTH, HEIGHT);
+    assert!(screen[0].ends_with(" · 5s"), "{screen:?}");
+    assert!(!screen[0].contains('⚠'), "{screen:?}");
+}
+
 #[tokio::test]
 async fn an_open_command_shows_the_command_when_its_multiline_title_lost_lines_to_its_row() {
     let mut cut = call("c1", "t1", "cargo test\n--all", "completed");
