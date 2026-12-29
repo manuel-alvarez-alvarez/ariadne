@@ -80,6 +80,11 @@ pub struct EventFacts {
     pub ariadne: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
+    /// Whether the daemon answers a permission request itself, so that it
+    /// waits on nobody. Absent for a request that waits, and for one stored
+    /// before this fact.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     /// What a permission reply chose, who chose it, and the AI's label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<String>,
@@ -181,6 +186,7 @@ pub fn facts_of(kind: &str, payload: &Value) -> EventFacts {
         "notice" => facts.severity = text(payload, "/severity"),
         "permission_request" => {
             facts.call = text(acp, "/toolCallId");
+            facts.automatic = payload.get("waiting") == Some(&Value::Bool(false));
             let title = text(payload, "/tool_name").or_else(|| text(acp, "/title"));
             facts.ariadne =
                 title.is_some_and(|title| title.to_ascii_lowercase().contains("ariadne"));
@@ -389,6 +395,11 @@ mod tests {
                                 {"optionId": "no", "kind": "reject_once"}]}),
         );
         assert!(request.ariadne);
+        assert!(!request.automatic, "a request that does not say waits");
+        let waiting =
+            |waiting: bool| facts_of("permission_request", &json!({"waiting": waiting})).automatic;
+        assert!(waiting(false));
+        assert!(!waiting(true));
         let allow = facts_of(
             "permission.replied",
             &json!({"option_id": "yes", "decided_by": "auto"}),

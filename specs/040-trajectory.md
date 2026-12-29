@@ -1,7 +1,7 @@
 ---
 id: trajectory
 status: current
-updated: 2026-11-28
+updated: 2026-12-29
 areas: [api, core, daemon, store]
 commits: []
 tests:
@@ -66,8 +66,8 @@ Out:
    whether it gives a preview and carries diffs, never the output itself; a message's `item_id`; a subagent announcement's id and state; a
    question's or a legacy request's id; a diagnosis's error; a stop's
    reason; a compaction's id; a plan event's ACP `plan_id`; a notice's
-   severity; a permission request's options and whether it
-   names an Ariadne tool; and a reply's option, decider and label. Facts are
+   severity; a permission request's options, whether it
+   names an Ariadne tool, and whether the daemon answers it itself; and a reply's option, decider and label. Facts are
    ids, states and kinds alone: no attention step's content is copied there,
    so a permission, a question and an error show from their payloads. The
    user decided this, through the orchestrator.
@@ -201,7 +201,7 @@ Out:
     An update with no open call opens a step. A `tool_call_abandoned` ends
     its call `cancelled` for the reason `cancelled`, and `interrupted` for
     every other reason (rule 4). A pending call reads as `running` while its turn runs.
-    A call waiting for permission stays `pending`. A new open shows a running call with the
+    A call waiting for permission from a person stays `pending`. A new open shows a running call with the
     status of its newest stored progress and the preview of the newest
     stored update that gives one (rule 22).
 22. A call keeps the fields that an update does not send again. A cold
@@ -227,6 +227,11 @@ Out:
     call it asks about names it in `permission`. `permission.replied` answers
     the newest pending permission of the session. A daemon allow of one of
     Ariadne's own tools removes the step with an `item_remove`, as in 008.
+    A request with `waiting: false` is one the daemon answers itself (`auto`,
+    `ai`, `learned` or `plan`), and it waits on nobody. Its step opens
+    `answered` with a null `answer`, which the reply fills in. It is never in
+    `attention`, and its call stays `running`. `ariadne session logs
+    -f` prints it with its answer.
 24. A native `question` (021, rule 21) opens a `question` step. Its
     `question` is the message, and its `hint` and `options` are the title and
     the choices of the form's first field that offers choices.
@@ -659,6 +664,11 @@ Out:
    `read.rs::a_cold_read_holds_the_commands_the_agent_offered`.
 12. Attention, permission answers and native questions (rules 16, 23, 24):
    `fold.rs::attention_keeps_what_waits_and_the_errors_of_closed_turns`.
+   A request the daemon answers itself never waits, warm, cold or in the
+   detail: `fold.rs::a_permission_the_daemon_answers_never_waits`,
+   `read.rs::a_cold_read_holds_no_permission_the_daemon_answers_as_waiting`,
+   `detail.rs::a_pending_call_executes_unless_it_waits_for_a_permission` and
+   `ariadne-console::trajectory::print::tests::a_step_is_settled_once_it_stops_changing`.
 13. Lifecycle notes stay in a running turn or start the next turn.
     Lifecycle notes alone before the first prompt create no turn (rules 9, 10, 11, 26):
     `fold.rs::lifecycle_events_are_notes_and_a_restart_interrupts_the_turn` and
