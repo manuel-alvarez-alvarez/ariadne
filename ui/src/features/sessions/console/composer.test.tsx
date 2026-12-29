@@ -141,25 +141,25 @@ it("disables the input and Send while the session is not live", () => {
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true)
 })
 
-it("offers Stop beside Send while a turn runs", () => {
-  mount(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+it.each(["idle", "running"] as const)(
+  "has the plus menu on the left and Send on the right, and no other button, while %s",
+  (status) => {
+    mount(
+      aSnapshot([aTurn(status === "running" ? { state: "running", ended_at: null } : {})]),
+      status,
+    )
 
-  screen.getByRole("button", { name: "Stop the turn" })
-  screen.getByRole("button", { name: "Send" })
-})
-
-it("draws Send and Stop as icons without a label, on a row that never wraps", () => {
-  mount(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
-
-  const send = screen.getByRole("button", { name: "Send" })
-  const stop = screen.getByRole("button", { name: "Stop the turn" })
-  expect(send.textContent).toBe("")
-  expect(stop.textContent).toBe("")
-  expect(send.querySelector("svg")).not.toBeNull()
-  expect(stop.querySelector("svg")).not.toBeNull()
-  expect(send.parentElement?.className).not.toContain("flex-wrap")
-  expect(send.parentElement?.lastElementChild).toBe(send)
-})
+    const plus = screen.getByRole("button", { name: "Commands and session actions" })
+    const row = plus.parentElement as HTMLElement
+    const send = within(row).getByRole("button", { name: /^Send/ })
+    expect(within(row).getAllByRole("button")).toEqual([plus, send])
+    expect(row.firstElementChild).toBe(plus)
+    expect(row.lastElementChild).toBe(send)
+    expect(send.textContent).toBe("")
+    expect(send.querySelector("svg")).not.toBeNull()
+    expect(row.className).not.toContain("flex-wrap")
+  },
+)
 
 it("keeps a refused message with Retry, and Retry sends the same text without touching the draft", async () => {
   const user = userEvent.setup({ delay: null })
@@ -260,6 +260,7 @@ it("picks a menu entry with the keyboard", async () => {
   await openMenu(user)
   const search = screen.getByRole("textbox", { name: "Search commands and actions" })
   await waitFor(() => expect(document.activeElement).toBe(search))
+  await user.keyboard("/")
   await user.keyboard("{ArrowDown}")
   await user.keyboard("{ArrowDown}")
   await user.keyboard("{Enter}")

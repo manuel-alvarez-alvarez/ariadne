@@ -332,9 +332,7 @@ it("draws the description and the hint of a command at the full muted colour", (
       picked={0}
       attachments={[]}
       refusal={null}
-      takesImages
       onImages={() => {}}
-      onFiles={() => {}}
       onRemoveAttachment={() => {}}
       onChange={() => {}}
       onSelect={() => {}}
