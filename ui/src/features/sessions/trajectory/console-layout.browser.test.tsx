@@ -8,7 +8,7 @@
  * (`@/test/browser-console`).
  */
 
-import { screen, within } from "@testing-library/react"
+import { act, fireEvent, screen, within } from "@testing-library/react"
 import { expect, it } from "vitest"
 import { userEvent } from "vitest/browser"
 
@@ -18,11 +18,22 @@ import {
   fullSession,
   mountConsole,
   planLine,
+  posted,
   scrollers,
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
+import { latestSource } from "@/test/event-source"
 import { aSnapshot, aTurn } from "@/test/trajectory"
+
+/**
+ * Wait until a closed menu left the page. It leaves after its exit animation,
+ * and WebKit draws the frames of that late on a busy CI runner: there it took
+ * more than the default second.
+ */
+async function menuGone() {
+  await expect.poll(() => screen.queryByRole("menu"), { timeout: 5000 }).toBeNull()
+}
 
 /** The regions of the console, from top to bottom. */
 function regions(): HTMLElement[] {
@@ -217,7 +228,7 @@ it("keeps the composer's controls inside the console during a turn, at every wid
     await frames(2)
     const at = `at ${width} px`
     const right = consoleRoot().getBoundingClientRect().right
-    for (const name of ["Stop the turn", "interrupt and send", "Send"]) {
+    for (const name of ["Commands and session actions", "Send options"]) {
       const box = screen.getByRole("button", { name }).getBoundingClientRect()
       expect(box.right, `${name} ${at}`).toBeLessThanOrEqual(right)
       expect(box.width, `${name} ${at}`).toBeGreaterThanOrEqual(24)
@@ -225,6 +236,124 @@ it("keeps the composer's controls inside the console during a turn, at every wid
     const field = screen.getByRole("textbox", { name: "Message the agent" })
     expect(field.getBoundingClientRect().width, `input ${at}`).toBeGreaterThanOrEqual(40)
   }
+})
+
+it("gives the input the keyboard after a pick in the send options, and the button on Escape", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+  const field = screen.getByRole("textbox", { name: "Message the agent" })
+  const send = screen.getByRole("button", { name: "Send options" })
+  await userEvent.type(field, "after this")
+
+  await userEvent.click(send)
+  const menu = await screen.findByRole("menu")
+  await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await menuGone()
+  await expect.poll(() => document.activeElement).toBe(send)
+
+  await userEvent.click(send)
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Queue" }))
+  await menuGone()
+  await expect.poll(() => document.activeElement).toBe(field)
+  expect(field).toHaveProperty("value", "")
+})
+
+it.each([
+  ["Send", "with a draft", "next"],
+  ["Message the agent", "with no draft", ""],
+])(
+  "gives %s the keyboard on Escape in send options that outlive the turn, %s",
+  async (name, _with, draft) => {
+    stubDaemon()
+    mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+    if (draft) await userEvent.type(screen.getByRole("textbox"), draft)
+    await userEvent.click(screen.getByRole("button", { name: "Send options" }))
+    const menu = await screen.findByRole("menu")
+    await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+
+    act(() => latestSource().emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+    await expect.poll(() => screen.queryByRole("menuitem", { name: "Send" })).not.toBeNull()
+    await userEvent.keyboard("{Escape}")
+
+    await menuGone()
+    await frames(5)
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
+  },
+)
+
+it.each([
+  ["Send", "after the menu closed", "next", true],
+  ["Message the agent", "after the menu closed, with no draft", "", true],
+  ["Send", "while the menu closes", "next", false],
+  ["Message the agent", "while the menu closes, with no draft", "", false],
+])("gives %s the keyboard when the turn ends %s", async (name, _when, draft, closed) => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+  if (draft) await userEvent.type(screen.getByRole("textbox"), draft)
+  const send = screen.getByRole("button", { name: "Send options" })
+  await userEvent.click(send)
+  const menu = await screen.findByRole("menu")
+  await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+  if (closed) {
+    await userEvent.keyboard("{Escape}")
+    await menuGone()
+    await expect.poll(() => document.activeElement).toBe(send)
+  } else {
+    // In one task, so the turn ends before the exit animation does.
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" })
+    expect(menu.isConnected).toBe(true)
+  }
+
+  act(() => latestSource().emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+
+  await menuGone()
+  await frames(5)
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
+})
+
+it("keeps the keyboard on the send button when a turn starts", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn()]))
+  await userEvent.type(screen.getByRole("textbox"), "next")
+  const send = screen.getByRole("button", { name: "Send" })
+  expect(send.hasAttribute("aria-haspopup")).toBe(false)
+  send.focus()
+
+  const running = aTurn({ state: "running", ended_at: null })
+  act(() => latestSource().emit("snapshot", aSnapshot([running], { rev: 2 })))
+  await frames(5)
+
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Send options")
+  expect(document.activeElement?.getAttribute("aria-haspopup")).toBe("menu")
+})
+
+it.each(["{Enter}", " "])(
+  "sends from the button between turns with the key '%s', and opens no menu",
+  async (key) => {
+    const replies = stubDaemon()
+    mountConsole(aSnapshot([aTurn()]))
+    await userEvent.type(screen.getByRole("textbox"), "next")
+    screen.getByRole("button", { name: "Send" }).focus()
+
+    await userEvent.keyboard("{ArrowDown}")
+    await userEvent.keyboard(key)
+
+    await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "next" }])
+    await frames(5)
+    expect(screen.queryByRole("menu")).toBeNull()
+  },
+)
+
+it("names the send options in a tooltip", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+
+  await userEvent.hover(screen.getByRole("button", { name: "Send options" }))
+
+  await expect
+    .poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent)
+    .toBe("Send options")
 })
 
 it("scrolls a long list of paths inside itself, and keeps the console in place", async () => {

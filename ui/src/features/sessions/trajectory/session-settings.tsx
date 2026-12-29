@@ -1,33 +1,27 @@
 /**
- * The mode and the config options of a session in its status rows (015, rule
- * 136): the menu that changes them, and one line for each choice the agent has
- * not confirmed. The session state holds the current values and the choices,
+ * The mode and the config options of a session (015, rule 136): what the plus
+ * menu lists to change them (`console/composer-menu.tsx`), and one line under
+ * the status rows for each choice the agent has not confirmed. The session state holds the current values and the choices,
  * so a choice from another console shows here too.
  */
 
-import { SlidersHorizontalIcon, XIcon } from "lucide-react"
+import { XIcon } from "lucide-react"
 import { useState } from "react"
 
 import type { TrajectorySnapshotDto } from "@/api"
 import { IconButton } from "@/components/icon-button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 
 type SessionState = TrajectorySnapshotDto["session"]
 type ConfigOption = SessionState["config_options"][number]
 
 /** The mode (`optionId` null) or one config option, as the menu lists it. */
-interface Setting {
+export interface Setting {
   optionId: string | null
   name: string
   current: string | null
   values: { value: string; name: string }[]
+  /** The value that waits for the agent to confirm it. */
+  pending?: string
 }
 
 /**
@@ -35,7 +29,7 @@ interface Setting {
  * mode is the option of category `mode` where the agent has one, else its ACP
  * session modes (008, rule 71).
  */
-function settingsOf(session: SessionState): Setting[] {
+export function settingsOf(session: SessionState): Setting[] {
   const settingOf = (option: ConfigOption): Setting => ({
     optionId: option.id,
     name: option.name,
@@ -62,64 +56,18 @@ function settingsOf(session: SessionState): Setting[] {
   return [
     ...(mode ? [mode] : []),
     ...session.config_options.filter((one) => one.category !== "mode").map(settingOf),
-  ].filter((setting) => setting.values.length > 0)
+  ]
+    .filter((setting) => setting.values.length > 0)
+    .map((setting) => ({
+      ...setting,
+      pending: session.choices.find(
+        (one) => (one.option_id ?? null) === setting.optionId && !one.error,
+      )?.value,
+    }))
 }
 
-const nameOf = (setting: Setting | undefined, value: string) =>
+export const nameOf = (setting: Setting | undefined, value: string) =>
   setting?.values.find((one) => one.value === value)?.name ?? value
-
-export function SessionSettingsMenu({
-  session,
-  open,
-  onOpenChange,
-  onChoose,
-}: {
-  session: SessionState
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onChoose: (optionId: string | null, value: string) => void
-}) {
-  const settings = settingsOf(session)
-  if (settings.length === 0) return null
-  return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
-        aria-label="Mode and options"
-        title="Mode and options (Ctrl+G)"
-        className="flex h-4 shrink-0 cursor-pointer items-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <SlidersHorizontalIcon className="size-3" aria-hidden />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" className="w-64">
-        {settings.map((setting, at) => {
-          const pending = session.choices.find(
-            (one) => (one.option_id ?? null) === setting.optionId && !one.error,
-          )
-          return (
-            <div key={setting.optionId ?? ""}>
-              {at > 0 ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuRadioGroup
-                aria-label={setting.name}
-                value={setting.current}
-                onValueChange={(value) => onChoose(setting.optionId, value as string)}
-              >
-                <p className="px-1.5 py-1 text-xs text-muted-foreground">{setting.name}</p>
-                {setting.values.map((one) => (
-                  <DropdownMenuRadioItem key={one.value} value={one.value} closeOnClick>
-                    {one.name}
-                    {pending?.value === one.value ? (
-                      <span className="text-status-warn-fg">· pending</span>
-                    ) : null}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </div>
-          )
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
 
 /** A pending choice, and a refused one with its reason beside the value that stays. */
 export function SessionChoices({ session }: { session: SessionState }) {
