@@ -19,6 +19,7 @@ tests:
   - crates/ariadne-daemon/src/scheduler/tasks.rs
   - crates/ariadne-daemon/tests/it/pull_requests.rs
   - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
+  - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
   - crates/ariadne-daemon/tests/it/pull_request_detail_skip.rs
   - crates/ariadne-daemon/tests/it/pull_request_lists.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
@@ -309,6 +310,8 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     Reads at the same time wait for one fetch, and each gets its answer.
     A read that goes away does not stop that fetch.
     Each read takes the head from the worktree, so a new commit shows in the next read.
+    A diff or a tree read with no live session needs a fetch only where the repository has no copy of the base (029 rule 12).
+    That fetch, and the one for an explanation in a cut worktree (044 rule 4), are shared too.
 
 ## HTTP
 
@@ -755,6 +758,8 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - Rule 27, a failed fetch stands too, and the read takes the refs on disk:
   `pull_request_base_fetch.rs::a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk`,
   `base_fetch.rs::tests::a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time`.
+- Rule 27, reads and starts with no worktree:
+  `pull_request_reviews.rs::reads_with_no_worktree_share_one_fetch_of_the_base`.
 - A checkout with no such remote reads the refs on disk:
   `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
 

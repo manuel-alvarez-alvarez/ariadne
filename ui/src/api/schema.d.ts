@@ -2414,11 +2414,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The change under review, read in the reviewer session's worktree (029):
-         *     `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
-         *     given. The base is the remote's copy of the base branch where the
-         *     checkout holds one, else the local branch. The request's explainer reads
-         *     the whole change as its explanation started on it (044).
+         * The change of the request (029): `git diff <base>...<head>`, or
+         *     `git diff <since>..<head>` where `since` is given, read where
+         *     [`read_change`] finds it. The base is the remote's copy of the base branch
+         *     where the checkout holds one, else the local branch. The request's
+         *     explainer reads the whole change as its explanation started on it (044).
          */
         get: operations["pull-requests_diff"];
         put?: never;
@@ -2457,7 +2457,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the request's change: a fresh explainer session
-         *     in the worktree of its live reviewer, or of the task that opened it.
+         *     in the worktree of its reviewer, or of the task that opened it, or in one
+         *     cut at the head of the request.
          */
         post: operations["explanations_start_of_pull_request"];
         delete?: never;
@@ -10992,6 +10993,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     explanations_of_pull_request: {
@@ -11054,7 +11061,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no worktree or model */
+            /** @description one runs already, there is no model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11111,6 +11118,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11206,6 +11219,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

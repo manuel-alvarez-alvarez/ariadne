@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
 use crate::common::{Harness, TIMEOUT, acp, eventually, get, post, sh};
 use crate::pull_request_reviews::{
-    PIN, Shown, ask_review, checkout, idle_session, push, repository, script, the_request,
+    PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
 };
 use ariadne_store::AgentSession;
 
@@ -182,7 +182,11 @@ async fn a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk() {
     assert_eq!(r.fetches(), 1);
 
     sh(&r.path, "git update-ref -d refs/remotes/origin/main");
-    r.h.error(get(&r.uri("diff")), StatusCode::CONFLICT).await;
+    r.h.error(
+        get_as(&r.uri("diff"), &r.reviewer.id),
+        StatusCode::BAD_GATEWAY,
+    )
+    .await;
     assert_eq!(r.fetches(), 1);
 }
 

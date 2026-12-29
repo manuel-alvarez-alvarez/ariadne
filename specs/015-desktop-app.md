@@ -3490,9 +3490,15 @@ content blocks that are not text.
        The walkthrough of rule 133 uses this hook.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
-       that the change shows while a review or babysit session runs, with the
-       panel's Start review action beside it, and reads nothing for a request
-       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+       "The repository holds no commit of this request", with the panel's
+       Start review action beside it:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       Any other refusal, as the range error of 029 rule 12, shows the daemon's reason with a retry:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::shows the daemon's reason for a range it cannot tell, not that no commit is held`.
+       The browser reads nothing for a request Ariadne holds no row of, and
+       says that the change shows after a review or babysit session starts:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.
+       Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
        refresh the tree, the open file's diff and the files read of a task.
      - A pull request reads its tree, stat, diff and files again when its tab
@@ -4750,11 +4756,12 @@ content blocks that are not text.
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request,
-  says the change shows while a session runs with Start review beside it,
-  and reads nothing for a request Ariadne holds no row of
+- The pull request panel's Changes tab mounts the browser on the request. On
+  a `409` it says that the repository holds no commit of the request, with Start
+  review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
-  `::says the change shows while a session runs, with Start review beside it`,
+  `::says that the repository holds no commit of the request, with Start review beside it`,
+  `::shows the daemon's reason for a range it cannot tell, not that no commit is held`,
   `::reads no change of a request Ariadne does not work on, and says why`).
 - The Terminal setting starts what the user picked and nothing else, with each
   argument whole
