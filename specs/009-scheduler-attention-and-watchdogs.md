@@ -370,7 +370,9 @@ the ACP runtime that takes a prompt (021).
     the agent of a column, a reviewer and a keeper count.
     At the limit, no start of rule 53 occurs. An agent with no turn gets none
     from the scheduler: no column, no news of its request, no review round and
-    no nudge. While it waits for a place, it is not flagged stalled.
+    no nudge. While its nudge waits for a place, it is not flagged stalled and
+    not relaunched. Once there is a place, it gets that nudge first, however
+    long it waited. The quiet clock (rule 9) then starts again from the nudge.
     An agent that takes the place of its own earlier session needs no second
     place. A turn that a person or a post gives does not wait, but it counts.
     The daemon never stops or pauses an agent to come below the limit.
@@ -441,6 +443,8 @@ the ACP runtime that takes a prompt (021).
   A turn for a revived agent:
   `pull_request_babysit::the_news_for_a_revived_keeper_waits_for_a_place_under_the_agent_limit`
   and `agent_starts::the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit`.
+  A nudge that waits past the relaunch time:
+  `agent_starts::a_nudge_that_waits_past_the_relaunch_time_under_the_agent_limit_is_still_sent`.
 - Rule 55: `agent_starts::waiting_work_starts_with_the_next_column_and_then_the_oldest_task`,
   `agent_starts::a_new_task_that_wakes_the_scheduler_gives_way_to_one_that_waits`,
   `scheduler::starts::tests::work_under_way_ranks_before_older_new_work`,

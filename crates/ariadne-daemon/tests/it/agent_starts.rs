@@ -510,9 +510,10 @@ async fn the_relaunch_of_a_quiet_agent_waits_for_the_pacing() {
 }
 
 /// A revived agent says running and has no turn. Its nudge waits for a place
-/// under the limit, and it is not flagged stalled while it waits.
-#[tokio::test]
-async fn the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit() {
+/// under the limit, past each time in `quiet`. It gets that nudge once there
+/// is a place, and is not flagged stalled or relaunched instead. Its silence
+/// then counts from the nudge.
+async fn the_nudge_waits_for_a_place(quiet: &[i64]) {
     let h = paced_harness(Duration::ZERO).await;
     push_agent_limit(&h, 1).await;
     let release = h.at("release");
@@ -526,24 +527,47 @@ async fn the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit() 
     until_started(&h, &[&tasks[0], &tasks[1]]).await;
 
     revive(&h, &agent).await;
+    let launch = h.store.get_session(&agent.id).await.unwrap().launch_id;
     let told = h.prompts_to(&agent).len();
     let quiet_for = async |secs: i64| {
         h.backdate(&["last_activity_at", "launched_at"], &agent, secs + 5)
             .await;
     };
-    for secs in [QUIET_FLAG_SECS, QUIET_NUDGE_SECS] {
-        quiet_for(secs).await;
-        full_pass(&h).await;
-        assert_eq!(h.prompts_to(&agent).len(), told, "quiet for {secs} s");
+    let is_left_alone = async |prompts: usize, when: &str| {
         let session = h.store.get_session(&agent.id).await.unwrap();
-        assert_eq!(session.attention_reason(), None, "quiet for {secs} s");
+        assert_eq!(h.prompts_to(&agent).len(), prompts, "{when}");
+        assert_eq!(session.attention_reason(), None, "{when}");
+        assert_eq!(session.launch_id, launch, "{when}");
+    };
+    for secs in quiet {
+        quiet_for(*secs).await;
+        full_pass(&h).await;
+        is_left_alone(told, &format!("waits, quiet for {secs} s")).await;
     }
 
+    sample(&h, CALM);
     std::fs::write(&release, "").unwrap();
     eventually(TIMEOUT, "the nudge", async || {
         h.prompts_to(&agent).len() == told + 1
+            && h.session_status(&agent).await == SessionStatus::Idle
     })
     .await;
+    is_left_alone(told + 1, "nudged").await;
+
+    // The row is as old as before the nudge.
+    quiet_for(*quiet.last().unwrap()).await;
+    full_pass(&h).await;
+    is_left_alone(told + 1, "just after the nudge").await;
+}
+
+#[tokio::test]
+async fn the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit() {
+    the_nudge_waits_for_a_place(&[QUIET_NUDGE_SECS, QUIET_FLAG_SECS]).await;
+}
+
+#[tokio::test]
+async fn a_nudge_that_waits_past_the_relaunch_time_under_the_agent_limit_is_still_sent() {
+    the_nudge_waits_for_a_place(&[QUIET_NUDGE_SECS, QUIET_FLAG_SECS, QUIET_RELAUNCH_SECS]).await;
 }
 
 /// The settings file holds the limit. Left out, it is not set.
