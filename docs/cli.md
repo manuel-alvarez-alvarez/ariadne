@@ -383,7 +383,8 @@ cursor.
 
 | Key, in the input | What it does |
 | --- | --- |
-| Enter | Sends what you typed, or answers the permission question on screen |
+| Enter | Sends what you typed, or answers the permission question on screen. During a turn, the prompt waits in the queue |
+| Ctrl-S | Sends what you typed now. It does the same as Enter between turns and for a permission or a question |
 | Shift+Enter, Alt+Enter, Ctrl-J | Starts a new line without sending. Shift+Enter needs a terminal that reports it through the kitty keyboard protocol; Alt+Enter and Ctrl-J work in every terminal |
 | `\` then Enter | Removes the final backslash and starts a new line without sending |
 | ↑, ↓ | Moves by a wrapped row; at the first or last row, moves through prompt history |
@@ -412,7 +413,10 @@ daemon.
 
 A typed prompt shows with its bar straight away. Until a turn holds it, it
 carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
-turn to end. A prompt the daemon refuses leaves the queue, and the reason
+turn to end. Press Ctrl-S instead of Enter to send it now. The bottom rule of
+the input box then names what happens: `ctrl-s steer` puts the message into the
+running turn, and `ctrl-s interrupt and send` cancels the turn first. With an
+empty box, Ctrl-S does nothing. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
 is shown twice.
@@ -451,6 +455,32 @@ An agent that supports steering takes the text into its turn and goes on. The
 turn of any other agent is cancelled, and the text is its next prompt, before
 each queued message. `send_now` in the `session` of
 `GET /v1/sessions/{id}/trajectory` tells which: `steer` or `interrupt`.
+
+### Attach images and files over HTTP
+
+Add `attachments` to the body of `POST /v1/sessions/{id}/console/input`, at most
+8 of them:
+
+```json
+{
+  "text": "Match this layout",
+  "attachments": [
+    { "type": "image", "mime_type": "image/png", "data": "<base64>" },
+    { "type": "file", "path": "src/layout.css" }
+  ]
+}
+```
+
+An image takes at most 1 MiB of base64. `prompt_capabilities` in the `session`
+of `GET /v1/sessions/{id}/trajectory` tells whether the agent takes images. An
+agent that does not refuses the input with `409`.
+
+A file path is relative to the working directory of the session, and must stay
+inside it. The agent gets the text of a file of up to 256 KiB where it supports
+that. It gets a link to a larger file, a file that is not text, or a directory.
+
+`GET /v1/sessions/{id}/console/files?query=layout` lists up to 50 paths that
+match.
 
 ### Cancel a subagent over HTTP
 
@@ -516,6 +546,19 @@ terminal, the exact call and the picked choice always stay in sight. Where
 they do not fit, the console says `the call does not fit · a taller terminal
 answers it`, and Enter does nothing until the terminal is taller. See [Permission
 modes](permissions.md).
+
+When the agent of a session needs a login, the console shows a `◇ login` view
+at the end of the transcript. It shows why, and each login method of the
+agent. Do one of these:
+
+- Pick an agent method with the arrows or its number, and press Enter, or click it.
+- For a terminal method, run the shown command on the shown host. Then pick `Retry`.
+- After a login outside the console, pick `Retry`.
+
+The input box must be empty for these keys. The console never runs a command.
+A failed login shows its reason, and the methods stay. The view closes after
+the login.
+
 When an agent asks you a question, it uses the question tool of its own
 client: the question, the options you can pick, the option it recommends
 first, and why. The console draws the question as a form above the input,

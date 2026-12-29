@@ -403,7 +403,11 @@ pub(super) async fn route(
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let bytes = axum::body::to_bytes(request.into_body(), 2 * 1024 * 1024)
+    let limit = match suffix {
+        "console/input" => super::attachments::MAX_INPUT_BODY,
+        _ => 2 * 1024 * 1024,
+    };
+    let bytes = axum::body::to_bytes(request.into_body(), limit)
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?
         .to_vec();

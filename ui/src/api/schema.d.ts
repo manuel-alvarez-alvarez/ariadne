@@ -2955,6 +2955,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/console/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The paths in the working directory of a session that match a query, for
+         *     `@` completion: the files that Git does not ignore, and their
+         *     directories.
+         */
+        get: operations["sessions_console_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/console/input": {
         parameters: {
             query?: never;
@@ -2972,6 +2993,9 @@ export interface paths {
          *     running and sent the moment it ends. With `delivery: "now"`, a turn that
          *     runs takes the text at once where the agent steers; elsewhere the turn is
          *     cancelled and the text goes out before each queued prompt (021, rule 28).
+         *
+         *     `attachments` go with the text, wherever it goes (021, rule 29). A
+         *     pending permission request takes none, so it refuses the input.
          *
          *     Both halves of "live" matter: the row's status, because a finished
          *     session takes no more input, and the runtime itself, which has no agent to
@@ -4445,6 +4469,14 @@ export interface components {
         ConsoleCancelRequest: {
             subagent_id?: string | null;
         };
+        /** @description What `GET /v1/sessions/{id}/console/files` answers. */
+        ConsoleFilesDto: {
+            /**
+             * @description Relative to the working directory of the session, the best match
+             *     first: at most 50. A directory ends in `/`.
+             */
+            paths: string[];
+        };
         /**
          * @description Body of `POST /v1/sessions/{id}/console/input`.
          *
@@ -4454,6 +4486,8 @@ export interface components {
          *     turn to take the text instead.
          */
         ConsoleInputRequest: {
+            /** @description The images and files that go with the text, in order: at most 8. */
+            attachments?: components["schemas"]["InputAttachment"][];
             /** @description What a turn that runs does with the text. A request without it queues. */
             delivery?: components["schemas"]["InputDelivery"];
             text: string;
@@ -5540,6 +5574,20 @@ export interface components {
             skipped_permissions: number;
             state: components["schemas"]["SyncState"];
         };
+        /** @description An image or a file that goes with console input. */
+        InputAttachment: {
+            /** @description The bytes in base64, at most 1 MiB of it. */
+            data: string;
+            /** @description An `image/*` type. */
+            mime_type: string;
+            /** @enum {string} */
+            type: "image";
+        } | {
+            /** @description Relative to the working directory of the session, and inside it. */
+            path: string;
+            /** @enum {string} */
+            type: "file";
+        };
         /**
          * @description When console input reaches an agent whose turn runs. Between turns both
          *     values send the text the same way.
@@ -6084,6 +6132,15 @@ export interface components {
          * @enum {string}
          */
         PressureLevel: "ok" | "warn" | "hold";
+        /**
+         * @description What an agent takes in a prompt beside text and links. Both are false
+         *     until its launch reports them.
+         */
+        PromptCapabilitiesDto: {
+            /** @description The content of a file, rather than a link to it. */
+            embedded_context: boolean;
+            image: boolean;
+        };
         PromptDto: {
             /**
              * @description The seat brief of this prompt: the one `content` carries ahead of
@@ -6747,6 +6804,8 @@ export interface components {
             mode?: components["schemas"]["ModeStateDto"] | null;
             /** @description The current value of the model config option, else the stored model. */
             model: string | null;
+            /** @description What console input can attach for the agent. */
+            prompt_capabilities: components["schemas"]["PromptCapabilitiesDto"];
             /** @description The turn that runs now, if one does. */
             running_turn_id?: string | null;
             seat: components["schemas"]["Seat"] | null;
@@ -7480,7 +7539,6 @@ export interface components {
          */
         ToolCallDetailDto: {
             detail: components["schemas"]["ToolDetailDto"];
-            terminal?: components["schemas"]["CommandDetailDto"] | null;
             /**
              * Format: int64
              * @description The `detail_rev` of the step this detail stands at.
@@ -7491,6 +7549,7 @@ export interface components {
             kind?: string | null;
             raw?: components["schemas"]["RawToolDto"] | null;
             status: components["schemas"]["ToolCallStatus"];
+            terminal?: components["schemas"]["CommandDetailDto"] | null;
             title: string;
             tool_call_id: string;
         };
@@ -11960,6 +12019,44 @@ export interface operations {
             };
         };
     };
+    sessions_console_files: {
+        parameters: {
+            query?: {
+                /** @description Text the path contains, case-insensitive. Empty matches every path. */
+                query?: string;
+            };
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleFilesDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No agent runs for the session */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     sessions_console_input: {
         parameters: {
             query?: never;
@@ -11978,6 +12075,13 @@ export interface operations {
         responses: {
             /** @description Permission answer or prompt accepted */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An attachment cannot be sent */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

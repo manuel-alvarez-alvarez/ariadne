@@ -11,9 +11,9 @@ use ratatui::widgets::{Clear, Paragraph};
 use serde_json::Value;
 
 use ariadne_api::trajectory::{
-    CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
-    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
-    ToolCallStatus, TurnDto, TurnState,
+    CompactionStatus, ContentBlockDto, LoginMethodKind, MAIN_LANE, NoteSeverity,
+    PermissionOptionDto, PermissionState, PermissionStepDto, QuestionState, QuestionStepDto,
+    SendNow, StepDto, SubagentStepDto, ToolCallStatus, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -56,6 +56,8 @@ const PROMPT_FOLD: usize = 12;
 const PROMPT_KEEP: usize = 8;
 /// The label in the rule over a pending permission.
 const PERMISSION_LABEL: &str = "permission";
+/// The label in the rule over the login view.
+const LOGIN_LABEL: &str = "login";
 /// The tag of a permission option whose answer holds after this call.
 const LASTING: &str = "remembered";
 /// What the permission bar says where the call and the picked option do not
@@ -255,6 +257,9 @@ impl App {
             self.zone == Zone::Input && !self.keys_open && self.picker.is_none(),
             self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
+        if let Some(hint) = self.send_hint() {
+            draw_footer(frame, input_area, hint);
+        }
         frame.render_widget(
             Paragraph::new(self.status_row(width, second.is_none())),
             bottom_area,
@@ -460,9 +465,10 @@ impl App {
         if let Some(subagent) = self.shown_subagent() {
             self.tab_rows(subagent, width, &mut rows);
             self.notice_rows(width, &mut rows);
+            self.login_rows(width, &mut rows);
             return rows;
         }
-        if self.turns().is_empty() && self.pending.is_empty() {
+        if self.turns().is_empty() && self.pending.is_empty() && self.login().is_none() {
             for line in EMPTY {
                 rows.push(Row::of(Line::styled(wrap::clip(line, width), DIM), None));
             }
@@ -478,7 +484,78 @@ impl App {
             ));
         }
         self.notice_rows(width, &mut rows);
+        self.login_rows(width, &mut rows);
         rows
+    }
+
+    /// The login the session waits for: why, each terminal method with the
+    /// command to run on the host, and last the options, so that they are on
+    /// the screen at the end of the transcript.
+    fn login_rows(&self, width: usize, rows: &mut Vec<Row>) {
+        let (Some(login), Some(view)) = (self.login(), self.view.as_ref()) else {
+            return;
+        };
+        let width = width.max(1);
+        let block = |text: &str, indent: &str, style: Style| {
+            let mut lines = markdown::plain(text, width.saturating_sub(indent.len()), style);
+            for line in &mut lines {
+                line.spans.insert(0, Span::raw(indent.to_string()));
+            }
+            lines
+        };
+        gap(rows);
+        let mut lines = vec![bar_rule(LOGIN_LABEL, width)];
+        lines.extend(block("The agent needs you to log in.", "  ", QUESTION));
+        if let Some(report) = &self.login.report {
+            lines.extend(block(&report.reason, "    ", FAIL));
+        }
+        let host = &view.session().host;
+        for method in &login.methods {
+            if method.kind != LoginMethodKind::Terminal {
+                continue;
+            }
+            lines.extend(block(&method.name, "  ", Style::new()));
+            if let Some(description) = &method.description {
+                lines.extend(block(description, "    ", DIM));
+            }
+            if let Some(command) = &method.command {
+                let run = format!("run on host {host}, then retry:");
+                lines.extend(block(&run, "    ", DIM));
+                lines.extend(block(command, "      ", FILE_STYLE));
+            }
+        }
+        if self.login.sent.is_some() {
+            lines.extend(block("the login request is sent", "  ", DIM));
+        }
+        let first = rows.len();
+        rows.extend(lines.into_iter().map(|line| Row::of(line, None)));
+        rows[first].block = Some(Block::Login);
+
+        let methods = login
+            .methods
+            .iter()
+            .filter(|method| method.kind == LoginMethodKind::Agent)
+            .map(|method| (method.name.as_str(), method.description.as_deref()))
+            .chain([("Retry · after you log in", None)]);
+        let count = super::login::options(login).len();
+        for (at, (name, description)) in methods.enumerate() {
+            let (mark, style) = match at == self.login.picked.min(count - 1) {
+                true => (theme::OPTION_PICKED, PICKED),
+                false => (theme::OPTION_IDLE, Style::new()),
+            };
+            let mut option = block(&format!("{}. {name}", at + 1), "    ", style);
+            if let Some(first) = option.first_mut() {
+                first.spans[0] = Span::raw("  ");
+                first.spans.insert(1, Span::styled(mark, style));
+            }
+            if let Some(description) = description {
+                option.extend(block(description, "       ", DIM));
+            }
+            rows.extend(option.into_iter().map(|line| Row {
+                choice: Some(Choice::Login(at)),
+                ..Row::of(line, None)
+            }));
+        }
     }
 
     /// What the console says about a post that did not arrive, in every
@@ -732,7 +809,11 @@ impl App {
         // Text appends update the message step between turn headers.
         let live_answer = if turn.state == TurnState::Running {
             turn.steps.iter().rev().find_map(|step| match step {
-                StepDto::Message(message) if message.lane == MAIN_LANE => Some(message),
+                StepDto::Message(message)
+                    if message.lane == MAIN_LANE && message.source.is_none() =>
+                {
+                    Some(message)
+                }
                 _ => None,
             })
         } else {
@@ -1225,6 +1306,20 @@ impl App {
         )
     }
 
+    /// What Ctrl-S does with the draft while a turn runs. Between turns it
+    /// is Enter, and with a permission or a question it answers.
+    fn send_hint(&self) -> Option<&'static str> {
+        let view = self.view.as_ref()?;
+        if !self.live || !self.running() || self.permission().is_some() || self.question().is_some()
+        {
+            return None;
+        }
+        Some(match view.session().send_now {
+            SendNow::Steer => "ctrl-s steer",
+            SendNow::Interrupt => "ctrl-s interrupt and send",
+        })
+    }
+
     /// Row 2, under row 1: where the session sits and runs, its model and
     /// mode, and its context, tokens and cost. `None` where the session is
     /// not read yet or no fact fits.
@@ -1318,6 +1413,20 @@ impl App {
         shown.extend(lines.into_iter().skip(from).take(room));
         frame.render_widget(Paragraph::new(Text::from(shown)), over);
     }
+}
+
+/// Write `hint` into the bottom rule of the input box `area`, one column
+/// from its right end. A rule with no room for it shows no part of it.
+fn draw_footer(frame: &mut Draw, area: Rect, hint: &str) {
+    let hint = format!(" {hint} ");
+    let width = u16::try_from(wrap::width(&hint)).unwrap_or(u16::MAX);
+    if area.height == 0 || width.saturating_add(2) > area.width {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(Line::styled(hint, DIM)),
+        Rect::new(area.right() - width - 1, area.bottom() - 1, width, 1),
+    );
 }
 
 /// The indent of a key, the columns it is padded to, and the gap between
@@ -1426,6 +1535,15 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Login",
+        &[
+            ("↑ ↓", "pick a method, empty box"),
+            ("1-9", "pick the method of that number"),
+            ("enter", "start the picked method, empty box"),
+            ("click", "start that method"),
+        ],
+    ),
+    (
         "Question",
         &[
             ("↑ ↓", "pick a choice"),
@@ -1467,6 +1585,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
             ("ctrl-g", "pick the mode and the options"),
+            ("ctrl-s", "send now: steer, or interrupt and send"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
@@ -2337,6 +2456,10 @@ impl App {
 
     fn whole_step_lines(&self, step: &StepDto, item: &Item, width: usize, rows: &mut Vec<Row>) {
         match step {
+            StepDto::Message(message) if message.source.is_some() => {
+                let said = text(&message.content);
+                self.message_rows(&theme::USER_ACTOR, &said, width, rows);
+            }
             StepDto::Message(message) => {
                 gap(rows);
                 for mut line in content_lines(&self.markdown, &message.content, prose(width)) {

@@ -412,6 +412,44 @@ async fn typed_keys_and_enter_reach_the_stub_agent_as_a_prompt() {
         .await;
 }
 
+/// Ctrl-S in the socket sends the typed message into the turn that runs: the
+/// agent that steers takes it, and the footer names the action first.
+#[tokio::test]
+async fn ctrl_s_sends_the_typed_message_into_the_running_turn() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let finish = agent_dir.path().join("finish");
+    let mut scripted = script();
+    scripted["initialize_meta"] = json!({"steering": {"supported": true}});
+    scripted["steers"] = json!([{"result": {"outcome": "injected"}}]);
+    scripted["prompts"] = json!([{"wait_for": finish, "stop_reason": "end_turn"}]);
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    let address = serve(&h).await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    client
+        .read_until("the footer of the running turn", |screen| {
+            screen.contains("ctrl-s steer")
+        })
+        .await;
+
+    for character in "use tabs".chars() {
+        client.key(TerminalKey::Char(character)).await;
+    }
+    client.ctrl('s').await;
+
+    eventually(TIMEOUT, "the message to reach the running turn", || async {
+        stub.calls_of("_session/steering").len() == 1
+    })
+    .await;
+    assert_eq!(
+        stub.calls_of("_session/steering")[0]["prompt"][0]["text"],
+        "use tabs"
+    );
+    std::fs::write(&finish, "go").unwrap();
+}
+
 /// A pending permission question is drawn as the picker, and the keys that
 /// choose an option answer it: the agent gets the option, and the flag comes
 /// down.
@@ -1038,6 +1076,57 @@ async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
         vec![json!({"sessionId": "c1"})]
     );
     assert_eq!(h.session_status(&session).await, SessionStatus::Idle);
+}
+
+/// The console the daemon hosts shows the login methods, starts the picked
+/// one, shows why it failed, and closes the view after a login.
+#[tokio::test]
+async fn the_terminal_logs_the_agent_in_with_the_picked_method() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([
+        {"id": "decline", "name": "Decline"},
+        {"id": "browser", "name": "Browser"},
+    ]);
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness()
+        .home(home_with_stub(&dir, &stub))
+        .discover_agents()
+        .await;
+    discovery_settled(&h, &stub).await;
+    let cast = acp_cast(&h).await;
+    h.store
+        .transition_task(&cast.task.id, TaskStatus::Ready, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    let session = h.start_agent(&cast.task, "develop").await;
+    let address = serve(&h).await;
+    let mut client = Client::open(address, &session.id, 100, 40).await;
+    client
+        .read_until("the login methods", |screen| screen.contains("1. Decline"))
+        .await;
+
+    client.key(TerminalKey::Enter).await;
+    client
+        .read_until("the reason of the failed login", |screen| {
+            screen.contains("Login was declined") && screen.contains("2. Browser")
+        })
+        .await;
+
+    client.key(TerminalKey::Down).await;
+    client.key(TerminalKey::Enter).await;
+    eventually(TIMEOUT, "the picked method to authenticate", || async {
+        stub.calls_of("authenticate")
+            .iter()
+            .any(|call| call["methodId"] == "browser")
+    })
+    .await;
+    client
+        .read_until("the login view to close", |screen| {
+            !screen.lines().any(|row| row.contains("2. Browser"))
+        })
+        .await;
 }
 
 /// An agent that opens the terminal of its own session cannot change its mode

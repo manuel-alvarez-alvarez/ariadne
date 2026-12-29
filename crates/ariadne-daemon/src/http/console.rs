@@ -19,7 +19,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use ariadne_api::events::AgentEventDto;
 use ariadne_api::sessions::{
-    ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest, InputDelivery,
+    ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest, InputAttachment, InputDelivery,
 };
 use ariadne_store::StoreError;
 
@@ -377,6 +377,9 @@ impl Resync {
 /// runs takes the text at once where the agent steers; elsewhere the turn is
 /// cancelled and the text goes out before each queued prompt (021, rule 28).
 ///
+/// `attachments` go with the text, wherever it goes (021, rule 29). A
+/// pending permission request takes none, so it refuses the input.
+///
 /// Both halves of "live" matter: the row's status, because a finished
 /// session takes no more input, and the runtime itself, which has no agent to
 /// hand a prompt to for a session whose process is gone.
@@ -391,13 +394,14 @@ impl Resync {
     request_body = ConsoleInputRequest,
     params(("id" = String, Path, description = "session id")),
     responses((status = 204, description = "Permission answer or prompt accepted"),
+        (status = 400, description = "An attachment cannot be sent"),
         (status = 404), (status = 409)))]
 pub(super) async fn input(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<ConsoleInputRequest>,
 ) -> ApiResult<StatusCode> {
-    take_input(&state, &id, req.text, req.delivery).await?;
+    take_input(&state, &id, req.text, req.delivery, req.attachments).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -409,6 +413,7 @@ pub(super) async fn take_input(
     id: &str,
     text: String,
     delivery: InputDelivery,
+    attachments: Vec<InputAttachment>,
 ) -> ApiResult<()> {
     let session = state.store.get_session(id).await?;
     if !session.status().is_live() {
@@ -417,12 +422,13 @@ pub(super) async fn take_input(
             session.status
         )));
     }
+    let attachments = super::attachments::blocks(state, id, attachments).await?;
     // Typed text selects an option of a pending permission, or else waits
     // as a prompt: `send_input` decides which.
     state
         .launcher
         .acp
-        .send_input(id, text, delivery)
+        .send_input(id, text, attachments, delivery)
         .await
         .map_err(|e| ApiError::conflict(e.to_string()))?;
     state.store.clear_session_attention(id).await?;
