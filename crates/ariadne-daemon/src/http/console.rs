@@ -439,7 +439,7 @@ pub(super) async fn take_input(
 }
 
 /// Take a queued console message back: the agent never gets it (021, rule
-/// 29). The answer holds its text, for a client that edits it.
+/// 31). The answer holds its text, for a client that edits it.
 #[utoipa::path(delete, path = "/v1/sessions/{id}/console/queue/{message_id}", tag = "sessions",
     operation_id = "console_queue_remove",
     params(("id" = String, Path, description = "session id"),
@@ -502,7 +502,7 @@ pub(super) async fn move_queued_to(
         .map_err(|e| ApiError::conflict(e.to_string()))
 }
 
-/// Send one queued console message now (021, rules 28 and 29).
+/// Send one queued console message now (021, rules 28 and 31).
 #[utoipa::path(post, path = "/v1/sessions/{id}/console/queue/{message_id}/send",
     tag = "sessions", operation_id = "console_queue_send",
     params(("id" = String, Path, description = "session id"),

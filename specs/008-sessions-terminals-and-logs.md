@@ -798,7 +798,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
 56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
     `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
     `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
-58. Rule 73, the empty box: `ariadne-console::app::tests::ctrl_s_on_an_empty_box_sends_the_first_queued_message`, `::ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing`, `::ctrl_s_on_an_empty_box_starts_no_login`.
+58. Rule 73, the empty box: `ariadne-console::app::tests::ctrl_s_on_an_empty_box_sends_the_first_queued_message`, `::ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing`, `::ctrl_s_sends_no_queued_message_while_a_question_or_a_permission_waits`, `::ctrl_s_on_an_empty_box_starts_no_login`.
     Rule 73, the key: `ariadne-console::app::tests::ctrl_s_sends_the_draft_now_and_enter_queues_it`, `::ctrl_s_sends_the_draft_from_the_transcript_zone_too`, `::ctrl_s_between_turns_sends_as_enter_does`, `::ctrl_s_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does`, `::a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue`, `::ctrl_s_answers_a_pending_permission_as_enter_does_and_shows_no_hint`, `::ctrl_s_answers_an_open_question_as_enter_does_and_shows_no_hint`.
     The terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_s_sends_the_typed_message_into_the_running_turn`.
     The hint: `ariadne-console::app::tests::the_footer_names_what_ctrl_s_does_while_a_turn_runs`, `::a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it`.

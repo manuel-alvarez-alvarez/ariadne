@@ -782,6 +782,34 @@ fn ctrl_s_on_an_empty_box_sends_the_first_queued_message() {
 }
 
 #[test]
+fn ctrl_s_sends_no_queued_message_while_a_question_or_a_permission_waits() {
+    let waiting = |frame: Frame| {
+        let Frame::Snapshot(mut snapshot, place) = frame else {
+            panic!("a snapshot opens the console");
+        };
+        snapshot.session.queued = vec![QueuedMessageDto {
+            id: "q1".into(),
+            text: "first".into(),
+        }];
+        let mut app = App::new("s1");
+        app.frame(Frame::Snapshot(snapshot, place));
+        app
+    };
+
+    let mut unread = waiting(asking());
+    assert_eq!(unread.event(ctrl('s')), Action::None);
+
+    let mut blank = waiting(asking());
+    blank.questions_read(vec![form()]);
+    blank.input.pull("  ");
+    assert_eq!(blank.event(ctrl('s')), Action::None);
+
+    let turn = running("t1", "Work", vec![permission()]);
+    let asked = Frame::Snapshot(Box::new(snapshot(1, vec![turn])), None);
+    assert_eq!(waiting(asked).event(ctrl('s')), Action::None);
+}
+
+#[test]
 fn ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing() {
     let mut app = queueing(&[]);
 
