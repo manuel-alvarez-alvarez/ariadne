@@ -79,8 +79,10 @@ fn non_empty(s: &str) -> Option<String> {
 
 /// Expand one instrument's aggregated data into the flat points the store
 /// writes: one per gauge/sum data point, three per histogram bucket plus
-/// its `_sum` and `_count`.
+/// its `_sum` and `_count`. Each point takes `ts`, the one time of the export:
+/// the store reads the points of one time as one export (033, rule 3a).
 fn collect_points<T: AsF64>(
+    ts: &str,
     name: &str,
     description: &str,
     unit: &str,
@@ -91,7 +93,6 @@ fn collect_points<T: AsF64>(
     let description = non_empty(description);
     match data {
         MetricData::Gauge(gauge) => {
-            let ts = system_time_to_rfc3339(gauge.time());
             for point in gauge.data_points() {
                 out.push(MetricPoint {
                     name: name.to_string(),
@@ -99,13 +100,12 @@ fn collect_points<T: AsF64>(
                     unit: unit.clone(),
                     description: description.clone(),
                     labels: metric_labels_to_json(point.attributes()),
-                    timestamp: ts.clone(),
+                    timestamp: ts.to_string(),
                     value: point.value().as_f64(),
                 });
             }
         }
         MetricData::Sum(sum) => {
-            let ts = system_time_to_rfc3339(sum.time());
             for point in sum.data_points() {
                 out.push(MetricPoint {
                     name: name.to_string(),
@@ -113,13 +113,12 @@ fn collect_points<T: AsF64>(
                     unit: unit.clone(),
                     description: description.clone(),
                     labels: metric_labels_to_json(point.attributes()),
-                    timestamp: ts.clone(),
+                    timestamp: ts.to_string(),
                     value: point.value().as_f64(),
                 });
             }
         }
         MetricData::Histogram(histogram) => {
-            let ts = system_time_to_rfc3339(histogram.time());
             for point in histogram.data_points() {
                 let labels = metric_labels_to_json(point.attributes());
                 let bounds: Vec<f64> = point.bounds().collect();
@@ -140,7 +139,7 @@ fn collect_points<T: AsF64>(
                         unit: unit.clone(),
                         description: description.clone(),
                         labels: bucket_labels,
-                        timestamp: ts.clone(),
+                        timestamp: ts.to_string(),
                         value: cumulative as f64,
                     });
                 }
@@ -150,7 +149,7 @@ fn collect_points<T: AsF64>(
                     unit: unit.clone(),
                     description: description.clone(),
                     labels: labels.clone(),
-                    timestamp: ts.clone(),
+                    timestamp: ts.to_string(),
                     value: point.sum().as_f64(),
                 });
                 out.push(MetricPoint {
@@ -159,7 +158,7 @@ fn collect_points<T: AsF64>(
                     unit: unit.clone(),
                     description: description.clone(),
                     labels,
-                    timestamp: ts.clone(),
+                    timestamp: ts.to_string(),
                     value: point.count() as f64,
                 });
             }
@@ -176,11 +175,13 @@ impl PushMetricExporter for StoreMetricExporter {
             .get(&Key::new("service.name"))
             .map(|v| v.as_str().into_owned());
 
+        let ts = system_time_to_rfc3339(SystemTime::now());
         let mut points = Vec::new();
         for scope_metrics in metrics.scope_metrics() {
             for metric in scope_metrics.metrics() {
                 match metric.data() {
                     AggregatedMetrics::F64(data) => collect_points(
+                        &ts,
                         metric.name(),
                         metric.description(),
                         metric.unit(),
@@ -188,6 +189,7 @@ impl PushMetricExporter for StoreMetricExporter {
                         &mut points,
                     ),
                     AggregatedMetrics::U64(data) => collect_points(
+                        &ts,
                         metric.name(),
                         metric.description(),
                         metric.unit(),
@@ -195,6 +197,7 @@ impl PushMetricExporter for StoreMetricExporter {
                         &mut points,
                     ),
                     AggregatedMetrics::I64(data) => collect_points(
+                        &ts,
                         metric.name(),
                         metric.description(),
                         metric.unit(),
@@ -235,6 +238,9 @@ impl PushMetricExporter for StoreMetricExporter {
 
 #[cfg(test)]
 mod tests {
+    use ariadne_store::telemetry::TimeRange;
+    use opentelemetry::metrics::MeterProvider;
+    use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
     use serde_json::json;
 
     use super::*;
@@ -261,5 +267,45 @@ mod tests {
                 "exported_exported___resource_service_name__": "spoofed",
             })
         );
+    }
+
+    /// Each instrument has a collection time of its own in the SDK. The store
+    /// reads the points of one time as one export, so two times would end
+    /// each series at each export.
+    #[tokio::test]
+    async fn every_instrument_of_one_export_has_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+            .await
+            .unwrap();
+        let reader = PeriodicReader::builder(StoreMetricExporter::new(store.clone())).build();
+        let provider = SdkMeterProvider::builder().with_reader(reader).build();
+        let meter = provider.meter("test");
+        // Many instruments, so their collections cross a millisecond.
+        for n in 0..2000 {
+            meter
+                .u64_counter(format!("counter_{n}"))
+                .build()
+                .add(1, &[]);
+        }
+        // Kept until the read: dropping the provider exports once more.
+        let _provider = tokio::task::spawn_blocking(move || {
+            provider.force_flush().unwrap();
+            provider
+        })
+        .await
+        .unwrap();
+
+        let mut times = std::collections::BTreeSet::new();
+        for series in store.list_series(&[]).await.unwrap() {
+            let range = TimeRange {
+                since: "2000-01-01T00:00:00Z".into(),
+                until: "2999-01-01T00:00:00Z".into(),
+            };
+            for sample in store.read_samples(&series.id, range).await.unwrap() {
+                times.insert(sample.ts);
+            }
+        }
+        assert_eq!(times.len(), 1, "{times:?}");
     }
 }

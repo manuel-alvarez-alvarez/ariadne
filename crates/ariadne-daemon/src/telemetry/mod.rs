@@ -122,11 +122,9 @@ impl Telemetry {
 }
 
 /// The label key each stored metric point carries its resource's
-/// `service.name` under. The `__` prefix is Prometheus's reserved one, so no
-/// conventional attribute takes it; the metric exporter moves aside an
-/// attribute that does, and the query routes (034) read the service from
-/// this key alone.
-pub(crate) const RESOURCE_SERVICE_LABEL: &str = "__resource_service_name__";
+/// `service.name` under. The metric exporter moves aside an attribute that
+/// takes it, and the query routes (034) read the service from this key alone.
+pub(crate) use ariadne_store::telemetry::RESOURCE_SERVICE_LABEL;
 
 /// `key` with `exported_` added until `taken` holds no such key: where a
 /// label that must not be overwritten moves to, the Prometheus way.

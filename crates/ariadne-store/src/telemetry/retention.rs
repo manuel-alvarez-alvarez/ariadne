@@ -5,7 +5,7 @@
 //! way `crate::Store`'s
 //! checkpoint runs off a daemon clock rather than off the commit path.
 
-use super::metrics::rollup_old_samples_in_transaction;
+use super::metrics::{delete_samples_before, rollup_old_samples_in_transaction};
 use super::{TelemetryStore, normalize_timestamp};
 use crate::Result;
 
@@ -52,11 +52,7 @@ impl TelemetryStore {
                 std::future::ready(()),
             )
             .await?;
-            let deleted_samples = sqlx::query("DELETE FROM metric_samples WHERE ts < ?")
-                .bind(&samples_before)
-                .execute(&mut *connection)
-                .await?
-                .rows_affected();
+            let deleted_samples = delete_samples_before(&mut connection, &samples_before).await?;
             let deleted_logs = sqlx::query("DELETE FROM log_records WHERE ts < ?")
                 .bind(&logs_before)
                 .execute(&mut *connection)
@@ -358,5 +354,69 @@ mod tests {
         assert_eq!(rollup.count, 4);
         assert_eq!(rollup.first, 0.0);
         assert_eq!(rollup.last, 4.0);
+    }
+
+    /// Rule 4a: the value of a series that does not change is older than the
+    /// raw retention, and every read within it still needs it.
+    #[tokio::test]
+    async fn retention_keeps_the_value_of_an_unchanged_series() {
+        let (_dir, store) = store().await;
+        let export = |ts: &str| MetricPoint {
+            name: "x".to_string(),
+            kind: MetricKind::Gauge,
+            unit: None,
+            description: None,
+            labels: json!({}),
+            timestamp: ts.to_string(),
+            value: 4.0,
+        };
+        for day in ["01", "02", "03", "04"] {
+            let ts = format!("2026-01-{day}T12:00:00.000Z");
+            store.write_metrics(&[export(&ts)]).await.unwrap();
+        }
+        let retire = async |before: &str| {
+            store
+                .enforce_retention(
+                    "2026-02-01T00:00:00Z",
+                    before,
+                    "2025-01-01T00:00:00Z",
+                    "2025-01-01T00:00:00Z",
+                )
+                .await
+                .unwrap()
+        };
+        let read = async || {
+            let id = store.list_series(&[]).await.unwrap()[0].id.clone();
+            let range = super::super::metrics::TimeRange {
+                since: "2026-01-01T00:00:00Z".to_string(),
+                until: "2026-02-01T00:00:00Z".to_string(),
+            };
+            store
+                .read_samples(&id, range)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|sample| (sample.ts[..10].to_string(), sample.value))
+                .collect::<Vec<_>>()
+        };
+        let days = |days: &[&str]| {
+            days.iter()
+                .map(|day| (format!("2026-01-{day}"), 4.0))
+                .collect::<Vec<_>>()
+        };
+
+        retire("2026-01-02T00:00:00Z").await;
+        assert_eq!(read().await, days(&["02", "03", "04"]));
+        retire("2026-01-04T00:00:00Z").await;
+        assert_eq!(read().await, days(&["04"]));
+
+        // With no export within the retention, the series holds nothing:
+        // the next export stores its value again.
+        retire("2026-01-05T00:00:00Z").await;
+        store
+            .write_metrics(&[export("2026-01-06T12:00:00.000Z")])
+            .await
+            .unwrap();
+        assert_eq!(read().await, days(&["06"]));
     }
 }

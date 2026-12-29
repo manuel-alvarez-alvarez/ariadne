@@ -191,6 +191,65 @@ async fn an_instant_query_answers_a_vector_under_prometheus_names() {
     assert_eq!(p50["result"][0]["value"][1], "1.5");
 }
 
+/// The store keeps only the changes of a series (033, rule 3a), so a query
+/// must read each export in between, and no point after the series is gone.
+#[tokio::test]
+async fn an_unchanged_series_answers_as_if_each_export_was_stored() {
+    let h = harness().await;
+    let tokens = |seat: &str, minute: i64| {
+        point(
+            "ariadne.tokens",
+            MetricKind::Counter,
+            Some("{token}"),
+            json!({"seat": seat}),
+            60 * minute,
+            5.0,
+        )
+    };
+    // Ten exports of one value. The reviewer's series leaves after three.
+    for minute in 0..10 {
+        let mut export = vec![tokens("agent", minute)];
+        if minute < 3 {
+            export.push(tokens("reviewer", minute));
+        }
+        h.telemetry_store.write_metrics(&export).await.unwrap();
+    }
+
+    let values = async |query: &str, time: i64| {
+        let time = at(time);
+        let request = get(&uri("/api/v1/query", &[("query", query), ("time", &time)]));
+        ok(&h, request).await["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| {
+                (
+                    result["metric"]["seat"].as_str().unwrap().to_string(),
+                    result["value"][1].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let of = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(seat, value)| (seat.to_string(), value.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let mut counts = values("count_over_time(ariadne_tokens_total[10m])", 540).await;
+    counts.sort();
+    assert_eq!(counts, of(&[("agent", "10"), ("reviewer", "3")]));
+    let mut increases = values("increase(ariadne_tokens_total[10m])", 540).await;
+    increases.sort();
+    assert_eq!(increases, of(&[("agent", "0"), ("reviewer", "0")]));
+    // Four minutes after the last export, and six after it.
+    assert_eq!(
+        values("ariadne_tokens_total", 780).await,
+        of(&[("agent", "5")])
+    );
+    assert_eq!(values("ariadne_tokens_total", 900).await, of(&[]));
+}
+
 #[tokio::test]
 async fn a_form_posted_range_query_answers_a_matrix_per_step() {
     let h = harness().await;
