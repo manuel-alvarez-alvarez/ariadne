@@ -26,10 +26,12 @@ export interface WorktreeSubject {
 export function worktreeTreeQueryOptions({ kind, id, host }: WorktreeSubject) {
   return queryOptions({
     queryKey: kind === "task" ? qk.tasks.tree(host, id) : qk.pullRequests.tree(host, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       kind === "task"
-        ? unwrap(api(host).GET("/v1/tasks/{id}/tree", { params: { path: { id } } }))
-        : unwrap(api(host).GET("/v1/pull-requests/{id}/tree", { params: { path: { id } } })),
+        ? unwrap(api(host).GET("/v1/tasks/{id}/tree", { params: { path: { id } }, signal }))
+        : unwrap(
+            api(host).GET("/v1/pull-requests/{id}/tree", { params: { path: { id } }, signal }),
+          ),
   })
 }
 
@@ -38,14 +40,18 @@ export function worktreeFileQueryOptions({ kind, id, host }: WorktreeSubject, pa
   return queryOptions({
     queryKey:
       kind === "task" ? qk.tasks.file(host, id, path) : qk.pullRequests.file(host, id, path),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       kind === "task"
         ? unwrap(
-            api(host).GET("/v1/tasks/{id}/files", { params: { path: { id }, query: { path } } }),
+            api(host).GET("/v1/tasks/{id}/files", {
+              params: { path: { id }, query: { path } },
+              signal,
+            }),
           )
         : unwrap(
             api(host).GET("/v1/pull-requests/{id}/files", {
               params: { path: { id }, query: { path } },
+              signal,
             }),
           ),
   })
@@ -55,17 +61,19 @@ export function worktreeFileQueryOptions({ kind, id, host }: WorktreeSubject, pa
 export function worktreeStatQueryOptions({ kind, id, host }: WorktreeSubject) {
   return queryOptions({
     queryKey: kind === "task" ? qk.tasks.stat(host, id) : qk.pullRequests.stat(host, id),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (await (kind === "task"
         ? unwrap(
             api(host).GET("/v1/tasks/{id}/diff", {
               params: { path: { id }, query: { stat: true } },
+              signal,
               parseAs: "text",
             }),
           )
         : unwrap(
             api(host).GET("/v1/pull-requests/{id}/diff", {
               params: { path: { id }, query: { stat: true } },
+              signal,
               parseAs: "text",
             }),
           ))) ?? "",
@@ -84,17 +92,19 @@ export function worktreeDiffQueryOptions({ kind, id, host }: WorktreeSubject, pa
   return queryOptions({
     queryKey:
       kind === "task" ? qk.tasks.diff(host, id, path) : qk.pullRequests.diff(host, id, path),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (await (kind === "task"
         ? unwrap(
             api(host).GET("/v1/tasks/{id}/diff", {
               params: { path: { id }, query: { path } },
+              signal,
               parseAs: "text",
             }),
           )
         : unwrap(
             api(host).GET("/v1/pull-requests/{id}/diff", {
               params: { path: { id }, query: { path } },
+              signal,
               parseAs: "text",
             }),
           ))) ?? "",
@@ -160,8 +170,10 @@ function taskRequestQueryOptions(host: Host, task: string) {
 function commentsQueryOptions(host: Host, id: string) {
   return queryOptions({
     queryKey: qk.pullRequests.comments(host, id),
-    queryFn: () =>
-      unwrap(api(host).GET("/v1/pull-requests/{id}/comments", { params: { path: { id } } })),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api(host).GET("/v1/pull-requests/{id}/comments", { params: { path: { id } }, signal }),
+      ),
   })
 }
 

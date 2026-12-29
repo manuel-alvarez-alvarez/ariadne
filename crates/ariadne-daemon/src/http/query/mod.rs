@@ -412,6 +412,16 @@ async fn matched(state: &AppState, params: &Params) -> Result<Vec<promql::Entry>
         )),
     };
     let entries = promql::catalog(&state.telemetry_store).await?;
+    let mut bounded = match bounds {
+        None => None,
+        Some((start, end)) => {
+            let samples = state
+                .telemetry_store
+                .sample_reader(promql::discovery_span(start, end))
+                .map_err(|error| QueryError(error.to_string()))?;
+            Some((start, end, samples))
+        }
+    };
     let mut out = Vec::new();
     for entry in entries {
         let named = selectors.is_empty()
@@ -421,8 +431,8 @@ async fn matched(state: &AppState, params: &Params) -> Result<Vec<promql::Entry>
         if !named {
             continue;
         }
-        if let Some((start, end)) = bounds
-            && !promql::has_points(&state.telemetry_store, &entry.id, start, end).await?
+        if let Some((start, end, samples)) = &mut bounded
+            && !promql::has_points(&state.telemetry_store, samples, &entry.id, *start, *end).await?
         {
             continue;
         }

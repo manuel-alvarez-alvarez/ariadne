@@ -24,6 +24,10 @@ labels, and a value at a point in time. A histogram is stored the
 Prometheus way, as three ordinary series sharing a name stem: `<name>_bucket`
 (one series per upper bound, labelled `le`), `<name>_sum` and `<name>_count`.
 
+The store writes a sample only when the value of a series changes. A query
+reads a missing sample as "no change" ([spec 033](../specs/033-telemetry.md),
+rule 3a).
+
 Both flow through the [OpenTelemetry](https://opentelemetry.io) SDK rather
 than being written straight to the store: the daemon bridges `tracing` into
 an `SdkLoggerProvider`, and sets an `SdkMeterProvider` as the process's
@@ -36,12 +40,13 @@ with no daemon work waiting on either.
 
 `telemetry_db_path` in `config.toml` sets where the database lives (default
 `<home>/telemetry.db`); see [Configuration](configuration.md). An hourly job
-rolls every raw metric sample older than an hour into an hourly summary
+rolls the metric values older than an hour into an hourly summary
 (min, max, sum, count, first, last). It keeps the raw samples too, and only
 deletes each kind of record once its own cutoff has passed:
 
 - `telemetry_samples_days` (default 7) — raw metric samples, including
-  samples already represented in an hourly rollup.
+  samples already represented in an hourly rollup. A series that still holds
+  its value keeps it past this cutoff.
 - `telemetry_logs_days` (default 14) — log records.
 - `telemetry_rollups_days` (default 365) — hourly metric rollups.
 

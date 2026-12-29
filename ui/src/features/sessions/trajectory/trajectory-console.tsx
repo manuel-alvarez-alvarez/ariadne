@@ -571,10 +571,11 @@ function TrajectoryPane({
   const mention = offers && !matching ? mentionAt(draft, cursor) : undefined
   const files = useQuery({
     queryKey: qk.sessions.files(host, sessionId, mention?.query ?? ""),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api(host).GET("/v1/sessions/{id}/console/files", {
           params: { path: { id: sessionId }, query: { query: mention?.query ?? "" } },
+          signal,
         }),
       ),
     enabled: mention !== undefined,

@@ -1441,6 +1441,48 @@ async fn reconnect_keeps_the_live_relay_place_when_the_forced_setting_changes() 
     runtime.kill_and_wait(&session.id).await;
 }
 
+/// The end of a session leaves none of the relay frames its daemon processed,
+/// those of the agent's last words too, and its turns read as before.
+#[tokio::test]
+async fn an_ended_session_keeps_no_processed_relay_frame_and_the_same_turns() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["relay_parent"] = json!(true);
+    scripted["prompts"] = json!([{"updates":[{"sessionUpdate":"agent_message_chunk",
+        "content":{"type":"text","text":"said"}}]}]);
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness()
+        .home(registry_home(&stub))
+        .session_place("tmux")
+        .await;
+    let _cleanup = common::RelayCleanup(h.launcher.cfg.root.clone());
+    let cast = acp_cast(&h).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    eventually(TIMEOUT, "the turn to end", || async {
+        h.session_status(&session).await == SessionStatus::Idle
+    })
+    .await;
+    let launch = h.store.get_session(&session.id).await.unwrap().launch_id;
+    let launch = launch.unwrap();
+    let processed = async || {
+        let outputs = h.store.relay_outputs(&session.id, &launch).await.unwrap();
+        outputs.iter().filter(|output| output.processed).count()
+    };
+    eventually(TIMEOUT, "the frames of the turn processed", || async {
+        processed().await > 0
+    })
+    .await;
+    let path = format!("/v1/sessions/{}/trajectory", session.id);
+    let before: Value = h.get(&path).await;
+
+    h.launcher.kill_session(&session.id).await.unwrap();
+    h.launcher.acp.kill_and_wait(&session.id).await;
+
+    assert_eq!(processed().await, 0);
+    let after: Value = h.get(&path).await;
+    assert_eq!(after["turns"], before["turns"]);
+}
+
 #[tokio::test]
 async fn reconnect_restores_offline_text_usage_and_an_answered_permission_without_repeating_input()
 {
