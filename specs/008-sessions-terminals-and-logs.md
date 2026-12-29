@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -584,6 +584,16 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 69. An `explainer` session belongs to one explanation of a task or a pull request (044). It runs once.
     A resume and a model switch of it are refused.
+70. `Ctrl-G` opens a picker of the mode and the config options of the session
+    (021, rule 26), over the screen.
+    - It lists the mode first, then each option that has values, each with
+      its current value. The mode takes its values from the option of
+      category `mode`, else from the ACP session modes.
+    - `↑↓` and `j k` move. Enter opens the values of a setting, and Enter on a
+      value chooses it and closes the picker. Escape goes back, then closes.
+    - A row above the input shows each pending choice, and each refused one
+      with its reason and the value that stays. Escape puts a refused one away.
+    - A value shows as current when the agent confirms it.
 
 ## Acceptance criteria
 
@@ -690,6 +700,9 @@ Number selection and question navigation use
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
+56. Rule 70: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
+    `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
+    `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
 
 ## Sources
 

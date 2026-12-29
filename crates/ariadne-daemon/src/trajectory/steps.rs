@@ -530,6 +530,9 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
             .filter_map(config_option_of)
             .collect();
     }
+    if let Some(choices) = display.get("choices") {
+        session.choices = serde_json::from_value(choices.clone()).unwrap_or_default();
+    }
     if let Some(title) = display.get("title") {
         session.title = title.as_str().map(str::to_string);
     }

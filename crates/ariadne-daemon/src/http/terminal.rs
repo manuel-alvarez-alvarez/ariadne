@@ -388,6 +388,15 @@ impl Host for Posts {
             .map_err(|error| error.body.error.message)
     }
 
+    async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
+        self.state
+            .launcher
+            .acp
+            .choose(&self.id, option_id, value)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     async fn cancel(&self) {
         // A turn that ended between the key and the cancel has nothing to
         // cancel, and says so with a conflict: not a failure of the console.

@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-11
+updated: 2026-12-29
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -11,6 +11,7 @@ tests:
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/acp_items.rs
   - crates/ariadne-daemon/tests/it/acp_state.rs
+  - crates/ariadne-daemon/tests/it/session_choices.rs
   - crates/ariadne-daemon/src/http/classify.rs
   - crates/ariadne-daemon/tests/it/events.rs
   - crates/ariadne-daemon/tests/it/metrics.rs
@@ -721,6 +722,30 @@ it leaves nothing to delete.
       an earlier release has none and gets no call, because a relay
       reconnect repeats the setup that the relay recorded.
     - No other agent gets this call.
+26. A user changes the mode and the config options of a live session with
+    `POST /v1/sessions/{id}/config`, body `{option_id, value}`. A null
+    `option_id` names the mode.
+    - Only the user may call it: an agent session gets `403`. A mode decides
+      which calls the agent approves by itself.
+    - The daemon answers `202`. A session with no running agent, an option
+      the agent does not offer, or a value it does not offer gets `409`.
+    - A choice of an option goes to the agent as
+      `session/set_config_option`. A mode goes the same way to the option of
+      category `mode` that offers the value. With no such option, it goes as
+      `session/set_mode`.
+    - The choice waits in the queue of a model switch, ahead of the next
+      prompt. A choice made during a turn so goes out when the turn ends.
+    - The display state (rule 24) holds `choices`, each `{id, option_id,
+      value, error}`. A choice with no `error` is pending. A confirmed choice
+      leaves the list, and its value shows in `config_options` or `mode`. A
+      refused choice stays with the reason, and the old value stays. A new
+      choice of the same setting replaces it.
+    - A daemon that reconnects to a relay drops the pending choices, whose
+      queue went with the old daemon.
+    - A choice changes no pin and no staffing (011). The next launch runs on
+      the pin.
+    - A mode the user chose stays after `finalize_plan` (rule 22). A new model
+      reads the seat brief again, as after a switch.
 
 ## Acceptance criteria
 
@@ -1208,6 +1233,17 @@ it leaves nothing to delete.
   `::cancelling_an_ended_subagent_is_refused`,
   `::cancelling_a_subagent_that_does_not_advertise_cancel_is_refused`,
   `ariadne-daemon::acp_subagents::tests::a_child_may_be_cancelled_only_while_running_and_advertising_it`).
+- Rule 26: a chosen option goes to the agent, shows once confirmed and
+  changes no pin and no staffing
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::a_chosen_option_goes_to_the_agent_and_shows_once_confirmed`). A mode
+  goes as `session/set_mode` or as `session/set_config_option`
+  (`crates/ariadne-daemon/tests/it/session_choices.rs::an_agent_with_modes_only_takes_a_mode_as_set_mode`,
+  `::an_agent_with_a_mode_option_takes_a_mode_as_set_config_option`). A choice
+  during a turn is pending until the turn ends
+  (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A refused one
+  says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
+  user chooses, among what the agent offers
+  (`::only_the_user_chooses_and_only_what_the_agent_offers`).
 
 ## Known gap
 

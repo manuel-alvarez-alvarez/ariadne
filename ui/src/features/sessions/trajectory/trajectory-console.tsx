@@ -342,6 +342,7 @@ function TrajectoryPane({
   const [away, setAway] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [keysOpen, setKeysOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   /** The prompts sent here: the history holds them until a turn does. */
   const [sent, setSent] = useState<string[]>([])
   /** Where the box stands in the prompt history, and the draft that Down brings back. */
@@ -980,6 +981,18 @@ function TrajectoryPane({
     )
   }, [host, sessionId])
 
+  /** Choose the mode (`optionId` null) or a config option; the session state says how it ends. */
+  function chooseSetting(optionId: string | null, value: string) {
+    unwrap(
+      api(host).POST("/v1/sessions/{id}/config", {
+        params: { path: { id: sessionId } },
+        body: { option_id: optionId, value },
+      }),
+    ).catch((error) =>
+      toast.error("Could not change the session", { description: describeError(error) }),
+    )
+  }
+
   function answer(permission: string, optionId: string) {
     // Kept with the session, so a pane mounted again holds it too.
     const owner = keyRef.current
@@ -1404,6 +1417,13 @@ function TrajectoryPane({
       }
     }
     const onKeys = (event: globalThis.KeyboardEvent) => rootKeys.current.onTranscriptKey(event)
+    // Ctrl+G opens the mode and the options, from every zone.
+    const onSettings = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "g" || !event.ctrlKey) return
+      if (event.metaKey || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      setSettingsOpen(true)
+    }
     // The cursor starts on the newest item, as the terminal's Tab gives it.
     const onFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.getAttribute("role") === "log")
@@ -1415,11 +1435,13 @@ function TrajectoryPane({
     }
     el.addEventListener("keydown", onKey)
     el.addEventListener("keydown", onKeys)
+    el.addEventListener("keydown", onSettings)
     el.addEventListener("focusin", onFocus)
     el.addEventListener("click", onClick)
     return () => {
       el.removeEventListener("keydown", onKey)
       el.removeEventListener("keydown", onKeys)
+      el.removeEventListener("keydown", onSettings)
       el.removeEventListener("focusin", onFocus)
       el.removeEventListener("click", onClick)
     }
@@ -1715,6 +1737,11 @@ function TrajectoryPane({
         }
         session={sessionState}
         onKeys={() => setKeysOpen(true)}
+        settings={
+          live
+            ? { open: settingsOpen, onOpenChange: setSettingsOpen, onChoose: chooseSetting }
+            : undefined
+        }
       />
       <KeysOverlay open={keysOpen} onOpenChange={setKeysOpen} />
       {session ? (

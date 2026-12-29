@@ -83,6 +83,10 @@ pub struct SessionStateDto {
     pub title: Option<String>,
     pub mode: Option<ModeStateDto>,
     pub config_options: Vec<ConfigOptionDto>,
+    /// The choices of a user that the agent has not confirmed.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub choices: Vec<SessionChoiceDto>,
     pub context: Option<ContextWindowDto>,
     pub usage: TokenUsageDto,
     pub cost: Option<CostDto>,
@@ -119,6 +123,18 @@ pub struct SessionStateDto {
 /// The host of a state that names none: the daemon's own.
 fn local_host() -> String {
     LOCAL_HOST.into()
+}
+
+/// A mode or config option a user chose: pending until the agent confirms
+/// it, or refused with the reason.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SessionChoiceDto {
+    pub id: String,
+    /// The id of the config option; null for the mode.
+    pub option_id: Option<String>,
+    pub value: String,
+    /// Why the agent refused the value; null while the choice is pending.
+    pub error: Option<String>,
 }
 
 /// The session's mode and the modes the agent offers.

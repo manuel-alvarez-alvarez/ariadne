@@ -794,7 +794,7 @@ struct RunningAgent {
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
     prompts: mpsc::UnboundedSender<Prompt>,
-    switches: mpsc::UnboundedSender<ConfigSwitch>,
+    switches: mpsc::UnboundedSender<Change>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
     /// every untold piece of news again, and one already queued here is not
@@ -818,6 +818,15 @@ struct RunningAgent {
     /// Closes once the driver has killed and reaped the child: what a
     /// relaunch waits on, so that two agents never serve one conversation.
     ended: Reaped,
+}
+
+/// What waits for the driver to be between turns, in order, ahead of the
+/// next prompt.
+enum Change {
+    /// A switch of the seat's pin.
+    Pin(ConfigSwitch),
+    /// A mode or config option the user chose.
+    Choice(ariadne_store::SessionChoice),
 }
 
 struct ConfigSwitch {
@@ -1314,17 +1323,87 @@ impl AcpRuntime {
         };
         let (done, result) = oneshot::channel();
         let mid_turn = turn.lock().await.running;
-        switches.send(ConfigSwitch {
+        switches.send(Change::Pin(ConfigSwitch {
             model: model.to_string(),
             effort: effort.map(str::to_string),
             done,
-        })?;
+        }))?;
         if mid_turn {
             return Ok(());
         }
         result
             .await
             .map_err(|_| anyhow!("the ACP agent ended before changing its pin"))?
+    }
+
+    /// Queue the user's choice of a mode (`option_id` none) or of a config
+    /// option, and show it as pending (021 rule 26). The driver takes it
+    /// between turns, and the session state says how it ended.
+    ///
+    /// Errs where no agent runs for the session, or the agent does not offer
+    /// the value.
+    pub(crate) async fn choose(
+        &self,
+        session_id: &str,
+        option_id: Option<String>,
+        value: String,
+    ) -> Result<()> {
+        let (switches, launch_id, task_id, turn) = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            let agent = running
+                .get(session_id)
+                .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+            (
+                agent.switches.clone(),
+                agent.launch_id.clone(),
+                agent.task_id.clone(),
+                agent.turn.clone(),
+            )
+        };
+        let state = self.inner.store.session_display_state(session_id).await?;
+        let options = reported_options(&state);
+        let offered = match chosen_option(&options, option_id.as_deref(), &value) {
+            Some(option) => select_values(option).contains(&value.as_str()),
+            None => {
+                option_id.is_none()
+                    && state.mode.as_ref().is_some_and(|modes| {
+                        modes.available.iter().any(|mode| mode["id"] == *value)
+                    })
+            }
+        };
+        if !offered {
+            let what = match &option_id {
+                Some(id) => format!("option `{id}`"),
+                None => "the mode".to_string(),
+            };
+            bail!("the agent does not offer `{value}` for {what}");
+        }
+        let choice = ariadne_store::SessionChoice {
+            id: new_id(),
+            option_id,
+            value,
+            error: None,
+        };
+        let agent_session = turn.lock().await.agent_session.clone();
+        let sink = EventSink {
+            effect: None,
+            runtime: self.clone(),
+            session_id: session_id.to_string(),
+            launch_id,
+            task_id,
+            agent_session: Arc::new(OnceLock::new()),
+            console: self.console_of(session_id),
+        };
+        let pending = choice.clone();
+        sink.update_display(&json!(agent_session), &["choices"], |state| {
+            state
+                .choices
+                .retain(|held| held.option_id != pending.option_id);
+            state.choices.push(pending);
+        })
+        .await;
+        switches.send(Change::Choice(choice))?;
+        Ok(())
     }
 
     /// End the `plan` mode the session's launch set: `finalize_plan`
@@ -2308,7 +2387,7 @@ impl AcpRuntime {
         io: DriverIo,
         stopped: oneshot::Receiver<()>,
         prompts: mpsc::UnboundedReceiver<Prompt>,
-        switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+        switches: mpsc::UnboundedReceiver<Change>,
     ) {
         let active_turn = io
             .relay
@@ -4204,7 +4283,7 @@ async fn run_protocol(
     cwd: &Path,
     config: &LaunchConfig,
     prompts: mpsc::UnboundedReceiver<Prompt>,
-    switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+    switches: mpsc::UnboundedReceiver<Change>,
 ) -> Result<()> {
     if rpc.effects.is_some() {
         rpc.sink.effect = Some(crate::acp_recovery::Effect {
@@ -4374,7 +4453,7 @@ async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
     mut prompts: mpsc::UnboundedReceiver<Prompt>,
-    mut switches: mpsc::UnboundedReceiver<ConfigSwitch>,
+    mut switches: mpsc::UnboundedReceiver<Change>,
     mut options: Vec<v1::SessionConfigOption>,
 ) -> Result<()> {
     // Once the console side is gone there is nothing left to queue, but the
@@ -4384,12 +4463,21 @@ async fn serve_with_input(
     let mut console_open = true;
     let mut switches_open = true;
     let closing = rpc.closing.clone();
+    // A choice that was pending when an earlier daemon let go of this agent
+    // went with that daemon's queue.
+    if rpc.reconnected {
+        rpc.sink
+            .update_display(&json!(session_id), &["choices"], |state| {
+                state.choices.retain(|choice| choice.error.is_some());
+            })
+            .await;
+    }
     loop {
         tokio::select! {
             biased;
             change = switches.recv(), if switches_open && !closing.load(Ordering::SeqCst) => {
                 match change {
-                    Some(change) => {
+                    Some(Change::Pin(change)) => {
                         rpc.answered_options = None;
                         let result = async {
                             options = set_pinned_option(rpc, session_id, options.clone(), &["model"], &["model"], "model", &change.model).await?;
@@ -4416,6 +4504,9 @@ async fn serve_with_input(
                         }
                         let _ = change.done.send(result);
                     }
+                    Some(Change::Choice(choice)) => {
+                        apply_choice(rpc, session_id, &mut options, choice).await;
+                    }
                     None => switches_open = false,
                 }
             }
@@ -4436,6 +4527,148 @@ async fn serve_with_input(
             () = rpc.connection.incoming_closed() => return Ok(()),
         }
     }
+}
+
+/// The config options as the agent last reported them.
+fn reported_options(state: &ariadne_store::SessionDisplayState) -> Vec<v1::SessionConfigOption> {
+    state
+        .config_options
+        .iter()
+        .filter_map(|option| serde_json::from_value(option.clone()).ok())
+        .collect()
+}
+
+/// The config option a choice sets: the one of `option_id`, else for the
+/// mode the option of category `mode` that offers `value`. A mode with no
+/// such option is an ACP session mode.
+fn chosen_option<'a>(
+    options: &'a [v1::SessionConfigOption],
+    option_id: Option<&str>,
+    value: &str,
+) -> Option<&'a v1::SessionConfigOption> {
+    match option_id {
+        Some(id) => options.iter().find(|option| option.id.0.as_ref() == id),
+        None => find_config_option(options, &["mode"], &[])
+            .filter(|option| select_values(option).contains(&value)),
+    }
+}
+
+/// Send a user's choice to the agent and record how it ended (021 rule 26):
+/// a confirmed one leaves the pending choices and shows as the current value,
+/// and a refused one stays with its reason beside the old value.
+async fn apply_choice(
+    rpc: &mut Rpc,
+    session_id: &str,
+    options: &mut Vec<v1::SessionConfigOption>,
+    choice: ariadne_store::SessionChoice,
+) {
+    let state = match rpc
+        .sink
+        .runtime
+        .inner
+        .store
+        .session_display_state(&rpc.sink.session_id)
+        .await
+    {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::warn!(session = %rpc.sink.session_id, %error, "reading the choice's options failed");
+            return;
+        }
+    };
+    let reported = reported_options(&state);
+    if !reported.is_empty() {
+        *options = reported;
+    }
+    let value = choice.value.clone();
+    let option = chosen_option(options, choice.option_id.as_deref(), &value)
+        .map(|option| (option.id.clone(), option.category.clone()));
+    let is_mode = choice.option_id.is_none()
+        || matches!(
+            option,
+            Some((_, Some(v1::SessionConfigOptionCategory::Mode)))
+        );
+    let is_model = matches!(
+        option,
+        Some((_, Some(v1::SessionConfigOptionCategory::Model)))
+    );
+    let mut answered = None;
+    let result = match option {
+        Some((config_id, _)) => {
+            let request = v1::SetSessionConfigOptionRequest::new(
+                session_id.to_string(),
+                config_id.clone(),
+                v1::SessionConfigOptionValue::value_id(value.clone()),
+            );
+            match rpc.call("session/set_config_option", request).await {
+                Ok(response) => {
+                    if !response.config_options.is_empty() {
+                        answered = Some(option_values(&response.config_options));
+                        *options = response.config_options;
+                    }
+                    let held = options.iter().find(|held| held.id == config_id);
+                    match held.and_then(|held| Some((held, current_value(held)?))) {
+                        Some((held, settled))
+                            if settled != value && !respelled(held, &value, settled) =>
+                        {
+                            Err(anyhow!(
+                                "the agent kept `{settled}` when asked for `{value}`"
+                            ))
+                        }
+                        _ => Ok(()),
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        None => {
+            let request = v1::SetSessionModeRequest::new(session_id.to_string(), value.clone());
+            rpc.call("session/set_mode", request).await.map(|_| ())
+        }
+    };
+    if result.is_ok() {
+        // The user's mode stands after the plan is finalized too.
+        if is_mode {
+            rpc.outbound
+                .plan_mode
+                .lock()
+                .expect("ACP plan mode lock")
+                .take();
+        }
+        // A new model reads the seat brief again, as after a switch.
+        if is_model {
+            rpc.brief = rpc.seat_brief.clone();
+        }
+    }
+    rpc.sink
+        .update_display(
+            &json!(session_id),
+            &["choices", "config_options", "mode"],
+            |state| {
+                if let Some(answered) = answered {
+                    state.config_options = answered;
+                }
+                match result {
+                    Ok(()) => {
+                        state.choices.retain(|held| held.id != choice.id);
+                        if is_mode
+                            && let Some(modes) = &mut state.mode
+                            && modes.available.iter().any(|mode| mode["id"] == *value)
+                        {
+                            modes.current_id = Some(value);
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(held) =
+                            state.choices.iter_mut().find(|held| held.id == choice.id)
+                        {
+                            held.error = Some(format!("{error:#}"));
+                        }
+                    }
+                }
+            },
+        )
+        .await;
 }
 
 /// Claim the delivery a prompt carries, right before the prompt goes out
@@ -4783,25 +5016,29 @@ async fn set_pinned_option(
 /// the hinted id is still offered beside the bare one, the bare one is a
 /// smaller context window, and a pin that lands on it did not land.
 fn respelled(option: &v1::SessionConfigOption, asked: &str, settled: &str) -> bool {
-    let v1::SessionConfigKind::Select(select) = &option.kind else {
-        return false;
-    };
-    let offered: Vec<&v1::SessionConfigSelectOption> = match &select.options {
-        v1::SessionConfigSelectOptions::Ungrouped(options) => options.iter().collect(),
-        v1::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| group.options.iter())
-            .collect(),
-        _ => Vec::new(),
-    };
     let unhinted = asked
         .strip_suffix(']')
         .and_then(|rest| rest.rsplit_once('['))
         .map(|(model, _)| model);
-    unhinted == Some(settled)
-        && !offered
+    unhinted == Some(settled) && !select_values(option).contains(&asked)
+}
+
+/// Every value a select option offers, across its groups.
+fn select_values(option: &v1::SessionConfigOption) -> Vec<&str> {
+    let v1::SessionConfigKind::Select(select) = &option.kind else {
+        return Vec::new();
+    };
+    match &select.options {
+        v1::SessionConfigSelectOptions::Ungrouped(options) => {
+            options.iter().map(|o| o.value.0.as_ref()).collect()
+        }
+        v1::SessionConfigSelectOptions::Grouped(groups) => groups
             .iter()
-            .any(|choice| choice.value.0.as_ref() == asked)
+            .flat_map(|group| group.options.iter())
+            .map(|o| o.value.0.as_ref())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What a select option is set to. A boolean one has no id to compare, and
@@ -4924,20 +5161,11 @@ fn mode_offer(
     agent_session: &str,
     wanted: &str,
 ) -> Option<ModeOffer> {
-    if let Some(option) = find_config_option(options, &["mode"], &[])
-        && let v1::SessionConfigKind::Select(select) = &option.kind
-    {
-        let offered: Vec<String> = match &select.options {
-            v1::SessionConfigSelectOptions::Ungrouped(options) => {
-                options.iter().map(|o| o.value.0.to_string()).collect()
-            }
-            v1::SessionConfigSelectOptions::Grouped(groups) => groups
-                .iter()
-                .flat_map(|group| group.options.iter())
-                .map(|o| o.value.0.to_string())
-                .collect(),
-            _ => Vec::new(),
-        };
+    if let Some(option) = find_config_option(options, &["mode"], &[]) {
+        let offered: Vec<String> = select_values(option)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
         if offered.iter().any(|mode| mode == wanted) {
             return Some(ModeOffer {
                 switch: ModeSwitch::ConfigOption(option.id.0.to_string()),

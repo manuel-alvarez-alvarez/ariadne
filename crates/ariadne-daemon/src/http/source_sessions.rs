@@ -258,6 +258,12 @@ pub(super) async fn route(
             "only the source orchestrator or user may control remote sessions",
         ));
     }
+    // The worker takes the forwarded call as the user's own.
+    if suffix == "config" && ctx.actor != ariadne_core::Actor::User {
+        return Err(ApiError::forbidden(
+            "only the user may change a session's mode or config options",
+        ));
+    }
     if request.method() != Method::GET
         && !matches!(suffix, "kill" | "console/cancel")
         && !reference.goal_id.is_empty()

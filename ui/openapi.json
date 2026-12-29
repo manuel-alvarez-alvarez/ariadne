@@ -5609,6 +5609,45 @@
         }
       }
     },
+    "/v1/sessions/{id}/config": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Change the mode or one config option of a live session.",
+        "description": "The choice is pending in the session's trajectory until the agent confirms\nit, or refused there with the reason. A choice made during a turn goes to\nthe agent once the turn ends. Only the user may choose: a mode decides\nwhich calls an agent approves by itself.",
+        "operationId": "set_session_config",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSessionConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The choice is on its way to the agent"
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/sessions/{id}/console/cancel": {
       "post": {
         "tags": [
@@ -6708,7 +6747,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, on the pin of the task's first column.",
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the pin\nof the task's first column.",
         "operationId": "start_of_task",
         "parameters": [
           {
@@ -6734,7 +6773,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or there is no change, worktree or model"
+            "description": "one runs already, there is no change or model, or no worktree can be cut"
           }
         }
       }
@@ -14402,6 +14441,36 @@
           "explainer"
         ]
       },
+      "SessionChoiceDto": {
+        "type": "object",
+        "description": "A mode or config option a user chose: pending until the agent confirms\nit, or refused with the reason.",
+        "required": [
+          "id",
+          "value"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the agent refused the value; null while the choice is pending."
+          },
+          "id": {
+            "type": "string"
+          },
+          "option_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the config option; null for the mode."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "SessionDto": {
         "type": "object",
         "required": [
@@ -14772,6 +14841,7 @@
         "required": [
           "status",
           "config_options",
+          "choices",
           "usage",
           "commands",
           "seat",
@@ -14795,6 +14865,13 @@
                 "type": "null"
               }
             ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionChoiceDto"
+            },
+            "description": "The choices of a user that the agent has not confirmed."
           },
           "commands": {
             "type": "array",
@@ -14950,6 +15027,27 @@
             ]
           }
         }
+      },
+      "SetSessionConfigRequest": {
+        "type": "object",
+        "description": "Change the mode or one config option of a live session. The agent's pin\nand the task's staffing do not change.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "option_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the config option (`config_options` of the trajectory);\nomitted or null = the session's mode."
+          },
+          "value": {
+            "type": "string",
+            "description": "One of the values the agent offers for it."
+          }
+        },
+        "additionalProperties": false
       },
       "SetTunnelRequest": {
         "type": "object",

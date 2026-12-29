@@ -2900,6 +2900,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the mode or one config option of a live session.
+         * @description The choice is pending in the session's trajectory until the agent confirms
+         *     it, or refused there with the reason. A choice made during a turn goes to
+         *     the agent once the turn ends. Only the user may choose: a mode decides
+         *     which calls an agent approves by itself.
+         */
+        post: operations["sessions_set_session_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/console/cancel": {
         parameters: {
             query?: never;
@@ -3396,7 +3419,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, on the pin of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the pin
+         *     of the task's first column.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -6465,6 +6489,18 @@ export interface components {
          * @enum {string}
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
+        /**
+         * @description A mode or config option a user chose: pending until the agent confirms
+         *     it, or refused with the reason.
+         */
+        SessionChoiceDto: {
+            /** @description Why the agent refused the value; null while the choice is pending. */
+            error?: string | null;
+            id: string;
+            /** @description The id of the config option; null for the mode. */
+            option_id?: string | null;
+            value: string;
+        };
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6607,6 +6643,8 @@ export interface components {
             /** @description The ACP agent id of the session, such as `claude-acp`. */
             agent: string;
             attention_reason?: components["schemas"]["AttentionReason"] | null;
+            /** @description The choices of a user that the agent has not confirmed. */
+            choices: components["schemas"]["SessionChoiceDto"][];
             /** @description The slash commands the agent offers now. */
             commands: components["schemas"]["CommandDto"][];
             config_options: components["schemas"]["ConfigOptionDto"][];
@@ -6662,6 +6700,19 @@ export interface components {
             /** @description The entry, as `GET /v1/models` spells its `id`. */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
+        };
+        /**
+         * @description Change the mode or one config option of a live session. The agent's pin
+         *     and the task's staffing do not change.
+         */
+        SetSessionConfigRequest: {
+            /**
+             * @description The id of the config option (`config_options` of the trajectory);
+             *     omitted or null = the session's mode.
+             */
+            option_id?: string | null;
+            /** @description One of the values the agent offers for it. */
+            value: string;
         };
         /** @description `PUT /v1/forge/tunnel`: turn the tunnel on or off. */
         SetTunnelRequest: {
@@ -11735,6 +11786,49 @@ export interface operations {
             };
         };
     };
+    sessions_set_session_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSessionConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice is on its way to the agent */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     sessions_console_cancel: {
         parameters: {
             query?: never;
@@ -12676,7 +12770,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no change, worktree or model */
+            /** @description one runs already, there is no change or model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;

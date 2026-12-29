@@ -178,6 +178,7 @@ export function aSnapshot(
       running_turn_id: turns.find((turn) => turn.state === "running")?.id ?? null,
       commands: [],
       config_options: [],
+      choices: [],
       usage: { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0 },
       seat: "agent",
       step: "develop",

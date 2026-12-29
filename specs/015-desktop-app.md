@@ -3370,6 +3370,15 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+135. The status rows of the console change the mode and the config options of a
+     live session (021, rule 26).
+     - A button at the start of row 2 opens a menu: the mode first, then each
+       option that has values, each value as a radio item. `Ctrl+G` opens it
+       from the console. The arrow keys and Enter pick.
+     - A line under the rows shows each pending choice, and each refused one
+       with its reason, the value that stays and `Dismiss`.
+     - A value shows as current when the session state holds it.
+     - An ended session has no button.
 
 ## Acceptance criteria
 
@@ -4742,6 +4751,10 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
+- Rule 135: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
+  the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
+  `::shows a choice as pending until the agent confirms it` and
+  `::shows why a choice was refused beside the value that stays`.
 
 ## Known gap
 

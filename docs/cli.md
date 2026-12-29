@@ -395,6 +395,7 @@ cursor.
 | PgUp, PgDn | Scrolls the transcript a screen, in both zones |
 | Ctrl-O | Opens or closes the newest turn |
 | Ctrl-T | Opens or closes the checklist of the plan |
+| Ctrl-G | Picks the mode or a config option of the session: Enter opens and chooses, Escape goes back |
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
@@ -585,6 +586,12 @@ runs, the Stop button or Escape in the console cancels it. A refused prompt
 stays with Retry and Edit. If the daemon goes away mid-session, the console
 says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
+
+Change the mode or an option of the agent with Ctrl-G in either console. The
+desktop app also has a button at the start of the second status row. A choice
+made during a turn shows as pending until the turn ends. A refused choice
+shows the reason, and the old value stays. A choice lasts for this launch of
+the agent. It does not change the model or the effort of the task.
 
 The browser and desktop console have the keys of the terminal console. Escape
 from an idle, empty input moves the keys to the transcript. There ↑ and ↓
