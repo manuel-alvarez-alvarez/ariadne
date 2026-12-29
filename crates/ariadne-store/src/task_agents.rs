@@ -5,9 +5,12 @@
 //! task's workflow it works — which is what the scheduler and the launcher
 //! need to know and the whole of what they need.
 
+use std::collections::HashMap;
+
 use ariadne_core::id::new_id;
 use sqlx::{Sqlite, Transaction};
 
+use crate::task_parts::IDS;
 use crate::{AgentPin, Result, Skill, SkillSeat, Store, StoreError, TaskAgent};
 
 /// One agent to staff on a task, as the orchestrator describes it.
@@ -285,6 +288,33 @@ impl Store {
         .bind(agent_id)
         .fetch_all(self.r())
         .await?)
+    }
+
+    /// The skill names of each agent that is staffed on one of the tasks in
+    /// `task_ids`, a JSON array, or has a session on one, which is every agent
+    /// their usage names. In the order [`Store::agent_skills`] answers them,
+    /// with no skill document read.
+    pub(crate) async fn skill_names_of_tasks(
+        &self,
+        task_ids: &str,
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT a.agent_id, s.name FROM task_agent_skills a
+               JOIN skills s ON s.name = a.skill_name
+              WHERE a.agent_id IN (SELECT id FROM task_agents WHERE task_id IN ({IDS}))
+                 OR a.agent_id IN (SELECT task_agent_id FROM agent_sessions
+                                    WHERE task_id IN ({IDS}))
+              ORDER BY a.agent_id, a.ordinal"
+        )))
+        .bind(task_ids)
+        .bind(task_ids)
+        .fetch_all(self.r())
+        .await?;
+        let mut names: HashMap<String, Vec<String>> = HashMap::new();
+        for (agent_id, name) in rows {
+            names.entry(agent_id).or_default().push(name);
+        }
+        Ok(names)
     }
 
     /// Move an agent onto another model and effort. What the user chose

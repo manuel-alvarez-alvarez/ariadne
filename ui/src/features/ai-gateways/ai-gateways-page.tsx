@@ -9,43 +9,44 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDownIcon, ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
-import { useState } from "react"
+import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { useRef, useState } from "react"
 
 import type { AiGatewayDto } from "@/api"
-import { IconButton } from "@/components/icon-button"
+import { DataTable, TableEmpty } from "@/components/data-table"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { describeError } from "@/lib/format"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { AiGatewayFormDialog } from "./ai-gateway-form-dialog"
 import { AiGatewayModels } from "./ai-gateway-models"
 import { aiGatewaysQueryOptions } from "./queries"
 import { RemoveAiGatewayDialog } from "./remove-ai-gateway-dialog"
 
+const COLUMNS = [
+  { header: "Name", className: "min-w-32" },
+  { header: "Base URL", className: "min-w-56" },
+  { header: "API key" },
+  {},
+]
+
 export function AiGatewaysPage() {
-  const { data: gateways = [], error, isPending } = useQuery(aiGatewaysQueryOptions())
+  const query = useQuery(aiGatewaysQueryOptions())
+  const dialogTrigger = useRef<HTMLButtonElement>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<AiGatewayDto | null>(null)
   const [removeOpen, setRemoveOpen] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
 
-  function openForm(gateway: AiGatewayDto | null) {
+  function openForm(gateway: AiGatewayDto | null, trigger: HTMLButtonElement | null = null) {
+    dialogTrigger.current = trigger
     setEditing(gateway)
     setFormOpen(true)
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex min-w-0 flex-col gap-4">
       <PageHeader
         title="AI Gateways"
         description="OpenAI-compatible APIs that Ariadne lists models from."
@@ -57,46 +58,38 @@ export function AiGatewaysPage() {
         }
       />
       <LocalNote />
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load the AI gateways: {describeError(error)}
-        </p>
-      ) : null}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Base URL</TableHead>
-            <TableHead>API key</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {isPending
-            ? [0, 1, 2].map((row) => (
-                <TableRow key={row}>
-                  <TableCell colSpan={4}>
-                    <Skeleton aria-label="Loading AI gateways" className="h-10 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            : gateways.map((gateway) => (
-                <GatewayRow
-                  key={gateway.name}
-                  gateway={gateway}
-                  onEdit={() => openForm(gateway)}
-                  onRemove={() => {
-                    setRemoving(gateway.name)
-                    setRemoveOpen(true)
-                  }}
-                />
-              ))}
-        </TableBody>
-      </Table>
-      <AiGatewayFormDialog open={formOpen} onOpenChange={setFormOpen} gateway={editing} />
-      <RemoveAiGatewayDialog open={removeOpen} onOpenChange={setRemoveOpen} name={removing} />
+      <DataTable
+        pinnedEnd
+        label="AI Gateways"
+        query={query}
+        columns={COLUMNS}
+        errorTitle="Could not load the AI gateways"
+        empty={<TableEmpty title="No AI gateways" />}
+        rowKey={(gateway) => gateway.name}
+        renderRow={(gateway) => (
+          <GatewayRow
+            gateway={gateway}
+            onEdit={(trigger) => openForm(gateway, trigger)}
+            onRemove={(trigger) => {
+              dialogTrigger.current = trigger
+              setRemoving(gateway.name)
+              setRemoveOpen(true)
+            }}
+          />
+        )}
+      />
+      <AiGatewayFormDialog
+        finalFocus={editing ? dialogTrigger : undefined}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        gateway={editing}
+      />
+      <RemoveAiGatewayDialog
+        finalFocus={dialogTrigger}
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        name={removing}
+      />
     </div>
   )
 }
@@ -108,48 +101,44 @@ function GatewayRow({
   onRemove,
 }: {
   gateway: AiGatewayDto
-  onEdit: () => void
-  onRemove: () => void
+  onEdit: (trigger: HTMLButtonElement | null) => void
+  onRemove: (trigger: HTMLButtonElement | null) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
     <>
-      <TableRow>
+      <TableRow data-table-row>
         <TableCell>{gateway.name}</TableCell>
         <TableCell className="font-mono break-all whitespace-normal">{gateway.base_url}</TableCell>
         <TableCell>{gateway.api_key_set ? "set" : "—"}</TableCell>
         <TableCell className="text-right">
-          <IconButton
-            variant="ghost"
-            size="icon-xs"
-            icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-            label={`Models of ${gateway.name}`}
-            tooltip="Models"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          />
-          <IconButton
-            variant="ghost"
-            size="icon-xs"
-            icon={<PencilIcon />}
-            label={`Edit ${gateway.name}`}
-            tooltip="Edit"
-            onClick={onEdit}
-          />
-          <IconButton
-            variant="ghost"
-            size="icon-xs"
-            icon={<Trash2Icon />}
-            label={`Remove ${gateway.name}`}
-            tooltip="Remove"
-            onClick={onRemove}
-          />
+          <RowMenu name={gateway.name} triggerRef={trigger}>
+            <RowMenuItem
+              label={expanded ? "Hide models" : "Show models"}
+              onClick={() => setExpanded(!expanded)}
+            />
+            <RowMenuItem
+              label="Edit"
+              icon={<PencilIcon />}
+              onClick={() => onEdit(trigger.current)}
+            />
+            <RowMenuItem
+              label="Remove"
+              icon={<Trash2Icon />}
+              destructive
+              onClick={() => onRemove(trigger.current)}
+            />
+          </RowMenu>
         </TableCell>
       </TableRow>
       {expanded ? (
         <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={4} className="py-2 pr-2 pl-6 whitespace-normal">
-            <AiGatewayModels name={gateway.name} />
+          <TableCell colSpan={COLUMNS.length} className="whitespace-normal">
+            {/* Keep the nested scrollport as wide as the visible gateway table. */}
+            <div className="sticky left-3 w-[calc(100cqw-1.5rem-2px)]">
+              <AiGatewayModels name={gateway.name} />
+            </div>
           </TableCell>
         </TableRow>
       ) : null}

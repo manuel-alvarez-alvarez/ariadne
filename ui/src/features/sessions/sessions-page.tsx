@@ -14,7 +14,7 @@
  */
 
 import { ListChecksIcon, type LucideIcon, SearchIcon, TargetIcon, XIcon } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import {
@@ -26,16 +26,16 @@ import {
   UNKNOWN_HOST,
   useHostLists,
 } from "@/api"
+import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
 import { HostListErrors } from "@/components/error-state"
 import { HostCoverage } from "@/components/host-coverage"
 import { HostLabel } from "@/components/host-label"
 import { PageHeader } from "@/components/page-header"
-import { ScrollableTable } from "@/components/scroll-edge"
 import { TokenFigure } from "@/components/token-figure"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell } from "@/components/ui/table"
 import { When } from "@/components/when"
 import { goalsQueryOptions } from "@/features/goals/queries"
 import { parseModelRef, pinLabel } from "@/features/models/model-ref"
@@ -71,16 +71,17 @@ import {
   SessionStatusBadge,
   shownAttention,
 } from "./session-display"
+import { type SessionRowDialog, SessionRowDialogs, SessionRowMenu } from "./session-row-menu"
 import { useSessionFilters } from "./use-session-filters"
 
-const LOADING_ROWS = ["first", "second", "third"]
 const SESSION_COLUMNS = [
-  { key: "title", header: "Title", className: "min-w-56" },
-  { key: "status", header: "Status" },
-  { key: "work", header: "Work", className: "min-w-48" },
-  { key: "agent", header: "Agent" },
-  { key: "tokens", header: "Tokens", className: "text-right" },
-  { key: "activity", header: "Last activity", className: "text-right" },
+  { header: "Title", className: "min-w-56" },
+  { header: "Status" },
+  { header: "Work", className: "min-w-48" },
+  { header: "Agent" },
+  { header: "Tokens", alignRight: true },
+  { header: "Last activity", alignRight: true },
+  {},
 ]
 /** A session row: the host that listed it, and the host it runs on. */
 type SessionRow = HostRow<SessionDto & { runHost: Host }>
@@ -205,8 +206,8 @@ export function SessionsPage() {
     BROWSE_FILTER_PARAMS.some((param) => browse.values[param])
   const clearFilters = () => clearSessionFilters(BROWSE_FILTER_PARAMS)
 
-  function handleSelect(session: SessionRow) {
-    void navigate(sessionPanelFrom(paths.sessions(), search, session.id, session.host))
+  function handleSelect(session: SessionDto, host: Host) {
+    void navigate(sessionPanelFrom(paths.sessions(), search, session.id, host))
   }
 
   return (
@@ -346,74 +347,52 @@ function SessionsTable({
   showHost: boolean
   goalsById: Map<string, GoalDto>
   tasksById: Map<string, TaskDto>
-  onSelect: (session: SessionRow) => void
+  onSelect: (session: SessionDto, host: Host) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
+  const [dialog, setDialog] = useState<SessionRowDialog | null>(null)
   return (
-    <ScrollableTable className="rounded-xl border">
-      <TableHeader>
-        <TableRow className="hover:bg-transparent">
-          {SESSION_COLUMNS.map((column) => (
-            <TableHead key={column.key} className={column.className}>
-              {column.header}
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.length ? (
-          rows.map((session) => (
-            <SessionRow
-              key={`${session.host}:${session.id}`}
-              session={session}
-              showHost={showHost}
-              title={titlesPending ? "" : ariadneTitle(session, goalsById, tasksById)}
-              goalTitle={
-                session.goal_id
-                  ? (goalsById.get(hostKey(session.host, session.goal_id))?.title ??
-                    tasksById.get(hostKey(session.host, session.task_id ?? ""))?.execution_context
-                      ?.source_goal?.title)
-                  : undefined
-              }
-              taskTitle={
-                session.task_id
-                  ? tasksById.get(hostKey(session.host, session.task_id))?.title
-                  : undefined
-              }
-              column={sessionColumn(
-                session,
-                tasksById.get(hostKey(session.host, session.task_id ?? "")),
-                goalsById.get(hostKey(session.host, session.goal_id ?? "")),
-              )}
-              onSelect={() => onSelect(session)}
-              onScope={onScope}
-            />
-          ))
-        ) : !pending ? (
-          <TableRow className="hover:bg-transparent">
-            <TableCell colSpan={SESSION_COLUMNS.length} className="p-0">
-              <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-                No sessions found.
-              </p>
-            </TableCell>
-          </TableRow>
-        ) : null}
-        {pending ? <SessionLoadingRows /> : null}
-      </TableBody>
-    </ScrollableTable>
+    <>
+      <DataTable
+        pinnedEnd
+        keepRowsWhilePending
+        label="Sessions"
+        query={{ data: rows, isPending: pending }}
+        errorTitle="Could not load sessions"
+        columns={SESSION_COLUMNS}
+        empty={<TableEmpty title="No sessions found." />}
+        rowKey={(session) => hostKey(session.host, session.id)}
+        renderRow={(session) => (
+          <SessionRow
+            session={session}
+            showHost={showHost}
+            title={titlesPending ? "" : ariadneTitle(session, goalsById, tasksById)}
+            goalTitle={
+              session.goal_id
+                ? (goalsById.get(hostKey(session.host, session.goal_id))?.title ??
+                  tasksById.get(hostKey(session.host, session.task_id ?? ""))?.execution_context
+                    ?.source_goal?.title)
+                : undefined
+            }
+            taskTitle={
+              session.task_id
+                ? tasksById.get(hostKey(session.host, session.task_id))?.title
+                : undefined
+            }
+            column={sessionColumn(
+              session,
+              tasksById.get(hostKey(session.host, session.task_id ?? "")),
+              goalsById.get(hostKey(session.host, session.goal_id ?? "")),
+            )}
+            onSelect={(next) => onSelect(next, session.host)}
+            onDialog={setDialog}
+            onScope={onScope}
+          />
+        )}
+      />
+      <SessionRowDialogs dialog={dialog} onClose={() => setDialog(null)} />
+    </>
   )
-}
-
-function SessionLoadingRows() {
-  return LOADING_ROWS.map((row) => (
-    <TableRow key={row} className="hover:bg-transparent">
-      {SESSION_COLUMNS.map((column) => (
-        <TableCell key={column.key}>
-          <Skeleton className="h-4 w-full" />
-        </TableCell>
-      ))}
-    </TableRow>
-  ))
 }
 
 function SessionRow({
@@ -424,6 +403,7 @@ function SessionRow({
   taskTitle,
   column,
   onSelect,
+  onDialog,
   onScope,
 }: {
   session: SessionRow
@@ -434,45 +414,32 @@ function SessionRow({
   taskTitle: string | undefined
   /** The workflow column a step agent staffs, which names it in place of its seat. */
   column: string | undefined
-  onSelect: () => void
+  onSelect: (session: SessionDto) => void
+  onDialog: (dialog: SessionRowDialog) => void
   /** Narrow the table to a goal or a task picked in the row, on the row's host. */
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   const directory = session.worktree_path
+  const id = shortId(session.id)
   return (
-    <TableRow
-      tabIndex={0}
-      className="cursor-pointer bg-background focus-visible:outline-none focus-visible:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/50"
-      aria-label={title || "Loading title"}
-      onClick={(event) => {
-        const target = event.target as Element
-        if (event.currentTarget.contains(target) && !target.closest("button, a")) onSelect()
-      }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault()
-          onSelect()
-        }
-      }}
-    >
+    <OpenTableRow onOpen={() => onSelect(session)} aria-label={title || "Loading title"}>
       <TableCell className="max-w-72">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate" title={title}>
+          <span className="truncate" title={title === id ? session.id : title}>
             {title || <Skeleton aria-label="Loading title" className="h-4 w-40" />}
           </span>
           {showHost || session.runHost === UNKNOWN_HOST ? (
             <HostLabel host={session.runHost} />
           ) : null}
         </span>
-        {/* Where the agent ran: a goal's or a task's worktree. It rides under
-            the title rather than taking a column of its own. */}
-        {directory ? (
-          <span
-            className="block truncate font-mono text-xs text-muted-foreground"
-            title={directory}
-          >
-            {directory}
+        {title !== id || directory ? (
+          <span className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+            {title !== id ? <span title={session.id}>{id}</span> : null}
+            {directory ? (
+              <span className="truncate" title={directory}>
+                {directory}
+              </span>
+            ) : null}
           </span>
         ) : null}
       </TableCell>
@@ -492,7 +459,7 @@ function SessionRow({
           onScope={(param, id) => onScope(param, id, session.host)}
         />
       </TableCell>
-      <TableCell className="max-w-40 truncate text-xs text-muted-foreground">
+      <TableCell className="max-w-40 truncate text-muted-foreground">
         {pinLabel(session.model, session.effort)}
       </TableCell>
       <TableCell className="text-right text-xs text-muted-foreground">
@@ -501,7 +468,15 @@ function SessionRow({
       <TableCell className="text-right tabular-nums text-muted-foreground">
         <When at={movedAt(session)} format="age" label="last activity" />
       </TableCell>
-    </TableRow>
+      <TableCell className="text-right">
+        <SessionRowMenu
+          host={session.host}
+          session={session}
+          onSelect={onSelect}
+          onDialog={onDialog}
+        />
+      </TableCell>
+    </OpenTableRow>
   )
 }
 

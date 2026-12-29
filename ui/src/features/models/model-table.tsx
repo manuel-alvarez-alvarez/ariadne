@@ -2,11 +2,9 @@
  * The model catalog of one agent: what it can be staffed on, which of those
  * the user allows, and how each one ranks against the rest.
  *
- * The catalog is not the user's to edit — it is what discovery found each
- * agent offering — so there is nothing here to create and nothing to delete. What there is, is one switch per row: a
- * model turned off is refused as a pin and never offered to an orchestrator
- * sizing a plan, while work already staffed on it keeps running, because a
- * pin is the snapshot a task was created with rather than a lookup.
+ * Discovery supplies the rows. An action in each row's menu turns the model
+ * on or off. A model turned off is refused as a pin and never offered to an
+ * orchestrator sizing a plan, while work already staffed on it keeps running.
  *
  * The rank beside it is a second, independent decision: flagship, frontier, balanced,
  * fast or local, so the orchestrator staffs the smallest one a task earns
@@ -21,10 +19,10 @@
  * agent's name — its heading has already said it.
  *
  * Over several hosts a model is still one row: the hosts that offer it are
- * pills in the Hosts column, beside a word where a host's rank or switch is
- * not `local`'s yet. A checkbox column picks rows for a bulk rank or switch.
+ * pills in the Hosts column, beside a word where a host's rank or availability is
+ * not `local`'s yet. A checkbox column picks rows for a bulk rank or availability.
  *
- * A gateway row's rank is fixed at `local`: its picker is locked, and a bulk
+ * A gateway row's rank is fixed at `local`: its menu says so in place of the ranks, and a bulk
  * rank leaves it out.
  *
  * A disabled row stays where it is, greyed, rather than moving to a section
@@ -32,14 +30,16 @@
  * jumps when it is toggled is a row they then have to find again.
  */
 
-import { type ReactNode, useId, useRef, useState } from "react"
+import { type ReactNode, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank } from "@/api"
+import { DataTable, TableEmpty } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
-import { ScrollableTable } from "@/components/scroll-edge"
+import { RowMenu, RowMenuItem, RowMenuSubmenu } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -49,9 +49,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Switch } from "@/components/ui/switch"
-import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { cn, describeError, plural } from "@/lib/format"
 
 import {
@@ -63,9 +61,6 @@ import {
   NO_FILTERS,
 } from "./merge-models"
 import { useBatchUpdateModels, useSetModelEnabled, useSetModelRank } from "./queries"
-
-/** Rows drawn while the catalog loads. Enough to read as a table, not as a page. */
-const PLACEHOLDER_ROWS = [0, 1, 2]
 
 /** The value the picker sends for a model with no rank. Not `""`: a select's
  * value is never the empty string, and `null` is not a valid item value. */
@@ -100,27 +95,6 @@ const RANK_ITEMS = [
   { value: UNRANKED, label: "Unranked" },
   ...RANKS.map(({ value, label }) => ({ value, label })),
 ]
-
-/**
- * The switch column, held against the trailing edge.
- *
- * A table of switches is read down that column, and it is the only part of a
- * row there is anything to *do* with — so it is the part that must not slide
- * off a narrow window, and must not sit under the fade that says the rest of
- * the row has. `bg-inherit` rather than a colour of its own, so the row's own
- * background — including the one hover paints — carries through it instead of
- * a solid stripe down the edge of the table.
- *
- * `pe-3` rather than the cell's usual `p-2`, because a switch is wider than it
- * looks: its hit target is an `::after` reaching twelve pixels past each side,
- * and a pseudo-element still counts towards a scrollport's `scrollWidth` even
- * though it is not an element anyone can measure. Eight pixels of padding left
- * four of it hanging over the edge, which is a table that scrolls sideways by
- * three pixels at every width — the horizontal scrollbar that would not go
- * away. Twelve pixels of padding is exactly the reach, so it lands on the edge
- * instead of past it, and the hit target keeps its size.
- */
-const PINNED = "sticky right-0 z-20 bg-inherit pe-3"
 
 /** What the filter bar's rank control offers, and what each sends. */
 const RANK_FILTER_ITEMS = [
@@ -175,7 +149,6 @@ export function ModelTable({
   // The lists a write patches: every one the screen reads.
   const readHosts = hosts.includes(LOCAL_HOST) ? hosts : [...hosts, LOCAL_HOST]
   const showHosts = hosts.length > 1
-  const columns = showHosts ? 7 : 6
   const merged = mergeModels(models, hosts)
 
   const [filters, setFilters] = useState<ModelFilters>(NO_FILTERS)
@@ -330,10 +303,20 @@ export function ModelTable({
         </div>
       ) : null}
 
-      <ScrollableTable className="rounded-lg border" pinnedEnd>
-        <TableHeader>
-          <TableRow className="bg-background hover:bg-transparent">
-            <TableHead className="w-8">
+      <DataTable
+        pinnedEnd
+        keepRowsWhilePending
+        query={{
+          data: visible,
+          isPending: loading.length > 0,
+          isError: false,
+          error: null,
+          refetch: onRetry ?? (() => {}),
+        }}
+        errorTitle="Could not load the models"
+        columns={[
+          {
+            header: (
               <Checkbox
                 aria-label="Select all models"
                 checked={everyChosen}
@@ -341,87 +324,67 @@ export function ModelTable({
                 disabled={visible.length === 0}
                 onCheckedChange={pickAll}
               />
-            </TableHead>
-            {/*
-              The id is the widest thing here and the one that may wrap, so it is
-              the column that gives: everything after it is sized to its content
-              and would only be pushed off the edge instead.
-            */}
-            <TableHead>Model</TableHead>
-            <TableHead>What it is for</TableHead>
-            <TableHead>Efforts</TableHead>
-            {showHosts ? <TableHead>Hosts</TableHead> : null}
-            <TableHead>Rank</TableHead>
-            {/*
-              Headed by what it decides, not by "Enabled": the question a reader
-              is answering here is whether a plan may use the row.
-            */}
-            <TableHead className={cn("w-24 text-right", PINNED)}>Available</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {visible.map((model) => (
-            <ModelRow
-              key={model.id}
-              model={model}
-              showHosts={showHosts}
-              readHosts={readHosts}
-              valuesPending={localLoading}
-              checked={selected.has(model.id)}
-              onCheckedChange={(checked) => pick(model, checked)}
-              onShift={(held) => {
-                shift.current = held
-              }}
-            />
-          ))}
-          {loading.length > 0 ? (
-            (merged.length === 0 ? PLACEHOLDER_ROWS : [0]).map((row) => (
-              <TableRow key={row} className="bg-background hover:bg-transparent">
-                {Array.from({ length: columns }, (_, cell) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: a fixed run of placeholder cells
-                  <TableCell key={cell}>
-                    <Skeleton className="h-4 w-full" />
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))
-          ) : merged.length === 0 && errors.length > 0 ? (
-            <TableRow className="bg-background hover:bg-transparent">
-              <TableCell colSpan={columns} className="py-6 text-center text-sm">
-                {errors.map(({ host, error }) => (
-                  <p key={host} className="text-destructive">
-                    Could not load the models on <HostLabel host={host} />: {describeError(error)}
-                  </p>
-                ))}
-                {onRetry ? (
-                  <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
+            ),
+            className: "w-8",
+          },
+          { header: "Model", className: "min-w-40" },
+          { header: "What it is for", className: "min-w-40" },
+          { header: "Efforts" },
+          ...(showHosts ? [{ header: "Hosts" }] : []),
+          { header: "Rank" },
+          { header: "Available" },
+          {},
+        ]}
+        rowKey={(model) => model.id}
+        renderRow={(model) => (
+          <ModelRow
+            model={model}
+            showHosts={showHosts}
+            readHosts={readHosts}
+            valuesPending={localLoading}
+            checked={selected.has(model.id)}
+            onCheckedChange={(checked) => pick(model, checked)}
+            onShift={(held) => {
+              shift.current = held
+            }}
+          />
+        )}
+        empty={
+          merged.length === 0 && errors.length > 0 ? (
+            <TableEmpty
+              title="Models unavailable"
+              description={
+                <span className="space-y-1">
+                  {errors.map(({ host, error }) => (
+                    <span key={host} className="block text-destructive">
+                      Could not load the models on <HostLabel host={host} />: {describeError(error)}
+                    </span>
+                  ))}
+                </span>
+              }
+              action={
+                onRetry ? (
+                  <Button variant="outline" size="sm" onClick={onRetry}>
                     Retry
                   </Button>
-                ) : null}
-              </TableCell>
-            </TableRow>
+                ) : undefined
+              }
+            />
           ) : merged.length === 0 ? (
-            <TableRow className="bg-background hover:bg-transparent">
-              <TableCell
-                colSpan={columns}
-                className="py-6 text-center text-muted-foreground text-sm"
-              >
-                No models — the daemon reported none for this agent. The same catalog is{" "}
-                <span className="font-mono text-xs">ariadne models ls</span>.
-              </TableCell>
-            </TableRow>
-          ) : visible.length === 0 ? (
-            <TableRow className="bg-background hover:bg-transparent">
-              <TableCell
-                colSpan={columns}
-                className="py-6 text-center text-muted-foreground text-sm"
-              >
-                No model matches the filters.
-              </TableCell>
-            </TableRow>
-          ) : null}
-        </TableBody>
-      </ScrollableTable>
+            <TableEmpty
+              title="No models"
+              description={
+                <>
+                  The daemon reported none for this agent. The same catalog is{" "}
+                  <code className="font-mono text-xs">ariadne models ls</code>.
+                </>
+              }
+            />
+          ) : (
+            <TableEmpty title="No model matches the filters." />
+          )
+        }
+      />
     </div>
   )
 }
@@ -439,7 +402,7 @@ function FilterBar({
 }: {
   filters: ModelFilters
   onChange: (filters: ModelFilters) => void
-  /** `local` has not answered, so no rank or switch can be filtered on yet. */
+  /** `local` has not answered, so no rank or availability can be filtered on yet. */
   valuesPending: boolean
   /** The hosts to filter by; none where there is only one. */
   hosts: Host[]
@@ -558,6 +521,7 @@ function ModelRow({
   onShift: (held: boolean) => void
 }) {
   const setEnabled = useSetModelEnabled(readHosts)
+  const setRank = useSetModelRank(readHosts)
 
   function toggle(enabled: boolean) {
     setEnabled.mutate(
@@ -567,21 +531,32 @@ function ModelRow({
           toast.success(enabled ? "Model turned on" : "Model turned off", {
             description: model.id,
           }),
-        // The daemon refuses the last model left on, and says so by name.
-        // Said here rather than swallowed: the switch springs back, and
-        // without a word that reads as a click that did not register.
         onError: (error: Error) =>
           toast.error("Could not change the model", { description: error.message }),
       },
     )
   }
 
+  function changeRank(value: string) {
+    const rank = value === UNRANKED ? null : (value as ModelRank)
+    setRank.mutate(
+      { id: model.id, rank },
+      {
+        onSuccess: () =>
+          toast.success(rank === null ? "Rank cleared" : `Ranked ${rankLabel(rank)}`, {
+            description: model.id,
+          }),
+        onError: (error: Error) =>
+          toast.error("Could not change the rank", { description: error.message }),
+      },
+    )
+  }
+
   return (
     <TableRow
-      className={cn(
-        checked ? "bg-muted" : "bg-background",
-        !valuesPending && !model.enabled && "text-muted-foreground",
-      )}
+      data-table-row
+      data-state={checked ? "selected" : undefined}
+      className={cn(!valuesPending && !model.enabled && "text-muted-foreground")}
     >
       <TableCell>
         <Checkbox
@@ -598,7 +573,7 @@ function ModelRow({
         which is what had every screen narrower than that scrolling sideways.
       */}
       <TableCell className="whitespace-normal">
-        <span className="break-all font-mono text-xs">{model.id}</span>
+        <span className="break-all font-mono">{model.id}</span>
       </TableCell>
       {/*
         `wrap-anywhere` for the same reason, on the other end of it: a
@@ -646,120 +621,54 @@ function ModelRow({
       ) : null}
       <TableCell>
         {valuesPending ? (
-          <Skeleton aria-label={`Loading ${model.id} rank`} className="h-7 w-32" />
+          <Skeleton aria-label={`Loading ${model.id} rank`} className="h-4 w-16" />
         ) : (
-          <RankPicker model={model} readHosts={readHosts} />
+          rankLabel(model.gateway ? "local" : (model.rank ?? null))
         )}
       </TableCell>
-      <TableCell className={cn("text-right", PINNED)}>
+      <TableCell>
         {valuesPending ? (
-          <Skeleton
-            aria-label={`Loading ${model.id} available`}
-            className="ms-auto h-5 w-9 rounded-full"
-          />
+          <Skeleton aria-label={`Loading ${model.id} available`} className="h-4 w-16" />
         ) : (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Switch
-                  checked={model.enabled}
-                  disabled={setEnabled.isPending}
-                  onCheckedChange={toggle}
-                  // The row's own name is not enough: a screen of switches is
-                  // read down the column, and every one of them would be
-                  // "Available" without the model it is about.
-                  aria-label={`${model.id} available`}
-                />
-              }
+          <Badge variant={model.enabled ? "secondary" : "outline"}>
+            {model.enabled ? "Available" : "Off"}
+          </Badge>
+        )}
+      </TableCell>
+      <TableCell className="text-right">
+        {valuesPending ? null : (
+          <RowMenu name={model.id} busy={setEnabled.isPending || setRank.isPending}>
+            <RowMenuItem
+              label={model.enabled ? "Turn off" : "Turn on"}
+              pending={setEnabled.isPending}
+              onClick={() => toggle(!model.enabled)}
             />
-            <TooltipContent>
-              {model.enabled
-                ? "An agent can be staffed on this model"
-                : "Turned off: not offered, and refused as a pin"}
-            </TooltipContent>
-          </Tooltip>
+            {model.gateway ? (
+              <RowMenuItem label="Rank" disabledReason="A gateway model is always local" />
+            ) : (
+              <RowMenuSubmenu label="Rank" pending={setRank.isPending}>
+                <DropdownMenuRadioGroup value={model.rank ?? UNRANKED} onValueChange={changeRank}>
+                  <DropdownMenuRadioItem value={UNRANKED} aria-label="Unranked">
+                    Unranked
+                  </DropdownMenuRadioItem>
+                  {RANKS.map((rank) => (
+                    <DropdownMenuRadioItem
+                      key={rank.value}
+                      value={rank.value}
+                      aria-label={rank.label}
+                    >
+                      <span className="flex flex-col py-0.5">
+                        <span>{rank.label}</span>
+                        <span className="text-xs text-muted-foreground">{rank.meaning}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </RowMenuSubmenu>
+            )}
+          </RowMenu>
         )}
       </TableCell>
     </TableRow>
-  )
-}
-
-/**
- * What the user ranks this model, against the others its agent offers — or
- * clears back to unranked. The list is where the meaning of each rank is
- * said, since there is nowhere else on this screen to put it.
- */
-function RankPicker({ model, readHosts }: { model: MergedModel; readHosts: Host[] }) {
-  const setRank = useSetModelRank(readHosts)
-  const reasonId = useId()
-  const fixed = Boolean(model.gateway)
-
-  function change(value: string | null) {
-    const rank = value === null || value === UNRANKED ? null : (value as ModelRank)
-    setRank.mutate(
-      { id: model.id, rank },
-      {
-        onSuccess: () =>
-          toast.success(rank === null ? "Rank cleared" : `Ranked ${rankLabel(rank)}`, {
-            description: model.id,
-          }),
-        // Said the same way a refused enable/disable is: the picker springs
-        // back to the daemon's own answer, and without a word that reads as
-        // a pick that did not register.
-        onError: (error: Error) =>
-          toast.error("Could not change the rank", {
-            description: error.message,
-          }),
-      },
-    )
-  }
-
-  const picker = (
-    <Select
-      value={fixed ? "local" : (model.rank ?? UNRANKED)}
-      onValueChange={change}
-      disabled={fixed || setRank.isPending}
-      // Without this the trigger shows the stored value (`fast`) rather than
-      // the option's label ("Fast").
-      items={RANK_ITEMS}
-    >
-      <SelectTrigger
-        size="sm"
-        className="w-32"
-        // The row's own name is not enough: a screen of pickers is read down
-        // the column, and every one of them would be "Rank" without the
-        // model it is about.
-        aria-label={`${model.id} rank`}
-        aria-describedby={fixed ? reasonId : undefined}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      {/* Wider than the trigger, and dropped below it rather than laid over
-          it: the meanings are a line of prose each, and the trigger's width
-          cut them off mid-word. */}
-      <SelectContent alignItemWithTrigger={false} align="end" className="w-72">
-        <SelectItem value={UNRANKED}>Unranked</SelectItem>
-        {RANKS.map((rank) => (
-          <SelectItem key={rank.value} value={rank.value}>
-            <span className="flex flex-col py-0.5">
-              <span>{rank.label}</span>
-              <span className="text-muted-foreground text-xs whitespace-normal">
-                {rank.meaning}
-              </span>
-            </span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-  if (!fixed) return picker
-  return (
-    <div className="flex w-32 flex-col gap-1">
-      {picker}
-      {/* On screen, not in a tooltip: a disabled control takes no hover or focus. */}
-      <span id={reasonId} className="text-muted-foreground text-xs whitespace-normal">
-        A gateway model is always local
-      </span>
-    </div>
   )
 }

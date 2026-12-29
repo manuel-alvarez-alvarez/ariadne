@@ -7,7 +7,7 @@
  * sync error or its sync warnings.
  *
  * Each row's "Sync now" asks for a full push to a named host
- * (`sync-host-button.tsx`), and "View logs" opens the shell's logs drawer on
+ * and "View logs" opens the shell's logs drawer on
  * the row's host. The actions column is held against the trailing edge, so a
  * narrow window scrolls the facts under it.
  *
@@ -23,50 +23,62 @@
  * the header's host picker does not change it.
  */
 
-import { PencilIcon, PlusIcon, ScrollTextIcon, Trash2Icon } from "lucide-react"
-import { useContext, useState } from "react"
-import { type HostView, LOCAL_HOST, useHosts } from "@/api"
+import { useMutation } from "@tanstack/react-query"
+import {
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  ScrollTextIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react"
+import { useContext, useRef, useState } from "react"
+import { toast } from "sonner"
+
+import { api, type HostView, LOCAL_HOST, unwrap, useHosts } from "@/api"
+import { DataTable, TableEmpty } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
 import { HostLoadCell } from "@/components/host-load"
 import { hostStatus } from "@/components/host-picker"
 import { HostSyncState } from "@/components/host-sync-state"
-import { IconButton } from "@/components/icon-button"
 import { PageHeader } from "@/components/page-header"
-import { ReconnectHostButton } from "@/components/reconnect-host-button"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { OpenHostLogsContext } from "@/features/system/open-logs-context"
 import { useHostDaemon } from "@/hooks/use-host-daemon"
-import { cn, describeError, formatDuration } from "@/lib/format"
+import { describeError, formatDuration } from "@/lib/format"
 import { AddMachineDialog } from "./add-machine-dialog"
 import { DiscardSetupDialog } from "./discard-setup-dialog"
 import { HostFormDialog } from "./host-form-dialog"
 import { type HostSetup, useHostSetups } from "./queries"
 import { RemoveHostDialog } from "./remove-host-dialog"
-import { SyncHostButton } from "./sync-host-button"
 import { UpdateMachineDialog } from "./update-machine-dialog"
 
-/**
- * The actions column, held against the trailing edge — see `model-table.tsx`.
- * Its rows are opaque, so nothing that scrolls under it shows through.
- */
-const PINNED = "sticky right-0 z-20 bg-inherit"
-const ROW = "bg-background hover:bg-background"
+const COLUMNS = [
+  { header: "Name" },
+  { header: "Kind" },
+  { header: "Status" },
+  { header: "Sync" },
+  { header: "Load" },
+  { header: "Endpoint", className: "min-w-36" },
+  { header: "Error", className: "min-w-28" },
+  { header: "Daemon" },
+  {},
+]
+
+type Row = { host: HostView; setup?: never } | { host?: never; setup: HostSetup }
 
 export function HostsPage() {
-  const { hosts, error, isPending } = useHosts()
+  const { hosts, loaded, error, isPending, refetch } = useHosts()
   const setupQuery = useHostSetups()
   const setups = setupQuery.data ?? []
-  const setupsPending = setupQuery.isPending
+  const rows: Row[] = [
+    ...(isPending ? [] : hosts.map((host) => ({ host }))),
+    ...setups.filter((setup) => setup.state !== "complete").map((setup) => ({ setup })),
+  ]
+  const dialogTrigger = useRef<HTMLButtonElement>(null)
   const [updating, setUpdating] = useState<HostSetup | null>(null)
   const [continuing, setContinuing] = useState<string | null>(null)
   const [discarding, setDiscarding] = useState<string | null>(null)
@@ -83,6 +95,7 @@ export function HostsPage() {
         actions={
           <Button
             onClick={() => {
+              dialogTrigger.current = null
               setContinuing(null)
               setAddOpen(true)
             }}
@@ -92,92 +105,106 @@ export function HostsPage() {
           </Button>
         }
       />
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load the hosts: {describeError(error)}
-        </p>
-      ) : null}
-      <Table>
-        <TableHeader>
-          <TableRow className={ROW}>
-            <TableHead>Name</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Sync</TableHead>
-            <TableHead>Load</TableHead>
-            <TableHead>Endpoint</TableHead>
-            <TableHead>Error</TableHead>
-            <TableHead>Daemon</TableHead>
-            <TableHead className={PINNED}>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {isPending
-            ? [0, 1, 2].map((row) => (
-                <TableRow key={row}>
-                  <TableCell colSpan={9}>
-                    <Skeleton aria-label="Loading hosts" className="h-10 w-full" />
-                  </TableCell>
-                </TableRow>
-              ))
-            : hosts.map((host) => (
-                <HostRow
-                  key={host.name}
-                  host={host}
-                  onUpdate={(() => {
-                    const saved = setups.find((one) => one.name === host.name)
-                    return !setupsPending &&
-                      saved &&
-                      (saved.state === "complete" || saved.operation === "update")
-                      ? () => setUpdating(saved)
-                      : null
-                  })()}
-                  onEdit={() => {
-                    setEditing(host)
-                    setFormOpen(true)
-                  }}
-                  onRemove={() => {
-                    setRemoving(host.name)
-                    setRemoveOpen(true)
-                  }}
-                />
-              ))}
-          {!isPending && setupsPending ? (
-            <TableRow>
-              <TableCell colSpan={9}>
-                <Skeleton aria-label="Loading saved setups" className="h-10 w-full" />
-              </TableCell>
-            </TableRow>
-          ) : null}
-          {setups
-            .filter((one) => one.state !== "complete")
-            .map((one) => (
+      <DataTable
+        pinnedEnd
+        keepRowsWhilePending
+        loadingLabel={isPending ? "Loading hosts" : "Loading saved setups"}
+        columns={COLUMNS}
+        query={{
+          data: rows,
+          cached: loaded,
+          isPending: isPending || setupQuery.isPending,
+          isError: Boolean(error),
+          error,
+          refetch,
+        }}
+        errorTitle="Could not load the hosts"
+        empty={<TableEmpty title="No hosts" />}
+        rowKey={(row) => (row.setup ? `setup:${row.setup.name}` : `host:${row.host.name}`)}
+        renderRow={(row) => {
+          if (row.setup) {
+            const setup = row.setup
+            return (
               <SetupRow
-                key={`setup:${one.name}`}
-                setup={one}
-                onContinue={() => {
-                  if (one.operation === "update") {
-                    setUpdating(one)
-                    return
+                setup={setup}
+                onContinue={(trigger) => {
+                  dialogTrigger.current = trigger
+                  if (setup.operation === "update") {
+                    setUpdating(setup)
+                  } else {
+                    setContinuing(setup.name)
+                    setAddOpen(true)
                   }
-                  setContinuing(one.name)
-                  setAddOpen(true)
                 }}
-                onDiscard={() => setDiscarding(one.name)}
+                onDiscard={(trigger) => {
+                  dialogTrigger.current = trigger
+                  setDiscarding(setup.name)
+                }}
               />
-            ))}
-        </TableBody>
-      </Table>
-      <UpdateMachineDialog setup={updating} onOpenChange={(open) => !open && setUpdating(null)} />
-      <AddMachineDialog open={addOpen} onOpenChange={setAddOpen} continueSetup={continuing} />
-      <DiscardSetupDialog name={discarding} onClose={() => setDiscarding(null)} />
-      <HostFormDialog open={formOpen} onOpenChange={setFormOpen} host={editing} />
-      <RemoveHostDialog open={removeOpen} onOpenChange={setRemoveOpen} name={removing} />
+            )
+          }
+          const host = row.host
+          const saved = setups.find((setup) => setup.name === host.name)
+          return (
+            <HostRow
+              host={host}
+              onUpdate={
+                !setupQuery.isPending &&
+                saved &&
+                (saved.state === "complete" || saved.operation === "update")
+                  ? (trigger) => {
+                      dialogTrigger.current = trigger
+                      setUpdating(saved)
+                    }
+                  : undefined
+              }
+              onEdit={(trigger) => {
+                dialogTrigger.current = trigger
+                setEditing(host)
+                setFormOpen(true)
+              }}
+              onRemove={(trigger) => {
+                dialogTrigger.current = trigger
+                setRemoving(host.name)
+                setRemoveOpen(true)
+              }}
+            />
+          )
+        }}
+      />
+      <UpdateMachineDialog
+        finalFocus={dialogTrigger}
+        setup={updating}
+        onOpenChange={(open) => !open && setUpdating(null)}
+      />
+      <AddMachineDialog
+        finalFocus={continuing ? dialogTrigger : undefined}
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        continueSetup={continuing}
+      />
+      <DiscardSetupDialog
+        finalFocus={dialogTrigger}
+        name={discarding}
+        onClose={() => setDiscarding(null)}
+      />
+      <HostFormDialog
+        finalFocus={dialogTrigger}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        host={editing}
+      />
+      <RemoveHostDialog
+        finalFocus={dialogTrigger}
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        name={removing}
+      />
     </div>
   )
 }
+
+type OpenDialog = (trigger: HTMLButtonElement | null) => void
 
 /** One host: what the app reaches of it, and the daemon its stream names. */
 function HostRow({
@@ -187,15 +214,28 @@ function HostRow({
   onRemove,
 }: {
   host: HostView
-  /** Null where the host has no saved setup to update. */
-  onUpdate: (() => void) | null
-  onEdit: () => void
-  onRemove: () => void
+  onUpdate?: OpenDialog
+  onEdit: OpenDialog
+  onRemove: OpenDialog
 }) {
   const daemon = useHostDaemon(host.name)
   const openLogs = useContext(OpenHostLogsContext)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const { name, status } = host
+  const reconnect = useMutation({
+    mutationFn: () =>
+      unwrap(api(LOCAL_HOST).POST("/v1/hosts/{name}/reconnect", { params: { path: { name } } })),
+    onError: (error) =>
+      toast.error(`Could not reconnect ${name}`, { description: describeError(error) }),
+  })
+  const sync = useMutation({
+    mutationFn: () =>
+      unwrap(api(LOCAL_HOST).POST("/v1/hosts/{name}/sync", { params: { path: { name } } })),
+    onError: (error) =>
+      toast.error(`Could not sync ${name}`, { description: describeError(error) }),
+  })
   return (
-    <TableRow className={ROW}>
+    <TableRow data-table-row>
       <TableCell>
         <HostLabel host={host.name} />
       </TableCell>
@@ -227,42 +267,43 @@ function HostRow({
           ? `${daemon.version}${daemon.uptimeSecs === null ? "" : ` · up ${formatDuration(daemon.uptimeSecs)}`}`
           : "-"}
       </TableCell>
-      <TableCell className={cn("text-right", PINNED)}>
-        {onUpdate ? (
-          <Button type="button" variant="ghost" size="xs" onClick={onUpdate}>
-            Update
-          </Button>
-        ) : null}
-        <ReconnectHostButton name={host.name} />
-        <SyncHostButton host={host} />
-        <IconButton
-          variant="ghost"
-          size="icon-xs"
-          icon={<ScrollTextIcon />}
-          label={`View logs of ${host.name}`}
-          tooltip="View logs"
-          onClick={() => openLogs(host.name)}
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={`Edit ${host.name}`}
-          onClick={onEdit}
-        >
-          <PencilIcon />
-        </Button>
-        {host.name === LOCAL_HOST ? null : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`Remove ${host.name}`}
-            onClick={onRemove}
-          >
-            <Trash2Icon />
-          </Button>
-        )}
+      <TableCell className="text-right">
+        <RowMenu name={name} triggerRef={trigger} busy={sync.isPending || reconnect.isPending}>
+          {onUpdate ? (
+            <RowMenuItem label="Update" onClick={() => onUpdate(trigger.current)} />
+          ) : null}
+          {name !== LOCAL_HOST ? (
+            <>
+              <RowMenuItem
+                label="Reconnect"
+                icon={<RefreshCwIcon />}
+                pending={reconnect.isPending}
+                onClick={() => reconnect.mutate()}
+              />
+              <RowMenuItem
+                label="Sync now"
+                icon={<UploadIcon />}
+                pending={sync.isPending}
+                disabledReason={
+                  status === "ready"
+                    ? undefined
+                    : `Sync now needs a ready host. ${name} is ${status}.`
+                }
+                onClick={() => sync.mutate()}
+              />
+            </>
+          ) : null}
+          <RowMenuItem label="View logs" icon={<ScrollTextIcon />} onClick={() => openLogs(name)} />
+          <RowMenuItem label="Edit" icon={<PencilIcon />} onClick={() => onEdit(trigger.current)} />
+          {name !== LOCAL_HOST ? (
+            <RowMenuItem
+              label="Remove"
+              icon={<Trash2Icon />}
+              destructive
+              onClick={() => onRemove(trigger.current)}
+            />
+          ) : null}
+        </RowMenu>
       </TableCell>
     </TableRow>
   )
@@ -284,12 +325,13 @@ function SetupRow({
   onDiscard,
 }: {
   setup: HostSetup
-  onContinue: () => void
-  onDiscard: () => void
+  onContinue: OpenDialog
+  onDiscard: OpenDialog
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const stopped = setup.state === "incomplete" || setup.state === "failed"
   return (
-    <TableRow className={ROW}>
+    <TableRow data-table-row>
       <TableCell>{setup.name}</TableCell>
       <TableCell>ssh</TableCell>
       <TableCell>{stateLabel(setup)}</TableCell>
@@ -300,15 +342,20 @@ function SetupRow({
         {setup.steps.find((step) => step.error && !step.skipped)?.error ?? "-"}
       </TableCell>
       <TableCell>-</TableCell>
-      <TableCell className={cn("text-right", PINNED)}>
-        <Button type="button" variant="ghost" size="xs" onClick={onContinue}>
-          {setup.operation === "update" ? "Continue update" : "Continue setup"}
-        </Button>
-        {stopped && setup.operation === "setup" ? (
-          <Button type="button" variant="ghost" size="xs" onClick={onDiscard}>
-            Discard setup
-          </Button>
-        ) : null}
+      <TableCell className="text-right">
+        <RowMenu name={`${setup.name} ${setup.operation}`} triggerRef={trigger}>
+          <RowMenuItem
+            label={setup.operation === "update" ? "Continue update" : "Continue setup"}
+            onClick={() => onContinue(trigger.current)}
+          />
+          {stopped && setup.operation === "setup" ? (
+            <RowMenuItem
+              label="Discard setup"
+              destructive
+              onClick={() => onDiscard(trigger.current)}
+            />
+          ) : null}
+        </RowMenu>
       </TableCell>
     </TableRow>
   )

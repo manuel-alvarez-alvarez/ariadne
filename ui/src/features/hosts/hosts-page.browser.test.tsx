@@ -46,14 +46,7 @@ const SETUP = {
   steps: [],
 }
 
-const ACTIONS = [
-  "Update",
-  "Reconnect build-worker",
-  "Sync now build-worker",
-  "View logs of build-worker",
-  "Edit build-worker",
-  "Remove build-worker",
-]
+const ACTIONS = ["Update", "Reconnect", "Sync now", "View logs", "Edit", "Remove"]
 
 /** Whether a pointer at the middle of `element` reaches it. */
 function takesClick(element: Element): boolean {
@@ -87,29 +80,29 @@ for (const [name, width] of [
         </TooltipProvider>
       </QueryClientProvider>,
     )
-    await screen.findByRole("button", { name: "Update" })
-    const overview = screen.getByTestId("overview").getBoundingClientRect()
+    const trigger = await screen.findByRole("button", { name: "Actions for build-worker" })
     const table = screen.getByRole("table")
     const scroller = table.parentElement as HTMLElement
-    const row = within(table).getByRole("button", { name: "Update" }).closest("tr") as HTMLElement
+    const actionCell = trigger.closest("td") as HTMLElement
+    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth)
 
-    for (const scrolled of [0, scroller.scrollWidth]) {
+    for (const scrolled of [0, scroller.scrollWidth / 2, scroller.scrollWidth]) {
       scroller.scrollLeft = scrolled
-      for (const action of ACTIONS) {
-        const button = within(row).getByRole("button", { name: action })
-        const drawn = button.getBoundingClientRect()
-        expect(drawn.left, action).toBeGreaterThanOrEqual(overview.left)
-        expect(drawn.right, action).toBeLessThanOrEqual(overview.right + 1)
-        expect(takesClick(button), `${action} takes a click`).toBe(true)
-      }
+      const edge = scroller.getBoundingClientRect().right
+      expect(Math.abs(actionCell.getBoundingClientRect().right - edge)).toBeLessThan(1)
+      expect(takesClick(trigger)).toBe(true)
     }
-    // The pinned actions leave room to read the rest of the row beside them.
-    const actions = row.lastElementChild as HTMLElement
-    expect(actions.getBoundingClientRect().width).toBeLessThan(width / 2)
+    expect(actionCell.getBoundingClientRect().width).toBeLessThan(width / 2)
 
-    await userEvent
-      .setup({ delay: null })
-      .click(within(row).getByRole("button", { name: "Sync now build-worker" }))
+    const user = userEvent.setup({ delay: null })
+    await user.click(trigger)
+    const menu = await screen.findByRole("menu")
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(ACTIONS)
+    await user.click(within(menu).getByRole("menuitem", { name: "Sync now" }))
     await expect.poll(() => posted).toEqual(["/v1/hosts/build-worker/sync"])
   })
 }

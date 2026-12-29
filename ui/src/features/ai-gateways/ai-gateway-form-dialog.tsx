@@ -8,6 +8,7 @@
  * 409 is a taken name. Any other refusal shows in the dialog.
  */
 
+import type { ComponentProps } from "react"
 import { useEffect, useId } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -43,7 +44,9 @@ export function AiGatewayFormDialog({
   open,
   onOpenChange,
   gateway,
+  finalFocus,
 }: {
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The gateway being edited, or null to add one. */
@@ -95,6 +98,7 @@ export function AiGatewayFormDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         className="sm:max-w-lg"
         title={gateway ? "Edit gateway" : "Add gateway"}
         description="A server with an OpenAI-compatible API."
