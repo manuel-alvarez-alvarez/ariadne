@@ -56,6 +56,80 @@ it("draws the error of a compaction as Markdown", () => {
   expect(body.querySelector('[data-section="error"] strong')?.textContent).toBe("long")
 })
 
+it("draws the summary of a finished compaction as Markdown", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c2",
+    status: "completed",
+    summary: [{ type: "text", text: "Kept the **plan**" }],
+  } as StepDto)
+  expect(body.querySelector('[data-section="summary"] strong')?.textContent).toBe("plan")
+})
+
+it("shows no summary for a compaction that has none, as before", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c3",
+    status: "completed",
+    summary: [],
+  } as StepDto)
+  expect(body.querySelector('[data-section="summary"]')).toBeNull()
+  expect(body.textContent).toContain("Nothing to show.")
+})
+
+it("shows the error of a failed compaction, and no summary beside it", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c4",
+    status: "failed",
+    summary: [{ type: "text", text: "Kept the plan" }],
+    error: "Too **long**",
+  } as StepDto)
+  expect(body.querySelector('[data-section="error"] strong')?.textContent).toBe("long")
+  expect(body.querySelector('[data-section="summary"]')).toBeNull()
+})
+
+it("draws the picture in the summary of a compaction, with no text section", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c5",
+    status: "completed",
+    summary: [{ type: "image", blob: "/v1/blob/1", mime_type: "image/png" }],
+  } as StepDto)
+  expect(body.querySelector('[data-section="summary"]')).toBeNull()
+  expect(body.querySelector("img")).not.toBeNull()
+})
+
+it("shows nothing for a summary of empty text, as before", () => {
+  const body = drawn({
+    type: "compaction",
+    id: anId(),
+    turn_id: TURN,
+    lane: "main",
+    created_at: "2026-11-14T10:00:12Z",
+    compaction_id: "c6",
+    status: "completed",
+    summary: [{ type: "text", text: "" }],
+  } as StepDto)
+  expect(body.textContent).toContain("Nothing to show.")
+})
+
 it("draws the permission question as Markdown, in its step and in its card", () => {
   const step = aPermissionStep(TURN, { question: "Allow **this** call?" })
   const body = drawn(step)
