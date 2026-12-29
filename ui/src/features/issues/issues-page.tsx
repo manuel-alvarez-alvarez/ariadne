@@ -13,7 +13,7 @@
  */
 import { useQueries } from "@tanstack/react-query"
 import { CircleDotIcon, RefreshCwIcon, TargetIcon, UsersIcon } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 import {
   api,
@@ -25,10 +25,10 @@ import {
   type RepositoryDto,
   unwrap,
 } from "@/api"
-import { DataTable } from "@/components/data-table"
-import { EmptyState } from "@/components/empty-state"
+import { DataTable, TableEmpty } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
 import { PageHeader } from "@/components/page-header"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -50,20 +50,14 @@ import {
   useHostRepositories,
 } from "@/features/forge/forge-hosts"
 import {
-  ACTIVITY_CELL,
   Activity,
-  CELL,
-  CONTROL_CELL,
   FactGap,
-  FORGE_TABLE,
-  HEAD,
   ITEM_CELL,
   Item,
   ItemTitle,
   LINE,
   NO_LINE,
   Pills,
-  ROW,
   ROW_HOST,
 } from "@/features/forge/forge-table"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
@@ -97,12 +91,12 @@ function goalHost(
 }
 
 const COLUMNS = [
-  { header: "Issue", className: HEAD },
-  { header: "Labels", className: HEAD },
-  { header: "Assignees", className: HEAD },
-  { header: "Updated", className: `${HEAD} text-right` },
+  { header: "Issue" },
+  { header: "Labels" },
+  { header: "Assignees" },
+  { header: "Updated", alignRight: true },
   // The actions column: named for screen readers alone.
-  { className: HEAD },
+  {},
 ]
 
 export function IssuesPage() {
@@ -122,6 +116,7 @@ export function IssuesPage() {
     null,
   )
   const [dialogOpen, setDialogOpen] = useState(false)
+  const goalTrigger = useRef<HTMLButtonElement>(null)
   // The repository filter is one forge repository, whichever host has it.
   const visible = repositories.rows.filter(
     (repository) =>
@@ -220,133 +215,124 @@ export function IssuesPage() {
           onChange: (checked) => setAssignedParam(checked ? null : "all"),
         }}
       />
-      <div className={FORGE_TABLE}>
-        <DataTable
-          keepRowsWhilePending
-          query={query}
-          errorTitle="Could not load issues"
-          columns={COLUMNS}
-          empty={
-            <EmptyState
-              emphasis="quiet"
-              icon={<CircleDotIcon className="size-5" />}
-              className="border-0 py-10"
-              title={assignedToMe ? "No open issues are assigned to you" : "No open issues"}
-              description={
-                assignedToMe
-                  ? "Turn off Assigned to me to see every open issue of the enabled repositories."
-                  : "Open issues of the repositories with their forge enabled show up here."
-              }
-            />
-          }
-          rowKey={(group) => {
-            const row = group[0] as Row
-            return forgeItemKey(repositories.known, row.host, row.repository.id, row.issue.number)
-          }}
-          renderRow={(group) => {
-            const row = group[0] as Row
-            const labelled = row.issue.labels.length > 0
-            return (
-              <TableRow data-forge-row className={ROW}>
-                <TableCell className={ITEM_CELL}>
-                  <Item
-                    title={
-                      <ItemTitle>
-                        <a
-                          href={row.issue.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`#${row.issue.number} ${row.issue.title}`}
-                          className="underline-offset-3 hover:underline"
-                        >
-                          {row.issue.title}
-                        </a>
-                      </ItemTitle>
-                    }
-                    facts={
-                      <>
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <CircleDotIcon aria-hidden="true" className="size-3.5 shrink-0" />#
-                          {row.issue.number}
-                        </span>
-                        <FactGap />
-                        <span className="min-w-0 font-mono break-all">
-                          {forgeName(row.repository)}
-                        </span>
-                        {showHost
-                          ? group.map((each) => (
-                              <HostLabel key={each.host} host={each.host} className={ROW_HOST} />
-                            ))
-                          : null}
-                      </>
-                    }
-                  />
-                </TableCell>
-                {/* No label takes no line when the table is narrow. */}
-                <TableCell
-                  className={cn(
-                    CELL,
-                    "max-w-72 min-w-44 whitespace-normal",
-                    labelled ? LINE : NO_LINE,
-                  )}
-                >
-                  {labelled ? (
-                    <Pills>
-                      {row.issue.labels.map((label) => (
-                        <Badge
-                          key={label}
-                          variant="outline"
-                          title={label}
-                          className="max-w-full justify-start"
-                        >
-                          <span className="truncate">{label}</span>
-                        </Badge>
-                      ))}
-                    </Pills>
-                  ) : null}
-                </TableCell>
-                <TableCell className={cn(CELL, "min-w-32 whitespace-normal")}>
-                  {row.issue.assignees.length > 0 ? (
-                    <span
-                      data-assignees
-                      className="flex min-h-5 items-start gap-1 text-xs leading-5 text-muted-foreground"
-                    >
-                      <UsersIcon aria-hidden="true" className="mt-0.75 size-3.5 shrink-0" />
-                      <span className="sr-only">Assigned to </span>
-                      {/* A list breaks between two names first. A login
+      <DataTable
+        fold
+        keepRowsWhilePending
+        query={query}
+        errorTitle="Could not load issues"
+        columns={COLUMNS}
+        empty={
+          <TableEmpty
+            icon={<CircleDotIcon className="size-5" />}
+            title={assignedToMe ? "No open issues are assigned to you" : "No open issues"}
+            description={
+              assignedToMe
+                ? "Turn off Assigned to me to see every open issue of the enabled repositories."
+                : "Open issues of the repositories with their forge enabled show up here."
+            }
+          />
+        }
+        rowKey={(group) => {
+          const row = group[0] as Row
+          return forgeItemKey(repositories.known, row.host, row.repository.id, row.issue.number)
+        }}
+        renderRow={(group) => {
+          const row = group[0] as Row
+          const labelled = row.issue.labels.length > 0
+          return (
+            <TableRow data-table-row>
+              <TableCell className={ITEM_CELL}>
+                <Item
+                  title={
+                    <ItemTitle>
+                      <a
+                        href={row.issue.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`#${row.issue.number} ${row.issue.title}`}
+                        className="underline-offset-3 hover:underline"
+                      >
+                        {row.issue.title}
+                      </a>
+                    </ItemTitle>
+                  }
+                  facts={
+                    <>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <CircleDotIcon aria-hidden="true" className="size-3.5 shrink-0" />#
+                        {row.issue.number}
+                      </span>
+                      <FactGap />
+                      <span className="min-w-0 font-mono break-all">
+                        {forgeName(row.repository)}
+                      </span>
+                      {showHost
+                        ? group.map((each) => (
+                            <HostLabel key={each.host} host={each.host} className={ROW_HOST} />
+                          ))
+                        : null}
+                    </>
+                  }
+                />
+              </TableCell>
+              {/* No label takes no line when the table is narrow. */}
+              <TableCell
+                className={cn("max-w-72 min-w-44 whitespace-normal", labelled ? LINE : NO_LINE)}
+              >
+                {labelled ? (
+                  <Pills>
+                    {row.issue.labels.map((label) => (
+                      <Badge
+                        key={label}
+                        variant="outline"
+                        title={label}
+                        className="max-w-full justify-start"
+                      >
+                        <span className="truncate">{label}</span>
+                      </Badge>
+                    ))}
+                  </Pills>
+                ) : null}
+              </TableCell>
+              <TableCell className="min-w-32 whitespace-normal">
+                {row.issue.assignees.length > 0 ? (
+                  <span
+                    data-assignees
+                    className="flex min-h-5 items-start gap-1 text-xs leading-5 text-muted-foreground"
+                  >
+                    <UsersIcon aria-hidden="true" className="mt-0.75 size-3.5 shrink-0" />
+                    <span className="sr-only">Assigned to </span>
+                    {/* A list breaks between two names first. A login
                           longer than the cell breaks inside, never past it;
                           the cell's minimum width keeps the column readable. */}
-                      <span className="min-w-0 [overflow-wrap:anywhere]">
-                        {row.issue.assignees.join(", ")}
-                      </span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {row.issue.assignees.join(", ")}
                     </span>
-                  ) : null}
-                </TableCell>
-                <TableCell className={ACTIVITY_CELL}>
-                  <Activity>
-                    <When at={row.issue.updated_at} format="age" label="updated" />
-                  </Activity>
-                </TableCell>
-                <TableCell className={CONTROL_CELL}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setSelected({ row, ...goalHost(repositories.known, row, picked) })
-                      setDialogOpen(true)
-                    }}
-                  >
-                    <TargetIcon />
-                    Create goal
-                  </Button>
-                </TableCell>
-              </TableRow>
-            )
-          }}
-        />
-      </div>
+                  </span>
+                ) : null}
+              </TableCell>
+              <TableCell className="text-right">
+                <Activity>
+                  <When at={row.issue.updated_at} format="age" label="updated" />
+                </Activity>
+              </TableCell>
+              <TableCell className="text-right">
+                <IssueActions
+                  issue={row.issue}
+                  onCreate={(trigger) => {
+                    goalTrigger.current = trigger
+                    setSelected({ row, ...goalHost(repositories.known, row, picked) })
+                    setDialogOpen(true)
+                  }}
+                />
+              </TableCell>
+            </TableRow>
+          )
+        }}
+      />
       <CreateGoalDialog
         open={dialogOpen}
+        finalFocus={goalTrigger}
         onOpenChange={setDialogOpen}
         initial={
           selected
@@ -361,5 +347,24 @@ export function IssuesPage() {
         }
       />
     </div>
+  )
+}
+
+function IssueActions({
+  issue,
+  onCreate,
+}: {
+  issue: IssueDto
+  onCreate: (trigger: HTMLButtonElement | null) => void
+}) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <RowMenu name={`#${issue.number} ${issue.title}`} triggerRef={trigger}>
+      <RowMenuItem
+        label="Create goal"
+        icon={<TargetIcon />}
+        onClick={() => onCreate(trigger.current)}
+      />
+    </RowMenu>
   )
 }
