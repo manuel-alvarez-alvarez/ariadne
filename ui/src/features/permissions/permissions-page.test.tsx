@@ -391,6 +391,13 @@ describe("the default decision model", () => {
     await waitFor(() => expect(lastWrite()?.body).toEqual({ gateway: null, model: null }))
   })
 
+  it("names its own model for a daemon that sends no model in use", async () => {
+    current = anAiPermissionsStatus({ ...SELECTED, in_use: undefined })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
+
+    expect(await screen.findByText("In use: d3-27b on omlx.")).toBeDefined()
+  })
+
   it("says that no model is in use without a selection and a default", async () => {
     renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 

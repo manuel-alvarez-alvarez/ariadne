@@ -89,7 +89,7 @@ function stateLine(status: AiPermissionsStatusDto): string {
 
 function inUseLine(status: AiPermissionsStatusDto): string {
   const { gateway, model, isDefault } = modelInUse(status)
-  if (!status.in_use) return "No model is in use."
+  if (!gateway || !model) return "No model is in use."
   const line = `In use: ${model} on ${gateway}`
   return isDefault ? `${line}, the default decision model.` : `${line}.`
 }
