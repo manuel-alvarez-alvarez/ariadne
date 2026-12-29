@@ -38,6 +38,17 @@ pub struct SessionDisplayState {
     pub choices: Vec<SessionChoice>,
     /// Login methods in the console's JSON shape while an action is blocked.
     pub login: Option<Value>,
+    /// Each console message that waits behind a turn, oldest first
+    /// (021 rule 30).
+    pub queued: Vec<SessionQueuedMessage>,
+}
+
+/// One console message that waits for its turn.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionQueuedMessage {
+    pub id: String,
+    pub text: String,
 }
 
 /// The `promptCapabilities` of an agent that the daemon uses.

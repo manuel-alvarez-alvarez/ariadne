@@ -1481,10 +1481,15 @@ function TrajectoryPane({
   const waiting = permissions.length > 0 || questionSteps.length > 0
   const shown = shownTurns(state)
   // What Up in the box walks, oldest first: the prompts the turns hold, then
-  // the ones sent here that no turn holds, refused or still queued.
+  // the refused ones, the daemon's queue, and the ones sent here that neither
+  // holds yet.
+  const daemonQueued = state.session?.queued
   const prompts = useMemo(
-    () => [...typedPrompts(shown), ...[...failed, ...state.queued].map((one) => one.text)],
-    [shown, failed, state.queued],
+    () => [
+      ...typedPrompts(shown),
+      ...[...failed, ...(daemonQueued ?? []), ...state.queued].map((one) => one.text),
+    ],
+    [shown, failed, daemonQueued, state.queued],
   )
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
@@ -1658,7 +1663,7 @@ function TrajectoryPane({
                     forms={forms}
                   />
                 ))}
-                {state.queued.map((prompt) => (
+                {[...(state.session?.queued ?? []), ...state.queued].map((prompt) => (
                   <div key={prompt.id} data-block="prompt">
                     <PromptBox text={prompt.text} queued />
                   </div>

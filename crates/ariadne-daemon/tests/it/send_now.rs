@@ -279,6 +279,7 @@ async fn a_steering_agent_takes_the_message_into_its_turn() {
     held.finish();
     assert!(held.later_prompts(0).await.is_empty());
     assert_eq!(held.told().await, told, "a read of the ended turn agrees");
+    assert_eq!(queued(&held).await, Vec::<String>::new());
     let turns = held.trajectory().await["turns"].clone();
     assert_eq!(turns.as_array().unwrap().len(), 1, "{turns}");
     assert_eq!(turns[0]["state"], "completed");
@@ -703,5 +704,131 @@ async fn a_reconnect_keeps_a_refused_message_before_the_queue() {
         ["refused", "from the scheduler"]
     );
     assert_eq!(held.stored("notice").await.len(), 1);
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+/// The queued messages that the session state lists, oldest first.
+async fn queued(held: &Held) -> Vec<String> {
+    held.trajectory().await["session"]["queued"]
+        .as_array()
+        .map(|queued| queued.iter().map(said).collect())
+        .unwrap_or_default()
+}
+
+/// A client that left and comes back reads the queue from the session state,
+/// and the message goes to the agent once.
+#[tokio::test]
+async fn a_queued_message_is_listed_until_it_goes_out_once() {
+    let held = Held::start(script()).await;
+    held.queue("first").await;
+    held.queue("second").await;
+
+    assert_eq!(queued(&held).await, ["first", "second"]);
+    held.finish();
+
+    assert_eq!(held.later_prompts(2).await, ["first", "second"]);
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_queued_message_of_a_session_that_ends_is_reported_as_not_sent() {
+    let held = Held::start(script()).await;
+    held.queue("too late").await;
+
+    held.h.launcher.acp.kill_and_wait(&held.session.id).await;
+
+    let notices = held.stored("notice").await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0]["title"], "A queued message was not sent");
+    assert_eq!(notices[0]["description"], "too late");
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+}
+
+/// The queue of the old daemon is gone, so the new one reports it.
+#[tokio::test]
+async fn a_reconnect_reports_a_queued_message_as_not_sent() {
+    let held = Held::start_on_relay(script(), Timeouts::default()).await;
+    held.queue("lost with the daemon").await;
+
+    let runtime = held.restart().await;
+
+    // Reported before the new daemon takes input, so that the report never
+    // meets a message that this daemon queues.
+    assert_eq!(held.stored("notice").await.len(), 1);
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+    held.finish();
+    runtime.kill_and_wait(&held.session.id).await;
+}
+
+#[tokio::test]
+async fn a_message_sent_while_the_agent_starts_is_listed_and_goes_out_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = stub_acp_agent(dir.path(), script());
+    let h = harness().home(registry_home(&stub)).await;
+    h.git_repo("repo");
+    let cast = h.cast_pinned("stub:test-model").await;
+    // Held after discovery, which opens a session of its own.
+    let socket = dir.path().join("gate");
+    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut held = script();
+    held["new_wait_for"] = json!(socket);
+    stub.reprogram(held);
+    // The launch alone, with no briefing that waits behind it.
+    h.advance_to(&cast.task, "develop").await;
+    let task = h.store.get_task(&cast.task.id).await.unwrap();
+    let agent = h.store.list_task_agents(&task.id).await.unwrap();
+    let agent = agent.iter().find(|agent| agent.step == "develop").unwrap();
+    let session = h.launcher.start_step_agent(&task, agent).await.unwrap();
+    let (connection, _) = tokio::time::timeout(TIMEOUT, gate.accept())
+        .await
+        .expect("the launch opens a session")
+        .unwrap();
+    let uri = format!("/v1/sessions/{}/console/input", session.id);
+    let (status, answer) = h.send(post_json(&uri, json!({"text": "early"}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer:?}");
+
+    let trajectory = format!("/v1/sessions/{}/trajectory", session.id);
+    let listed: Value = h.get(&trajectory).await;
+    assert_eq!(listed["session"]["queued"][0]["text"], "early", "{listed}");
+    drop(connection);
+
+    eventually(TIMEOUT, "the message to go out", || async {
+        !stub.prompts_for(&session.id).is_empty()
+            && h.session_status(&session).await == SessionStatus::Idle
+    })
+    .await;
+    // The first prompt of the launch, so the seat brief goes ahead of it.
+    let prompts = stub.prompts_for(&session.id);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].ends_with("early"), "{prompts:?}");
+    let after: Value = h.get(&trajectory).await;
+    assert_eq!(after["session"]["queued"], json!([]));
+}
+
+/// A message the turn took is not the queued message of the same text.
+#[tokio::test]
+async fn a_reconnect_reports_a_queued_message_with_the_text_of_a_taken_one() {
+    let held = Held::start_on_relay(
+        steering(json!([{"result": {"outcome": "injected"}}])),
+        Timeouts::default(),
+    )
+    .await;
+    held.now("same").await;
+    eventually(TIMEOUT, "the turn to take the message", || async {
+        held.stored("user_message").await.len() == 1
+    })
+    .await;
+    held.queue("same").await;
+    assert_eq!(queued(&held).await, ["same"]);
+
+    let runtime = held.restart().await;
+
+    eventually(TIMEOUT, "the notice", || async {
+        held.stored("notice").await.len() == 1
+    })
+    .await;
+    assert_eq!(held.stored("notice").await[0]["description"], "same");
+    assert_eq!(queued(&held).await, Vec::<String>::new());
+    held.finish();
     runtime.kill_and_wait(&held.session.id).await;
 }

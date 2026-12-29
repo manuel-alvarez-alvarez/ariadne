@@ -861,6 +861,19 @@ it leaves nothing to delete.
     - `user_prompt_submit` and `user_message` store the blocks in `content`
       after the text. The input limits keep each block below the 1 MB limit
       of a stored block (rule 6).
+30. The daemon holds each console message that waits behind a turn, not
+    the console that sent it. A closed console loses no message.
+    - Each message that does not answer a permission joins `queued` of the
+      display state (rule 24), each `{id, text}`, oldest first. This also
+      applies while the agent starts. A console shows each entry as queued.
+    - The entry leaves the list when the message goes out as a prompt, or
+      when the running turn takes it (rule 28).
+    - A session that ends first stores a `notice` of severity `warning` for
+      each entry, titled `A queued message was not sent`, with its text.
+    - A daemon that reconnects to a relay does the same for each entry,
+      before the session takes console input. A
+      steering request of the running turn keeps its entry. A request that
+      the turn took has no entry, also where another message has its text.
 
 ## Acceptance criteria
 
@@ -874,6 +887,19 @@ it leaves nothing to delete.
 - Rule 29, a message sent now: `::a_steered_message_carries_its_attachments`;
   `::a_message_that_becomes_the_next_prompt_keeps_its_attachments`;
   `::a_reconnect_keeps_the_attachments_of_a_steered_message`.
+- Rule 30: the list and one delivery for each message
+  (`crates/ariadne-daemon/tests/it/send_now.rs::a_queued_message_is_listed_until_it_goes_out_once`);
+  a closed terminal and the next one
+  (`acp_terminal.rs::a_queued_message_outlives_its_terminal_and_shows_on_the_next`);
+  a session that ends
+  (`send_now.rs::a_queued_message_of_a_session_that_ends_is_reported_as_not_sent`);
+  a relay reconnect
+  (`::a_reconnect_reports_a_queued_message_as_not_sent`), also with the text
+  of a message the turn took
+  (`::a_reconnect_reports_a_queued_message_with_the_text_of_a_taken_one`); a
+  message sent while the agent starts
+  (`::a_message_sent_while_the_agent_starts_is_listed_and_goes_out_once`); a message the turn
+  takes (`::a_steering_agent_takes_the_message_into_its_turn`).
 - Rule 28, steering: the capability, the request, one stored message in its
   place and one turn
   (`crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
