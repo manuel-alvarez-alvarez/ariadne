@@ -135,6 +135,9 @@ impl super::Scheduler {
                     info!(task = %task.id, "every upstream passed review, task ready on their branches");
                     Some(stacked_start(&upstreams))
                 } else {
+                    // A task that was ready and waited for a host waits for
+                    // its dependencies again.
+                    self.store.set_task_wait(&task.id, None).await?;
                     return Ok(());
                 };
                 task = self
@@ -168,6 +171,12 @@ impl super::Scheduler {
         }
         if task.status() == TaskStatus::Ready && Box::pin(self.wait_for_dependencies(&task)).await?
         {
+            return Ok(());
+        }
+        // The host of a task that names none is chosen now, when it can start
+        // (037). The task comes back here once this daemon is its host.
+        if task.status() == TaskStatus::Ready && self.store.task_unplaced(&task.id).await? {
+            self.launcher.placements.ask(&task.id);
             return Ok(());
         }
         if task.status() == TaskStatus::Ready {

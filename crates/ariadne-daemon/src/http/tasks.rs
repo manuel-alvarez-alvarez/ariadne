@@ -130,33 +130,29 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
         .collect()
 }
 
-/// The far host that the daemon places a new task on, or `None` where the
-/// task runs here (037). Refused where no host is eligible, with the reason
-/// for each one.
-async fn placed(
+/// The agents of a task that names no host, pinned as the request names them
+/// (037). Refused where no host could run the task, with the reason for each
+/// one: a held host still could, once its hold lifts. The daemon chooses the
+/// host when the task can start.
+async fn unplaced_agents(
     state: &AppState,
     repo_id: &str,
     agents: &[AgentAssignment],
     goal_less: bool,
-) -> ApiResult<Option<String>> {
+    manual: bool,
+) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
     for agent in agents {
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::place_task(state, &repo, &models_of(agents), goal_less, &[]).await? {
-        Ok(host) => Ok(Some(host).filter(|host| host != ariadne_api::tasks::LOCAL_HOST)),
-        Err(refusals) => {
-            // A reason a host gave in its own words may name no host.
-            let reasons: Vec<String> = refusals
-                .into_iter()
-                .map(|r| format!("{}: {}", r.host, r.reason))
-                .collect();
-            Err(ApiError::conflict(format!(
-                "no host is eligible for this task. {}",
-                reasons.join(". ")
-            )))
-        }
+    match placement::runnable(state, &repo, &models_of(agents), goal_less).await? {
+        Ok(true) => resolve_agents(state, agents, manual).await,
+        Ok(false) => far_agents(agents),
+        Err(refusals) => Err(ApiError::conflict(format!(
+            "no host is eligible for this task. {}",
+            placement::reasons(refusals)
+        ))),
     }
 }
 
@@ -281,7 +277,9 @@ pub(super) async fn create(
         }
     };
 
-    let mut placing = None;
+    // The task that runs the far task of another daemon stays here: only this
+    // daemon holds its replay key (037).
+    let unplaced = req.host.is_none() && req.origin_task_id.is_none();
     let host = match req.host.as_deref() {
         // `local` names the goal's own daemon.
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
@@ -297,17 +295,13 @@ pub(super) async fn create(
             .await?;
             Some(host.to_string())
         }
-        // The task that runs the far task of another daemon stays here: only
-        // this daemon holds its replay key (037).
-        None if req.origin_task_id.is_some() => None,
-        None => {
-            placing = Some(state.placement.clone().lock_owned().await);
-            placed(&state, &repo_id, &req.agents, false).await?
-        }
+        None => None,
     };
+    let manual = ctx.actor == Actor::User;
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
-        None => resolve_agents(&state, &req.agents, ctx.actor == Actor::User).await?,
+        None if unplaced => unplaced_agents(&state, &repo_id, &req.agents, false, manual).await?,
+        None => resolve_agents(&state, &req.agents, manual).await?,
     };
 
     if let Some(host) = &host {
@@ -321,16 +315,8 @@ pub(super) async fn create(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        return super::source_tasks::create(
-            &state,
-            Some(&goal),
-            workflow,
-            &repo_id,
-            host,
-            req,
-            placing,
-        )
-        .await;
+        return super::source_tasks::create(&state, Some(&goal), workflow, &repo_id, host, req)
+            .await;
     }
     let new = NewTask {
         goal_id: goal.id,
@@ -345,10 +331,10 @@ pub(super) async fn create(
         // The task the goal holds for the origin task answers a repeated
         // create, so a lost answer makes no second task (037).
         (None, Some(origin)) => state.store.create_linked_task(new, origin).await?,
+        (None, None) if unplaced => (state.store.create_unplaced_task(new).await?, true),
         (None, None) => (state.store.create_task(new).await?, true),
     };
-    drop(placing);
-    if created && goal.origin_goal_id.is_some() {
+    if created && (unplaced || goal.origin_goal_id.is_some()) {
         state.notify_scheduler(&task.id);
     }
     let dto = task_dto_of(&state.store, task).await?;
@@ -457,6 +443,11 @@ pub(super) async fn update(
         let goal = state.store.task_goal(&task).await?;
         check_dependencies(&goal, deps)?;
     }
+    // A task gets its host for the staffing it has: the two never cross.
+    let _placing = match req.agents.is_some() && state.store.task_unplaced(&id).await? {
+        true => Some(state.placement.clone().lock_owned().await),
+        false => None,
+    };
     let current = state.store.get_task(&id).await?;
     check_unsent_host(&state, &current).await?;
     if current.goal_id.is_none() && req.depends_on.as_ref().is_some_and(|d| !d.is_empty()) {
@@ -470,6 +461,11 @@ pub(super) async fn update(
     }
     let agents = match &req.agents {
         Some(a) if current.host.is_some() => Some(far_agents(a)?),
+        Some(a) if state.store.task_unplaced(&id).await? => {
+            let goal_less = current.goal_id.is_none();
+            let manual = ctx.actor == Actor::User;
+            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, manual).await?)
+        }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
     };
@@ -834,17 +830,12 @@ pub(super) async fn create_standalone(
         ));
     }
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
-    let mut placing = None;
     let host = match req.host.as_deref() {
-        Some(ariadne_api::tasks::LOCAL_HOST) => None,
+        None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
             let repo = state.store.get_repository(&req.repo_id).await?;
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
             Some(host.to_string())
-        }
-        None => {
-            placing = Some(state.placement.clone().lock_owned().await);
-            placed(&state, &req.repo_id, &req.agents, true).await?
         }
     };
     if let Some(host) = &host {
@@ -869,29 +860,23 @@ pub(super) async fn create_standalone(
             host: Some(host.clone()),
             origin_task_id: None,
         };
-        return super::source_tasks::create(
-            &state,
-            None,
-            workflow,
-            &req.repo_id,
-            host,
-            request,
-            placing,
-        )
-        .await;
+        return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
+            .await;
     }
-    let agents = resolve_agents(&state, &req.agents, true).await?;
-    let task = state
-        .store
-        .create_standalone_task(
-            &req.repo_id,
-            &req.title,
-            &req.description,
-            req.workflow.as_deref(),
-            agents,
-        )
-        .await?;
-    drop(placing);
+    let (repo, title, description) = (&req.repo_id, &req.title, &req.description);
+    let workflow = req.workflow.as_deref();
+    let store = &state.store;
+    let task = if req.host.is_none() {
+        let agents = unplaced_agents(&state, repo, &req.agents, true, true).await?;
+        store
+            .create_unplaced_standalone_task(repo, title, description, workflow, agents)
+            .await?
+    } else {
+        let agents = resolve_agents(&state, &req.agents, true).await?;
+        store
+            .create_standalone_task(repo, title, description, workflow, agents)
+            .await?
+    };
     state.notify_scheduler(&task.id);
     Ok((
         StatusCode::CREATED,

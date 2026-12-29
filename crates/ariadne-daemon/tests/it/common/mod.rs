@@ -606,6 +606,7 @@ impl HarnessBuilder {
             registry: agent_registry.clone(),
             branches: BranchWatchers::new(bus.clone()),
             live: ariadne_daemon::forge::live::LivePulls::default(),
+            placements: Default::default(),
         });
         // As in the daemon, the machine is sampled before the scheduler starts.
         // Started by a test about the forwards or the sync: a harness runs
@@ -675,6 +676,10 @@ impl HarnessBuilder {
             fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),
         };
+        // The scheduler asks it for the host of each task that names none.
+        if sched.is_some() {
+            http::placer::start(&state);
+        }
         // Lazy: most tests never write behind the store's back, and a
         // connection opened for every harness in every binary is a hundred
         // file descriptors a full run has no use for.

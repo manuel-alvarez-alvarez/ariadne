@@ -37,6 +37,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         host: host.into(),
         host_daemon_id: String::new(),
         host_unreachable,
+        host_pending: false,
     })
     .unwrap()
 }

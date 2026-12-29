@@ -984,7 +984,8 @@ An incompatible worker produces an upgrade instruction before task creation.
 `task ls` shows each task's current column in a `step` column, and `--step
 <id>` narrows the list to it. A task that runs on another host adds a `HOST`
 column after the title, which names that host. A host that cannot be reached
-shows `(unreachable)` after its name. A list with no such task has no `HOST`
+shows `(unreachable)` after its name. A task whose host the daemon has still to
+choose shows `not chosen`. A list with no such task has no `HOST`
 column. `task inspect` prints the workflow, the current
 column, and one line per column — its skills, its pin, and its session.
 On a worker, inspection uses the task’s saved workflow without a worker goal.

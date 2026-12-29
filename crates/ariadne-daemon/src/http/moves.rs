@@ -91,8 +91,10 @@ async fn run(
     let assignments = assignments(&dto, reference.as_ref())?;
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
+    // A task with no host yet is on none, so any host can take it.
+    let from = (!dto.host_pending).then_some(dto.host.as_str());
     let to = match req.host.as_deref() {
-        Some(host) if host == dto.host => {
+        Some(host) if Some(host) == from => {
             return Err(ApiError::conflict(format!(
                 "the task is already on host {host}"
             )));
@@ -104,7 +106,7 @@ async fn run(
         }
         None => {
             let worker = reference.as_ref().map(|r| r.worker_id.as_str());
-            placed(&state, &repo, &models, goal.is_none(), &dto.host, worker).await?
+            placed(&state, &repo, &models, goal.is_none(), from, worker).await?
         }
     };
     // A create that its worker has not acknowledged has no branch in the
@@ -120,30 +122,16 @@ async fn run(
         branch,
     };
     let moved = match &reference {
+        None if to == LOCAL_HOST => {
+            resolve_agents(&state, &assignments, ctx.actor == Actor::User).await?;
+            let snapshot = MoveSnapshot::of(&task);
+            let task = state.store.place_task_here(&id, &snapshot).await?;
+            state.store.set_task_wait(&id, None).await?;
+            task
+        }
         None => {
             let request = remote_request(&state, &dto, goal.as_ref(), assignments, &start).await?;
-            let draft = send(&state, &id, &to, &repo, request, None, &start).await?;
-            let snapshot = MoveSnapshot {
-                status: task.status.clone(),
-                updated_at: task.updated_at.clone(),
-            };
-            let reference = new_reference(&task, &draft, &start);
-            match state
-                .store
-                .move_local_task_to_source(&id, &snapshot, reference)
-                .await
-            {
-                Ok(task) => {
-                    state.launcher.branches.unwatch(&id);
-                    // A wait for this daemon's hold is not the task's now.
-                    state.store.set_task_wait(&id, None).await?;
-                    task
-                }
-                Err(error) => {
-                    abandon(&state, &draft.copy).await;
-                    return Err(error.into());
-                }
-            }
+            send_local(&state, &task, &to, &repo, request, &start).await?
         }
         Some(reference) => {
             let (target, draft) = if to == LOCAL_HOST {
@@ -237,6 +225,57 @@ async fn run(
     };
     state.notify_scheduler(&id);
     Ok(Json(task_dto_of(&state.store, moved).await?))
+}
+
+/// Send local task `task` to far host `to` with `request`, and record its
+/// worker as the owner.
+async fn send_local(
+    state: &AppState,
+    task: &Task,
+    to: &str,
+    repo: &Repository,
+    request: CreateRemoteTaskRequest,
+    start: &Start,
+) -> ApiResult<Task> {
+    let draft = send(state, &task.id, to, repo, request, None, start).await?;
+    let reference = new_reference(task, &draft, start);
+    match state
+        .store
+        .move_local_task_to_source(&task.id, &MoveSnapshot::of(task), reference)
+        .await
+    {
+        Ok(moved) => {
+            state.launcher.branches.unwatch(&task.id);
+            // A wait for this daemon's hold is not the task's now.
+            state.store.set_task_wait(&task.id, None).await?;
+            Ok(moved)
+        }
+        Err(error) => {
+            abandon(state, &draft.copy).await;
+            Err(error.into())
+        }
+    }
+}
+
+/// Send `task`, which has no host yet, to far host `to`, by the handoff of a
+/// move. The caller holds [`AppState::placement`].
+pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> ApiResult<()> {
+    let dto = task_dto_of(&state.store, task.clone()).await?;
+    let goal = match &task.goal_id {
+        Some(goal) => Some(state.store.get_goal(goal).await?),
+        None => None,
+    };
+    check_movable(state, task, &dto, None, goal.as_ref()).await?;
+    let repo = state.store.get_repository(&task.repo_id).await?;
+    let start = Start {
+        move_id: new_id(),
+        step: start_step(state, &dto, None).await?,
+        branch: task.branch.clone(),
+    };
+    let agents = assignments(&dto, None)?;
+    let request = remote_request(state, &dto, goal.as_ref(), agents, &start).await?;
+    send_local(state, task, to, &repo, request, &start).await?;
+    Ok(())
 }
 
 /// The error code of a `409` that is no refusal: the old worker may have
@@ -374,17 +413,17 @@ fn assignments(
         .collect())
 }
 
-/// The best eligible host other than `from` that can take the move from
+/// The best eligible host other than `from`, the host the task has, that can take the move from
 /// `current`, the worker the task is on (037).
 async fn placed(
     state: &AppState,
     repo: &Repository,
     models: &[String],
     goal_less: bool,
-    from: &str,
+    from: Option<&str>,
     current: Option<&str>,
 ) -> ApiResult<String> {
-    let mut exclude = vec![from.to_string()];
+    let mut exclude: Vec<String> = from.into_iter().map(str::to_string).collect();
     let mut reasons = Vec::new();
     loop {
         let place = super::placement::place_task(state, repo, models, goal_less, &exclude);
@@ -423,18 +462,25 @@ async fn target(
 ) -> ApiResult<(Client, RemoteTaskProtocol)> {
     let client = far_client(state, host)?;
     let protocol = super::source_tasks::worker_protocol(state, host, &client, goal_less).await?;
-    if !takes_moves(&protocol) {
-        return Err(ApiError::conflict(format!(
-            "upgrade Ariadne on host {host}: {} is required",
-            ariadne_api::tasks::TASK_MOVES
-        )));
-    }
+    check_takes_moves(host, &protocol)?;
     if current == Some(protocol.daemon_id.as_str()) {
         return Err(ApiError::conflict(format!(
             "host {host} is the worker the task is on already"
         )));
     }
     Ok((client, protocol))
+}
+
+/// Refuse a far `host` that does not take moved tasks. The daemon also sends
+/// a task that it places by a move.
+pub(super) fn check_takes_moves(host: &str, protocol: &RemoteTaskProtocol) -> ApiResult<()> {
+    if takes_moves(protocol) {
+        return Ok(());
+    }
+    Err(ApiError::conflict(format!(
+        "upgrade Ariadne on host {host}: {} is required",
+        ariadne_api::tasks::TASK_MOVES
+    )))
 }
 
 /// The worker draft of the task, as a move sends it.

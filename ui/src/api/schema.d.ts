@@ -3398,7 +3398,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, on the pin of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the pin
+         *     of the task's first column.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -4541,7 +4542,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host.
+             *     best eligible host when the task can start.
              */
             host?: string | null;
             repo_id: string;
@@ -4564,7 +4565,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host; a task with an `origin_task_id` stays on this
+             *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
              *     daemon. New remote tasks become worker drafts during planning. The
              *     source authorizes execution after finalization and dependencies.
              * @example worker
@@ -7057,6 +7058,12 @@ export interface components {
              *     `execution_owner` and `/v1/remote-tasks/protocol` give it.
              */
             host_daemon_id?: string;
+            /**
+             * @description True while the daemon has still to choose the host of a task that
+             *     names none. It chooses when the task can start, and `host` is `local`
+             *     until then.
+             */
+            host_pending?: boolean;
             /**
              * @description True while source progress is stale after host or event-stream loss.
              *     The source keeps the last acknowledged worker state.
@@ -12678,7 +12685,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no change, worktree or model */
+            /** @description one runs already, there is no change or model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;

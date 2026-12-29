@@ -27,6 +27,7 @@ pub(crate) mod moves;
 mod permissions;
 mod pins;
 pub mod placement;
+pub mod placer;
 mod posts;
 pub(crate) use posts::agent_sender;
 pub(crate) mod pull_requests;
@@ -111,8 +112,8 @@ pub struct AppState {
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
-    /// Held from the placement of a new task until the task is saved, so
-    /// each placement counts the tasks placed before it (037).
+    /// Held from the choice of a task's host until the task has it, so each
+    /// choice counts the tasks placed before it (037).
     pub placement: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The open event streams of source daemons, which carry the posts of
     /// worker agents to the source orchestrator (039).

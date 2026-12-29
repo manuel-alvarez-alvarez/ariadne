@@ -87,7 +87,34 @@ impl Store {
         title: &str,
         description: &str,
         workflow: Option<&str>,
+        agents: Vec<NewTaskAgent>,
+    ) -> Result<Task> {
+        self.create_standalone_task_on(repo_id, title, description, workflow, agents, false)
+            .await
+    }
+
+    /// Create a task as [`Store::create_standalone_task`] does, whose host
+    /// the daemon chooses (037).
+    pub async fn create_unplaced_standalone_task(
+        &self,
+        repo_id: &str,
+        title: &str,
+        description: &str,
+        workflow: Option<&str>,
+        agents: Vec<NewTaskAgent>,
+    ) -> Result<Task> {
+        self.create_standalone_task_on(repo_id, title, description, workflow, agents, true)
+            .await
+    }
+
+    async fn create_standalone_task_on(
+        &self,
+        repo_id: &str,
+        title: &str,
+        description: &str,
+        workflow: Option<&str>,
         mut agents: Vec<NewTaskAgent>,
+        unplaced: bool,
     ) -> Result<Task> {
         self.get_repository(repo_id).await?;
         if title.trim().is_empty() {
@@ -100,6 +127,9 @@ impl Store {
         sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?)")
             .bind(&id).bind(repo_id).bind(title).bind(description)
             .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).execute(&mut *tx).await?;
+        if unplaced {
+            Self::mark_unplaced_in_tx(&mut tx, &id).await?;
+        }
         if let Some(workflow) = workflow {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&id)

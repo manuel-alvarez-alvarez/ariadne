@@ -159,12 +159,13 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     The commit gate and the task diff compare against that fetched base, not the local base branch.
 17. `CreateTaskRequest` takes an optional string `host`. `local` creates a task on the goal's
     own daemon. Any other name creates a far task on that host (037, rules 95 to 100).
-    An omitted host leaves the choice to the daemon: it places the task at create time
+    An omitted host leaves the choice to the daemon: it places the task when the task can start
     (037, rules 128 to 134). A task with an `origin_task_id` and no host stays on its daemon.
     A move changes the host of a task later (037, rules 135 to 142).
 18. `TaskDto.host` is `local` for a task on the goal's own daemon, else the name of its host.
     `TaskDto.host_unreachable` is true while the host of a far task is not `ready` (037 rule 99).
-    It is always false for a `local` task. OpenAPI carries both fields and `CreateTaskRequest.host`.
+    It is always false for a `local` task. `TaskDto.host_pending` is true, and `host` is `local`,
+    while the daemon has still to choose the host (037 rule 133). OpenAPI carries these fields and `CreateTaskRequest.host`.
 19. A legacy far task stays `pending` until every task in its `depends_on` has merged, on any host.
     A far task merges when its host reports it `finished` (037 rule 98). A task that
     depends on a far task then starts as for any other dependency. A dependency that failed

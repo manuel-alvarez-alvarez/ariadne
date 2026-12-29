@@ -43,6 +43,8 @@ pub struct Launcher {
     /// What the forge said of each request Ariadne works on, on its last
     /// read (026): held here, never stored.
     pub live: crate::forge::live::LivePulls,
+    /// The tasks that can start and have no host yet (037).
+    pub placements: crate::http::placer::Placements,
 }
 
 impl Launcher {

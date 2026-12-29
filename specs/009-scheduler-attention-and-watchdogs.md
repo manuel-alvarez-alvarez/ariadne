@@ -285,7 +285,9 @@ the ACP runtime that takes a prompt (021).
     agent is not up, or whose agent has not had its briefing, waits. A
     review or babysit operation (029, 032) starts no session, and restarts
     none for a new pin, skills or task. An agent already at work goes on,
-    and its step calls move the task as before.
+    and its step calls move the task as before. A `ready` task with no host yet
+    is not held by this host: the daemon places it on a free one, or it waits
+    with the reason of 037 rule 132.
 47. A task that waits on a held host has the reason `Waiting: host NAME is
     over capacity (HELD)`, where NAME is the short name of the machine and
     HELD is the host's `held_reason`, for example `Waiting: host malvarez is

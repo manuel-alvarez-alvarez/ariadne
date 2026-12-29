@@ -25,13 +25,16 @@ While it plans, the orchestrator does these steps:
 2. It calls `list_models` once for each ready host. It staffs only models that
    at least one ready host lists.
 3. It calls `create_task` with no `host`, unless the task must run on one host.
-   The daemon then picks the host. The answer gives the chosen host.
+   The daemon then picks the host when the task can start. The answer of
+   `create_task` gives no host for such a task.
 
 ## How the daemon places a task
 
-The daemon picks the host of a new task that names no host. This applies to a
-task of a goal and to a task with no goal. It happens only when the task is
-created.
+The daemon picks the host of a task that names no host. This applies to a task
+of a goal and to a task with no goal. It happens when the task can start: the
+goal runs and the dependencies of the task are done. So the choice uses the
+load of that moment, not of the plan. A host that you or the orchestrator name
+stays fixed.
 
 A host is eligible only when all of these are true:
 
@@ -44,18 +47,31 @@ A host is eligible only when all of these are true:
 
 The daemon ranks the eligible hosts in this order:
 
-1. Fewer active tasks per core is better. An active task is a task that this
-   daemon placed on the host and that has not ended.
+1. Fewer active tasks per core is better. An active task is a task of this
+   daemon that runs on the host or is free to start there. A task that waits
+   for its dependencies is not active.
 2. A host with pressure `ok` comes before a host with pressure `warn`.
 3. A lower CPU use is better.
 4. The host name decides a tie.
 
-When no host is eligible, the daemon refuses the task. The message gives each
-host and the reason. To run a model that no host lists, name the host, for
+When no host can take the task now, for example because every host is held, the
+task waits. Its reason starts with "Waiting: no host is free for this task" and
+gives each host with the reason. The task gets a host when one is free. No
+action from you is necessary.
+
+The daemon refuses a new task that no host could run even with no hold, for
+example because no host has the repository or lists the model. The message gives
+each host and the reason. To run a model that no host lists, name the host, for
 example `local`.
 
-Tasks that arrive together are placed one after another. Each placement counts
-the tasks placed before it.
+Tasks that can start together are placed one after another. Each placement
+counts the tasks placed before it, so a batch spreads over the free hosts.
+
+A task that starts on the branches of its unfinished dependencies runs on this
+daemon, because those branches are here.
+
+Until the task has a host, `ariadne task inspect` shows `not chosen` as its
+host. A move to a host, `local` too, names the host of such a task.
 
 One task is not placed: the task that runs a far task of another daemon, which
 names an `origin_task_id`. It stays on the daemon that gets it.

@@ -6709,7 +6709,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, on the pin of the task's first column.",
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the pin\nof the task's first column.",
         "operationId": "start_of_task",
         "parameters": [
           {
@@ -6735,7 +6735,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or there is no change, worktree or model"
+            "description": "one runs already, there is no change or model, or no worktree can be cut"
           }
         }
       }
@@ -9511,7 +9511,7 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host."
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start."
           },
           "repo_id": {
             "type": "string"
@@ -9558,7 +9558,7 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host; a task with an `origin_task_id` stays on this\ndaemon. New remote tasks become worker drafts during planning. The\nsource authorizes execution after finalization and dependencies.",
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start; a task with an `origin_task_id` stays on this\ndaemon. New remote tasks become worker drafts during planning. The\nsource authorizes execution after finalization and dependencies.",
             "example": "worker"
           },
           "origin_task_id": {
@@ -16031,6 +16031,10 @@
           "host_daemon_id": {
             "type": "string",
             "description": "The durable id of the daemon that runs the task: this daemon's own id\nfor local work, else the id of the worker, as its\n`execution_owner` and `/v1/remote-tasks/protocol` give it."
+          },
+          "host_pending": {
+            "type": "boolean",
+            "description": "True while the daemon has still to choose the host of a task that\nnames none. It chooses when the task can start, and `host` is `local`\nuntil then."
           },
           "host_unreachable": {
             "type": "boolean",

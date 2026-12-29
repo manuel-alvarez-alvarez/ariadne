@@ -786,8 +786,12 @@ async fn listing(
 }
 
 /// The host of a task in `task ls`. A host that cannot be reached is marked,
-/// so the row says why its state may be old.
+/// so the row says why its state may be old. A task whose host the daemon has
+/// still to choose says so.
 fn host_cell(t: &TaskDto) -> String {
+    if t.host_pending {
+        return "not chosen".into();
+    }
     match t.host_unreachable {
         true => format!("{} (unreachable)", t.host),
         false => t.host.clone(),
@@ -898,7 +902,7 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         ("created", Kv::meta(moment(&t.created_at))),
         ("description", format!("\n---\n{}", t.description).into()),
     ];
-    if t.host != LOCAL_HOST {
+    if t.host != LOCAL_HOST || t.host_pending {
         pairs.insert(3, ("host", host_cell(t).into()));
     }
     pairs
@@ -1150,6 +1154,17 @@ mod tests {
             cancel_question(&t, &subject),
             "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x)?"
         );
+    }
+
+    #[test]
+    fn a_task_with_no_host_yet_says_so() {
+        let t = TaskDto {
+            host_pending: true,
+            ..dto()
+        };
+        assert_eq!(host_cell(&t), "not chosen");
+        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        assert!(block.contains("not chosen"), "{block}");
     }
 
     /// `task inspect` types its id, its goal, its title and its status the
