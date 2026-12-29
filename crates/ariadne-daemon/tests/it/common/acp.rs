@@ -10,7 +10,8 @@
 //! plan, tool calls and as many updates of each as the test lists), a
 //! permission request (`permission_by_prompt` picks it by a marker in the
 //! prompt, so that one script serves sessions that run at once), a question (`elicitation`, an `elicitation/create`
-//! the agent cancels at once with `withdraw_elicitation`), the stop reason, an exit mid-turn, a stdin closed
+//! the agent cancels at once with `withdraw_elicitation`), the stop reason, an error in its place
+//! (`end_error`), an exit mid-turn, a stdin closed
 //! before the turn's answer (`close_stdin`), after which the agent reads
 //! nothing more and stays up until it is killed, or a pause
 //! (`wait_for`) a test holds the turn open on after its updates went out,

@@ -168,6 +168,7 @@ fn scratch(session_id: &str) -> Fold {
         SessionStateDto {
             status: SessionStatus::Running,
             attention_reason: None,
+            login: None,
             running_turn_id: None,
             title: None,
             mode: None,

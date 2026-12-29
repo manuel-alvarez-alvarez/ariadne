@@ -1,10 +1,11 @@
 ---
 id: needs-attention
 status: current
-updated: 2026-12-05
+updated: 2026-12-29
 areas: [api, daemon, cli, store, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/attention.rs
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
@@ -492,6 +493,13 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `ui/src/features/goals/attention-permissions.test.tsx::names the subagent that asked`,
     `ui/src/features/goals/attention-permissions.test.tsx::shows no option button and keeps the console link when nothing is pending`,
     `ui/src/features/goals/attention-permissions.test.tsx::shows the permission now pending after the attention list changes`).
+11b. The session producer raises a console item for a live session with
+    active work whose agent is waiting for login (021 rule 26). It uses
+    the `waiting_input` reason and names the login in the summary.
+    The item stays through a failed login. The daemon clears it when
+    the blocked call can retry.
+
+
 12. Ariadne holds no `wait_for_user` request. An agent asks the user with
     its own question tool (rule 18, 021 rule 21). No route lives under
     `/v1/sessions/{id}/agent-requests`. Migration
@@ -1041,6 +1049,10 @@ proves the item needs no idle orchestrator.
   `::titles a readiness item as ready to merge`,
   `::raises no notification or badge for a session with no recovery item behind it`,
   `::raises one toast per readiness transition, none for a repeat, and none for a withdrawal`).
+
+- Rule 11b: `acp_console::login_holds_setup_for_attention_and_retries_after_authentication`
+  proves the console item, the attention flag through a failed login,
+  and the clear after authentication.
 
 ## Sources
 

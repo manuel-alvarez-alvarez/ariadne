@@ -2948,7 +2948,7 @@ export interface paths {
          *     the agent is between turns, or queued, in order, behind whichever one is
          *     running and sent the moment it ends. With `delivery: "now"`, a turn that
          *     runs takes the text at once where the agent steers; elsewhere the turn is
-         *     cancelled and the text goes out before each queued prompt (021, rule 26).
+         *     cancelled and the text goes out before each queued prompt (021, rule 27).
          *
          *     Both halves of "live" matter: the row's status, because a finished
          *     session takes no more input, and the runtime itself, which has no agent to
@@ -2961,6 +2961,23 @@ export interface paths {
          *     the quiet clock and the stream follow.
          */
         post: operations["sessions_console_input"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/console/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an agent login or retry the action blocked on login. */
+        post: operations["sessions_console_login"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4414,6 +4431,11 @@ export interface components {
             delivery?: components["schemas"]["InputDelivery"];
             text: string;
         };
+        /** @description Body of `POST /v1/sessions/{id}/console/login`. */
+        ConsoleLoginRequest: {
+            /** @description Null retries the blocked action after an external login. */
+            method_id: string | null;
+        };
         /**
          * @description One ACP content block. A block with bytes carries a `blob` URL, never
          *     the bytes.
@@ -5669,6 +5691,16 @@ export interface components {
         LogSnapshotResponse: {
             lines: components["schemas"]["LogLineDto"][];
         };
+        LoginMethodDto: {
+            /** @description The command for the user to run on the session's host. */
+            command: string | null;
+            description: string | null;
+            id: string;
+            kind: components["schemas"]["LoginMethodKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        LoginMethodKind: "agent" | "terminal";
         /** @description The worker's explicit maintenance hold and drain state. */
         MaintenanceDto: {
             active: boolean;
@@ -5699,7 +5731,7 @@ export interface components {
             place?: number | null;
             /**
              * @description `console` for a message the user sent into the running turn (021,
-             *     rule 26). None for the agent's own text.
+             *     rule 27). None for the agent's own text.
              */
             source?: string | null;
             /** @description Still taking text: `text_append` ops extend it. */
@@ -6627,6 +6659,10 @@ export interface components {
             /** @description The worktree, or the recorded working directory. */
             working_directory?: string | null;
         };
+        /** @description Login methods available to a blocked ACP session. */
+        SessionLoginDto: {
+            methods: components["schemas"]["LoginMethodDto"][];
+        };
         /** @description One page of `GET /v1/sessions`, newest activity first. */
         SessionPageDto: {
             /** @description The `cursor` that continues after this page; null on the last one. */
@@ -6660,6 +6696,7 @@ export interface components {
              *     with no task, else the host name of the task (`GET /v1/hosts`).
              */
             host: string;
+            login: components["schemas"]["SessionLoginDto"] | null;
             mode?: components["schemas"]["ModeStateDto"] | null;
             /** @description The current value of the model config option, else the stored model. */
             model: string | null;
@@ -11830,6 +11867,43 @@ export interface operations {
         };
         responses: {
             /** @description Permission answer or prompt accepted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sessions_console_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Login or retry accepted */
             204: {
                 headers: {
                     [name: string]: unknown;

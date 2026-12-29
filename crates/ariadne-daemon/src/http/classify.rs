@@ -59,6 +59,7 @@ pub(super) fn attention_for_event(
         "permission_request" if payload.get("waiting") == Some(&serde_json::Value::Bool(true)) => {
             Some(A::WaitingPermission)
         }
+        "session.login_required" => Some(A::WaitingInput),
         _ => None,
     }
 }
@@ -130,6 +131,13 @@ const TOOL_INPUT_FIELDS: [&str; 7] = [
 /// `cwd` is read only to relativize a path already read off one of those — it
 /// is never a summary of its own, and it never appears in one.
 pub(crate) fn summarize(kind: &str, payload: &serde_json::Value) -> String {
+    if kind == "session.login_required" {
+        return finish(
+            payload["reason"]
+                .as_str()
+                .unwrap_or("The agent needs you to log in."),
+        );
+    }
     if kind == "permission.replied" {
         return finish(&permission_reply_summary(payload));
     }

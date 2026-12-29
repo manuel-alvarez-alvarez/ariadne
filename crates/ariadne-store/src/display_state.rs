@@ -30,6 +30,8 @@ pub struct SessionDisplayState {
     /// Whether the agent takes a message into its running turn. None where
     /// the launch has not said.
     pub steering: Option<bool>,
+    /// Login methods in the console's JSON shape while an action is blocked.
+    pub login: Option<Value>,
 }
 
 /// The mode a session runs in, and every mode the agent offers.

@@ -18,7 +18,9 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::sessions::{ConsoleCancelRequest, ConsoleInputRequest, InputDelivery};
+use ariadne_api::sessions::{
+    ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest, InputDelivery,
+};
 use ariadne_store::StoreError;
 
 use super::AppState;
@@ -373,7 +375,7 @@ impl Resync {
 /// the agent is between turns, or queued, in order, behind whichever one is
 /// running and sent the moment it ends. With `delivery: "now"`, a turn that
 /// runs takes the text at once where the agent steers; elsewhere the turn is
-/// cancelled and the text goes out before each queued prompt (021, rule 26).
+/// cancelled and the text goes out before each queued prompt (021, rule 27).
 ///
 /// Both halves of "live" matter: the row's status, because a finished
 /// session takes no more input, and the runtime itself, which has no agent to
@@ -426,6 +428,29 @@ pub(super) async fn take_input(
     state.store.clear_session_attention(id).await?;
     state.notify_scheduler_session(id);
     Ok(())
+}
+
+/// Start an agent login or retry the action blocked on login.
+#[utoipa::path(post, path = "/v1/sessions/{id}/console/login", tag = "sessions",
+    operation_id = "console_login",
+    request_body = ConsoleLoginRequest,
+    params(("id" = String, Path, description = "session id")),
+    responses((status = 204, description = "Login or retry accepted"), (status = 404), (status = 409)))]
+pub(super) async fn login(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ConsoleLoginRequest>,
+) -> ApiResult<StatusCode> {
+    let session = state.store.get_session(&id).await?;
+    if !session.status().is_live() {
+        return Err(ApiError::conflict(format!("session {id} is not live")));
+    }
+    state
+        .launcher
+        .acp
+        .request_login(&id, req.method_id)
+        .map_err(|error| ApiError::conflict(error.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Cancel the turn a session is running, or one subagent of it.

@@ -132,7 +132,7 @@ pub struct Timeouts {
     /// runs out, whichever comes first.
     pub turn_end_grace: Duration,
     /// How long a turn that ended waits for the agent to answer a message
-    /// sent into it (021, rule 26). An agent that never answers would
+    /// sent into it (021, rule 27). An agent that never answers would
     /// otherwise hold every later prompt.
     pub steering_answer: Duration,
     /// How long one discovery ACP exchange and its OpenCode delete may each

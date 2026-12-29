@@ -52,6 +52,10 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
         "TrajectoryOpDto",
         "TrajectoryStepsDto",
         "SessionStateDto",
+        "SessionLoginDto",
+        "LoginMethodDto",
+        "LoginMethodKind",
+        "ConsoleLoginRequest",
         "ModeStateDto",
         "ConfigOptionDto",
         "ContextWindowDto",
@@ -104,7 +108,7 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
         (
             "SessionStateDto",
             &[
-                "seat", "step", "host", "agent", "model", "effort", "send_now",
+                "seat", "step", "host", "agent", "model", "effort", "login", "send_now",
             ][..],
         ),
         ("PromptDto", &["brief"][..]),
@@ -184,17 +188,21 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
         kinds("TurnSegmentDto", "type"),
         ["message", "question", "run"]
     );
-    for path in [
-        "/v1/sessions/{id}/trajectory/items/{item_id}",
-        "/v1/sessions/{id}/trajectory/blobs/{event_id}/{index}",
-        "/v1/sessions/{id}/trajectory",
-        "/v1/sessions/{id}/trajectory/stream",
-        "/v1/sessions/{id}/trajectory/turns/{turn_id}/steps",
+    for (method, path) in [
+        ("get", "/v1/sessions/{id}/trajectory/items/{item_id}"),
+        (
+            "get",
+            "/v1/sessions/{id}/trajectory/blobs/{event_id}/{index}",
+        ),
+        ("get", "/v1/sessions/{id}/trajectory"),
+        ("get", "/v1/sessions/{id}/trajectory/stream"),
+        ("post", "/v1/sessions/{id}/console/login"),
+        ("get", "/v1/sessions/{id}/trajectory/turns/{turn_id}/steps"),
     ] {
         assert_eq!(
             &committed["paths"][path], &doc["paths"][path],
             "ui/openapi.json holds {path}"
         );
-        assert!(doc["paths"][path]["get"].is_object(), "{path}");
+        assert!(doc["paths"][path][method].is_object(), "{path}");
     }
 }

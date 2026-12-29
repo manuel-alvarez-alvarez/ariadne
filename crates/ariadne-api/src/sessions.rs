@@ -230,6 +230,15 @@ impl InputDelivery {
     }
 }
 
+/// Body of `POST /v1/sessions/{id}/console/login`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsoleLoginRequest {
+    /// Null retries the blocked action after an external login.
+    #[schema(required = true)]
+    pub method_id: Option<String>,
+}
+
 /// One open question an agent asks with ACP `elicitation/create` in form
 /// mode, as `GET /v1/sessions/{id}/questions` lists it (021).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

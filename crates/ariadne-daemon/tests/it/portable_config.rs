@@ -566,7 +566,7 @@ async fn an_existing_runtime_classifies_errors_with_the_new_patterns() {
     h.git_repo("repo");
     let cast = h.active_cast().await;
     let mut script = acp::script();
-    script["prompts"] = json!([{"error":{"code":-32000,"message":"credits spent"}}]);
+    script["prompts"] = json!([{"error":{"code":-32603,"message":"credits spent"}}]);
     h.agent.reprogram(script);
     let mut request = settings();
     request["acp_registry_url"] = json!(h.launcher.cfg.acp_registry_url);
