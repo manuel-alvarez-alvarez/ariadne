@@ -54,3 +54,13 @@ it("stays out of the way of every other reason", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   }
 })
+
+it("points a login wait at the methods, not at a question", () => {
+  renderScreen(
+    <SessionBlockedBanner session={{ ...SESSION, attention_reason: "waiting_input" }} login />,
+  )
+
+  expect(screen.getByText("The agent needs you to log in")).not.toBeNull()
+  expect(screen.getByText(/login methods in the console below/)).not.toBeNull()
+  expect(screen.queryByText("The agent asked a question")).toBeNull()
+})

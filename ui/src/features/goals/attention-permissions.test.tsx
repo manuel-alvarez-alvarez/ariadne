@@ -284,3 +284,32 @@ it("draws the same buttons in the popover and in the drawer", async () => {
       .map((button) => button.textContent),
   ).toEqual(["Allow once", "Allow always", "Reject"])
 })
+
+it("lists a session that waits for a login, with a link to its console", async () => {
+  stubHosts(
+    {
+      local: {
+        "/v1/tasks": [task],
+        "/v1/goals": [goal],
+        "/v1/sessions": aSessionPage([{ ...session, attention_reason: "waiting_input" }]),
+        "/v1/attention": {
+          items: [
+            {
+              ...ITEM,
+              id: "agent_request:waiting_input:S1",
+              summary: "The agent needs you to log in.",
+            },
+          ],
+          complete: true,
+        },
+      },
+    },
+    [LOCAL],
+  )
+  renderScreen(<AttentionPopover />, { route: "/goals" })
+
+  fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
+
+  const row = await screen.findByRole("link", { name: /The agent needs you to log in\./ })
+  expect(row.getAttribute("href")).toContain("S1")
+})

@@ -3399,6 +3399,22 @@ content blocks that are not text.
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
+136. A session that waits for a login (021 rule 26) shows a login card above
+    the input of its console, while the session is live and its session state
+    has a `login`. The card closes when the state has no `login`.
+    - The card lists each method with its name and its description.
+    - An agent method has a **Log in** button. It posts the method id to
+      `POST /v1/sessions/{id}/console/login`.
+    - A terminal method shows its command, with a copy control, and the host of
+      the session. The desktop runs no command.
+    - **Retry** posts a null method id.
+    - The card shows the reason of the newest `session.login_required` event of
+      the session (`GET /v1/events`). It keeps the methods after a failed login.
+      It also shows why the daemon refused a request.
+    - The blocked banner of the session says that the agent needs a login, not
+      that it asked a question.
+    - The attention list shows the console item of 031 rule 11b, with a link to
+      the console.
 
 ## Acceptance criteria
 
@@ -4796,6 +4812,24 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
+
+Acceptance for rule 136:
+- The methods, the agent request and the retry:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the login methods of the agent`,
+  `::sends the login request for the picked agent method`,
+  `::sends a null method on retry`.
+- A terminal method shows its command and the host, copies it and runs nothing:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the command and the host of a terminal method, copies it, and runs nothing`.
+- A failed login and a refused request keep the methods:
+  `ui/src/features/sessions/console/login-card.test.tsx::shows the reason of a failed login and keeps the methods`,
+  `::shows why the daemon refused a login request and keeps the methods`.
+- The card closes with no login:
+  `ui/src/features/sessions/console/login-card.test.tsx::closes when the session state has no login`.
+- The blocked banner:
+  `ui/src/features/sessions/session-blocked-banner.test.tsx::points a login wait at the methods, not at a question`,
+  `ui/src/features/sessions/session-detail-view.test.tsx::says a session that waits for a login needs a login`.
+- The attention list:
+  `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
 
 ## Known gap
 

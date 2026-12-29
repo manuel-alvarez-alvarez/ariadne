@@ -287,7 +287,7 @@ export function SessionDetailView({
     >
       {/* Under the header rather than beside the badge: what to do about a
           blocked agent is a sentence, and the console it is about is below. */}
-      <SessionBlockedBanner session={session} />
+      <SessionBlockedBanner session={session} login={!!live?.login} />
 
       <div className="flex flex-col gap-2">
         {factsOpen ? (

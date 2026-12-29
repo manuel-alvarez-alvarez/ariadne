@@ -174,3 +174,18 @@ it("shows no fact two times: the model, the context and the cost stay in the con
   expect(screen.queryByText("Tokens")).toBeNull()
   expect(screen.queryByText("build-1")).toBeNull()
 })
+
+it("says a session that waits for a login needs a login", () => {
+  renderPanel("local", { ...session, status: "running", attention_reason: "waiting_input" })
+  const snapshot = aSnapshot([aTurn()])
+
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", {
+      ...snapshot,
+      session: { ...snapshot.session, login: { methods: [] } },
+    })
+  })
+
+  expect(screen.getByText(/login methods in the console below/)).toBeTruthy()
+})
