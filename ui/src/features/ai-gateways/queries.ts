@@ -82,7 +82,10 @@ export function useDeleteAiGateway() {
   return useMutation({
     mutationFn: (name: string) =>
       unwrap(api(LOCAL_HOST).DELETE("/v1/ai-gateways/{name}", { params: { path: { name } } })),
-    onSuccess: (_result, name) => dropRow(queryClient, qk.aiGateways, LOCAL_HOST, name),
+    onSuccess: (_result, name) => {
+      dropRow(queryClient, qk.aiGateways, LOCAL_HOST, name)
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(LOCAL_HOST) })
+    },
   })
 }
 
@@ -105,6 +108,8 @@ export function useSetCodingModels(name: string) {
         rows?.map((row) => (row.name === gateway.name ? gateway : row)),
       )
       cacheRow(queryClient, qk.aiGateways, LOCAL_HOST, gateway)
+      // The catalog holds a row for each coding model.
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(LOCAL_HOST) })
     },
   })
 }

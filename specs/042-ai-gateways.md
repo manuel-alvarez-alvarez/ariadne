@@ -98,8 +98,10 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 
 ### Desktop app
 
-22. `ai_gateway_updated` patches the gateway, and reads the gateway lists and
-    its models again. `ai_gateway_deleted` drops the gateway and its models.
+22. `ai_gateway_updated` patches the gateway, and reads the gateway lists, its
+    models and the model catalog again. `ai_gateway_deleted` drops the gateway
+    and its models, and reads the gateway lists and the catalog again. A write
+    of the coding models and a removal read the catalog again too.
 23. The AI Gateways page lists the gateways, adds, edits and removes them, and
     shows the models of each one with the decision models marked. It never
     shows a key. It says why a gateway does not answer.
@@ -193,7 +195,8 @@ pushes, which is spec 037's (rules 23, 145 and 146).
   `reads the gateways and the models of one gateway`,
   `gives the reason of a gateway that does not answer`,
   `caches a created gateway and rereads the list`,
-  `replaces a gateway with no key in the body, and rereads its models`
+  `replaces a gateway with no key in the body, and rereads its models`,
+  `writes the coding models, and rereads the model catalog`
   and `drops a deleted gateway and its models`.
 - Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
   `shows a skeleton while the gateways load`,

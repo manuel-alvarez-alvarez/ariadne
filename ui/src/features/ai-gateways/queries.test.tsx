@@ -14,6 +14,7 @@ import {
   aiGatewaysQueryOptions,
   useCreateAiGateway,
   useDeleteAiGateway,
+  useSetCodingModels,
   useUpdateAiGateway,
 } from "./queries"
 
@@ -28,6 +29,8 @@ const GATEWAY: AiGatewayDto = {
 const LIST = qk.aiGateways.list("local")
 const DETAIL = qk.aiGateways.detail("local", "omlx")
 const MODELS = qk.aiGateways.models("local", "omlx")
+/** `GET /v1/models`, which holds a row for each coding model. */
+const CATALOG = qk.models.list("local")
 
 let requests: { method: string; path: string; body: unknown }[] = []
 let queryClient: QueryClient
@@ -104,8 +107,20 @@ it("replaces a gateway with no key in the body, and rereads its models", async (
   expect(stale(MODELS)).toBe(true)
 })
 
+it("writes the coding models, and rereads the model catalog", async () => {
+  const written = { ...GATEWAY, coding_models: ["qwen"] }
+  stubDaemon(() => jsonResponse(written))
+  queryClient.setQueryData(LIST, [GATEWAY])
+  queryClient.setQueryData(CATALOG, [])
+  const { result } = renderHook(() => useSetCodingModels("omlx"), { wrapper })
+  await act(() => result.current.mutateAsync(["qwen"]))
+  expect(queryClient.getQueryData(LIST)).toEqual([written])
+  expect(stale(CATALOG)).toBe(true)
+})
+
 it("drops a deleted gateway and its models", async () => {
   stubDaemon(() => new Response(null, { status: 204 }))
+  queryClient.setQueryData(CATALOG, [])
   queryClient.setQueryData(LIST, [GATEWAY])
   queryClient.setQueryData(DETAIL, GATEWAY)
   queryClient.setQueryData(MODELS, [])
@@ -115,4 +130,5 @@ it("drops a deleted gateway and its models", async () => {
   expect(queryClient.getQueryData(DETAIL)).toBeUndefined()
   expect(queryClient.getQueryData(MODELS)).toBeUndefined()
   expect(stale(LIST)).toBe(true)
+  expect(stale(CATALOG)).toBe(true)
 })
