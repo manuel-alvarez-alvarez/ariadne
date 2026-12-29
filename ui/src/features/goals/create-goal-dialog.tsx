@@ -174,7 +174,7 @@ export function CreateGoalDialog({
     otherHosts.length === 0 || (repositories.data && others.isSettled)
       ? resolvePicks(picks, host, repositories.data ?? [], others.rows)
       : null
-  const repositoryIds = [...new Set(resolved?.flatMap((one) => one.id ?? []))]
+  const repositoryIds = (resolved ?? []).flatMap((one) => one.id ?? [])
   const missing = (resolved ?? [])
     .filter((one) => one.id === null)
     .map(({ pick }) => ({

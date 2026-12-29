@@ -1906,7 +1906,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 79. The goal dialog sends only what the chosen host has, and says where the
     new goal is. A change of host clears the workflow, the model and the
     effort. It keeps the picked repositories: each becomes the new host's
-    checkout of the same forge repository, matched as 037 rule 26 matches. The
+    checkout of the same forge repository, matched as 037 rule 26 matches. One
+    checkout stands for one pick, also for picks made on different hosts. The
     workflow starts again from the first one. A picked repository that the host
     has no checkout of stays in the field, marked, and can be removed. The
     dialog names it and the host under the field, and sends nothing until it
@@ -4692,7 +4693,10 @@ content blocks that are not text.
   `::keeps the picked repository when the host changes, and creates on the new host's checkout of it`,
   `::refuses to create on a host with %s in place of the picked one, and keeps the pick`,
   `::removes a picked repository that the new host lacks`,
-  `::shows no sync warning for a picked host whose sync is failed, and creates`,
+  `::matches a repository with no forge to none on another host, and names its path`,
+  `::matches one checkout to one of two picks made on different hosts, and names the other`,
+  `ui/src/features/repositories/pairing.test.ts::leaves a checkout to the repository of the pick's host that is on its branch, picked or not`,
+  `ui/src/features/goals/create-goal-hosts.test.tsx::shows no sync warning for a picked host whose sync is failed, and creates`,
   `::shows no sync warning for a picked host whose sync is pending, and creates`,
   `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`).
 

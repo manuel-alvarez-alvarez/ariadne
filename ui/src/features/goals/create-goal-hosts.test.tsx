@@ -241,6 +241,17 @@ it("names the host in the toast of a goal created on a named host, and offers al
   expect(useSettingsStore.getState().hostFilter).toBe("")
 })
 
+/** Pick the repository whose path matches `path` in the open goal dialog. */
+async function pickRepository(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+  path: RegExp,
+) {
+  await user.click(await within(dialog).findByRole("combobox", { name: "Repositories" }))
+  await user.click(await screen.findByRole("option", { name: path }))
+  await user.keyboard("{Escape}")
+}
+
 const WIDGETS = aForge({ name: "widgets" })
 
 /** The dialog open on `local` with its one repository, `/src/widgets`, picked. */
@@ -271,9 +282,7 @@ async function withWidgetsPicked(boxRepositories: unknown[]) {
   })
   renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
   const dialog = await screen.findByRole("dialog", { name: "New goal" })
-  await user.click(await within(dialog).findByRole("combobox", { name: "Repositories" }))
-  await user.click(await screen.findByRole("option", { name: /src\/widgets/ }))
-  await user.keyboard("{Escape}")
+  await pickRepository(user, dialog, /src\/widgets/)
   await waitFor(() =>
     expect(within(dialog).getByRole("combobox", { name: "Workflow" }).textContent).toContain(
       "wf-local",
@@ -348,6 +357,59 @@ it.each([
     expect(within(dialog).getByText("/src/widgets")).toBeTruthy()
   },
 )
+
+it("matches a repository with no forge to none on another host, and names its path", async () => {
+  const user = userEvent.setup({ delay: null })
+  const lists = { "/v1/models": [aModel()], "/v1/workflows": [] }
+  const plain = { path: "/src/plain", forge: null }
+  stubHosts({
+    local: { ...lists, "/v1/repositories": [aRepository({ id: "r-local", ...plain })] },
+    box: { ...lists, "/v1/repositories": [aRepository({ id: "r-box", ...plain })] },
+  })
+  renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
+  const dialog = await screen.findByRole("dialog", { name: "New goal" })
+  await pickRepository(user, dialog, /src\/plain/)
+
+  await pickHost(user, "box")
+
+  const refusal = await within(dialog).findByRole("alert")
+  expect(refusal.textContent).toContain("box has no checkout of /src/plain")
+})
+
+it("matches one checkout to one of two picks made on different hosts, and names the other", async () => {
+  const user = userEvent.setup({ delay: null })
+  const lists = { "/v1/models": [aModel()], "/v1/workflows": [] }
+  const checkout = (host: string, branch: string) =>
+    aRepository({
+      id: `${host}-${branch}`,
+      path: `/${host}/${branch}`,
+      base_branch: branch,
+      forge: WIDGETS,
+    })
+  stubHosts(
+    {
+      local: { ...lists, "/v1/repositories": [checkout("local", "main")] },
+      box: { ...lists, "/v1/repositories": [checkout("box", "main"), checkout("box", "dev")] },
+      at: {
+        "http://far.test:7676": { ...lists, "/v1/repositories": [checkout("far", "dev")] },
+      },
+    },
+    [LOCAL, BOX, { ...BOX, name: "far", endpoint: "http://far.test:7676" }],
+  )
+  renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
+  const dialog = await screen.findByRole("dialog", { name: "New goal" })
+  await pickRepository(user, dialog, /local\/main/)
+  await pickHost(user, "box")
+  await within(dialog).findByText("/box/main")
+  await pickRepository(user, dialog, /box\/dev/)
+
+  await pickHost(user, "far")
+
+  // The checkout goes to the pick on its own branch.
+  expect(await within(dialog).findByText("/far/dev")).toBeTruthy()
+  expect(within(dialog).getByText("/local/main")).toBeTruthy()
+  expect(within(dialog).getByRole("alert").textContent).toContain("far has no checkout of")
+})
 
 it("removes a picked repository that the new host lacks", async () => {
   const { user, dialog } = await withWidgetsPicked([])

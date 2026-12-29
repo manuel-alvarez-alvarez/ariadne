@@ -51,7 +51,9 @@ interface ResolvedPick {
 
 /**
  * What each pick is on `host`, whose repositories are `there`. `known` holds
- * the repositories of the hosts the other picks were made on.
+ * the repositories of the hosts the other picks were made on. A checkout
+ * answers for one pick, whatever hosts the picks were made on, and a pick takes
+ * none that pairs with another repository of its own host.
  */
 export function resolvePicks(
   picks: readonly RepositoryPick[],
@@ -59,17 +61,41 @@ export function resolvePicks(
   there: readonly RepositoryDto[],
   known: readonly HostRow<RepositoryDto>[],
 ): ResolvedPick[] {
-  const pairs = new Map<Host, Map<string, string>>()
-  return picks.map((pick) => {
-    if (pick.host === host) return { pick, id: pick.id }
-    let paired = pairs.get(pick.host)
-    if (!paired) {
-      paired = pairRepositories(
-        known.filter((row) => row.host === pick.host),
+  const resolved: ResolvedPick[] = picks.map((pick) => ({
+    pick,
+    id: pick.host === host ? pick.id : null,
+  }))
+  const taken = new Set(resolved.flatMap((one) => one.id ?? []))
+  const pairs = new Map(
+    [...new Set(picks.map((pick) => pick.host))].map((from) => [
+      from,
+      pairRepositories(
+        known.filter((row) => row.host === from),
         there,
+      ),
+    ]),
+  )
+  for (const exact of [true, false]) {
+    for (const one of resolved) {
+      if (one.id !== null) continue
+      const { pick } = one
+      const row = known.find((each) => each.host === pick.host && each.id === pick.id)
+      const key = row ? forgeKey(row) : null
+      if (!row || key === null) continue
+      const siblings = new Set(
+        [...(pairs.get(pick.host) ?? [])].filter(([id]) => id !== pick.id).map(([, id]) => id),
       )
-      pairs.set(pick.host, paired)
+      const match = there.find(
+        (each) =>
+          !taken.has(each.id) &&
+          !siblings.has(each.id) &&
+          forgeKey(each) === key &&
+          (!exact || each.base_branch === row.base_branch),
+      )
+      if (!match) continue
+      one.id = match.id
+      taken.add(match.id)
     }
-    return { pick, id: paired.get(pick.id) ?? null }
-  })
+  }
+  return resolved
 }
