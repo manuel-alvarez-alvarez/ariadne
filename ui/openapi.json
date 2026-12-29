@@ -13325,7 +13325,7 @@
               "string",
               "null"
             ],
-            "description": "The seat brief of this prompt: the one `content` carries ahead of\n`text`, or the one `session/new` carried, on the first prompt of the\nsession. Null for each other prompt."
+            "description": "The seat brief of this prompt: the one `content` carries ahead of\n`text`, or the one that went as the system prompt, on the first prompt\nof the session. Null for each other prompt."
           },
           "content": {
             "type": "array",

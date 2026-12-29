@@ -5987,8 +5987,8 @@ export interface components {
         PromptDto: {
             /**
              * @description The seat brief of this prompt: the one `content` carries ahead of
-             *     `text`, or the one `session/new` carried, on the first prompt of the
-             *     session. Null for each other prompt.
+             *     `text`, or the one that went as the system prompt, on the first prompt
+             *     of the session. Null for each other prompt.
              */
             brief: string | null;
             content: components["schemas"]["ContentBlockDto"][];

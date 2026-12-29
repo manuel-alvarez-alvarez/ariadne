@@ -70,7 +70,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      call that ends its work, what Ariadne adds to each skill in this seat,
      then the skills this agent was staffed with (017) — for the
      orchestrator, the one skill its seat fixes by name. It reaches the
-     agent through the MCP instructions, and on `session/new` or in a turn
+     agent through the MCP instructions, and as `systemPrompt` or in a turn
      (rule 2);
    - the **lifecycle briefing**, which carries the values of one goal, task
      or column and whatever is only true of this moment: the column's
@@ -78,18 +78,21 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      post, the task it names and where to answer it (039).
 2. The daemon reads `agentCapabilities.sessionCapabilities.systemPrompt`
    from the answer to `initialize`. For an agent that advertises it,
-   `session/new` carries the system prompt as `systemPrompt`, in `append`
-   mode, as one text block. No turn of such an agent carries a copy, not
-   the first one and not one after a model switch. For each other agent, the
-   first turn of a session and the first turn after a model switch carry the
-   system prompt ahead of their own text, and each other turn carries its
-   own text alone. A slash command the agent offers never carries it (021).
-   - A resumed or loaded session is sent no system prompt again: none on
-     `session/resume` or `session/load`, and none in a turn. A session that
-     no prompt went out on yet still gets it with its first turn, where its
-     agent takes it in a turn.
+   `session/new`, `session/resume` and `session/load` carry the system prompt
+   as `systemPrompt`, in `append` mode, as one text block. A resume and a
+   load send the text that the session got first, as its first prompt
+   recorded it; a session with no prompt yet sends the text of the launch.
+   No turn of such an agent carries a copy, not the first one and not one
+   after a model switch. For each other agent, the first turn of a session
+   and the first turn after a model switch carry the system prompt ahead of
+   their own text, and each other turn carries its own text alone. A slash
+   command the agent offers never carries it (021).
+   - A resumed or loaded session of such an other agent is sent no system
+     prompt again. Where no turn of it carried the system prompt yet, as
+     after no prompt or after slash commands alone, its next turn does.
    - A restart with `session/new`, such as after a failed resume or a
-     session switch, is a new session: it gets the system prompt again.
+     session switch, is a new session: it gets the system prompt again, by
+     the path of its agent.
    - No setting turns the `systemPrompt` path off.
    - The MCP instructions are a second copy, not the only one, because no
      adapter is proven to keep them in its real system prompt through a
@@ -646,8 +649,15 @@ they describe (003, 030) — what a skill is (017), and the switch itself
 - For an agent that advertises `systemPrompt`, `session/new` carries the
   system prompt and no turn does
   (`seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`).
-- A resumed session is sent no system prompt again
-  (`seat_brief.rs::a_resumed_session_is_sent_no_seat_brief_again`).
+- A resume and a load send the system prompt again as `systemPrompt` where
+  the agent advertises it, and no turn carries it; another agent is sent no
+  system prompt again
+  (`seat_brief.rs::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all`).
+- A session resumed or loaded before its first prompt still gets the system
+  prompt, and its trajectory records it
+  (`seat_brief.rs::a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief`).
+- A session resumed after slash commands alone gets it with its next turn
+  (`seat_brief.rs::a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn`).
 - A restart with `session/new` after a failed resume gets the system prompt
   again, by the path of its agent
   (`seat_brief.rs::a_restart_after_a_failed_resume_gets_the_seat_brief_again`).

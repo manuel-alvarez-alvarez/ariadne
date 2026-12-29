@@ -52,6 +52,7 @@ use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
+use crate::trajectory::brief_of;
 use crate::transcript::{LaunchTranscript, TranscriptHomes};
 
 /// Live console events buffered per subscriber before it is told to resync.
@@ -2455,7 +2456,6 @@ impl AcpRuntime {
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
                     rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
-                    rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
                         let pending = history.pending_prompt();
@@ -2463,9 +2463,6 @@ impl AcpRuntime {
                             .requests
                             .iter()
                             .any(|request| request.message["method"] == "session/prompt");
-                        if had_prompt {
-                            rpc.brief = None;
-                        }
                         if let Some(pending) = pending {
                             config.initial_prompt = pending
                                 .message
@@ -4222,7 +4219,38 @@ async fn run_protocol(
         bail!("ACP agent did not negotiate protocol version 1");
     }
 
-    let mut setup = session_setup(rpc, cwd, config, &initialized).await?;
+    // A session has its brief once a prompt of it recorded one. A slash
+    // command records none, so the brief is then still to be delivered.
+    let events = rpc
+        .sink
+        .runtime
+        .inner
+        .store
+        .list_session_events(&rpc.sink.session_id)
+        .await?;
+    let delivered = events
+        .iter()
+        .filter(|event| event.kind == "user_prompt_submit")
+        .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .find_map(|payload| brief_of(&payload));
+    // The system prompt of a reopened session is the one it got before.
+    let system_prompt = delivered
+        .clone()
+        .or_else(|| seat_brief_of(&config.system_prompt));
+    let system_prompt = system_prompt.filter(|_| takes_system_prompt(&initialized));
+    let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
+    // Where the agent takes a system prompt, no turn carries the brief. Else
+    // the first turn does, until one has (006 rule 2).
+    if takes_system_prompt(&initialized) {
+        if delivered.is_none() {
+            rpc.system_brief = system_prompt;
+        }
+        rpc.seat_brief = None;
+    }
+    rpc.brief = match delivered {
+        Some(_) => None,
+        None => rpc.seat_brief.clone(),
+    };
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
     let (homes, internal, cwd_owned) = (
@@ -4231,25 +4259,6 @@ async fn run_protocol(
         cwd.to_path_buf(),
     );
     let resumed = config.resume_session_id.is_some();
-    // The brief goes out once in a session: on `session/new` where the agent
-    // takes a system prompt, else ahead of the first turn (006 rule 2).
-    let prompted = rpc
-        .sink
-        .runtime
-        .inner
-        .store
-        .count_session_events(&rpc.sink.session_id, "user_prompt_submit")
-        .await?
-        > 0;
-    if takes_system_prompt(&initialized) {
-        if !resumed && !prompted {
-            rpc.system_brief = rpc.seat_brief.clone();
-        }
-        rpc.seat_brief = None;
-        rpc.brief = None;
-    } else if resumed && prompted {
-        rpc.brief = None;
-    }
     let baseline = rpc
         .effects
         .as_ref()
@@ -4634,16 +4643,15 @@ async fn session_setup(
     cwd: &Path,
     config: &LaunchConfig,
     initialized: &v1::InitializeResponse,
+    system_prompt: Option<&str>,
 ) -> Result<OpenedSession> {
     let mcp_servers = crate::acp_schema::mcp_servers(config);
+    let system_prompt = system_prompt
+        .map(|brief| v1::SystemPrompt::new(vec![v1::ContentBlock::from(brief.to_string())]));
     let Some(session_id) = &config.resume_session_id else {
-        let mut request = v1::NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
-        if takes_system_prompt(initialized)
-            && let Some(brief) = seat_brief_of(&config.system_prompt)
-        {
-            let content = vec![v1::ContentBlock::from(brief)];
-            request = request.system_prompt(v1::SystemPrompt::new(content));
-        }
+        let request = v1::NewSessionRequest::new(cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let opened = rpc.call("session/new", request).await?;
         return Ok(OpenedSession {
             session_id: opened.session_id.to_string(),
@@ -4660,12 +4668,15 @@ async fn session_setup(
     // Neither answer carries the id it reopened: it is the one that was
     // asked for, and every caller reads one off the result.
     let (config_options, modes) = if capabilities.session_capabilities.resume.is_some() {
-        let request =
-            v1::ResumeSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::ResumeSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let resumed = rpc.call("session/resume", request).await?;
         (resumed.config_options, resumed.modes)
     } else if capabilities.load_session {
-        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd).mcp_servers(mcp_servers);
+        let request = v1::LoadSessionRequest::new(session_id.clone(), cwd)
+            .mcp_servers(mcp_servers)
+            .system_prompt(system_prompt);
         let loaded = rpc.call("session/load", request).await?;
         (loaded.config_options, loaded.modes)
     } else {

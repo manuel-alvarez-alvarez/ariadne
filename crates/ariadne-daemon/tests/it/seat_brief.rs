@@ -8,8 +8,9 @@
 //! alone.
 //!
 //! An agent that advertises `sessionCapabilities.systemPrompt` gets them as
-//! the `systemPrompt` of `session/new` instead, and no turn carries them. A
-//! resumed or loaded session is sent neither.
+//! the `systemPrompt` of `session/new`, `session/resume` and `session/load`
+//! instead, and no turn carries them. A resumed or loaded session of another
+//! agent is sent no brief again.
 //!
 //! The agents are the harness's stub, registered as its own `stub`, and
 //! under `claude-acp` too: Claude takes the same path as every other agent.
@@ -261,36 +262,132 @@ async fn an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new(
     assert_eq!(briefs(&h, &session).await, vec![json!(brief), json!(null)]);
 }
 
-/// A resumed or loaded session is sent no seat brief again: none on
-/// `session/resume` or `session/load`, and none in the turn.
+/// Each way an agent reopens a session, with and without `systemPrompt`.
+const REOPENED: [(&str, bool); 4] = [
+    ("session/resume", true),
+    ("session/resume", false),
+    ("session/load", true),
+    ("session/load", false),
+];
+
+/// The script of an agent that reopens a session by `method`, and takes a
+/// system prompt where `capable`.
+fn reopens(method: &str, capable: bool) -> serde_json::Value {
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    if method == "session/load" {
+        scripted["capabilities"] = json!({"loadSession": true, "sessionCapabilities": {}});
+    }
+    if capable {
+        scripted["capabilities"]["sessionCapabilities"]["systemPrompt"] = json!({});
+    }
+    scripted
+}
+
+/// The `systemPrompt` of a request that carries `brief`.
+fn as_system_prompt(brief: &str) -> serde_json::Value {
+    json!({"mode": "append", "content": [{"type": "text", "text": brief}]})
+}
+
+/// Start the develop column's agent and send it no prompt. Answers once its
+/// session is open.
+async fn unprompted_develop(h: &Harness) -> AgentSession {
+    h.git_repo("repo");
+    let cast = h.cast_pinned("stub:a").await;
+    h.activate(&cast.goal).await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let task = h.store.get_task(&cast.task.id).await.unwrap();
+    let session = h
+        .launcher
+        .start_step_agent(&task, cast.develop())
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the session to open", || async {
+        let row = h.store.get_session(&session.id).await.unwrap();
+        let starts = h.store.count_session_events(&session.id, "session_start");
+        row.internal_session_id.is_some() && starts.await.unwrap() > 0
+    })
+    .await;
+    session
+}
+
+/// A resumed or loaded session of a capable agent carries the seat brief as
+/// `systemPrompt` again, and no turn carries it. One of another agent is sent
+/// no brief again.
 #[tokio::test]
-async fn a_resumed_session_is_sent_no_seat_brief_again() {
-    for (method, capable) in [
-        ("session/resume", true),
-        ("session/resume", false),
-        ("session/load", true),
-        ("session/load", false),
-    ] {
+async fn a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_not_at_all() {
+    for (method, capable) in REOPENED {
         let h = harness().await;
-        let mut scripted = script();
-        scripted["stored_sessions"] = json!(["stub-session"]);
-        if method == "session/load" {
-            scripted["capabilities"] = json!({"loadSession": true, "sessionCapabilities": {}});
-        }
-        if capable {
-            scripted["capabilities"]["sessionCapabilities"]["systemPrompt"] = json!({});
-        }
-        h.agent.reprogram(scripted);
+        h.agent.reprogram(reopens(method, capable));
         let (session, _) = briefed_develop(&h, "stub:a").await;
+        let brief = h.launch_file(&session.id).unwrap().system_prompt;
         first_turn(&h, &session).await;
 
         assert_eq!(relaunch_turn(&h, &session, "Go on.").await, "Go on.");
+        let expected = match capable {
+            true => as_system_prompt(&brief),
+            false => json!(null),
+        };
         assert_eq!(
             system_prompts(&h, method),
-            vec![json!(null)],
+            vec![expected],
             "{method}, capable: {capable}"
         );
     }
+}
+
+/// A session that is resumed or loaded before its first prompt has its brief
+/// still to deliver: by `systemPrompt`, or with that first turn. The
+/// trajectory records it on that prompt.
+#[tokio::test]
+async fn a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief() {
+    for (method, capable) in REOPENED {
+        let h = harness().await;
+        h.agent.reprogram(reopens(method, capable));
+        let session = unprompted_develop(&h).await;
+        let brief = h.launch_file(&session.id).unwrap().system_prompt;
+
+        let sent = relaunch_turn(&h, &session, "Go on.").await;
+
+        let expected = match capable {
+            true => "Go on.".to_string(),
+            false => format!("{brief}\n\nGo on."),
+        };
+        assert_eq!(sent, expected, "{method}, capable: {capable}");
+        assert_eq!(
+            briefs(&h, &session).await,
+            vec![json!(brief)],
+            "{method}, capable: {capable}"
+        );
+    }
+}
+
+/// A slash command carries no brief, so a session that is resumed after
+/// commands alone gets it with its next turn (021 rule 4).
+#[tokio::test]
+async fn a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn() {
+    let h = harness().await;
+    let mut scripted = reopens("session/resume", false);
+    scripted["new_updates"] = json!([{
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": "compact", "description": "Compact."}],
+    }]);
+    h.agent.reprogram(scripted);
+    let session = unprompted_develop(&h).await;
+    let brief = h.launch_file(&session.id).unwrap().system_prompt;
+    eventually(TIMEOUT, "the offered command", || async {
+        let snapshot: serde_json::Value = h
+            .get(&format!("/v1/sessions/{}/trajectory", session.id))
+            .await;
+        snapshot["session"]["commands"][0]["name"] == "compact"
+    })
+    .await;
+    assert_eq!(turn(&h, &session, "/compact").await, "/compact");
+
+    assert_eq!(
+        relaunch_turn(&h, &session, "Go on.").await,
+        format!("{brief}\n\nGo on.")
+    );
 }
 
 /// A session whose resume failed restarts with `session/new`, and gets the

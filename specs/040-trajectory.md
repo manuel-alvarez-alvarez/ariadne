@@ -108,8 +108,8 @@ Out:
    `brief` holds that seat brief, as its own field, for each prompt that
    carried one, and is null for each other prompt. The prompt of the first
    turn of a session carries one, and so does the first turn after a model
-   switch where the brief goes in a turn. Where `session/new` carried the
-   brief, the first prompt stores it as `brief`, and its content holds none. The note of a
+   switch where the brief goes in a turn. Where the brief goes as the system
+   prompt, the first prompt stores it as `brief`, and its content holds none. The note of a
    cancelled turn, which may stand before the brief in the content, is not
    part of it. `content` and `text` keep their values. The daemon reads
    `brief` from that stored field, else from `prompt` and `text`: it is what `prompt`
@@ -936,7 +936,7 @@ Out:
     the field reads the same (rule 9):
     `fold.rs::a_prompt_holds_the_seat_brief_ahead_of_its_text` and
     `seat_brief.rs::a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried`.
-    A brief that `session/new` carried is on the first prompt alone:
+    A brief that went as the system prompt is on the first prompt alone:
     `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`.
 92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
     the schema requires each of them (rules 9, 33):
