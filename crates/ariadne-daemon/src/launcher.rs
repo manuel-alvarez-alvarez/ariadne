@@ -14,7 +14,8 @@ use ariadne_core::models::agent_of;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
     AgentPin, AgentSession, Explanation, NewAgentEvent, NewExplanation, NewSession,
-    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, Task, TaskAgent, TaskFilter,
+    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, Task, TaskAgent, TaskCleanup,
+    TaskFilter,
 };
 
 use crate::acp::{AcpLaunch, AcpRuntime};
@@ -1497,21 +1498,28 @@ impl Launcher {
             self.kill_session(&session.id).await.ok();
         }
 
-        if kill_waits
-            || !remove_worktrees
-            || self
-                .store
-                .list_sessions(SessionFilter {
-                    task_id: Some(task.id.clone()),
-                    ..Default::default()
-                })
-                .await?
-                .iter()
-                .any(|session| {
-                    // A held kill reads its session exited before the
-                    // agent process is reaped: the worktree waits on it.
-                    self.acp.is_user_resumed(&session.id) || self.acp.is_kill_held(&session.id)
-                })
+        if kill_waits {
+            return Ok(());
+        }
+        if !remove_worktrees {
+            self.store
+                .record_task_cleanup(&task.id, TaskCleanup::default())
+                .await?;
+            return Ok(());
+        }
+        if self
+            .store
+            .list_sessions(SessionFilter {
+                task_id: Some(task.id.clone()),
+                ..Default::default()
+            })
+            .await?
+            .iter()
+            .any(|session| {
+                // A held kill reads its session exited before the
+                // agent process is reaped: the worktree waits on it.
+                self.acp.is_user_resumed(&session.id) || self.acp.is_kill_held(&session.id)
+            })
         {
             return Ok(());
         }
@@ -1523,6 +1531,9 @@ impl Launcher {
         // every one of those ticks forever is a process the repository has
         // nothing new to tell it about.
         let mut removed_a_worktree = false;
+        // Whether everything this call was asked to take down is gone: only
+        // then is the cleanup recorded, and until then it stays owed.
+        let mut complete = true;
         for session in self
             .store
             .list_sessions(SessionFilter {
@@ -1543,6 +1554,7 @@ impl Launcher {
                     self.end_explainers_in(&wt).await?;
                     self.git.remove_worktree(&repo_path, &wt).await.ok();
                     removed_a_worktree = true;
+                    complete &= !wt.exists();
                 }
             }
         }
@@ -1564,22 +1576,40 @@ impl Launcher {
             // retried rather than forgotten.
             if !wt.exists() {
                 self.store.set_task_worktree(&task.id, None).await?;
+            } else {
+                complete = false;
             }
         }
         if removed_a_worktree {
             self.git.prune_worktrees(&repo_path).await.ok();
         }
-        // The base branch is never the task's own to delete.
+        // The base branch is never the task's own to delete. A branch that a
+        // recorded cleanup took down is not asked about again.
         if delete_branch
             && task.status() == TaskStatus::Finished
             && task.branch != repo.base_branch
-            && self
-                .git
-                .branch_exists(&repo_path, &task.branch)
-                .await
-                .unwrap_or(false)
+            && !self
+                .store
+                .task_cleanup(&task.id)
+                .await?
+                .is_some_and(|done| done.branch)
         {
-            self.git.delete_branch(&repo_path, &task.branch).await.ok();
+            let deleted = match self.git.branch_exists(&repo_path, &task.branch).await {
+                Ok(true) => self.git.delete_branch(&repo_path, &task.branch).await,
+                Ok(false) => Ok(()),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = deleted {
+                tracing::warn!(task = %task.id, branch = %task.branch, error = %format!("{e:#}"), "cleanup: branch removal failed, will retry");
+                complete = false;
+            }
+        }
+        if complete {
+            let done = TaskCleanup {
+                worktrees: true,
+                branch: delete_branch,
+            };
+            self.store.record_task_cleanup(&task.id, done).await?;
         }
         Ok(())
     }

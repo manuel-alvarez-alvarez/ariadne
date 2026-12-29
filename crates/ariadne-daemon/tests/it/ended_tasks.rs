@@ -1,0 +1,366 @@
+//! What the scheduler still does for a task without a goal once it has ended
+//! (009): the cleanup it owes, once, and nothing after it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use ariadne_core::{Actor, Seat, SessionStatus, TaskStatus};
+use ariadne_daemon::timeouts::Timeouts;
+use ariadne_store::{NewSession, NewTaskAgent, Repository, Task, TaskCleanup};
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+use crate::agent_starts::full_pass;
+use crate::common::{Harness, TIMEOUT, eventually, harness, sh, shared_script, test_pin};
+
+/// Set in the child process that the counting test runs in.
+const COUNTED_CHILD: &str = "ARIADNE_ENDED_TASKS_CHILD";
+/// Where that child writes each `git` call.
+const GIT_LOG: &str = "ARIADNE_ENDED_TASKS_GIT_LOG";
+/// The scheduler of these tests passes only where a test asks for it.
+const NO_TICK: Duration = Duration::from_secs(3_600);
+
+/// `git`, noting each call before the real one runs: it takes the directory
+/// it is in off `PATH`.
+const COUNTED_GIT: &str =
+    "#!/bin/sh\necho \"$*\" >> \"$ARIADNE_ENDED_TASKS_GIT_LOG\"\nPATH=${PATH#*:} exec git \"$@\"\n";
+
+/// Counts the statements that read `task_index` whole.
+struct FullReads(Arc<AtomicUsize>);
+
+struct Statement(bool);
+
+impl Visit for Statement {
+    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0 |=
+            field.name() == "db.statement" && value.contains("FROM task_index WHERE 1=1 ORDER BY");
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for FullReads {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        let mut statement = Statement(false);
+        event.record(&mut statement);
+        if statement.0 {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+fn git_calls() -> usize {
+    let log = std::env::var_os(GIT_LOG).expect("the child has a git log");
+    std::fs::read_to_string(log).map_or(0, |log| log.lines().count())
+}
+
+/// A daemon that passes only on request, with its first pass over.
+async fn idle_daemon() -> (Harness, Repository, PathBuf) {
+    let h = harness()
+        .scheduler()
+        .timeouts(Timeouts {
+            full_reconcile: NO_TICK,
+            ..Timeouts::default()
+        })
+        .await;
+    // The pass of the first tick starts no later than the first flush.
+    h.flush_scheduler().await;
+    h.flush_scheduler().await;
+    let path = h.git_repo("repo");
+    let repo = h.repository(&path).await;
+    (h, repo, path)
+}
+
+/// A task without a goal in `status`, with its branch and its worktree.
+async fn ended_task(
+    h: &Harness,
+    repo: &Repository,
+    path: &Path,
+    title: &str,
+    status: TaskStatus,
+) -> (Task, PathBuf) {
+    let task = h
+        .store
+        .create_standalone_task(
+            &repo.id,
+            title,
+            "",
+            None,
+            vec![NewTaskAgent::new("", Vec::<String>::new(), test_pin())],
+        )
+        .await
+        .unwrap();
+    let worktree = h.at(&format!("tree-{title}"));
+    sh(
+        path,
+        &format!(
+            "git worktree add -q -b '{}' '{}'",
+            task.branch,
+            worktree.display()
+        ),
+    );
+    h.store
+        .set_task_worktree(&task.id, Some(&worktree.display().to_string()))
+        .await
+        .unwrap();
+    let moves: &[(TaskStatus, Actor)] = match status {
+        TaskStatus::Finished => &[
+            (TaskStatus::InProgress, Actor::Daemon),
+            (TaskStatus::Finished, Actor::Daemon),
+        ],
+        TaskStatus::Failed => &[(TaskStatus::Failed, Actor::Daemon)],
+        _ => &[(TaskStatus::Cancelled, Actor::User)],
+    };
+    for (to, actor) in moves {
+        h.store
+            .transition_task(&task.id, *to, *actor, None, None)
+            .await
+            .unwrap();
+    }
+    (h.store.get_task(&task.id).await.unwrap(), worktree)
+}
+
+fn branch_exists(path: &Path, branch: &str) -> bool {
+    Command::new("git")
+        .args(["show-ref", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}"))
+        .current_dir(path)
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// Runs itself again in a child, whose `git` is counted: the `PATH` of a
+/// process is the whole process's, and so is the subscriber that hears every
+/// statement, which `sqlx` logs on threads of its own.
+#[tokio::test]
+async fn a_pass_after_the_cleanup_of_ended_tasks_starts_no_git_and_reads_no_task_list() {
+    if std::env::var_os(COUNTED_CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(shared_script(COUNTED_GIT), dir.path().join("git")).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(dir.path().to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ended_tasks::a_pass_after_the_cleanup_of_ended_tasks_starts_no_git_and_reads_no_task_list",
+                "--nocapture",
+            ])
+            .env(COUNTED_CHILD, "1")
+            .env(GIT_LOG, dir.path().join("git-calls"))
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let full_reads = Arc::new(AtomicUsize::new(0));
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(FullReads(full_reads.clone())),
+    )
+    .unwrap();
+    let (h, repo, path) = idle_daemon().await;
+    let mut tasks = Vec::new();
+    for (title, status) in [
+        ("finished-one", TaskStatus::Finished),
+        ("finished-two", TaskStatus::Finished),
+        ("failed", TaskStatus::Failed),
+        ("cancelled", TaskStatus::Cancelled),
+    ] {
+        tasks.push(ended_task(&h, &repo, &path, title, status).await);
+    }
+    // Both counts see what they count.
+    h.store.list_tasks(Default::default()).await.unwrap();
+    eventually(TIMEOUT, "the full read is counted", async || {
+        full_reads.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let seeded = git_calls();
+
+    full_pass(&h).await;
+
+    assert!(git_calls() > seeded, "the cleanup runs git");
+    assert_eq!(
+        full_reads.load(Ordering::SeqCst),
+        1,
+        "the cleanup reads each dependent off the dependency table"
+    );
+    for (task, worktree) in &tasks {
+        let finished = task.status() == TaskStatus::Finished;
+        assert_eq!(worktree.exists(), !finished, "{}", task.title);
+        assert_eq!(
+            branch_exists(&path, &task.branch),
+            !finished,
+            "{}",
+            task.title
+        );
+    }
+    let cleaned = git_calls();
+
+    full_pass(&h).await;
+
+    assert_eq!(git_calls() - cleaned, 0, "git processes of the next pass");
+    assert_eq!(
+        full_reads.load(Ordering::SeqCst),
+        1,
+        "full reads of task_index"
+    );
+}
+
+/// What a finished task's cleanup takes down on a daemon on its defaults.
+const EVERYTHING: TaskCleanup = TaskCleanup {
+    worktrees: true,
+    branch: true,
+};
+/// And on a daemon set to keep merged work.
+const KEPT: TaskCleanup = TaskCleanup {
+    worktrees: false,
+    branch: false,
+};
+
+async fn queued(h: &Harness, wanted: TaskCleanup, task: &Task) -> bool {
+    let tasks = h.store.tasks_without_local_goals(wanted).await.unwrap();
+    tasks.iter().any(|queued| queued.id == task.id)
+}
+
+/// A locked worktree refuses `git worktree remove`, and a branch that a second
+/// worktree has checked out refuses `git branch -D`.
+#[tokio::test]
+async fn a_failed_cleanup_stays_queued_until_it_succeeds() {
+    let (h, repo, path) = idle_daemon().await;
+    let (locked, locked_tree) = ended_task(&h, &repo, &path, "locked", TaskStatus::Finished).await;
+    sh(
+        &path,
+        &format!("git worktree lock '{}'", locked_tree.display()),
+    );
+    let (held, held_tree) = ended_task(&h, &repo, &path, "held", TaskStatus::Finished).await;
+    let second = h.at("second");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --force '{}' '{}'",
+            second.display(),
+            held.branch
+        ),
+    );
+
+    full_pass(&h).await;
+
+    assert!(locked_tree.exists());
+    assert!(queued(&h, EVERYTHING, &locked).await);
+    assert!(!held_tree.exists());
+    assert!(branch_exists(&path, &held.branch));
+    assert!(queued(&h, EVERYTHING, &held).await);
+
+    sh(
+        &path,
+        &format!("git worktree unlock '{}'", locked_tree.display()),
+    );
+    sh(
+        &path,
+        &format!("git worktree remove '{}'", second.display()),
+    );
+    full_pass(&h).await;
+
+    for task in [&locked, &held] {
+        assert!(!branch_exists(&path, &task.branch), "{}", task.title);
+        assert!(!queued(&h, EVERYTHING, task).await, "{}", task.title);
+    }
+    assert!(!locked_tree.exists());
+}
+
+#[tokio::test]
+async fn an_ended_task_is_queued_again_only_for_new_cleanup_work() {
+    let h = harness().await;
+    let path = h.git_repo("repo");
+    let repo = h.repository(&path).await;
+    let (task, tree) = ended_task(&h, &repo, &path, "failed", TaskStatus::Failed).await;
+    let cleaned = async || {
+        h.store.record_task_cleanup(&task.id, KEPT).await.unwrap();
+        assert!(!queued(&h, EVERYTHING, &task).await, "a recorded cleanup");
+    };
+    assert!(queued(&h, EVERYTHING, &task).await, "no cleanup yet");
+    cleaned().await;
+
+    let agent = h.store.list_task_agents(&task.id).await.unwrap().remove(0);
+    let session = |seat| NewSession {
+        goal_id: None,
+        task_id: Some(task.id.clone()),
+        seat: Some(seat),
+        task_agent_id: (seat == Seat::Agent).then(|| agent.id.clone()),
+        model: test_pin().model,
+        effort: None,
+        worktree_path: None,
+        pull_request_id: None,
+    };
+    let explainer = h
+        .store
+        .create_session(session(Seat::Explainer))
+        .await
+        .unwrap();
+    assert!(queued(&h, EVERYTHING, &task).await, "a live session");
+    h.store
+        .set_session_status(&explainer.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(
+        !queued(&h, EVERYTHING, &task).await,
+        "an explainer leaves nothing to clean"
+    );
+
+    let worker = h.store.create_session(session(Seat::Agent)).await.unwrap();
+    h.store.record_task_cleanup(&task.id, KEPT).await.unwrap();
+    h.store
+        .set_session_status(&worker.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(
+        queued(&h, EVERYTHING, &task).await,
+        "no cleanup is recorded past a live agent"
+    );
+    cleaned().await;
+    h.store.restart_session(&worker.id, None).await.unwrap();
+    h.store
+        .set_session_status(&worker.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    assert!(queued(&h, EVERYTHING, &task).await, "a revived session");
+    cleaned().await;
+
+    h.store
+        .set_task_worktree(&task.id, Some(&tree.display().to_string()))
+        .await
+        .unwrap();
+    assert!(queued(&h, EVERYTHING, &task).await, "a new worktree");
+    cleaned().await;
+
+    for (to, actor) in [
+        (TaskStatus::Ready, Actor::User),
+        (TaskStatus::InProgress, Actor::Daemon),
+        (TaskStatus::Finished, Actor::Daemon),
+    ] {
+        h.store
+            .transition_task(&task.id, to, actor, None, None)
+            .await
+            .unwrap();
+    }
+    assert!(queued(&h, KEPT, &task).await, "a new ending");
+    h.store.record_task_cleanup(&task.id, KEPT).await.unwrap();
+    assert!(!queued(&h, KEPT, &task).await, "merged work is kept");
+    assert!(
+        queued(&h, EVERYTHING, &task).await,
+        "the settings now remove it"
+    );
+}

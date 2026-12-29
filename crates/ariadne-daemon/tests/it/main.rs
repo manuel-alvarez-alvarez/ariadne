@@ -30,6 +30,7 @@ mod auto_switch;
 mod dashboards;
 mod docs;
 mod doctor;
+mod ended_tasks;
 mod events;
 mod explanations;
 mod failure_diagnosis;
