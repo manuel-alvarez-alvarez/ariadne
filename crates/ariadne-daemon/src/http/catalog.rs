@@ -482,7 +482,7 @@ pub(super) mod models {
         let ranks = state.store.model_ranks().await?;
         for entry in &mut out {
             entry.enabled = !off.contains(&entry.id);
-            entry.rank = ranks.get(&entry.id).copied();
+            entry.rank = rank_of(entry, &ranks);
         }
         Ok(Json(out))
     }
@@ -538,7 +538,7 @@ pub(super) mod models {
                 .expect("the entry was found above"),
         };
         entry.enabled = req.enabled;
-        entry.rank = state.store.model_ranks().await?.get(&entry.id).copied();
+        entry.rank = rank_of(&entry, &state.store.model_ranks().await?);
         state.hosts.models_changed();
         Ok(Json(entry))
     }
@@ -549,12 +549,16 @@ pub(super) mod models {
         responses(
             (status = 200, body = ModelDto),
             (status = 404, description = "no such model on this daemon or any ready host"),
+            (status = 409, description = "`model_rank_fixed`: a model of an AI gateway always has the rank local"),
             (status = 422, description = "rank must be flagship, frontier, balanced, fast or local")
         ))]
     pub(crate) async fn set_rank(
         State(state): State<AppState>,
         Json(req): Json<SetModelRankRequest>,
     ) -> ApiResult<Json<ModelDto>> {
+        if on_gateway(&state, &req.id).await? {
+            return Err(rank_fixed(&req.id));
+        }
         let local = catalog(&state)
             .await
             .into_iter()
@@ -569,6 +573,10 @@ pub(super) mod models {
                 )
             })?,
         };
+        // A host can have a gateway that this daemon does not have.
+        if entry.gateway.is_some() {
+            return Err(rank_fixed(&req.id));
+        }
         let write = MODEL_WRITES.lock().await;
         state.store.set_model_rank(&req.id, req.rank).await?;
         drop(write);
@@ -590,25 +598,40 @@ pub(super) mod models {
         responses(
             (status = 200, body = BatchUpdateModelsResponse),
             (status = 400, description = "no models, or an id that is not `<agent>:<model>`"),
-            (status = 409, description = "it would leave no enabled model in the local catalog"),
+            (status = 409, description = "it would leave no enabled model in the local catalog, or `model_rank_fixed`: it ranks a model of an AI gateway"),
             (status = 422, description = "rank must be flagship, frontier, balanced, fast or local")
         ))]
     pub(crate) async fn batch(
         State(state): State<AppState>,
         Json(req): Json<BatchUpdateModelsRequest>,
     ) -> ApiResult<Json<BatchUpdateModelsResponse>> {
-        let _write = MODEL_WRITES.lock().await;
         if req.models.is_empty() {
             return Err(ApiError::bad_request(
                 "`models` must name at least one model",
             ));
         }
+        // A model of a gateway here keeps its rank while nothing lists it.
+        let mut fixed = std::collections::BTreeSet::new();
         for entry in &req.models {
             entry
                 .id
                 .parse::<ModelRef>()
                 .map_err(ApiError::bad_request)?;
+            if on_gateway(&state, &entry.id).await? {
+                fixed.insert(entry.id.clone());
+            }
         }
+        // A host can have a gateway that this daemon does not have. The hosts
+        // are read before the lock, so a slow one holds up no other write.
+        fixed.extend(remote_gateway_rows(&state, &req.models).await);
+        if let Some(entry) = req
+            .models
+            .iter()
+            .find(|entry| entry.rank.is_some() && fixed.contains(&entry.id))
+        {
+            return Err(rank_fixed(&entry.id));
+        }
+        let _write = MODEL_WRITES.lock().await;
         let catalog = catalog(&state).await;
         let mut off = state.store.disabled_models().await?;
         let mut ranks = state.store.model_ranks().await?;
@@ -648,7 +671,10 @@ pub(super) mod models {
                 .map(|entry| UpdatedModelDto {
                     id: entry.id.clone(),
                     enabled: !off.contains(&entry.id),
-                    rank: ranks.get(&entry.id).copied(),
+                    rank: match fixed.contains(&entry.id) {
+                        true => Some(ModelRank::Local),
+                        false => ranks.get(&entry.id).copied(),
+                    },
                 })
                 .collect(),
         }))
@@ -726,6 +752,31 @@ pub(super) mod models {
         Ok(axum::http::StatusCode::NO_CONTENT)
     }
 
+    /// The rank of an entry: the user's, and always `local` for a model of an
+    /// AI gateway (042).
+    fn rank_of(
+        entry: &ModelDto,
+        ranks: &std::collections::BTreeMap<String, ModelRank>,
+    ) -> Option<ModelRank> {
+        match entry.gateway {
+            Some(_) => Some(ModelRank::Local),
+            None => ranks.get(&entry.id).copied(),
+        }
+    }
+
+    /// Whether `id` names a model of an AI gateway of this daemon.
+    async fn on_gateway(state: &AppState, id: &str) -> ApiResult<bool> {
+        Ok(state.agent_registry.gateway_of(id).await?.is_some())
+    }
+
+    fn rank_fixed(id: &str) -> ApiError {
+        ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "model_rank_fixed",
+            format!("`{id}` is a model of an AI gateway: its rank is always local"),
+        )
+    }
+
     /// The entry of the first `ready` host whose `GET /v1/models` carries
     /// `id`, for a model this daemon's own discovery did not find.
     async fn remote_entry(state: &AppState, id: &str) -> Option<ModelDto> {
@@ -741,6 +792,37 @@ pub(super) mod models {
             }
         }
         None
+    }
+
+    /// The ids of `asked` that this daemon does not list and that a `ready`
+    /// host lists as a model of an AI gateway. Each host is read once, and
+    /// one that does not answer names none.
+    async fn remote_gateway_rows(
+        state: &AppState,
+        asked: &[ariadne_api::models::SyncModelEntry],
+    ) -> std::collections::BTreeSet<String> {
+        let local = catalog(state).await;
+        let unlisted: Vec<&str> = asked
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .filter(|id| local.iter().all(|held| held.id != *id))
+            .collect();
+        if unlisted.is_empty() {
+            return Default::default();
+        }
+        let reads = state.hosts.list().into_iter().filter_map(|host| {
+            let endpoint = crate::hosts::ready_endpoint(&host)?;
+            let client = state.hosts.client(&host.name, &endpoint);
+            Some(async move { client.get_json::<Vec<ModelDto>>("/v1/models").await })
+        });
+        futures_util::future::join_all(reads)
+            .await
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.gateway.is_some() && unlisted.contains(&entry.id.as_str()))
+            .map(|entry| entry.id)
+            .collect()
     }
 
     /// The catalog as discovery found it, before anything the user turned
@@ -761,6 +843,10 @@ pub(super) mod models {
         registry: &crate::acp_discovery::AgentRegistry,
         model: &str,
     ) -> Option<Vec<String>> {
+        // A model of an AI gateway takes none, listed now or not (042).
+        if let Ok(Some(_)) = registry.gateway_of(model).await {
+            return Some(Vec::new());
+        }
         registry
             .models()
             .await

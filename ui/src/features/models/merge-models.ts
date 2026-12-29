@@ -25,6 +25,8 @@ export interface MergedModel {
   efforts: EffortDto[]
   enabled: boolean
   rank: ModelDto["rank"]
+  /** The AI gateway of a gateway row, whose rank is fixed. */
+  gateway?: string | null
   /** The selected hosts that offer the model, in the order they were given. */
   hosts: Host[]
   /** The hosts of `hosts` that differ from `local`; empty where `local` lists nothing. */
@@ -64,6 +66,7 @@ export function mergeModels(rows: readonly HostRow<ModelDto>[], hosts: readonly 
       efforts: [...efforts.values()],
       enabled: reference.enabled,
       rank: reference.rank ?? null,
+      gateway: reference.gateway,
       hosts: offers.map((offer) => offer.host),
       differs: local.has(first.id)
         ? offers.flatMap((offer) => {

@@ -335,6 +335,7 @@ picker, the Hosts screen and one stream per host — is spec
 126. The CLI refuses `models rank`, `models enable`, `models disable`,
     `dashboard set`, `dashboard rm`, `dashboard reset`,
     `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm`,
+    `ai-gateway coding ls|add|rm`,
     `ai-gateway default GATEWAY MODEL`, `ai-gateway default --clear` and
     `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
     them and syncs them (spec 014, rule 45).
@@ -355,6 +356,12 @@ picker, the Hosts screen and one stream per host — is spec
     that only the host has stays. The gateways go after the tunnel switch and
     before the AI permission settings. A host with no gateway route is a failed
     push whose reason says to update the host.
+145a. After the push of a gateway, the source reads `coding_models` in the
+    answer. Where it differs, it sends `PUT
+    /v1/ai-gateways/{name}/coding-models` with the list and `synced: true`. The
+    host stores the list with no read of its own gateway, because the address
+    can mean another machine there. A 404 from an older host skips this write,
+    and the other pushes continue.
 146. The source sends `PUT /v1/decision-model` after the gateway pushes on
     initial sync, and sends the current pair on `decision_model_updated`.
     The digest covers the pair and the clear value (041, rule 33).
@@ -1708,6 +1715,8 @@ picker, the Hosts screen and one stream per host — is spec
   and `::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 145: `host_sync.rs::ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones`
   and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
+- Rule 145a: `host_sync.rs::the_coding_models_reach_the_host_and_the_digest_repairs_their_drift`
+  and `::a_host_that_lacks_the_coding_models_route_takes_the_other_settings`.
 - Rule 125: the host opens its own channel and registers its own hook and secret,
   and the payload holds the switch alone
   (`tunnel.rs::a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook`).

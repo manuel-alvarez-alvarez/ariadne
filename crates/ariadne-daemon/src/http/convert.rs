@@ -9,7 +9,9 @@ use std::collections::HashMap;
 
 use ariadne_api::dashboards::DashboardDto;
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::explanations::{ExplanationDto, ExplanationStatus, ExplanationSubjectKind};
+use ariadne_api::explanations::{
+    AnchorSide, ExplanationDto, ExplanationStatus, ExplanationSubjectKind,
+};
 use ariadne_api::goals::{GoalDto, GoalUsageDto, LinkedGoalDto};
 use ariadne_api::permissions::{
     LearnedPermissionDto, LearnedPermissionLevel, LearnedPermissionScope, LearnedPermissionTarget,
@@ -802,6 +804,11 @@ pub(crate) fn pull_request_comment_dto(
         body: comment.body,
         path: comment.path,
         line: comment.line,
+        side: comment.side.map(|side| match side {
+            store::CommentSide::Old => AnchorSide::Old,
+            store::CommentSide::New => AnchorSide::New,
+        }),
+        outdated: comment.outdated,
         in_reply_to: comment.in_reply_to,
         created_at: comment.created_at,
         answered: comment.answered,

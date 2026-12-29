@@ -105,7 +105,7 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 19 to 22. Ended with the inline attach pane, which is gone. The console of rules 39 to 58 is the one `attach` opens.
 23. A session switch records the old session and starts the replacement with its handoff.
 24. A same-agent switch keeps the conversation and applies the new model and effort.
-25. A cross-agent switch starts a new conversation and leaves the old session exited.
+25. A cross-agent switch starts a new conversation and leaves the old session exited. A switch to or from a model of an AI gateway does the same (042, rule 42).
 26. A cancelled-goal session, a model turned off, or an already switched session refuses switching.
 27. See [033](033-telemetry.md) for the daemon's own log: the telemetry store it is read from, and its snapshot and stream routes.
 28 to 35. Ended with the inline attach pane. Rules 43 to 58 hold the outcome of each in the full-screen console.

@@ -110,13 +110,14 @@ export type DomainEvent = Schemas["DomainEvent"]
 export type DomainEventKind = DomainEvent["event"]
 
 export type PullRequestDto = components["schemas"]["PullRequestDto"]
+/** One comment of a request on its forge, with the thread it is of. */
+export type PullRequestCommentDto = Schemas["PullRequestCommentDto"]
 
 /** One file of a task's or a request's change (the worktree browser). */
 export type TreeEntryDto = Schemas["TreeEntryDto"]
 
 /** The walkthrough of a change an explainer session submits (044). */
 export type ExplanationDto = Schemas["ExplanationDto"]
-export type AnchorDto = Schemas["AnchorDto"]
 
 export type QueuedMessageDto = Schemas["QueuedMessageDto"]
 export type InputAttachment = Schemas["InputAttachment"]

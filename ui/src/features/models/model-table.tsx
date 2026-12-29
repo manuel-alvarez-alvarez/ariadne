@@ -24,12 +24,15 @@
  * pills in the Hosts column, beside a word where a host's rank or switch is
  * not `local`'s yet. A checkbox column picks rows for a bulk rank or switch.
  *
+ * A gateway row's rank is fixed at `local`: its picker is locked, and a bulk
+ * rank leaves it out.
+ *
  * A disabled row stays where it is, greyed, rather than moving to a section
  * of its own: what a reader came for is "is this one on", and a row that
  * jumps when it is toggled is a row they then have to find again.
  */
 
-import { type ReactNode, useRef, useState } from "react"
+import { type ReactNode, useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank } from "@/api"
 import { HostLabel } from "@/components/host-label"
@@ -184,6 +187,7 @@ export function ModelTable({
 
   const visible = filterModels(merged, filters)
   const chosen = visible.filter((model) => selected.has(model.id))
+  const rankable = chosen.filter((model) => !model.gateway)
   const everyChosen = visible.length > 0 && chosen.length === visible.length
 
   /** A selection is always of what is on screen: a row a filter hides is let go. */
@@ -224,9 +228,13 @@ export function ModelTable({
     })
   }
 
-  function bulk(change: { enabled: boolean } | { rank: ModelRank | null }, done: string) {
+  function bulk(
+    rows: MergedModel[],
+    change: { enabled: boolean } | { rank: ModelRank | null },
+    done: string,
+  ) {
     batch.mutate(
-      chosen.map((model) => ({ id: model.id, ...change })),
+      rows.map((model) => ({ id: model.id, ...change })),
       {
         onSuccess: () => toast.success(done),
         // The selection stays: a refused batch is one the reader will change
@@ -261,13 +269,14 @@ export function ModelTable({
               if (value === null) return
               const rank = value === UNRANKED ? null : (value as ModelRank)
               bulk(
+                rankable,
                 { rank },
                 rank === null
-                  ? `Cleared the rank of ${plural(chosen.length, "model")}`
-                  : `Ranked ${plural(chosen.length, "model")} ${rankLabel(rank)}`,
+                  ? `Cleared the rank of ${plural(rankable.length, "model")}`
+                  : `Ranked ${plural(rankable.length, "model")} ${rankLabel(rank)}`,
               )
             }}
-            disabled={batch.isPending}
+            disabled={batch.isPending || rankable.length === 0}
             items={RANK_ITEMS}
           >
             <SelectTrigger size="sm" className="w-32" aria-label="Rank">
@@ -286,7 +295,9 @@ export function ModelTable({
             variant="outline"
             size="sm"
             disabled={batch.isPending}
-            onClick={() => bulk({ enabled: true }, `Turned on ${plural(chosen.length, "model")}`)}
+            onClick={() =>
+              bulk(chosen, { enabled: true }, `Turned on ${plural(chosen.length, "model")}`)
+            }
           >
             Turn on
           </Button>
@@ -294,10 +305,17 @@ export function ModelTable({
             variant="outline"
             size="sm"
             disabled={batch.isPending}
-            onClick={() => bulk({ enabled: false }, `Turned off ${plural(chosen.length, "model")}`)}
+            onClick={() =>
+              bulk(chosen, { enabled: false }, `Turned off ${plural(chosen.length, "model")}`)
+            }
           >
             Turn off
           </Button>
+          {rankable.length < chosen.length ? (
+            <span className="text-muted-foreground text-xs">
+              The rank of a gateway model stays local
+            </span>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -673,6 +691,8 @@ function ModelRow({
  */
 function RankPicker({ model, readHosts }: { model: MergedModel; readHosts: Host[] }) {
   const setRank = useSetModelRank(readHosts)
+  const reasonId = useId()
+  const fixed = Boolean(model.gateway)
 
   function change(value: string | null) {
     const rank = value === null || value === UNRANKED ? null : (value as ModelRank)
@@ -694,11 +714,11 @@ function RankPicker({ model, readHosts }: { model: MergedModel; readHosts: Host[
     )
   }
 
-  return (
+  const picker = (
     <Select
-      value={model.rank ?? UNRANKED}
+      value={fixed ? "local" : (model.rank ?? UNRANKED)}
       onValueChange={change}
-      disabled={setRank.isPending}
+      disabled={fixed || setRank.isPending}
       // Without this the trigger shows the stored value (`fast`) rather than
       // the option's label ("Fast").
       items={RANK_ITEMS}
@@ -710,6 +730,7 @@ function RankPicker({ model, readHosts }: { model: MergedModel; readHosts: Host[
         // the column, and every one of them would be "Rank" without the
         // model it is about.
         aria-label={`${model.id} rank`}
+        aria-describedby={fixed ? reasonId : undefined}
       >
         <SelectValue />
       </SelectTrigger>
@@ -730,5 +751,15 @@ function RankPicker({ model, readHosts }: { model: MergedModel; readHosts: Host[
         ))}
       </SelectContent>
     </Select>
+  )
+  if (!fixed) return picker
+  return (
+    <div className="flex w-32 flex-col gap-1">
+      {picker}
+      {/* On screen, not in a tooltip: a disabled control takes no hover or focus. */}
+      <span id={reasonId} className="text-muted-foreground text-xs whitespace-normal">
+        A gateway model is always local
+      </span>
+    </div>
   )
 }

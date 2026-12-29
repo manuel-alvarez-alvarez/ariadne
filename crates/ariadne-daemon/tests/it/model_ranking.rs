@@ -27,7 +27,7 @@ use crate::common::{
 };
 
 /// No index to download: the daemon keeps the one it has.
-struct NoIndex;
+pub(crate) struct NoIndex;
 
 impl IndexFetch for NoIndex {
     fn fetch<'a>(
@@ -273,6 +273,35 @@ async fn a_model_gained_on_refresh_gets_a_rank_from_the_decision_model() {
             .map(String::from)
             .iter()
             .collect()
+    );
+}
+
+#[tokio::test]
+async fn the_decision_model_is_never_asked_about_a_model_of_a_gateway() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = offering(dir.path(), &[("own", "Own")]);
+    let h = builder(registry_home_as(&stub, "claude-acp"), Timeouts::default()).await;
+    let gateway = Gateway::start(|_| Reply::Rank("frontier")).await;
+    gateway.select(&h).await;
+    let _: Value = h
+        .json(
+            put_json(
+                "/v1/ai-gateways/stub/coding-models",
+                json!({"models": [gateway::CHAT_MODEL]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    refresh_and_rank(&h).await;
+
+    assert_eq!(gateway.asked(), ["claude-acp:own"]);
+    assert_eq!(
+        ranks(&h).await,
+        [
+            ("claude-acp:own".into(), Some(ModelRank::Frontier)),
+            ("claude-acp:stub/chat-stub".into(), Some(ModelRank::Local)),
+        ]
     );
 }
 
