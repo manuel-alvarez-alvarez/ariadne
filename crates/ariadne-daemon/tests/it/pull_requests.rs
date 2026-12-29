@@ -610,6 +610,89 @@ async fn a_fetch_drops_the_viewers_own_pending_review_and_its_comments() {
     );
 }
 
+/// The comments route says which side of the change a line is of, and keeps
+/// the line a comment was written on where the forge no longer places it.
+#[tokio::test]
+async fn the_comments_route_names_the_side_of_a_line_and_an_outdated_comment() {
+    use crate::common::{TIMEOUT, eventually};
+    let pull = github_pull(1, "other");
+    let threads =
+        json!({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": []}}}}});
+    let comments = json!([
+        {"id": 10, "user": {"login": "alice"}, "body": "on a deleted line", "path": "src/lib.rs",
+            "line": 11, "original_line": 11, "side": "LEFT",
+            "created_at": "2026-10-01T00:00:00Z"},
+        {"id": 11, "user": {"login": "alice"}, "body": "on a line that is gone",
+            "path": "src/lib.rs", "line": null, "original_line": 7, "side": "RIGHT",
+            "created_at": "2026-10-01T00:01:00Z"},
+    ]);
+    let reviews = json!([]);
+    let stub = stub_forge_cli(json!([
+        answer(&["auth", "status"], 0, ""),
+        answer(&["api", "user"], 0, "me"),
+        answer(&["pr", "list"], 0, &json!([pull]).to_string()),
+        answer(&["pr", "view"], 0, &pull.to_string()),
+        answer(
+            &["api", "repos/acme/widgets/issues?state=open&per_page=100"],
+            0,
+            "[]"
+        ),
+        answer(
+            &["api", "repos/acme/widgets/pulls/1/comments"],
+            0,
+            &comments.to_string()
+        ),
+        answer(&["api", "repos/acme/widgets/issues/1/comments"], 0, "[]"),
+        answer(
+            &["api", "repos/acme/widgets/pulls/1/reviews"],
+            0,
+            &reviews.to_string()
+        ),
+        answer(&["api", "graphql"], 0, &threads.to_string()),
+        answer(
+            &["api", "repos/acme/widgets/commits/abc/check-runs"],
+            0,
+            r#"{"check_runs": []}"#
+        ),
+        answer(
+            &["api", "repos/acme/widgets/compare/main...abc"],
+            0,
+            r#"{"behind_by": 0}"#
+        ),
+    ]));
+    let h = harness().forge_cli(&stub).await;
+    let id = enabled_repository(&h).await;
+    eventually(TIMEOUT, "the first fetch", async || stub.fetches() >= 1).await;
+    let listed: Vec<Value> = h
+        .pull_requests(&format!("/v1/pull-requests?repo={id}"))
+        .await;
+    let read = listed
+        .iter()
+        .find(|r| r["number"] == 1)
+        .expect("the tracked request");
+    let row_id = read["id"].as_str().unwrap().to_string();
+    eventually(TIMEOUT, "the detail read", async || {
+        h.launcher
+            .live
+            .get(&row_id)
+            .and_then(|live| live.details)
+            .is_some()
+    })
+    .await;
+    let comments: Vec<Value> = h.get(&format!("/v1/pull-requests/{row_id}/comments")).await;
+    let places: Vec<_> = comments
+        .iter()
+        .map(|c| json!([c["id"], c["line"], c["side"], c["outdated"]]))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            json!(["rc-10", 11, "old", false]),
+            json!(["rc-11", 7, "new", true]),
+        ]
+    );
+}
+
 /// A fetch the integration is turned off during starts no work: the
 /// review request it was reading gets no row.
 #[tokio::test]
@@ -877,6 +960,8 @@ async fn an_evidence_refresh_failure_and_recovery_at_the_same_head_publish_pull_
         body: "Ariadne note.".into(),
         path: None,
         line: None,
+        side: None,
+        outdated: false,
         in_reply_to: None,
         created_at: "2026-10-02T00:00:00Z".into(),
         resolved: false,

@@ -381,6 +381,21 @@ describe("pull request session events", () => {
     }
   })
 
+  it("reads the forge comments again on pull_requests_changed, and not for each move of a session", () => {
+    const queryClient = withPullRequest()
+    const comments = qk.pullRequests.comments("local", "pull-42")
+    queryClient.setQueryData(comments, [])
+
+    dispatch(queryClient, {
+      event: "session_updated",
+      data: aSession({ pull_request_id: "pull-42" }),
+    })
+    expect(stale(queryClient, comments)).toBe(false)
+
+    dispatch(queryClient, { event: "pull_requests_changed", data: { repository_id: "repo" } })
+    expect(stale(queryClient, comments)).toBe(true)
+  })
+
   it("leaves the pull requests alone for a session that watches none", () => {
     for (const event of ["session_created", "session_updated"] as const) {
       const queryClient = withPullRequest()

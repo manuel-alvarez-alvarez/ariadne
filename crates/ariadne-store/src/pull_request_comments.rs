@@ -3,7 +3,7 @@
 //! request's session was told of the comment, or that an Ariadne review
 //! posted it (029). The comment itself — its text, its author, its thread —
 //! is read off the forge on every fetch, and its identity is the forge's id.
-use crate::{CommentMark, PullRequestTold, Result, Store, now};
+use crate::{CommentMark, CommentSide, PullRequestTold, Result, Store, now};
 
 /// One comment as the forge reports it, read on every fetch and never
 /// stored.
@@ -18,6 +18,11 @@ pub struct NewPullRequestComment {
     pub body: String,
     pub path: Option<String>,
     pub line: Option<i64>,
+    /// The side of the change `line` is of; `None` where the forge names none.
+    pub side: Option<CommentSide>,
+    /// A review comment the forge no longer places on a line of the change:
+    /// `line` is then the one it was written on.
+    pub outdated: bool,
     pub in_reply_to: Option<String>,
     pub created_at: String,
     pub resolved: bool,
