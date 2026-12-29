@@ -195,7 +195,8 @@ You can read the same list yourself. The daemon serves it at
 Each host samples its own machine: CPU, load per core, memory, swap and free
 disk. `ariadne host ls` shows the latest sample.
 
-A host whose sample is over a hold level is held. A held host starts no new
+A host whose sample is over a hold level is held. For the CPU, the mean of the
+last 30 seconds must be over the level. A held host starts no new
 task and no next column. The agents that already run on it continue. A task
 that waits on a held host says so in its reason, for example "Waiting: host
 malvarez is over capacity (memory 92 %)". The task starts by itself when the

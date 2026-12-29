@@ -519,11 +519,11 @@ which its row in the header's host picker and the Hosts screen's table read.
 - **invalidate the lists** with `qk.<entity>.lists(host)`, because list
   responses are filtered and paginated and cannot be patched blind.
 
-The sessions lists are the one exception. Each holds every session the host
-ever ran, and sessions move several times a second while agents work, so a
-refetch on each move kept the daemon re-reading the whole history. Their
-filters are fields on the row itself, so `patchSessionLists` writes the
-event's row into each cached list it belongs in, newest activity first.
+The sessions lists and `task_updated` are the exceptions. Their lists are
+large, and their rows move often while agents work. Their filters are fields
+on the row itself, so `patchSessionLists` (newest activity first) and
+`patchTaskLists` (by id) write the event's row into each cached list it belongs
+in, and take it out of each list whose filter it left.
 
 | event | effect |
 |---|---|
@@ -531,7 +531,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the row into every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |

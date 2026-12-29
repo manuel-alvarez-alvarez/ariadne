@@ -961,11 +961,19 @@ picker, the Hosts screen and one stream per host — is spec
      without the field. Other limits fail the push, so the host shows
      `failed`. A push without the field gives the defaults.
 115. `HostPressureDto` gives `cpu`, `load`, `memory`, `swap` and `disk`, each
-     `ok`, `warn` or `hold`, and `level`, the worst of them. A metric at `hold`
-     stays at `hold` until it has been below its hold level for
+     `ok`, `warn` or `hold`, and `level`, the worst of them. A CPU hold starts
+     when the mean `cpu_percent` of the samples of the last 30 seconds reaches
+     its hold level. Those samples must cover 30 seconds, and be more than one.
+     A sample covers the time since the sample before it. The first sample of a
+     daemon covers 5 seconds, one sample interval. So one high sample among low
+     ones starts no hold, and neither do the first samples of a daemon. Each
+     other hold starts on one sample, and `warn` follows the latest sample. A
+     metric at `hold` stays at `hold` until it has been below its hold level for
      `Timeouts::host_hold_settle` (60 seconds). A return to its hold level
-     starts that wait again. The daemon logs each start and each lift of a
-     hold, with the settings key of the metric, its value and its hold level.
+     starts that wait again, for the CPU too: the latest sample decides, not the
+     mean. The daemon logs each start and each lift of a hold, with the settings
+     key of the metric, its value and its hold level. The value of a CPU start
+     is the mean.
 116. `HostDto.stats` and `HostDto.pressure` are what the host reported last:
      for `local` the latest sample, and for another host the `stats` and
      `pressure` of its last good health answer (rule 30). Both are null for
@@ -1134,6 +1142,9 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts::sync::tests::a_push_sends_the_default_host_limits` and
   `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
+  The CPU mean: `host_load::tests::a_cpu_hold_starts_on_the_mean_of_30_seconds_not_on_one_sample`
+  `::uneven_samples_cover_30_seconds_by_their_own_intervals`
+  and `::a_sample_after_a_gap_starts_no_cpu_hold`.
   The log: `host_load::tests::each_start_and_lift_of_a_hold_is_logged_with_its_metric_and_value`.
 - Rule 147: `host_load::tests::the_default_agent_limit_is_half_of_the_cores_and_at_least_2`,
   `agent_starts::the_default_limit_follows_the_cores_and_0_is_no_limit` and
