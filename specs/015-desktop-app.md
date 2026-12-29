@@ -3716,8 +3716,34 @@ content blocks that are not text.
     - A Skeleton shows in the toolbar until the comments are read. A failed
       read shows its error with a retry.
 
+140. The app has no more than 2 slow reads of one host in flight at a time.
+    The webview opens at most 6 connections to a host, and each stream holds
+    one, so a fast read always finds a free one. A slow read reaches `git` or
+    the forge, or reads a full list. `ui/src/api/slow-reads.ts` alone names
+    them, by route:
+    - full lists: `/v1/goals`, `/v1/sessions` (each page) and `/v1/tasks`;
+    - `git`: `diff`, `files` and `tree` of a task and of a pull request, and
+      `/v1/sessions/{id}/console/files`;
+    - forge: `/v1/pull-requests/{id}/comments`,
+      `/v1/repositories/{id}/issues` and
+      `/v1/repositories/{id}/pull-requests/{number}`.
+
+    Only a `GET` counts. The other slow reads wait, and start in the order
+    they were asked. A read holds its place until its whole body arrives, it
+    fails or it is cancelled. Each query passes its abort signal to its slow
+    read, so a cancelled read that waits leaves the queue and is never sent.
+    A fast read never waits. The duration of rule 6 includes the wait.
+
 ## Acceptance criteria
 
+- Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
+  `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
+  `::frees the place of a read when %s`, `::drops a read that is cancelled while it waits`,
+  `::never runs a read that is cancelled before it starts`,
+  `::leaves no listener on the signal of a read that ended`,
+  `::frees the place of a read that is cancelled in flight`,
+  `::never sends %s whose query is cancelled while it waits` and
+  `::never sends the review comments that close while they wait`.
 - Rule 139, the threads:
   `ui/src/features/tasks/review-threads.test.tsx::shows a thread of $of below its line, with each comment in order`,
   `::shows none for a task with no request, and asks the forge nothing`,
@@ -3731,7 +3757,6 @@ content blocks that are not text.
 - Rule 139, the read:
   `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
   `ui/src/events/dispatch.test.ts::reads the forge comments again on pull_requests_changed, and not for each move of a session`.
-
 - Rule 138:
   `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
   `::keeps the hosts it read under a warning when a refresh fails`,
