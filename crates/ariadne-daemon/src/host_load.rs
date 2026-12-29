@@ -9,6 +9,9 @@
 //! so a load that moves about its limit does not start and stop work again
 //! and again. While the worst level is `hold`, the scheduler starts no new
 //! task and no next column (009).
+//!
+//! It also keeps when the daemon last started an agent, for the pacing of the
+//! starts, and the limit on the agents at work (009, rules 53 and 54).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -27,6 +30,8 @@ pub struct HostLoad {
     state: Mutex<State>,
     /// Whether the machine holds new work: what the scheduler wakes on.
     held: watch::Sender<bool>,
+    /// The number of samples so far: what paced work wakes on.
+    samples: watch::Sender<u64>,
 }
 
 impl Default for HostLoad {
@@ -34,6 +39,7 @@ impl Default for HostLoad {
         Self {
             state: Mutex::default(),
             held: watch::Sender::new(false),
+            samples: watch::Sender::new(0),
         }
     }
 }
@@ -49,6 +55,19 @@ struct State {
     stats: Option<HostStatsDto>,
     pressure: Option<HostPressureDto>,
     settle: Settle,
+    /// When the latest sample was recorded.
+    sampled_at: Option<Instant>,
+    /// When the daemon last started an agent for a task or a request.
+    started_at: Option<Instant>,
+}
+
+/// What the next start waits for after the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// The settle interval, which ends then.
+    Interval(Instant),
+    /// A load sample newer than the last start.
+    Sample,
 }
 
 /// The settle state of each metric, in the order of [`metrics`].
@@ -82,6 +101,44 @@ impl HostLoad {
         self.held.subscribe()
     }
 
+    /// Follow the samples as they are recorded.
+    pub(crate) fn subscribe_samples(&self) -> watch::Receiver<u64> {
+        self.samples.subscribe()
+    }
+
+    /// The daemon started an agent for a task or a request at `now`.
+    pub(crate) fn agent_started(&self, now: Instant) {
+        self.state.lock().unwrap().started_at = Some(now);
+    }
+
+    /// What the next start waits for at `now`, with `settle` between two
+    /// starts. `None` where it waits for nothing. A machine that nothing
+    /// samples has no newer sample to wait for, so it paces nothing.
+    pub(crate) fn pace(&self, settle: Duration, now: Instant) -> Option<Pace> {
+        let state = self.state.lock().unwrap();
+        let (sampled, started) = (state.sampled_at?, state.started_at?);
+        let ends = started + settle;
+        if now < ends {
+            Some(Pace::Interval(ends))
+        } else if sampled <= started {
+            Some(Pace::Sample)
+        } else {
+            None
+        }
+    }
+
+    /// The most agents at work on this machine, with `set` from the
+    /// settings: 0 is no limit, and `None` follows the cores of the latest
+    /// sample. `None` where there is no limit.
+    pub(crate) fn agent_limit(&self, set: Option<u32>) -> Option<usize> {
+        let limit = match set {
+            Some(0) => return None,
+            Some(limit) => limit,
+            None => default_agent_limit(self.state.lock().unwrap().stats.as_ref()?.cores),
+        };
+        Some(limit as usize)
+    }
+
     /// Keep `stats` as the latest sample, with its pressure against `limits`
     /// at `now`. A metric at `hold` stays there until it has been below its
     /// hold level for `settle`. Answers whether the stats, the pressure or
@@ -95,15 +152,19 @@ impl HostLoad {
     ) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
+            let before = state.settle;
             let pressure = pressure(&stats, limits, &mut state.settle, settle, now);
+            log_holds(&stats, limits, &before, &state.settle);
             let changed = state.stats.as_ref() != Some(&stats) || state.pressure != Some(pressure);
             state.stats = Some(stats);
             state.pressure = Some(pressure);
+            state.sampled_at = Some(now);
             changed
         };
         let held = self.held_reason().is_some();
         self.held
             .send_if_modified(|was| std::mem::replace(was, held) != held);
+        self.samples.send_modify(|samples| *samples += 1);
         changed
     }
 }
@@ -119,6 +180,28 @@ pub(crate) fn held_reason(
 /// The text a task carries while it waits on a held host.
 pub(crate) fn waiting_reason(held: &str) -> String {
     format!("Waiting: host {} is over capacity ({held})", machine_name())
+}
+
+/// The text a task carries while it waits for the pacing of the starts.
+pub(crate) fn paced_reason() -> String {
+    format!(
+        "Waiting: host {} starts one agent at a time",
+        machine_name()
+    )
+}
+
+/// The text a task carries while the host has `limit` agents at work.
+pub(crate) fn limit_reason(limit: usize) -> String {
+    format!(
+        "Waiting: host {} is at its agent limit ({limit})",
+        machine_name()
+    )
+}
+
+/// The agent limit of a machine with `cores` logical cores: half of them,
+/// and at least 2, so a small machine still runs two tasks side by side.
+fn default_agent_limit(cores: u32) -> u32 {
+    (cores / 2).max(2)
 }
 
 /// The short name of this machine, as `hostname -s` gives it.
@@ -172,6 +255,31 @@ fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto,
         (gb(stats.swap_used_bytes), limits.swap_used_gb, Reach::Over),
         (gb(stats.disk_free_bytes), limits.disk_free_gb, Reach::Under),
     ]
+}
+
+/// The settings key of each metric, in the order of [`metrics`].
+const METRICS: [&str; 5] = [
+    "cpu_percent",
+    "load_per_core",
+    "memory_percent",
+    "swap_used_gb",
+    "disk_free_gb",
+];
+
+/// Log each metric whose hold started or lifted with this sample.
+fn log_holds(stats: &HostStatsDto, limits: &HostLimitsDto, before: &Settle, after: &Settle) {
+    for (index, (value, limit, _)) in metrics(stats, limits).into_iter().enumerate() {
+        let (metric, hold) = (METRICS[index], limit.hold);
+        match (before[index].held, after[index].held) {
+            (false, true) => {
+                tracing::warn!(metric, value, ?hold, "the host hold started");
+            }
+            (true, false) => {
+                tracing::info!(metric, value, ?hold, "the host hold lifted");
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The level of each metric of `stats` against `limits` at `now`, with the
@@ -474,6 +582,99 @@ mod tests {
         );
         assert_eq!(load.held_reason(), None);
         assert!(!*held.borrow());
+    }
+
+    /// The next start waits for the interval, then for a sample newer than
+    /// the last start. A machine that nothing samples paces nothing.
+    #[test]
+    fn a_start_waits_for_the_interval_and_a_newer_sample() {
+        let load = HostLoad::default();
+        let limits = HostLimitsDto::default();
+        let settle = Duration::from_secs(30);
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let sample = |secs| {
+            load.record(stats(50.0, 30.0, 100, 0), &limits, Duration::ZERO, at(secs));
+        };
+        load.agent_started(at(0));
+        assert_eq!(load.pace(settle, at(1)), None, "no sample was ever taken");
+
+        sample(1);
+        assert_eq!(load.pace(settle, at(1)), Some(Pace::Interval(at(30))));
+        assert_eq!(load.pace(settle, at(29)), Some(Pace::Interval(at(30))));
+        assert_eq!(load.pace(settle, at(30)), None);
+
+        load.agent_started(at(40));
+        assert_eq!(load.pace(settle, at(70)), Some(Pace::Sample));
+        sample(71);
+        assert_eq!(load.pace(settle, at(71)), None);
+    }
+
+    /// The default limit is half of the cores, and at least 2. A set limit
+    /// wins, and 0 is no limit.
+    #[test]
+    fn the_default_agent_limit_is_half_of_the_cores_and_at_least_2() {
+        let load = HostLoad::default();
+        assert_eq!(load.agent_limit(None), None, "the cores are not known yet");
+        assert_eq!(load.agent_limit(Some(3)), Some(3));
+        for (cores, limit) in [(1, 2), (4, 2), (8, 4), (16, 8)] {
+            let mut sample = stats(50.0, 30.0, 100, 0);
+            sample.cores = cores;
+            load.record(
+                sample,
+                &HostLimitsDto::default(),
+                Duration::ZERO,
+                Instant::now(),
+            );
+            assert_eq!(load.agent_limit(None), Some(limit), "{cores} cores");
+        }
+        assert_eq!(load.agent_limit(Some(3)), Some(3));
+        assert_eq!(load.agent_limit(Some(0)), None);
+    }
+
+    /// What a subscriber of the test wrote.
+    #[derive(Clone, Default)]
+    struct Lines(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Each start and each lift of a hold is one log line with the metric and
+    /// its value. A sample that changes no hold logs nothing.
+    #[test]
+    fn each_start_and_lift_of_a_hold_is_logged_with_its_metric_and_value() {
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let load = HostLoad::default();
+            for cpu in [50.0, 93.0, 95.0, 41.0, 40.0] {
+                load.record(
+                    stats(50.0, cpu, 100, 0),
+                    &HostLimitsDto::default(),
+                    Duration::ZERO,
+                    Instant::now(),
+                );
+            }
+        });
+        let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        let logged: Vec<&str> = logged.lines().collect();
+        assert_eq!(logged.len(), 2, "{logged:?}");
+        assert!(logged[0].contains("the host hold started"), "{logged:?}");
+        assert!(logged[0].contains("metric=\"cpu_percent\" value=93"));
+        assert!(logged[1].contains("the host hold lifted"), "{logged:?}");
+        assert!(logged[1].contains("metric=\"cpu_percent\" value=41"));
     }
 
     /// A real sample of this machine has its cores and memory, and the disk

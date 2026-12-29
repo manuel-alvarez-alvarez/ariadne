@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -18,6 +18,9 @@ tests:
   - crates/ariadne-daemon/src/scheduler/mod.rs
   - crates/ariadne-daemon/tests/it/acp_recovery.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/src/host_load.rs
+  - crates/ariadne-daemon/tests/it/agent_starts.rs
+  - crates/ariadne-daemon/src/scheduler/starts.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/src/timeouts.rs
   - crates/ariadne-daemon/src/scheduler/auto_retry.rs
@@ -293,15 +296,17 @@ the ACP runtime that takes a prompt (021).
     `task_updated`. The reason clears when the task starts its work.
 48. A pass that holds a task back spends nothing of its launch budget (rule
     26), and runs no quiet watchdog for its column (rule 9). So the watchdog
-    fails no task that waits on a held host. The agent of a column that the
+    fails no task that waits. This applies to each kind of wait: the hold, the
+    pacing (rule 53) and the agent limit (rule 54). The agent of a column that the
     task has left is not watched (rule 16).
 49. Each start and each lift of the hold wakes a full pass of the scheduler.
-    So the held work starts with no user action and no wait for the periodic
-    tick, and the reason of each held task is set at once. The daemon takes
+    So the first held work starts with no user action and no wait for the
+    periodic tick, and the reason of each held task is set at once. The rest
+    follows one start at a time (rule 53). The daemon takes
     its first sample before the scheduler starts, so no pass reads a machine
     that has not been measured. While the host is held, the quiet watchdog
     relaunches no agent (rule 9): the relaunch starts a process, and it waits
-    for the lift.
+    for the lift. The switch of an exhausted session (rule 39) waits too.
 50. A task that the daemon fails for its agent that reported nothing after
     every relaunch (rule 14), or for its exhausted session with no switch
     left (rule 39), gets an automatic retry. No other failure gets one: not a
@@ -340,6 +345,54 @@ the ACP runtime that takes a prompt (021).
     A turn or a process that ends with no submission fails its explanation.
     A stop of the daemon is healed by the next full pass. Its attention lasts
     while its explanation runs, and a pass over its task does not clear it.
+53. The daemon starts one agent at a time on its host. After each start, the
+    next one waits for two things:
+    - `Timeouts::agent_start_settle` (30 seconds) ends;
+    - a load sample is newer than the last start, and the host is not at
+      `hold`.
+
+    This applies to every start, not only to those after a hold. A start is
+    one of these for the agent of a column, a reviewer or a keeper:
+    - a new process, which includes a resume, the relaunch of a quiet agent
+      and the switch of an exhausted session;
+    - the briefing of the next column to an agent that is already up.
+
+    The start of an orchestrator or an explainer does not wait and paces
+    nothing. A session that a user revives does not wait, but the next start
+    waits for it. A host with no load sample paces nothing.
+    The load shows a new agent only after some time. In 30 seconds the daemon
+    takes six samples, and nine tasks start over about 4 minutes. So the load
+    of the first builds can hold the last starts.
+54. A host has a limit on its agents at work (037, rule 147). An agent is at
+    work while its session starts or owes a turn. An agent with an open
+    question owes its turn, so it counts. An idle agent does not count, and
+    neither does a revived agent that has no turn yet. Only
+    the agent of a column, a reviewer and a keeper count.
+    At the limit, no start of rule 53 occurs. An agent with no turn gets none
+    from the scheduler: no column, no news of its request, no review round and
+    no nudge. While its nudge waits for a place, it is not flagged stalled and
+    not relaunched. Once there is a place, it gets that nudge first, however
+    long it waited. The quiet clock (rule 9) then starts again from the nudge.
+    An agent that takes the place of its own earlier session needs no second
+    place. A turn that a person or a post gives does not wait, but it counts.
+    The daemon never stops or pauses an agent to come below the limit.
+55. Waiting work starts in one order. Work under way goes first: the next
+    column of a task, a relaunch, and an operation whose task had a session
+    before. New tasks and new operations follow. In each group, the oldest
+    goes first, by the age of its id. A pass that one event woke starts no
+    work ahead of work that waits with a better place: it asks for a full
+    pass. A turn for an idle agent (rule 54) gives way only to work that waits
+    for a place. New work never passes older work, so all of it starts in
+    the end.
+56. The reason of a waiting task names what it waits for:
+    - the hold: `Waiting: host NAME is over capacity (HELD)` (rule 47);
+    - the agent limit: `Waiting: host NAME is at its agent limit (N)`;
+    - the pacing: `Waiting: host NAME starts one agent at a time`.
+
+    Where more than one applies, the first of this list shows. The reason
+    clears when the task starts its work. A full pass runs when the interval
+    ends, when the newer sample comes, and when an agent stops work. So
+    waiting work does not wait for the periodic tick.
 
 ## Acceptance criteria
 
@@ -373,6 +426,32 @@ the ACP runtime that takes a prompt (021).
   Rules 46, 47 and 49, a review or babysit operation:
   `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
   `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.
+  Rule 49, the switch: `auto_switch::the_switch_of_an_exhausted_agent_waits_for_the_hold`.
+- Rule 53, the interval and the newer sample, and rules 48 and 56, the
+  pacing: `agent_starts::a_lift_starts_one_task_and_the_next_after_the_interval_and_a_newer_sample`
+  and `host_load::tests::a_start_waits_for_the_interval_and_a_newer_sample`.
+  A hold between two starts:
+  `agent_starts::a_new_hold_between_two_starts_keeps_the_rest_waiting`.
+  The relaunch: `agent_starts::the_relaunch_of_a_quiet_agent_waits_for_the_pacing`.
+- Rule 54, and rules 48 and 56, the limit:
+  `agent_starts::an_agent_that_stops_frees_its_place_for_the_next_task`,
+  `agent_starts::an_agent_that_is_killed_frees_its_place_for_the_next_task`,
+  `pull_request_babysit::a_babysit_operation_waits_for_a_place_under_the_agent_limit`
+  and `pull_request_babysit::a_review_operation_waits_for_a_place_under_the_agent_limit`.
+  A turn for an idle agent:
+  `pull_request_babysit::the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit`.
+  A turn for a revived agent:
+  `pull_request_babysit::the_news_for_a_revived_keeper_waits_for_a_place_under_the_agent_limit`
+  and `agent_starts::the_nudge_of_a_revived_agent_waits_for_a_place_under_the_agent_limit`.
+  A nudge that waits past the relaunch time:
+  `agent_starts::a_nudge_that_waits_past_the_relaunch_time_under_the_agent_limit_is_still_sent`.
+- Rule 55: `agent_starts::waiting_work_starts_with_the_next_column_and_then_the_oldest_task`,
+  `agent_starts::a_new_task_that_wakes_the_scheduler_gives_way_to_one_that_waits`,
+  `scheduler::starts::tests::work_under_way_ranks_before_older_new_work`,
+  `scheduler::starts::tests::a_full_pass_defers_work_to_its_own_step` and
+  `scheduler::starts::tests::a_turn_gives_way_only_to_work_that_waits_for_a_place`.
+- Rule 56, the end of the interval:
+  `agent_starts::the_end_of_the_interval_starts_the_next_task`.
 
 - The orchestrator of a goal under way stays up
   (`scheduler_attention.rs::an_idle_orchestrator_stays_up_for_the_whole_goal`),
@@ -592,5 +671,6 @@ the ACP runtime that takes a prompt (021).
 ## Sources
 
 `crates/ariadne-daemon/src/scheduler/` (`mod`, `goals`, `tasks`, `sweeps`,
-`quiet`, `pull_requests`, `explanations`), `crates/ariadne-daemon/src/attention.rs`,
+`quiet`, `pull_requests`, `explanations`, `starts`),
+`crates/ariadne-daemon/src/host_load.rs`, `crates/ariadne-daemon/src/attention.rs`,
 `crates/ariadne-daemon/src/http/events.rs`.

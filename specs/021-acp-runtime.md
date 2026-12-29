@@ -129,9 +129,17 @@ it leaves nothing to delete.
    (`::a_refused_same_agent_option_keeps_the_old_pin`).
    After the pins, and before the first prompt, a launch can set the plan
    mode of rule 22.
-4. A prompt the runtime sends is its own text. The first prompt of a launch
-   and the first after a model switch carry the system prompt and a blank
-   line ahead of that text (006 rule 2). A command never carries it: where text from any
+4. A prompt the runtime sends is its own text. For an agent that advertises
+   `systemPrompt`, `session/new`, `session/resume` and `session/load` carry
+   the system prompt, and no prompt does. For each other agent, the first
+   prompt of a launch and the first after a model switch carry the system
+   prompt and a blank line ahead of that text, so a resumed or loaded
+   session gets it again (006 rule 2,
+   `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`,
+   `::a_resumed_session_gets_the_seat_brief_as_a_system_prompt_or_in_its_first_turn`,
+   `::a_session_resumed_before_its_first_prompt_still_gets_and_records_the_brief`,
+   `::a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn`,
+   `::a_restart_after_a_failed_resume_gets_the_seat_brief_again`). A command never carries it: where text from any
    source starts with `/` and its first word, without `/`, equals the `name`
    of a command the agent last offered, the runtime sends the text alone,
    and the brief waits for the next turn. The first prompt of a launch is
@@ -233,7 +241,16 @@ it leaves nothing to delete.
    commit is still waiting on the live channel
    (`http/console.rs::tests::a_chunk_sent_while_another_waits_for_the_pump_goes_out_below_the_next_commit`).
 7. Tool call updates are merged per `toolCallId`: every field an update sets
-   replaces the one on record, `content` included. `pre_tool_use` carries
+   replaces the one on record, `content` included. The terminal keys of
+   `_meta` are the exception. `terminal_info` and `terminal_exit` stay until
+   an update sets them again. The `data` of each `terminal_output` and
+   `terminal_output_delta` joins the output on record, under
+   `_meta.terminal_output`. That output keeps its last megabyte, and
+   `truncated` there says that some was cut. The same limit holds for the
+   output a call opens with
+   (`acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`,
+   `::a_call_that_opens_with_output_over_one_megabyte_is_stored_cut`,
+   `::terminal_output_over_one_megabyte_keeps_its_end`). `pre_tool_use` carries
    the call as it opened, including its input. The daemon stores a
    non-terminal update of a running call as `tool_call_update`
    `{session_id, tool_call_id, acp}`, with the call merged so far, when
@@ -1172,7 +1189,8 @@ it leaves nothing to delete.
   its own text alone
   (`acp_console.rs::only_available_slash_commands_skip_the_system_prompt`,
   `::console_input_is_reported_as_its_text_from_the_console`). The seat brief
-  rides the first turn and the first after a model switch, on every agent
+  rides the first turn and the first after a model switch, on every agent that
+  takes no system prompt
   (`seat_brief.rs::an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch`,
   `::a_claude_agent_gets_the_seat_brief_first_and_each_later_turn_word_for_word`).
 - An unknown session update leaves the session running

@@ -323,12 +323,12 @@ pub struct PromptDto {
     pub source: Option<String>,
     /// The lifecycle kind of a daemon prompt, such as `agent_resume`.
     pub prompt_kind: Option<String>,
-    /// The text as it was submitted, without the seat brief that `content`
-    /// carries ahead of it on the first turn of a launch.
+    /// The text as it was submitted, without the seat brief.
     pub text: Option<String>,
     pub content: Vec<ContentBlockDto>,
-    /// The seat brief that `content` carries ahead of `text`, for a prompt
-    /// that carried one; null for each other prompt.
+    /// The seat brief of this prompt: the one `content` carries ahead of
+    /// `text`, or the one that went as the system prompt, on the first prompt
+    /// of the session. Null for each other prompt.
     #[serde(default)]
     #[schema(required = true)]
     pub brief: Option<String>,
@@ -832,6 +832,10 @@ pub struct ToolCallDetailDto {
     /// The `detail_rev` of the step this detail stands at.
     pub detail_rev: u64,
     pub detail: ToolDetailDto,
+    /// The terminal of a call that runs in one and whose `detail` is no
+    /// `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<CommandDetailDto>,
     /// The raw input and the raw output, only with `raw=true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<RawToolDto>,
@@ -864,6 +868,9 @@ pub struct CommandDetailDto {
     /// What the command gave back, as far as it ran.
     pub output: Option<String>,
     pub exit_code: Option<i64>,
+    /// The signal that ended the command, where the agent names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
     /// The output was longer than a detail carries: `output` holds its end.
     pub truncated: bool,
 }

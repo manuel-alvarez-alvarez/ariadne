@@ -104,16 +104,19 @@ Out:
 9. A turn opens on each stored `user_prompt_submit`. The id of the turn is
    the id of that event. Its prompt carries the content the agent read and
    `text`, the text as it was submitted: the first turn of a launch carries
-   the seat brief in its content, ahead of that text. The events of a
+   the seat brief in its content, ahead of that text, where the agent takes
+   no system prompt (006 rule 2). The events of a
    session before its first prompt are a turn with no prompt, opened by the
    first event that is not a lifecycle note.
    Lifecycle notes alone before the first prompt open no turn.
    `brief` holds that seat brief, as its own field, for each prompt that
-   carried one, and is null for each other prompt. The prompt of the first
-   turn after a launch or a model switch carries one. The note of a
+   carried one, and is null for each other prompt. Where the brief goes in a
+   turn, the prompt of the first turn after a launch or a model switch
+   carries one. Where the brief goes as the system
+   prompt, the first prompt stores it as `brief`, and its content holds none. The note of a
    cancelled turn, which may stand before the brief in the content, is not
    part of it. `content` and `text` keep their values. The daemon reads
-   `brief` from the stored fields `prompt` and `text`: it is what `prompt`
+   `brief` from that stored field, else from `prompt` and `text`: it is what `prompt`
    holds ahead of `text`. So a prompt stored before this field has its
    `brief`, and no store migration runs.
 10. An event joins the running turn. Where no turn runs, it joins the newest
@@ -494,9 +497,13 @@ Out:
       input's `cwd`, `workdir` or `working_directory`; `output`, the
       call's output text (rule 51); `exit_code`, the
       `rawOutput`'s `exit_code`, `exitCode` or `metadata.exit`, else
-      `_meta.terminal_exit.exit_code`; and `truncated`. An output longer
+      `_meta.terminal_exit.exit_code`; `signal`, the
+      `_meta.terminal_exit.signal`, absent where the agent names none; and
+      `truncated`. Where the input names no directory, `cwd` is
+      `_meta.terminal_info.cwd`. An output longer
       than one megabyte keeps its last megabyte, where the result and the
-      errors are, and `truncated` is true.
+      errors are, and `truncated` is true. `truncated` is also true where
+      the output is the terminal's and the runtime cut it (021, rule 7).
       Remove a code fence that wraps the whole output, including an empty fenced block.
       Treat CRLF as a line ending.
       On each line, keep the text after its last remaining carriage return.
@@ -531,7 +538,21 @@ Out:
       the query of a title `Search for '<query>'` or `Search for '<query>'
       in <path>`, as Codex names a search it ran in a shell; and the output
       text. `fetch` is `fetch`: the input's `url`, and the output text.
-    - Every other kind is `generic`: the call's content blocks, with a
+    - A call of another kind that runs in a terminal keeps its `detail` by
+      its kind, and adds `terminal`: the fields of `command` without `type`.
+      Its `output` is the `_meta.terminal_output` data; empty data is no
+      terminal output. For `edit` and
+      `generic`, it is else the `rawOutput` text. It runs in a terminal where
+      its content has a `terminal` entry, or its `_meta` has
+      `terminal_info`, `terminal_output`, `terminal_output_delta` or
+      `terminal_exit`. The text of its `file`, `search` or `fetch` detail is
+      then what the call reports, never the terminal output. A call with no
+      terminal has no `terminal`.
+    - The `output` of `execute` with a terminal output is that output and
+      the text of the content entries: the longer one where one holds the
+      other, else the terminal output and then the text. `rawOutput` does
+      not add to it.
+    - Every other call is `generic`: the call's content blocks, with a
       `blob` URL that names the event that last set the content.
     - `language` is the name the web console's highlighter knows for the
       file's extension, such as `rust` or `typescript`, or none.
@@ -787,6 +808,18 @@ Out:
     `detail.rs::an_edit_gives_each_file_its_texts_its_diff_and_its_language`,
     `detail.rs::a_read_gives_its_path_first_line_language_and_text` and
     `detail.rs::a_search_and_a_fetch_give_their_subject_and_their_result`.
+    A call of another kind that runs in a terminal gives its own detail and
+    its terminal (rule 50):
+    `tests/it/acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`,
+    `::an_edit_in_a_terminal_gives_its_diff_and_its_terminal` and
+    `::a_read_in_a_terminal_gives_its_file_and_its_terminal`. A command keeps
+    its terminal output beside a text block, and output over the limit says
+    it was cut:
+    `::a_command_with_a_text_block_keeps_its_terminal_output` and
+    `::terminal_output_over_one_megabyte_keeps_its_end`.
+    An empty terminal output leaves the `rawOutput` text (rule 50):
+    `::a_command_with_an_empty_terminal_output_gives_its_raw_output` and
+    `::an_edit_with_an_empty_terminal_output_gives_its_raw_output`.
 52. A call's events end with its turn and leave out other calls, and a
     long call loads its opener and its newest updates (rule 49):
     `detail.rs::a_call_ends_at_the_end_of_its_turn_and_skips_other_calls` and
@@ -959,6 +992,8 @@ Out:
     the field reads the same (rule 9):
     `fold.rs::a_prompt_holds_the_seat_brief_ahead_of_its_text` and
     `seat_brief.rs::a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried`.
+    A brief that went as the system prompt is on the first prompt alone:
+    `seat_brief.rs::an_agent_that_takes_a_system_prompt_gets_the_seat_brief_on_session_new`.
 92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
     the schema requires each of them (rules 9, 33):
     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.

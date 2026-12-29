@@ -4334,6 +4334,8 @@ export interface components {
             exit_code?: number | null;
             /** @description What the command gave back, as far as it ran. */
             output?: string | null;
+            /** @description The signal that ended the command, where the agent names one. */
+            signal?: string | null;
             /** @description The output was longer than a detail carries: `output` holds its end. */
             truncated: boolean;
         };
@@ -5994,6 +5996,14 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
+            /**
+             * Format: int32
+             * @description The most agents at work on one host for tasks and requests. 0 is no
+             *     limit. Left out, each host uses half of its logical cores, and at
+             *     least 2. A worker of an older version refuses the field, so it is
+             *     sent only where it is set.
+             */
+            host_agent_limit?: number | null;
             /** @description The host limits. Always sent; the defaults where left out. */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;
@@ -6051,8 +6061,9 @@ export interface components {
         PressureLevel: "ok" | "warn" | "hold";
         PromptDto: {
             /**
-             * @description The seat brief that `content` carries ahead of `text`, for a prompt
-             *     that carried one; null for each other prompt.
+             * @description The seat brief of this prompt: the one `content` carries ahead of
+             *     `text`, or the one that went as the system prompt, on the first prompt
+             *     of the session. Null for each other prompt.
              */
             brief: string | null;
             content: components["schemas"]["ContentBlockDto"][];
@@ -6062,8 +6073,7 @@ export interface components {
             /** @description `console` or `daemon`. */
             source?: string | null;
             /**
-             * @description The text as it was submitted, without the seat brief that `content`
-             *     carries ahead of it on the first turn of a launch.
+             * @description The text as it was submitted, without the seat brief.
              */
             text?: string | null;
         };
@@ -7414,6 +7424,7 @@ export interface components {
          */
         ToolCallDetailDto: {
             detail: components["schemas"]["ToolDetailDto"];
+            terminal?: components["schemas"]["CommandDetailDto"] | null;
             /**
              * Format: int64
              * @description The `detail_rev` of the step this detail stands at.

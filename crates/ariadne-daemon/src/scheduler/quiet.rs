@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use ariadne_core::{AttentionReason, PromptKind, Seat, SessionStatus};
 use ariadne_store::{AgentSession, Store};
 
+use super::starts::{Blocked, Item, Rank, Start, is_paced};
 use super::{QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET};
 
 /// What the watchdog has already done about one session's silence.
@@ -29,6 +30,12 @@ pub(super) struct Quiet {
     pub(super) nudged: bool,
     /// Whether the user has been told about it.
     pub(super) flagged: bool,
+    /// Whether the nudge waits for a place under the agent limit (009, rule
+    /// 54). It goes out once there is one, however long the wait was.
+    pub(super) waits: bool,
+    /// When a nudge that had to wait went out. The silence before it was the
+    /// daemon's own doing, so the clock starts again from here.
+    pub(super) nudged_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Relaunches spent on this session, which no change of situation gives
     /// back. Bounded by [`SPAWN_RETRY_BUDGET`] like a task's spawn attempts
     /// are: an agent that goes quiet again after every relaunch is not one
@@ -94,6 +101,8 @@ impl super::Scheduler {
         let Some(since) = self.last_heard_from(session) else {
             return Ok(());
         };
+        let nudged_at = self.quiet.get(&session.id).and_then(|q| q.nudged_at);
+        let since = nudged_at.map_or(since, |at| at.max(since));
         let quiet_secs = (chrono::Utc::now() - since).num_seconds();
         if quiet_secs < QUIET_NUDGE_SECS {
             return Ok(());
@@ -103,17 +112,44 @@ impl super::Scheduler {
             done.situation = situation;
             done.nudged = false;
             done.flagged = false;
+            done.waits = false;
         }
-        if quiet_secs >= QUIET_RELAUNCH_SECS {
+        // An agent between turns that has had no nudge waits for a place to
+        // take its turn. Neither step behind the nudge is taken while it
+        // does, nor before the nudge that it waited for.
+        let can_nudge = !done.nudged
+            && !self.launcher.acp.at_work(&session.id).await
+            && self.between_turns(session).await;
+        if can_nudge && let Some(blocked) = self.quiet_start_blocked(session, Start::Turn).await? {
+            // A full pass that comes to this work later did not make it wait.
+            if blocked != Blocked::Later {
+                self.quiet.entry(session.id.clone()).or_default().waits = true;
+            }
+            return Ok(());
+        }
+        let done = self.quiet.entry(session.id.clone()).or_default();
+        let waited = can_nudge && std::mem::take(&mut done.waits);
+        if waited {
+            done.nudged_at = Some(chrono::Utc::now());
+        }
+        if quiet_secs >= QUIET_RELAUNCH_SECS && !waited {
             // A relaunch starts a new agent process. A held host starts none,
             // and an agent slowed by the load is not wedged: the relaunch
             // waits for the hold to lift.
             if self.launcher.cfg.load.held_reason().is_some() {
                 return Ok(());
             }
+            if self
+                .quiet_start_blocked(session, Start::Work)
+                .await?
+                .is_some()
+            {
+                return Ok(());
+            }
             return self.relaunch_wedged(session, resume).await;
         }
-        if quiet_secs >= QUIET_FLAG_SECS {
+        let done = self.quiet.entry(session.id.clone()).or_default();
+        if quiet_secs >= QUIET_FLAG_SECS && !waited {
             // A flag raised for the user is left where it is: what
             // `waiting_user` says — a message written to them, a request that
             // is theirs to merge — is more use to them than "stalled", and it
@@ -151,6 +187,28 @@ impl super::Scheduler {
             None => self.hand_prompt(session, resume.to_string()),
         };
         Ok(())
+    }
+
+    /// What the relaunch or the nudge of a quiet agent waits for, as other
+    /// starts do. An orchestrator's never waits.
+    async fn quiet_start_blocked(
+        &mut self,
+        session: &AgentSession,
+        start: Start,
+    ) -> anyhow::Result<Option<Blocked>> {
+        if !is_paced(session) {
+            return Ok(None);
+        }
+        let (id, item) = match (&session.pull_request_id, &session.task_id) {
+            (Some(pull), task) => (
+                task.as_ref().unwrap_or(pull),
+                Item::PullRequest(pull.clone()),
+            ),
+            (None, Some(task)) => (task, Item::Task(task.clone())),
+            (None, None) => return Ok(None),
+        };
+        self.blocked(Rank::under_way(id), item, start, Some(&session.id))
+            .await
     }
 
     /// Whether the agent is between turns. The row says running from the
