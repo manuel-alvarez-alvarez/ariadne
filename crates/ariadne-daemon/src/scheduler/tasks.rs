@@ -8,7 +8,7 @@ use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
-use ariadne_store::{AgentSession, SessionFilter, Store, StoreError, Task, TaskFilter};
+use ariadne_store::{AgentSession, SessionFilter, Store, StoreError, Task};
 
 use crate::agents::prompts;
 use crate::launcher;
@@ -778,27 +778,15 @@ impl super::Scheduler {
     /// The tasks waiting on `task`: pending ones, and with `started` also
     /// those ready to start on its branch or in progress there (001 rule 10).
     async fn dependents_of(&self, task: &Task, started: bool) -> anyhow::Result<Vec<String>> {
-        let all = self
-            .store
-            .list_tasks(TaskFilter {
-                goal_id: task.goal_id.clone(),
-                status: None,
-            })
-            .await?;
         let mut out = Vec::new();
-        for candidate in all {
+        for id in self.store.task_dependents(&task.id).await? {
+            let candidate = self.store.get_task(&id).await?;
             let waits = match candidate.status() {
                 TaskStatus::Pending => true,
                 TaskStatus::Ready | TaskStatus::InProgress => started,
                 _ => false,
             };
-            if waits
-                && self
-                    .store
-                    .list_task_dependencies(&candidate.id)
-                    .await?
-                    .contains(&task.id)
-            {
+            if waits && (task.goal_id.is_none() || candidate.goal_id == task.goal_id) {
                 out.push(candidate.id);
             }
         }
