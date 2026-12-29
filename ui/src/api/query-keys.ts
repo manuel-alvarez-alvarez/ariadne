@@ -154,6 +154,13 @@ export const qk = {
      */
     pendingPermission: (host: Host, id: string, stamp: number) =>
       [host, "sessions", "detail", id, "pending-permission", { stamp }] as const,
+    /**
+     * The newest turn of the session (`GET /v1/sessions/{id}/trajectory`), read
+     * for its login where no console is mounted. `since` is when the session's
+     * attention was raised: a new wait is a new key.
+     */
+    login: (host: Host, id: string, since: string | null) =>
+      [host, "sessions", "detail", id, "login", { since }] as const,
     /** The post that answers a permission of the session: one key for every view of it. */
     permissionAnswer: (host: Host, id: string) =>
       [host, "sessions", "detail", id, "permission-answer"] as const,

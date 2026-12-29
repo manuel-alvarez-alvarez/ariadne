@@ -1,6 +1,6 @@
 //! What an ACP agent last said about its session, kept for display (021
 //! rule 24): the session modes, the config options, the agent's title for
-//! the session, its cost and the commands it offers.
+//! the session, its cost, the commands it offers and whether it steers.
 //!
 //! The state belongs to one launch. A report from a launch that the session
 //! has replaced changes nothing, and the first report of a new launch starts
@@ -27,6 +27,9 @@ pub struct SessionDisplayState {
     pub cost: Option<SessionCost>,
     /// Each command the agent offers, as the JSON the agent sent.
     pub commands: Vec<Value>,
+    /// Whether the agent takes a message into its running turn. None where
+    /// the launch has not said.
+    pub steering: Option<bool>,
     /// Each mode or option a user chose that the agent has not confirmed:
     /// the pending ones, and the refused ones with their reason (021 rule 27).
     pub choices: Vec<SessionChoice>,

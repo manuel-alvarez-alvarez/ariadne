@@ -20,6 +20,7 @@ tests:
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-daemon/tests/it/seat_brief.rs
   - crates/ariadne-daemon/tests/it/docs.rs
+  - crates/ariadne-daemon/tests/it/send_now.rs
 ---
 
 # Trajectory
@@ -141,6 +142,10 @@ Out:
     It is null when no tool in the main lane is active or the turn ended.
 15. `answer` is the content of the newest message of the session's own agent
     in the turn. `answer_step_id` names that message step, or is null.
+    A `user_message` (021, rule 28) is a `message` step of its turn with the
+    `source` `console`. It opens no turn and is never the answer. The
+    agent's own messages carry no `source`
+    (`send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
 16. `attention` holds, open turn or closed, the waiting permissions and the
     open questions of the turn, newest first, up to the read limit of 100,
     and then the newest 20 errors of the turn, newest first, and no more.
@@ -332,6 +337,9 @@ Out:
       display state that the current launch reported (021, rule 24). A hub
       reads it after it follows the console, so a change after that read
       reaches it live.
+    - `send_now` is `steer` where the `steering` of the display state is
+      true, and `interrupt` everywhere else (021, rule 28;
+      `send_now.rs::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`).
     - A live `display_state_update` sets each field it carries, and a
       change is a `session_patch`.
     - `seat`, `step`, `agent`, `model` and `effort` start from the row, and a

@@ -1,7 +1,7 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
@@ -161,7 +161,7 @@ and the ACP runtime that reports the agent events (021).
    `waiting_permission`; an exhausted `session.error` raises `exhausted`, and
    another `session.error` raises `agent_error`; neither
    reads as liveness. An event that matches nothing — `agent_thought`,
-   `agent_message`, `plan`, a stored `tool_call_update`, `tool_call_abandoned`
+   `agent_message`, `user_message`, `plan`, a stored `tool_call_update`, `tool_call_abandoned`
    (021, rule 7) — is recorded and moves nothing. The live-only
    console events (021) — `agent_message_chunk`, `agent_thought_chunk`, and
    a `tool_call_update` inside its interval — are never ingested: they reach the session's

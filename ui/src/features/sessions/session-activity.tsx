@@ -110,6 +110,7 @@ function eventLabel(event: StoredAgentEvent, startsSubagent: boolean): string {
     agent_thought_chunk: "Thinking",
     user_message_chunk: "User message",
     user_prompt_submit: "User submitted",
+    user_message: "User said",
     available_commands_update: "Commands updated",
     session_start: "Session started",
     stop: "Stopped",

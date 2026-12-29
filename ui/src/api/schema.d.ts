@@ -2969,7 +2969,9 @@ export interface paths {
          * @description While a permission request is pending, the text selects that request's
          *     option; otherwise it becomes a fresh `session/prompt` — sent at once if
          *     the agent is between turns, or queued, in order, behind whichever one is
-         *     running and sent the moment it ends.
+         *     running and sent the moment it ends. With `delivery: "now"`, a turn that
+         *     runs takes the text at once where the agent steers; elsewhere the turn is
+         *     cancelled and the text goes out before each queued prompt (021, rule 28).
          *
          *     Both halves of "live" matter: the row's status, because a finished
          *     session takes no more input, and the runtime itself, which has no agent to
@@ -4448,9 +4450,12 @@ export interface components {
          *
          *     While a permission request is pending, the text selects that request's
          *     option; otherwise it becomes a fresh `session/prompt`, sent at once or
-         *     queued behind the turn still running.
+         *     queued behind the turn still running. `delivery` can ask for the running
+         *     turn to take the text instead.
          */
         ConsoleInputRequest: {
+            /** @description What a turn that runs does with the text. A request without it queues. */
+            delivery?: components["schemas"]["InputDelivery"];
             text: string;
         };
         /** @description Body of `POST /v1/sessions/{id}/console/login`. */
@@ -5535,6 +5540,12 @@ export interface components {
             skipped_permissions: number;
             state: components["schemas"]["SyncState"];
         };
+        /**
+         * @description When console input reaches an agent whose turn runs. Between turns both
+         *     values send the text the same way.
+         * @enum {string}
+         */
+        InputDelivery: "queue" | "now";
         /** @description Read-only inspection needs only an account with noninteractive SSH access. */
         InspectRequest: {
             ssh: string;
@@ -5732,7 +5743,7 @@ export interface components {
             /** @description Why Ariadne cannot do this, and what to do, in plain words. */
             reason: string;
         };
-        /** @description Text the agent wrote. */
+        /** @description Text the agent wrote, or a message the user sent into the running turn. */
         MessageStepDto: {
             content: components["schemas"]["ContentBlockDto"][];
             created_at: string;
@@ -5745,6 +5756,11 @@ export interface components {
              * @description The place of the step in its turn (040, rule 59).
              */
             place?: number | null;
+            /**
+             * @description `console` for a message the user sent into the running turn (021,
+             *     rule 28). None for the agent's own text.
+             */
+            source?: string | null;
             /** @description Still taking text: `text_append` ops extend it. */
             streaming: boolean;
             turn_id: string;
@@ -6548,6 +6564,11 @@ export interface components {
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
         /**
+         * @description How a session takes a message that is sent now.
+         * @enum {string}
+         */
+        SendNow: "steer" | "interrupt";
+        /**
          * @description A mode or config option a user chose: pending until the agent confirms
          *     it, or refused with the reason.
          */
@@ -6729,6 +6750,8 @@ export interface components {
             /** @description The turn that runs now, if one does. */
             running_turn_id?: string | null;
             seat: components["schemas"]["Seat"] | null;
+            /** @description What console input with `delivery: "now"` does to a turn that runs. */
+            send_now: components["schemas"]["SendNow"];
             status: components["schemas"]["SessionStatus"];
             /** @description The workflow column the session works, where it still has one. */
             step: string | null;

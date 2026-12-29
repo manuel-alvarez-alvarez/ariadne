@@ -39,8 +39,8 @@ use tokio::sync::mpsc;
 use ariadne_api::Page;
 use ariadne_api::events::{EventListQuery, EventOrder};
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, ConsoleLoginRequest, QuestionDto, TerminalClientMessage, TerminalKey,
-    TerminalModifier, TerminalMouse, TerminalServerMessage,
+    AnswerQuestionRequest, ConsoleLoginRequest, InputDelivery, QuestionDto, TerminalClientMessage,
+    TerminalKey, TerminalModifier, TerminalMouse, TerminalServerMessage,
 };
 use ariadne_api::trajectory::{
     StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
@@ -397,7 +397,7 @@ struct Posts {
 
 impl Host for Posts {
     async fn send(&self, text: String) -> Result<(), String> {
-        console::take_input(&self.state, &self.id, text)
+        console::take_input(&self.state, &self.id, text, InputDelivery::Queue)
             .await
             .map_err(|error| error.body.error.message)
     }

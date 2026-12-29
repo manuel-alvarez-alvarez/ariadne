@@ -443,6 +443,15 @@ Other editing keys work as they do in the input box. Press Enter after a
 command with its input to run it. If the text does not name a listed command,
 including a path such as `/tmp/x`, Enter sends it as an ordinary prompt.
 
+### Send a message now over HTTP
+
+`POST /v1/sessions/{id}/console/input` takes `{"text": "<text>"}`. While a turn
+runs, the text waits for its end. Add `"delivery": "now"` to deliver it at once.
+An agent that supports steering takes the text into its turn and goes on. The
+turn of any other agent is cancelled, and the text is its next prompt, before
+each queued message. `send_now` in the `session` of
+`GET /v1/sessions/{id}/trajectory` tells which: `steer` or `interrupt`.
+
 ### Cancel a subagent over HTTP
 
 Over HTTP, `POST /v1/sessions/{id}/console/cancel` takes the same body either
