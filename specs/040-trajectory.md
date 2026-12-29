@@ -9,6 +9,7 @@ tests:
   - crates/ariadne-store/src/events.rs
   - crates/ariadne-store/tests/plan_facts_migration.rs
   - crates/ariadne-store/tests/notice_facts_migration.rs
+  - crates/ariadne-store/tests/permission_facts_migration.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/src/trajectory/fold.rs
   - crates/ariadne-daemon/src/trajectory/read.rs
@@ -85,7 +86,9 @@ Out:
    comes with a migration that clears the facts of that kind and the row of
    the fill, so the fill runs again on those rows alone. Migration 0032 does
    this for `plan_update` and `plan_removed`, whose facts now name the plan,
-   and migration 0033 for `notice`, whose facts now name its severity.
+   migration 0033 for `notice`, whose facts now name its severity, and
+   migration 0059 for `permission_request`, whose facts now say whether the
+   daemon answers it itself.
 7. The fill is safe to stop. It reads 500 rows a batch, each batch in a
    transaction of its own, through a partial index of the rows with no
    facts. A fill that stops keeps its finished batches and goes on from the
@@ -885,6 +888,9 @@ Out:
     facts of the notices stored before it (rules 3, 6):
     `event_facts.rs::a_notice_names_its_severity` and
     `notice_facts_migration.rs::the_upgrade_fills_the_severity_of_older_notices`.
+    The upgrade marks each older request that the daemon answers itself
+    (rules 6, 23):
+    `permission_facts_migration.rs::the_upgrade_marks_the_older_requests_the_daemon_answers`.
 79. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold `notices` and
     `notices_more`: `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
 80. A compaction completed in a turn that a subagent query skips, behind

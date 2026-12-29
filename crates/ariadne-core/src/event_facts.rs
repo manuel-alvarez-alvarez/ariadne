@@ -81,8 +81,8 @@ pub struct EventFacts {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
     /// Whether the daemon answers a permission request itself, so that it
-    /// waits on nobody. Absent for a request that waits, and for one stored
-    /// before this fact.
+    /// waits on nobody. Absent for a request that waits, and for one whose
+    /// payload does not say.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic: bool,
     /// What a permission reply chose, who chose it, and the AI's label.
