@@ -492,7 +492,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The tail of each row is in one column at the right edge: the permission mark (rule 56), the diff counts, then the duration.
 60. The right side of row 1 shows `? keys`, which ends in the last column. It drops after the cost, the model and the context where row 1 shows them, and before the count of the subagents, the clock, the state word and the mark.
     `reconnecting` and `ctrl-c again to leave` replace the left side of row 1 while they apply, and `? keys` drops after them.
-61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a question, the transcript, the tabs, and the keys of every zone.
+61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a login (rule 72), a question, the transcript, the tabs, and the keys of every zone.
     It opens in the transcript zone and in an empty input box. `?` in a box that holds text types the character.
     Ctrl-B does nothing, and the overlay does not list it.
     The first row names the close and all keyboard scroll keys. Up, Down, `j`, `k`, PgUp, PgDn, Home and End scroll the list where it is taller than the screen, so every key shows on a 60 by 24 terminal.
@@ -615,6 +615,35 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
       with its reason and the value that stays. Escape puts a refused one away.
     - A value shows as current when the agent confirms it.
 
+72. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
+    Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event since the last `session.login_resolved`.
+    The console reads the reason from `GET /v1/events` (012) about each second while the view shows.
+    Each terminal method shows its name, its description, the host of the session and its whole command. No key and no click runs it.
+    The numbered options are the last rows: each agent method, then `Retry`. The first option is picked at the start.
+    While the input box is empty, Up, Down and a number pick an option, and Enter starts it. A click on an option starts it.
+    With text in the box, the keys keep their input meaning. A pending permission or a question takes its keys first.
+    A key acts only while the picked option is in view. Else the key only returns the transcript to its end.
+    An agent method sends `POST /v1/sessions/{id}/console/login` with its `method_id`. `Retry` sends a null `method_id`.
+    After the daemon accepts a request, the view says `the login request is sent` until a newer report comes.
+    A refused request keeps the notice of an earlier one.
+    A failed login shows the new reason, and a refused request shows its error as a notice. The methods stay on the screen.
+    The view closes when the session state has no login.
+    The CLI console and the daemon terminal console both show it.
+    Proof:
+    - The methods, the host and the command: `ariadne-console::app::tests::a_session_that_waits_for_a_login_shows_the_methods_of_the_agent`.
+    - A pick of an agent method: `::a_pick_of_an_agent_method_sends_the_login_request_for_it`, `::a_click_on_an_agent_method_sends_the_login_request_for_it`.
+    - A terminal method is no option: `::a_terminal_method_is_no_option_and_no_key_starts_it`.
+    - The retry: `::retry_sends_the_login_request_with_no_method`.
+    - Typed text: `::enter_with_typed_text_sends_the_prompt_and_starts_no_login`.
+    - A key out of view: `::a_key_acts_on_no_login_option_out_of_view`, `::the_new_lines_sign_over_the_picked_login_option_stops_its_key`.
+    - Fewer methods: `::enter_starts_the_shown_option_after_the_methods_shrink`.
+    - A question first: `::enter_on_a_question_still_read_starts_no_login`, `::an_open_question_takes_its_digits_during_a_login`.
+    - A resolved login: `::a_login_report_from_before_a_resolved_login_is_not_current`.
+    - The notice: `::a_login_before_the_first_report_keeps_the_sent_notice`, `::a_refused_second_login_keeps_the_sent_notice`, `::a_failure_read_by_a_poll_under_way_ends_the_sent_notice`.
+    - A failure: `::a_failed_login_shows_the_reason_and_keeps_the_methods`, `::a_refused_login_shows_the_reason_and_keeps_the_methods`.
+    - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
+    - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.
+
 ## Acceptance criteria
 
 - Rule 12, `delivery`: `crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`;
@@ -724,6 +753,8 @@ Number selection and question navigation use
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
+57. Rule 72: the tests that the rule names.
+
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
     `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
@@ -739,6 +770,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
 - crates/ariadne-console/src/app/detail.rs
 - crates/ariadne-console/src/app/status.rs
 - crates/ariadne-console/src/app/tabs.rs
+- crates/ariadne-console/src/app/login.rs
 - crates/ariadne-console/src/app/select.rs
 - crates/ariadne-console/src/link.rs
 - crates/ariadne-console/src/usage.rs

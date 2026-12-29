@@ -25,11 +25,12 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::time::{Instant, sleep_until};
 
+use ariadne_api::events::AgentEventDto;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, QuestionDto, SessionDto,
-    SetSessionConfigRequest,
+    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
+    QuestionDto, SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
@@ -39,7 +40,9 @@ use ariadne_api::trajectory::{
 use ariadne_client::{Client, SseStream};
 use ariadne_console::LinkBackend;
 use ariadne_console::ansi::{TITLE_RESTORE, title};
-use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
+use ariadne_console::app::{
+    App, Frame, HISTORY_PAGE, Host, LoginReport, drive, login_report, reach_back, session_name,
+};
 use ariadne_console::trajectory::Printer;
 
 use super::terminal::{Held, Terminals};
@@ -291,6 +294,17 @@ impl Host for Posts<'_> {
             .map_err(|e| e.human())
     }
 
+    async fn login(&self, method_id: Option<String>) -> Result<(), String> {
+        self.client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/login", self.id),
+                Some(&ConsoleLoginRequest { method_id }),
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
     async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
         self.client
             .send_no_content(
@@ -300,6 +314,18 @@ impl Host for Posts<'_> {
             )
             .await
             .map_err(|e| e.human())
+    }
+
+    async fn login_report(&self) -> Result<Option<LoginReport>, String> {
+        let events: Vec<AgentEventDto> = self
+            .client
+            .get_json(&format!(
+                "/v1/events?session={}&order=desc&limit=50",
+                self.id
+            ))
+            .await
+            .map_err(|e| e.human())?;
+        Ok(login_report(&events))
     }
 
     async fn cancel(&self) {
@@ -590,6 +616,10 @@ mod tests {
 
         async fn cancel_subagent(&self, _subagent_id: &str) {}
 
+        async fn login(&self, _: Option<String>) -> Result<(), String> {
+            Ok(())
+        }
+
         async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
             Ok(Vec::new())
         }
@@ -781,6 +811,61 @@ mod tests {
             console.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             ariadne_console::app::Action::Send(text) if text == "prompt 1"
         ));
+    }
+
+    /// The host posts the picked method, or a null method for the retry, and
+    /// reads the newest login report of the session from its events.
+    #[tokio::test]
+    async fn the_host_posts_the_login_and_reads_its_newest_report() {
+        let posted = Arc::new(Mutex::new(Vec::new()));
+        let seen = posted.clone();
+        let router = Router::new()
+            .route(
+                "/v1/sessions/s1/console/login",
+                axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                    seen.lock().unwrap().push(body);
+                    async { axum::http::StatusCode::NO_CONTENT }
+                }),
+            )
+            .route(
+                "/v1/events",
+                get(|request: axum::extract::Request| async move {
+                    let query = request.uri().query().unwrap_or_default();
+                    assert_eq!(query, "session=s1&order=desc&limit=50");
+                    let event = |id: &str, kind: &str, reason: &str| {
+                        json!({"id": id, "session_id": "s1", "task_id": null, "kind": kind,
+                               "payload": {"reason": reason}, "summary": "",
+                               "created_at": "2026-11-27T10:00:00Z"})
+                    };
+                    axum::Json(json!([
+                        event("e3", "notice", "other"),
+                        event("e2", "session.login_required", "declined"),
+                        event("e1", "session.login_required", "first"),
+                    ]))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+        let host = Posts {
+            client: &client,
+            id: "s1",
+        };
+
+        host.login(Some("browser".into())).await.unwrap();
+        host.login(None).await.unwrap();
+        let report = host.login_report().await.unwrap().unwrap();
+        server.abort();
+
+        assert_eq!(
+            *posted.lock().unwrap(),
+            [json!({"method_id": "browser"}), json!({"method_id": null})]
+        );
+        assert_eq!(
+            (report.id.as_str(), report.reason.as_str()),
+            ("e2", "declined")
+        );
     }
 
     /// The host reads a step's detail from the detail route, raw where the
