@@ -196,7 +196,7 @@ pub(super) async fn update(
             model: req.model,
         })
         .await?;
-    Ok(Json(state.ai_permissions.announce(row, unavailable)))
+    Ok(Json(state.ai_permissions.announce(row, unavailable).await?))
 }
 
 /// Score one request with the AI permission model without selecting an option

@@ -716,16 +716,21 @@ output as formatted JSON. Only a permission decision writes a row, so there is n
 mode: see [Permission modes](permissions.md#the-ai-permission-model) for how to
 choose it and what each setting does.
 
+The mode asks the [default decision
+model](ai-gateways.md#choose-the-default-decision-model). `--gateway` and
+`--model` override it, and `--use-default` clears the override.
+
 ```sh
 ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne permissions ai set --use-default       # back to the default model
 ariadne permissions ai enable                  # refused when the model cannot answer
-ariadne permissions ai show                    # gateway, model, thresholds, state and reason
+ariadne permissions ai show                    # model in use, its source, thresholds, state
 ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
 ariadne permissions ai disable                 # keeps the settings
 ```
 
-`set` takes one or more of `--gateway`, `--model`, `--allow-threshold` and
-`--deny-threshold`, and changes only what you name. Each threshold must be
+`set` takes one or more of `--gateway`, `--model`, `--use-default`,
+`--allow-threshold` and `--deny-threshold`, and changes only what you name. Each threshold must be
 from 0 to 1, and the allow threshold must be lower than the deny threshold.
 The daemon refuses an invalid pair without changing either setting.
 

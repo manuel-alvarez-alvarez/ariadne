@@ -1,7 +1,7 @@
 ---
 id: ai-permission-mode
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [core, api, client, store, daemon, cli, ui]
 commits: []
 tests:
@@ -49,23 +49,23 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 1. `PermissionMode` has the repository value `ai` on the wire, in the store, and on the command line.
 2. One daemon-wide `ai_permission_settings` row controls the model and the thresholds for every repository that selects `ai`.
 3. The settings are `enabled`, `allow_threshold`, `deny_threshold`, `gateway` and `model`. A fresh row is off, with 0.0201 and 0.6321 and no gateway and no model. The upgrade from the installed model keeps `enabled` and both stored thresholds, and selects no gateway.
-4. `gateway` is the name of an AI gateway (042), and `model` is the ID of a model that the gateway lists. The daemon holds the name only, so a gateway that is deleted leaves the selection as it is.
-5. The status has `enabled`, both thresholds, `gateway`, `model`, `state` and `unavailable_reason`. The `state` is `disabled` while the model is off, and then the daemon asks no gateway. It is `ready` when the gateway lists the model with `model_type` equal to `decision`. Else it is `unavailable`, and `unavailable_reason` names the cause: no gateway is selected, the gateway does not exist, no model is selected, the gateway does not answer or refuses, the gateway does not list the model, or the model is not a decision model. In each other state the reason is null.
-6. The status reads the models of the gateway at each call, bounded by `Timeouts::ai_gateway_models`. A decision reads the settings row and the gateway row only: it makes no call to the gateway before its own question.
-7. A decision and a test post to `<base_url>/systemone`, with `model` set to the selected ID, and with `Authorization: Bearer <api_key>` where the gateway has a key. No redirect is followed, so the key goes to no other address. An answer that is not 2xx, a redirect included, is a failed request, whatever its body holds.
-8. `GET` and `PUT /v1/permissions/ai` read and update the settings, and every accepted `PUT` emits `ai_permissions_updated` with the whole status.
+4. `gateway` is the name of an AI gateway (042), and `model` is the ID of a model that the gateway lists. The daemon holds the name only, so a gateway that is deleted leaves the selection as it is. These two fields are the own selection. The model in use is the own selection where both are set. It is the default decision model (042, rule 27) where both are null and a default exists. Else there is none: a part of an own selection is not filled from the default.
+5. The status has `enabled`, both thresholds, `gateway`, `model`, `in_use`, `state` and `unavailable_reason`. `in_use` is null, or it has the `gateway` and `model` in use and a `source`: `own` or `default`. It is there in each state. The `state` is `disabled` while the model is off, and then the daemon asks no gateway. It is `ready` when the gateway of the model in use lists that model with `model_type` equal to `decision`. Else it is `unavailable`, and `unavailable_reason` names the cause: no gateway is selected for an own model, the gateway does not exist, no model is selected, the gateway does not answer or refuses, the gateway does not list the model, or the model is not a decision model. In each other state the reason is null.
+6. The status reads the models of the gateway at each call, bounded by `Timeouts::ai_gateway_models`. A decision reads the settings row, the default decision model where the row selects nothing, and the gateway row only: it makes no call to the gateway before its own question.
+7. A decision and a test post to `<base_url>/systemone`, with `model` set to the ID in use, and with `Authorization: Bearer <api_key>` where the gateway has a key. No redirect is followed, so the key goes to no other address. An answer that is not 2xx, a redirect included, is a failed request, whatever its body holds.
+8. `GET` and `PUT /v1/permissions/ai` read and update the settings, and every accepted `PUT` emits `ai_permissions_updated` with the whole status. An accepted `PUT /v1/decision-model` emits it too where `gateway` and `model` are both null.
 9. A `PUT` changes the fields it names, and a `null` `gateway` or `model` clears that field. A threshold outside 0 to 1, or an allow threshold at or above the deny threshold, is a 422 `invalid_request`. A `PUT` with `enabled: true` is a 422 `invalid_request` with the reason of rule 5 unless the model is `ready` with the values as merged. A refused `PUT` writes nothing. One `PUT` runs at a time, from its read of the row to its write, so a `PUT` that arrives during the gateway check of another waits for it. A change that does not name `enabled` is accepted while the model is on, and the status says what it leaves.
 10. A repository create or update with `permission_mode = ai` is a 409 `ai_disabled` while `enabled` is false. A model that is on and `unavailable` does not refuse it: its requests go to the console (rule 14).
 11. `python_bin` and `nvidia_smi_bin` in `config.toml` stop the daemon with one message that names the change. `POST /v1/permissions/ai/refresh` and the other retired routes are a 404.
-12. The settings are written on `local` and pushed to every host (037, rule 28). Each host asks the gateway itself, so an address must work from each one.
+12. The settings are written on `local` and pushed to every host (037, rule 28). Each host asks the gateway itself, so an address must work from each one. The push carries the own selection, not the model in use. Each host takes the default from its own store, which the push of the default fills (037, rule 146).
 13. The model request has one built-in three-level `score` question, a normalized permission state without the derived operation hint, ordered risk tags, and a five-second decision timeout. It resolves the tool name from the name, Claude tool-name metadata, then title. Its input keeps the same fields in agent order after its operative field: `command` for `Bash`, `file_path` or `path` for a file call, and `url` for `WebFetch`; this field comes first before the 2,000-character cut. An unnamed `execute`, `edit`, `read`, `write` or `fetch` call chooses the same field from its kind.
 14. A danger score selects an allowed or rejected option only when the matching option exists and no cap applies, otherwise it uses the shared console or learned-approval fallback.
 15. AI decisions keep their label, danger, thresholds, probabilities, derived facts, and error on the permission events and test response, while a model allow writes no learned row.
 16. `POST /v1/permissions/ai/test` scores one supplied request without selecting an option, publishing an event, or learning a permission.
 17. The benchmark stores permission cases, derives portable operations and risk tags, and measures model outputs without changing daemon decisions.
 18. `ariadne permissions ai` shows and changes the settings (014, rules 32 and 33), and `ariadne doctor` reports the state (014, rule 34).
-19. The failure diagnosis asks the same model at the same address with the same key (024).
-20. The Permissions screen has one card for the settings: a gateway select, a model select that offers only the decision models of that gateway, the switch, the thresholds, the test action and one line for the state with its reason (015, rule 34). Another gateway clears the model.
+19. The failure diagnosis asks the model in use at the same address with the same key (024).
+20. The Permissions screen has one card for the settings: a gateway select, a model select that offers only the decision models of that gateway, the switch, the thresholds, the test action and one line for the state with its reason (015, rule 34). Another gateway clears the model. The card names the model in use and says when it is the default. "Use the default" clears the own selection.
 21. `POST /v1/permissions/learned` records one whole learned row, as a daemon that syncs to this one pushes it (037, rule 27). It writes through the store's upsert on repository, tool name, level and key: a row with the same four keeps its id and `created_at`, and takes the rest from the request. An unknown repository is a 404, and an unknown field is a 422. The OpenAPI document carries the route and `RecordLearnedPermissionRequest`.
 
 ## Acceptance criteria
@@ -75,6 +75,20 @@ every endpoint here keeps (012). The daemon installs and runs no model.
   `store.rs::a_fresh_database_seeds_the_ai_permission_defaults`), and the row
   takes partial writes that survive a store reopen
   (`store.rs::the_ai_permission_settings_are_one_row_that_takes_partial_writes`).
+- Rules 4 and 5, the model in use: the default answers where there is no own
+  selection
+  (`ai_permissions.rs::with_no_own_selection_the_default_decision_model_is_in_use`,
+  `ai_permissions_decisions.rs::a_request_with_no_own_selection_asks_the_default_decision_model`),
+  an own selection stays in use
+  (`ai_permissions.rs::an_own_selection_stays_in_use_when_a_default_is_set`), a
+  part of one takes no default
+  (`::an_own_gateway_alone_does_not_take_the_default`), and with neither, no
+  model is selected
+  (`::with_no_own_selection_and_no_default_no_model_is_selected`).
+- Rule 8, a change of the default
+  (`ai_permissions.rs::a_change_of_the_default_publishes_the_status_that_uses_it`,
+  `::an_own_selection_stays_in_use_when_a_default_is_set`,
+  `host_sync.rs::a_host_that_uses_the_default_follows_its_changes`).
 - Rule 3, the upgrade: the switch and the stored pair stay
   (`ai_permission_gateway_migration.rs::an_upgrade_keeps_the_switch_and_the_pair_set_by_hand`,
   `::an_upgrade_keeps_the_stored_pair_that_was_not_set_by_hand`).
@@ -110,11 +124,15 @@ every endpoint here keeps (012). The daemon installs and runs no model.
   `::a_host_that_refuses_the_ai_choice_reports_it_and_is_tried_again`).
 - Rule 19
   (`failure_diagnosis.rs::a_failed_sessions_diagnosis_is_correlated_with_its_own_error`,
-  `::no_selected_model_produces_no_diagnosis`).
+  `::no_selected_model_produces_no_diagnosis`,
+  `::a_diagnosis_with_no_own_selection_asks_the_default_decision_model`).
 - Rule 20
   (`permissions-page.test.tsx::the gateway and model pickers > sends the gateway picked, and clears the model of the one before`,
   `::the gateway and model pickers > offers the decision models of the gateway alone, and sends the one picked`,
   `::the state > gives the daemon's reason for a model that cannot answer`,
+  `permissions-page.test.tsx::the default decision model > names the model in use and says that it is the default`,
+  `::the default decision model > names its own model, and clears the selection on Use the default`,
+  `::the default decision model > says that no model is in use without a selection and a default`,
   `permissions-hosts.test.tsx::shows each host's own state and choice, with the settings on local's card alone`,
   `dispatch.test.ts::AI gateway events > patches an updated gateway and rereads its models, then drops a deleted one`).
 - A test request sends the shared normalized state for its workspace and returns
@@ -225,7 +243,8 @@ every endpoint here keeps (012). The daemon installs and runs no model.
 - The CLI sends only the fields given: both thresholds
   (`commands/permissions.rs::tests::set_thresholds_sends_both_fields_and_nothing_else`),
   the gateway and the model
-  (`::set_gateway_and_model_sends_both_fields_and_nothing_else`), or `enabled`
+  (`::set_gateway_and_model_sends_both_fields_and_nothing_else`), two nulls for
+  `--use-default` (`::set_use_default_clears_the_gateway_and_the_model`), or `enabled`
   (`::enable_sends_enabled_true_and_nothing_else`). `show` prints the gateway,
   the model, the state and the reason
   (`::show_prints_the_gateway_the_model_the_state_and_the_reason`), a change

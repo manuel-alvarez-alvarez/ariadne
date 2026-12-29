@@ -28,8 +28,7 @@ it("shows each host's own state and choice, with the settings on local's card al
       "/v1/permissions/ai": anAiPermissionsStatus({
         enabled: true,
         state: "unavailable",
-        gateway: "omlx",
-        model: "d3-27b",
+        in_use: { gateway: "omlx", model: "d3-27b", source: "default" },
         unavailable_reason: "AI gateway omlx: connection refused",
       }),
     },
@@ -41,6 +40,7 @@ it("shows each host's own state and choice, with the settings on local's card al
   expect(
     screen.getByText("Requests go to the console: AI gateway omlx: connection refused."),
   ).toBeDefined()
+  expect(screen.getByText("d3-27b (default)")).toBeDefined()
   expect(await screen.findAllByRole("combobox", { name: "Gateway" })).toHaveLength(1)
   expect(screen.getAllByRole("switch")).toHaveLength(1)
 })

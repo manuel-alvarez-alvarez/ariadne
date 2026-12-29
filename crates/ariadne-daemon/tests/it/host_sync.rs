@@ -18,7 +18,7 @@ use ariadne_api::hosts::{
     SyncState,
 };
 use ariadne_api::permissions::{
-    AiPermissionsState, AiPermissionsStatusDto, LearnedPermissionsResponse,
+    AiModelSource, AiPermissionsState, AiPermissionsStatusDto, LearnedPermissionsResponse,
 };
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillDto;
@@ -399,6 +399,37 @@ async fn the_whole_ai_choice_reaches_the_host_after_its_gateway() {
         !ai.enabled && ai.model.is_none() && ai.gateway.as_deref() == Some("stub")
     })
     .await;
+}
+
+/// The default reaches a host that uses it, and the host's status follows each
+/// change of it.
+#[tokio::test]
+async fn a_host_that_uses_the_default_follows_its_changes() {
+    let stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::register(&local, &stub.base_url).await;
+    gateway::set_default(&local, Some(gateway::MODEL)).await;
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json("/v1/permissions/ai", json!({"enabled": true})),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+    assert_eq!(ai.state, AiPermissionsState::Ready, "{ai:?}");
+    assert_eq!((ai.gateway, ai.model), (None, None));
+    assert_eq!(ai.in_use.unwrap().source, AiModelSource::Default);
+
+    let mut events = far.bus.subscribe();
+    gateway::set_default(&local, None).await;
+    let published = next_event(&mut events, |e| e.event.kind() == "ai_permissions_updated").await;
+    let DomainEvent::AiPermissionsUpdated(published) = published.event else {
+        unreachable!()
+    };
+    assert_eq!(published.in_use, None);
+    assert_eq!(published.state, AiPermissionsState::Unavailable);
 }
 
 /// A host that cannot turn the model on says why in its sync, keeps its own

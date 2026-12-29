@@ -40,8 +40,9 @@ ariadne ai-gateway default --clear
 
 Ariadne accepts a model that the named gateway lists as a decision model.
 The models table marks the default. Removing the gateway keeps the selection
-until you clear it or choose another model. The AI permission mode uses its
-own selection.
+until you clear it or choose another model. The [AI permission
+mode](permissions.md#the-ai-permission-model) asks this model, unless you give
+it a gateway and a model of its own.
 
 ## Change or remove a gateway
 

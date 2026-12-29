@@ -229,5 +229,7 @@ pub(super) async fn set_default_model(
     };
     s.store.set_default_decision_model(pair).await?;
     s.events.decision_model_updated(body.clone());
+    // The AI permission mode can use the default (022).
+    s.ai_permissions.default_changed().await?;
     Ok(Json(body))
 }

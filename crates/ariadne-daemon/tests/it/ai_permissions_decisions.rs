@@ -1114,3 +1114,30 @@ async fn a_disabled_model_waits_for_the_console() {
     assert_eq!(learned.len(), 1, "the console answer is recorded");
     assert_eq!(learned[0].output, None, "no model was called");
 }
+
+#[tokio::test]
+async fn a_request_with_no_own_selection_asks_the_default_decision_model() {
+    let server = ModelServer::answer(0.05).await;
+    let h = harness().await;
+    gateway::register(&h, &server.base_url).await;
+    gateway::set_default(&h, Some(gateway::MODEL)).await;
+    let _: Value = h
+        .json(
+            put_json("/v1/permissions/ai", json!({"enabled": true})),
+            StatusCode::OK,
+        )
+        .await;
+
+    let response: TestAiPermissionResponse = h
+        .json(
+            post_json(
+                "/v1/permissions/ai/test",
+                json!({"tool":"Bash", "input":{}}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    assert_eq!(response.danger, Some(0.05), "{response:?}");
+    assert_eq!(server.requests.lock().unwrap()[0]["model"], gateway::MODEL);
+}

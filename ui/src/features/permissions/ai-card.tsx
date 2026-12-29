@@ -2,7 +2,8 @@
  * The AI permission model's settings: the gateway and model that answer, the
  * switch, the thresholds, and whether the model can answer now — one card,
  * because there is one row behind it (`GET /v1/permissions/ai`) and nothing
- * here is a list.
+ * here is a list. With no gateway and no model of its own, the default
+ * decision model answers.
  *
  * Every control sends its own change the moment it is made: there is no Save
  * button, and the row the daemon answers with is what the card is drawn from —
@@ -57,16 +58,40 @@ const STATE_TONE: Record<AiPermissionsStatusDto["state"], string> = {
   unavailable: "bg-status-danger-soft text-status-danger-fg",
 }
 
+/**
+ * The model to ask: the daemon's `in_use`, else the own selection. A host
+ * that predates the default decision model sends no `in_use`.
+ */
+function modelInUse(status: AiPermissionsStatusDto) {
+  return {
+    gateway: status.in_use?.gateway ?? status.gateway,
+    model: status.in_use?.model ?? status.model,
+    isDefault: status.in_use?.source === "default",
+  }
+}
+
 /** What the state means for a request, with the daemon's reason where it has one. */
 function stateLine(status: AiPermissionsStatusDto): string {
   switch (status.state) {
     case "disabled":
       return "The model is off."
-    case "ready":
-      return `${status.model} on ${status.gateway} answers permission requests.`
+    case "ready": {
+      const { gateway, model, isDefault } = modelInUse(status)
+      const name = `${model} on ${gateway}`
+      return isDefault
+        ? `${name}, the default decision model, answers permission requests.`
+        : `${name} answers permission requests.`
+    }
     case "unavailable":
       return `Requests go to the console: ${status.unavailable_reason}.`
   }
+}
+
+function inUseLine(status: AiPermissionsStatusDto): string {
+  const { gateway, model, isDefault } = modelInUse(status)
+  if (!status.in_use) return "No model is in use."
+  const line = `In use: ${model} on ${gateway}`
+  return isDefault ? `${line}, the default decision model.` : `${line}.`
 }
 
 function SectionHeading({ children }: { children: string }) {
@@ -85,6 +110,8 @@ export function AiCard({
   status: AiPermissionsStatusDto
   host?: Host
 }) {
+  const used = modelInUse(status)
+
   return (
     <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
       {host === LOCAL_HOST ? (
@@ -98,9 +125,12 @@ export function AiCard({
           </header>
           <StateLine status={status} />
           <FactList framed={false}>
-            <Fact label="Gateway">{status.gateway ?? "—"}</Fact>
+            <Fact label="Gateway">{used.gateway ?? "—"}</Fact>
             <Fact label="Model">
-              <span className="font-mono text-xs break-all">{status.model ?? "—"}</span>
+              <span className="font-mono text-xs break-all">
+                {used.model ?? "—"}
+                {used.isDefault ? " (default)" : ""}
+              </span>
             </Fact>
           </FactList>
         </>
@@ -209,6 +239,17 @@ function AiSettings({ status }: { status: AiPermissionsStatusDto }) {
             disabled={update.isPending}
             onPick={(model) => send({ model }, "Could not change the model")}
           />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm break-words text-muted-foreground">{inUseLine(status)}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={update.isPending || (status.gateway === null && status.model === null)}
+            onClick={() => send({ gateway: null, model: null }, "Could not use the default")}
+          >
+            Use the default
+          </Button>
         </div>
       </div>
 

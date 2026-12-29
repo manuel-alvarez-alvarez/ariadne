@@ -8,9 +8,11 @@ use serde_json::{Value, json};
 
 use ariadne_api::error::ErrorBody;
 use ariadne_api::permissions::{
-    AiPermissionsState, AiPermissionsStatusDto, TestAiPermissionResponse,
+    AiModelInUseDto, AiModelSource, AiPermissionsState, AiPermissionsStatusDto,
+    TestAiPermissionResponse,
 };
 use ariadne_api::repositories::RepositoryDto;
+use ariadne_api::stream::DomainEvent;
 use ariadne_core::PermissionMode;
 use ariadne_daemon::timeouts::Timeouts;
 
@@ -55,7 +57,7 @@ async fn a_fresh_daemon_is_off_with_the_default_pair_and_no_selection() {
     assert_eq!(
         body,
         json!({"enabled": false, "allow_threshold": 0.0201, "deny_threshold": 0.6321,
-               "gateway": null, "model": null, "state": "disabled",
+               "gateway": null, "model": null, "in_use": null, "state": "disabled",
                "unavailable_reason": null})
     );
 }
@@ -106,7 +108,7 @@ async fn turning_on_what_cannot_answer_is_refused_and_writes_nothing() {
         .unwrap();
 
     for (body, reason) in [
-        (json!({}), "no AI gateway is selected"),
+        (json!({}), "no model is selected"),
         (
             json!({"gateway": "gone", "model": MODEL}),
             "AI gateway gone does not exist",
@@ -305,7 +307,7 @@ async fn an_update_waits_for_the_one_before_it() {
     assert_eq!(on["state"], "ready");
     assert_eq!(on["model"], MODEL);
     assert_eq!(cleared["state"], "unavailable");
-    assert_eq!(cleared["unavailable_reason"], "no AI gateway is selected");
+    assert_eq!(cleared["unavailable_reason"], "no model is selected");
 
     updated(&h, json!({"gateway": "stub", "model": MODEL})).await;
     let [(first, _), (second, error)] = overlapped(
@@ -435,6 +437,7 @@ async fn the_endpoints_the_schemas_and_the_event_are_in_the_openapi_document() {
             "deny_threshold",
             "enabled",
             "gateway",
+            "in_use",
             "model",
             "state",
             "unavailable_reason"
@@ -471,4 +474,103 @@ async fn the_endpoints_the_schemas_and_the_event_are_in_the_openapi_document() {
     assert!(!fields("DaemonReportDto").contains(&"python".to_string()));
     let event = schemas["DomainEvent"].to_string();
     assert!(event.contains("ai_permissions_updated"), "{event}");
+}
+
+#[tokio::test]
+async fn with_no_own_selection_the_default_decision_model_is_in_use() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    gateway::set_default(&h, Some(MODEL)).await;
+
+    let on = updated(&h, json!({"enabled": true})).await;
+    assert_eq!(on.state, AiPermissionsState::Ready, "{on:?}");
+    assert_eq!((on.gateway, on.model), (None, None), "no own selection");
+    assert_eq!(
+        on.in_use,
+        Some(AiModelInUseDto {
+            gateway: "stub".into(),
+            model: MODEL.into(),
+            source: AiModelSource::Default,
+        })
+    );
+    assert_eq!(status(&h).await.in_use, on.in_use);
+}
+
+#[tokio::test]
+async fn an_own_selection_stays_in_use_when_a_default_is_set() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::select(&h, &stub.base_url).await;
+    let mut events = h.bus.subscribe();
+    gateway::set_default(&h, Some(MODEL)).await;
+
+    let after = status(&h).await;
+    assert_eq!(after.gateway.as_deref(), Some("stub"));
+    assert_eq!(after.model.as_deref(), Some(MODEL));
+    assert_eq!(after.in_use.unwrap().source, AiModelSource::Own);
+    // The default changed nothing here, so no status follows its event.
+    next_event(&mut events, |e| e.event.kind() == "decision_model_updated").await;
+    assert!(
+        tokio::time::timeout(QUIET, events.recv()).await.is_err(),
+        "an own selection ignores the default"
+    );
+}
+
+/// A part of an own selection is not filled from the default.
+#[tokio::test]
+async fn an_own_gateway_alone_does_not_take_the_default() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    gateway::set_default(&h, Some(MODEL)).await;
+    updated(&h, json!({"gateway": "stub"})).await;
+
+    let message = refused(&h, json!({"enabled": true})).await;
+    assert!(message.ends_with("no model is selected"), "{message}");
+    assert_eq!(status(&h).await.in_use, None);
+}
+
+#[tokio::test]
+async fn with_no_own_selection_and_no_default_no_model_is_selected() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    let message = refused(&h, json!({"enabled": true})).await;
+    assert!(message.ends_with("no model is selected"), "{message}");
+
+    gateway::set_default(&h, Some(MODEL)).await;
+    updated(&h, json!({"enabled": true})).await;
+    gateway::set_default(&h, None).await;
+
+    let after = status(&h).await;
+    assert_eq!(after.state, AiPermissionsState::Unavailable);
+    assert_eq!(
+        after.unavailable_reason.as_deref(),
+        Some("no model is selected")
+    );
+    assert_eq!(after.in_use, None);
+}
+
+#[tokio::test]
+async fn a_change_of_the_default_publishes_the_status_that_uses_it() {
+    let stub = Listing::start().await;
+    let h = harness().await;
+    gateway::register(&h, &stub.base_url).await;
+    let mut events = h.bus.subscribe();
+
+    gateway::set_default(&h, Some(MODEL)).await;
+    let published = next_event(&mut events, |e| e.event.kind() == "ai_permissions_updated").await;
+    let DomainEvent::AiPermissionsUpdated(published) = published.event else {
+        unreachable!()
+    };
+    assert_eq!(published, status(&h).await);
+    assert_eq!(published.in_use.unwrap().model, MODEL);
+
+    gateway::set_default(&h, None).await;
+    let published = next_event(&mut events, |e| e.event.kind() == "ai_permissions_updated").await;
+    let DomainEvent::AiPermissionsUpdated(published) = published.event else {
+        unreachable!()
+    };
+    assert_eq!(published.in_use, None);
 }
