@@ -16,10 +16,13 @@ import { readModelDetails } from "./ai-gateway-model-details"
 export function AiGatewayModelPanel({
   gateway,
   model,
+  coding,
   onClose,
 }: {
   gateway: string
   model: AiGatewayModelDto
+  /** Whether the model is one of the gateway's coding models. */
+  coding: boolean
   onClose: () => void
 }) {
   const { context, owner, created, others } = readModelDetails(model)
@@ -55,6 +58,7 @@ export function AiGatewayModelPanel({
           <Fact label="Gateway">{gateway}</Fact>
           <Fact label="Type">{model.model_type ?? "—"}</Fact>
           <Fact label="Decision model">{model.decision ? "Yes" : "No"}</Fact>
+          <Fact label="Coding model">{coding ? "Yes" : "No"}</Fact>
           <Fact label="Context window">
             {context === null ? "—" : `${context.toLocaleString("en-US")} tokens`}
           </Fact>

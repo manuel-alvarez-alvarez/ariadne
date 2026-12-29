@@ -223,6 +223,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ai-gateways/{name}/coding-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write the whole list of the coding models of a gateway. */
+        put: operations["ai-gateways_set_coding_models"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ai-gateways/{name}/models": {
         parameters: {
             query?: never;
@@ -4107,6 +4124,8 @@ export interface components {
             api_key_set: boolean;
             /** @description The address the API paths are added to, with no trailing slash. */
             base_url: string;
+            /** @description The ids of the models selected for coding, in stored order. */
+            coding_models: string[];
             created_at: string;
             name: string;
             updated_at: string;
@@ -5942,6 +5961,8 @@ export interface components {
              *     where it is shown as off and refused as a pin.
              */
             enabled: boolean;
+            /** @description The AI gateway of a gateway row, absent on every other row. */
+            gateway?: string | null;
             /** @example claude-acp:claude-opus-5 */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
@@ -6944,6 +6965,10 @@ export interface components {
          * @enum {string}
          */
         SessionStatus: "starting" | "running" | "idle" | "exited" | "failed";
+        /** @description Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list. */
+        SetCodingModelsRequest: {
+            models: string[];
+        };
         /**
          * @description Body of `PUT /v1/models/enabled`: one model of the catalog, turned on or
          *     off.
@@ -8546,6 +8571,58 @@ export interface operations {
             };
             /** @description no gateway has the name */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_set_coding_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCodingModelsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description a model that is not a chat model of the gateway */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description unknown AI gateway */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the gateway does not answer */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10315,6 +10392,13 @@ export interface operations {
             };
             /** @description no such model on this daemon or any ready host */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `model_rank_fixed`: the rank of a gateway row is fixed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

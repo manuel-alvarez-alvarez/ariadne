@@ -279,6 +279,8 @@ export function dispatchDomainEvent(
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
       // Another address or key lists other models.
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.models(host, event.data.name) })
+      // The catalog holds a row for each coding model of a gateway.
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
       // The AI permission model's state is what its gateway answers now.
       void queryClient.invalidateQueries({ queryKey: qk.permissions.ai(host) })
       break
@@ -287,6 +289,7 @@ export function dispatchDomainEvent(
       // Fat, as `dashboard_deleted`: a gateway has only its name.
       queryClient.removeQueries({ queryKey: qk.aiGateways.detail(host, event.data.name) })
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
       void queryClient.invalidateQueries({ queryKey: qk.permissions.ai(host) })
       break
     }

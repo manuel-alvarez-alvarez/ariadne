@@ -894,6 +894,11 @@ Out: the daemon endpoints themselves (012).
     page over a batch in `ui/src/features/agents/agents-page.test.tsx`:
     “turns the selected models off through one batch write, and shows the answer in the rows” and
     “says the daemon's refusal of a batch, and leaves the rows selected”.
+30f. A gateway row is a model with a `gateway`. Its rank is fixed. A bulk
+     rank leaves gateway rows out of its batch, and the Rank control of the bulk
+     bar is disabled where only gateway rows are selected. The bar then says
+     that the rank of a gateway model stays local. Turn on and Turn off still
+     write every selected row.
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
@@ -917,6 +922,8 @@ Out: the daemon endpoints themselves (012).
     row from the daemon's answer through the same `models` query key a switch
     write uses, and a refusal is toasted rather than swallowed, springing the
     picker back to what the daemon still says.
+33a. The picker of a gateway row shows `local` and is locked. The reason,
+     "A gateway model is always local", stands under it and describes it.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -3547,6 +3554,8 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+134a. The same table selects the coding models of a gateway (042, rules 25a
+      and 25b).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
     summary under it. The line is a row that opens a block, as rule 112a
@@ -3626,6 +3635,15 @@ content blocks that are not text.
   `::shows the error of a failed compaction, and no summary beside it`,
   `::draws the picture in the summary of a compaction, with no text section`,
   and `::shows no summary for a compaction that has none, as before`.
+
+- Rules 30f and 33a, in `ui/src/features/models/model-table.test.tsx`:
+  `shows the rank local on a locked control, with the reason`,
+  `leaves gateway rows out of a bulk rank edit` and
+  `offers no bulk rank for gateway rows alone, and keeps their switch`. In
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx`:
+  `keeps the reason of a locked rank inside its cell, under the control`.
+
+- Rule 134a: the criteria of 042, rules 25a and 25b.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
