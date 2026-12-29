@@ -305,12 +305,6 @@ picker, the Hosts screen and one stream per host — is spec
     host's `GET /v1/models` lists only its own catalog, as before. It still
     refuses (409) a body that turns off the last model of that catalog. A rank
     or a disabled entry that only the host has stays.
-    A rank that the ranking of a refresh gave (011, rule 17a), and no user
-    wrote since, goes with `keep_rank: true`. The host then stores it only
-    where it has no rank for the model. A host of an older version refuses the
-    field, and gets the push without those ranks. `local` keeps which ranks
-    are such ranks in memory only: after a restart it pushes them as user
-    ranks.
     What the host last took outlives a recovery: when the host is `ready` again,
     the full push sends each local entry and each clear made while it was away.
     A successful `PUT /v1/models/enabled`, `PUT /v1/models/rank` or

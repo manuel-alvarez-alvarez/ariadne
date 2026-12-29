@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -29,7 +30,7 @@ impl IndexFetch for NoIndex {
     fn fetch<'a>(
         &'a self,
         url: &'a str,
-        _timeout: std::time::Duration,
+        _timeout: Duration,
     ) -> BoxFuture<'a, anyhow::Result<String>> {
         Box::pin(async move { anyhow::bail!("no index at {url}") })
     }
@@ -179,6 +180,22 @@ async fn daemon(dir: &std::path::Path, models: &[(&str, &str)], timeouts: Timeou
 
 async fn refresh(h: &Harness) {
     let _: Value = h.json(post("/v1/acp-agents/refresh"), StatusCode::OK).await;
+}
+
+/// Refresh `h`, whose ranking has the time limit `limit`, and hold it to that
+/// limit from the first question on: the probe of the agent is not in it.
+async fn refresh_at_the_limit(h: &Harness, gateway: &Gateway, limit: Duration) {
+    let refreshed = refresh(h);
+    tokio::pin!(refreshed);
+    tokio::select! {
+        () = &mut refreshed => panic!("the refresh answered with a question open"),
+        () = eventually(TIMEOUT, "the first question", || async {
+            !gateway.asked().is_empty()
+        }) => {}
+    }
+    tokio::time::timeout(limit * 3 / 2, refreshed)
+        .await
+        .expect("the refresh answers at the time limit");
 }
 
 async fn ranks(h: &Harness) -> Vec<(String, Option<ModelRank>)> {
@@ -357,10 +374,7 @@ async fn the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has() {
     .await;
     gateway.select(&h).await;
 
-    // A multiple of the limit, far under what the silent call would take.
-    tokio::time::timeout(RUNS_OUT * 16, refresh(&h))
-        .await
-        .expect("the refresh answers at the time limit");
+    refresh_at_the_limit(&h, &gateway, RUNS_OUT * 4).await;
 
     assert_eq!(
         ranks(&h).await,
@@ -510,7 +524,7 @@ async fn the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_
     // A host that is ready and never answers for its models.
     let reads = Arc::new(AtomicUsize::new(0));
     let mute = harness().await;
-    let mute_url = serve(without_models(&mute, reads.clone(), Models::Hang)).await;
+    let mute_url = serve(without_models(&mute, reads.clone())).await;
     let dir = tempfile::tempdir().unwrap();
     let local = with_host(
         dir.path(),
@@ -536,9 +550,7 @@ async fn the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_
             reads.load(Ordering::SeqCst) > 0
         })
         .await;
-        tokio::time::timeout(RUNS_OUT * 16, refresh(&local))
-            .await
-            .expect("the refresh answers at the time limit");
+        refresh_at_the_limit(&local, &gateway, RUNS_OUT * 4).await;
     };
     tokio::select! {
         biased;
@@ -553,160 +565,18 @@ async fn the_ranking_ends_at_its_time_limit_while_another_write_holds_the_model_
     local.state.hosts.shutdown().await;
 }
 
-/// The host keeps its own rank of `stub:one`, takes the rank of `stub:two`,
-/// and then takes the rank that the user sets on `stub:one`.
-async fn assert_the_host_keeps_its_rank(local: &Harness, far: &Harness) {
-    eventually(TIMEOUT, "the pushed rank on the host", || async {
-        far.store.model_ranks().await.unwrap().get("stub:two") == Some(&ModelRank::Balanced)
-    })
-    .await;
-    assert_eq!(
-        far.store.model_ranks().await.unwrap().get("stub:one"),
-        Some(&ModelRank::Local)
-    );
-    set_rank(local, "stub:one", "frontier").await;
-    eventually(TIMEOUT, "the user's rank on the host", || async {
-        far.store.model_ranks().await.unwrap().get("stub:one") == Some(&ModelRank::Frontier)
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_host_whose_models_cannot_be_read_keeps_its_rank() {
-    let far = harness().await;
-    far.store
-        .set_model_rank("stub:one", Some(ModelRank::Local))
-        .await
-        .unwrap();
-    let far_url = serve(without_models(&far, Default::default(), Models::Fail)).await;
-    let dir = tempfile::tempdir().unwrap();
-    let local = with_host(
-        dir.path(),
-        &[("one", "1"), ("two", "2")],
-        &far_url,
-        RUNS_OUT * 8,
-    )
-    .await;
-    let gateway = Gateway::start(|_| Reply::Rank("balanced")).await;
-    gateway.select(&local).await;
-
-    refresh(&local).await;
-
-    assert_the_host_keeps_its_rank(&local, &far).await;
-    local.state.hosts.shutdown().await;
-}
-
-#[tokio::test]
-async fn a_rank_that_a_host_gets_after_its_read_stays() {
-    let far = harness().await;
-    let far_url = serve(far.router.clone()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let local = with_host(
-        dir.path(),
-        &[("one", "1"), ("two", "2")],
-        &far_url,
-        RUNS_OUT * 8,
-    )
-    .await;
-    let gate = Arc::new(tokio::sync::Mutex::new(()));
-    let held = gate.clone();
-    let gateway = Gateway::start(move |id| match id {
-        "stub:one" | "stub:two" => Reply::Held(held.clone(), "balanced"),
-        _ => Reply::Refuse,
-    })
-    .await;
-    gateway.select(&local).await;
-    let closed = gate.lock().await;
-
-    tokio::join!(refresh(&local), async {
-        // The questions go out after the host's models are read.
-        eventually(TIMEOUT, "the questions", || async {
-            gateway.asked().contains(&"stub:one".to_string())
-        })
-        .await;
-        far.store
-            .set_model_rank("stub:one", Some(ModelRank::Local))
-            .await
-            .unwrap();
-        drop(closed);
-    });
-
-    assert_the_host_keeps_its_rank(&local, &far).await;
-    local.state.hosts.shutdown().await;
-}
-
-/// A host of an older version refuses `keep_rank`. It gets the rest of the
-/// push, and no rank that could replace one of its own.
-#[tokio::test]
-async fn an_older_host_gets_no_automatic_rank() {
-    let far = harness().await;
-    let router = far.router.clone().layer(axum::middleware::from_fn(
-        |request: axum::extract::Request, next: axum::middleware::Next| async move {
-            if request.uri().path() != "/v1/models/sync" {
-                return next.run(request).await;
-            }
-            let (parts, body) = request.into_parts();
-            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-            if String::from_utf8_lossy(&body).contains("keep_rank") {
-                return (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    axum::Json(json!({"error": {
-                        "code": "invalid_request",
-                        "message": "unknown field `keep_rank`",
-                    }})),
-                )
-                    .into_response();
-            }
-            next.run(axum::extract::Request::from_parts(parts, body.into()))
-                .await
-        },
-    ));
-    let far_url = serve(router).await;
-    let dir = tempfile::tempdir().unwrap();
-    let local = with_host(dir.path(), &[("one", "1")], &far_url, RUNS_OUT * 8).await;
-    let gateway = Gateway::start(|_| Reply::Rank("balanced")).await;
-    gateway.select(&local).await;
-
-    refresh(&local).await;
-    local
-        .store
-        .set_model_enabled("unlisted:off", false)
-        .await
-        .unwrap();
-
-    eventually(TIMEOUT, "the rest of the push", || async {
-        far.store
-            .disabled_models()
-            .await
-            .unwrap()
-            .contains("unlisted:off")
-    })
-    .await;
-    assert_eq!(far.store.model_ranks().await.unwrap().get("stub:one"), None);
-    local.state.hosts.shutdown().await;
-}
-
-/// How [`without_models`] answers `GET /v1/models`.
-#[derive(Clone, Copy)]
-enum Models {
-    Hang,
-    Fail,
-}
-
-/// The router of `host`, with no answer for its models. `reads` counts them.
-fn without_models(host: &Harness, reads: Arc<AtomicUsize>, models: Models) -> axum::Router {
+/// The router of `host`, which never answers for its models. `reads` counts
+/// the requests for them.
+fn without_models(host: &Harness, reads: Arc<AtomicUsize>) -> axum::Router {
     host.router.clone().layer(axum::middleware::from_fn(
         move |request: axum::extract::Request, next: axum::middleware::Next| {
             let reads = reads.clone();
             async move {
-                if request.uri().path() != "/v1/models" {
-                    return next.run(request).await;
+                if request.uri().path() == "/v1/models" {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
                 }
-                reads.fetch_add(1, Ordering::SeqCst);
-                match models {
-                    Models::Hang => std::future::pending().await,
-                    Models::Fail => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-                }
+                next.run(request).await
             }
         },
     ))
@@ -718,7 +588,7 @@ async fn with_host(
     dir: &std::path::Path,
     models: &[(&str, &str)],
     url: &str,
-    model_ranking: std::time::Duration,
+    model_ranking: Duration,
 ) -> Harness {
     let stub = offering(dir, models);
     let home = registry_home_as(&stub, "stub");
@@ -749,4 +619,58 @@ async fn with_host(
     })
     .await;
     local
+}
+
+#[tokio::test]
+async fn the_ranking_ends_at_its_time_limit_while_the_store_stalls() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = RUNS_OUT * 4;
+    let h = daemon(
+        dir.path(),
+        &[("silent", "1"), ("quick", "2")],
+        Timeouts {
+            model_ranking: limit,
+            ..Timeouts::default()
+        },
+    )
+    .await;
+    let gate = Arc::new(tokio::sync::Mutex::new(()));
+    let held = gate.clone();
+    let gateway = Gateway::start(move |id| match id {
+        "stub:silent" => Reply::Hang,
+        _ => Reply::Held(held.clone(), "fast"),
+    })
+    .await;
+    gateway.select(&h).await;
+    let closed = gate.lock().await;
+
+    let refreshed = refresh_at_the_limit(&h, &gateway, limit);
+    let stall = async {
+        eventually(TIMEOUT, "both questions", || async {
+            gateway.asked().len() == 2
+        })
+        .await;
+        // Another writer holds the database: no write of the daemon ends.
+        let database =
+            sqlx::SqlitePool::connect(&format!("sqlite://{}", h.at("test.db").display()))
+                .await
+                .unwrap();
+        let mut connection = database.acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        drop(closed);
+        connection
+    };
+    let ((), mut connection) = tokio::join!(refreshed, stall);
+    sqlx::query("ROLLBACK")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ranks(&h).await,
+        [("stub:silent".into(), None), ("stub:quick".into(), None)]
+    );
 }

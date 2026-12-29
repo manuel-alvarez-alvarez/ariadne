@@ -95,10 +95,6 @@ pub struct SyncModelEntry {
     )]
     #[schema(value_type = Option<ModelRank>, nullable = true)]
     pub rank: Option<Option<ModelRank>>,
-    /// Store `rank` only where this daemon has no rank for the model. The
-    /// source sets it on a rank that no user gave (011).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_rank: bool,
     /// Whether the model is on. Absent = unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,

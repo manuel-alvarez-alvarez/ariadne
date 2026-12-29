@@ -2,7 +2,9 @@
 //! refresh (011).
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
+use anyhow::Context as _;
 use futures_util::future::{BoxFuture, FutureExt, join_all};
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
@@ -32,18 +34,30 @@ const CRITERIA: [(ModelRank, &str); 3] = [
     ),
 ];
 
-/// The ranks for the models of this daemon and of each ready host that have
-/// none, and the end of the time limit, which the write of the ranks keeps
-/// too. Empty with no default decision model. It ends at the time limit, with
-/// the answers it has by then.
-pub(crate) async fn rank_unranked(
-    state: &AppState,
-) -> anyhow::Result<(Vec<(String, ModelRank)>, Instant)> {
+/// Give each model of this daemon and of each ready host that has no rank
+/// one from the default decision model. Nothing without such a model. The
+/// whole ranking, the write of the ranks included, ends at one time limit.
+pub(crate) async fn rank_unranked(state: &AppState) -> anyhow::Result<()> {
     let limit = state.hosts.timeouts().model_ranking;
     let start = Instant::now();
+    timeout_at(start + limit, async {
+        // The last tenth is for the write of the answers there are by then.
+        let ranks = ranks(state, start, limit * 9 / 10).await?;
+        crate::http::add_model_ranks(state, ranks).await
+    })
+    .await
+    .context("the ranking passed its time limit")?
+}
+
+/// The ranks that the decision model gives by `start + limit`.
+async fn ranks(
+    state: &AppState,
+    start: Instant,
+    limit: Duration,
+) -> anyhow::Result<Vec<(String, ModelRank)>> {
     let deadline = start + limit;
     let Some((gateway, model)) = state.store.default_decision_model().await? else {
-        return Ok((Vec::new(), deadline));
+        return Ok(Vec::new());
     };
     let gateway = state.store.get_ai_gateway(&gateway).await?;
     // A host that does not answer leaves half the time for the questions.
@@ -61,8 +75,7 @@ pub(crate) async fn rank_unranked(
         .iter()
         .filter(|entry| seen.insert(entry.id.clone()))
         .map(|entry| ask(&gateway, &model, entry, deadline));
-    let ranks = join_all(questions).await.into_iter().flatten().collect();
-    Ok((ranks, deadline))
+    Ok(join_all(questions).await.into_iter().flatten().collect())
 }
 
 /// The models of this daemon, then those of each ready host that answers by
