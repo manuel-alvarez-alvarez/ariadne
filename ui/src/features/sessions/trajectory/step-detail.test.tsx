@@ -259,6 +259,28 @@ it("draws a command as its command and its output", async () => {
   within(detail).getByText("exit code 0")
 })
 
+it("names the signal that ended a command and says that its output was cut", async () => {
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: {
+      type: "command",
+      command: "npm test",
+      output: "the end",
+      signal: "SIGKILL",
+      truncated: true,
+    },
+  }
+
+  fireEvent.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  await waitFor(() => within(detail).getByText("signal SIGKILL"))
+  within(section(detail, "output (its end)")).getByText("the end")
+})
+
 it("draws an edit as a diff with line numbers and language colours", async () => {
   let tool = {} as ToolStep
   renderTurn((turnId) => {

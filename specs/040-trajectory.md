@@ -1,7 +1,7 @@
 ---
 id: trajectory
 status: current
-updated: 2026-11-28
+updated: 2026-12-29
 areas: [api, core, daemon, store]
 commits: []
 tests:
@@ -476,9 +476,13 @@ Out:
       input's `cwd`, `workdir` or `working_directory`; `output`, the
       call's output text (rule 51); `exit_code`, the
       `rawOutput`'s `exit_code`, `exitCode` or `metadata.exit`, else
-      `_meta.terminal_exit.exit_code`; and `truncated`. An output longer
+      `_meta.terminal_exit.exit_code`; `signal`, the
+      `_meta.terminal_exit.signal`, absent where the agent names none; and
+      `truncated`. Where the input names no directory, `cwd` is
+      `_meta.terminal_info.cwd`. An output longer
       than one megabyte keeps its last megabyte, where the result and the
-      errors are, and `truncated` is true.
+      errors are, and `truncated` is true. `truncated` is also true where
+      the output is the terminal's and the runtime cut it (021, rule 7).
       Remove a code fence that wraps the whole output, including an empty fenced block.
       Treat CRLF as a line ending.
       On each line, keep the text after its last remaining carriage return.
@@ -513,7 +517,11 @@ Out:
       the query of a title `Search for '<query>'` or `Search for '<query>'
       in <path>`, as Codex names a search it ran in a shell; and the output
       text. `fetch` is `fetch`: the input's `url`, and the output text.
-    - Every other kind is `generic`: the call's content blocks, with a
+    - A call of every other kind that runs in a terminal is `command`, by
+      the rules of `execute`. It runs in a terminal where its content has a
+      `terminal` entry, or its `_meta` has `terminal_info`,
+      `terminal_output`, `terminal_output_delta` or `terminal_exit`.
+    - Every other call is `generic`: the call's content blocks, with a
       `blob` URL that names the event that last set the content.
     - `language` is the name the web console's highlighter knows for the
       file's extension, such as `rust` or `typescript`, or none.
@@ -764,6 +772,11 @@ Out:
     `detail.rs::an_edit_gives_each_file_its_texts_its_diff_and_its_language`,
     `detail.rs::a_read_gives_its_path_first_line_language_and_text` and
     `detail.rs::a_search_and_a_fetch_give_their_subject_and_their_result`.
+    A call of another kind that runs in a terminal is a command with its
+    directory, output and signal, and output over the limit says it was cut
+    (rules 50, 51):
+    `tests/it/acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`
+    and `::terminal_output_over_one_megabyte_keeps_its_end`.
 52. A call's events end with its turn and leave out other calls, and a
     long call loads its opener and its newest updates (rule 49):
     `detail.rs::a_call_ends_at_the_end_of_its_turn_and_skips_other_calls` and

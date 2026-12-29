@@ -263,6 +263,7 @@ pub(crate) fn detail_of(
             url: field(&input, &["url"]),
             text: output_of(&acp),
         }),
+        _ if has_terminal(&acp) => command_detail(&acp, &input, &step.title),
         _ => ToolDetailDto::Generic(GenericDetailDto {
             content: call_blocks(&acp, session_id, &content_event),
         }),
@@ -307,20 +308,46 @@ fn command_detail(acp: &Value, input: &Value, title: &str) -> ToolDetailDto {
             acp.pointer("/_meta/terminal_exit/exit_code")
                 .and_then(Value::as_i64)
         });
-    let (output, truncated) = match output_of(acp).map(|text| super::steps::clean_output(&text)) {
+    // What the runtime already cut off the terminal's output counts only
+    // where the output shown is that one.
+    let (text, cut) = match reported_output(acp) {
+        Some(text) => (Some(text), false),
+        None => (
+            terminal_output(acp),
+            acp.pointer("/_meta/terminal_output/truncated") == Some(&Value::Bool(true)),
+        ),
+    };
+    let (output, truncated) = match text.map(|text| super::steps::clean_output(&text)) {
         Some(text) => {
             let (text, truncated) = tail(text, OUTPUT_BYTES);
-            (Some(text), truncated)
+            (Some(text), truncated || cut)
         }
         None => (None, false),
     };
     ToolDetailDto::Command(CommandDetailDto {
         command: command.unwrap_or_else(|| title.to_string()),
-        cwd: field(input, &["cwd", "workdir", "working_directory"]),
+        cwd: field(input, &["cwd", "workdir", "working_directory"])
+            .or_else(|| string_at(acp, "/_meta/terminal_info/cwd")),
         output,
         exit_code,
+        signal: string_at(acp, "/_meta/terminal_exit/signal"),
         truncated,
     })
+}
+
+/// Whether the call runs in a terminal: a `terminal` entry of its content,
+/// or what the agent says of one in `_meta`. A later content can replace the
+/// entry, and `_meta` still holds the terminal then.
+fn has_terminal(acp: &Value) -> bool {
+    entries(acp).any(|entry| string_at(entry, "/type").as_deref() == Some("terminal"))
+        || [
+            "terminal_info",
+            "terminal_output",
+            "terminal_output_delta",
+            "terminal_exit",
+        ]
+        .iter()
+        .any(|key| acp.get("_meta").and_then(|meta| meta.get(key)).is_some())
 }
 
 /// The last `limit` bytes of `text`, from a character boundary, and whether
@@ -432,12 +459,28 @@ fn file_detail(acp: &Value, input: &Value) -> ToolDetailDto {
     })
 }
 
-/// The text of what a call gave back, read by its type alone: the text of
-/// its content, else its `rawOutput` where that is text, a stdout and
-/// stderr pair or an object with an output text, else the output of its
-/// terminal. A structure with none of these is raw data, which only
-/// `raw=true` gives; a detail never writes it out as JSON.
+/// The text of what a call gave back: what the call reports, else the output
+/// of its terminal.
 fn output_of(acp: &Value) -> Option<String> {
+    reported_output(acp).or_else(|| terminal_output(acp))
+}
+
+/// The output of the call's terminal.
+fn terminal_output(acp: &Value) -> Option<String> {
+    [
+        "/_meta/terminal_output/data",
+        "/_meta/terminal_output_delta/data",
+    ]
+    .iter()
+    .find_map(|pointer| acp.pointer(pointer)?.as_str())
+    .map(str::to_string)
+}
+
+/// What a call reports of itself, read by its type alone: the text of its
+/// content, else its `rawOutput` where that is text, a stdout and stderr pair
+/// or an object with an output text. A structure with none of these is raw
+/// data, which only `raw=true` gives; a detail never writes it out as JSON.
+fn reported_output(acp: &Value) -> Option<String> {
     let texts: Vec<String> = entries(acp)
         .filter(|entry| string_at(entry, "/type").as_deref() == Some("content"))
         .filter_map(|entry| string_at(entry, "/content/text"))
@@ -466,13 +509,7 @@ fn output_of(acp: &Value) -> Option<String> {
             return Some(text.to_string());
         }
     }
-    [
-        "/_meta/terminal_output/data",
-        "/_meta/terminal_output_delta/data",
-    ]
-    .iter()
-    .find_map(|pointer| acp.pointer(pointer)?.as_str())
-    .map(str::to_string)
+    None
 }
 
 /// The query a search's title names, where its input names none: Codex

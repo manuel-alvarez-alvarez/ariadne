@@ -4298,6 +4298,8 @@ export interface components {
             exit_code?: number | null;
             /** @description What the command gave back, as far as it ran. */
             output?: string | null;
+            /** @description The signal that ended the command, where the agent names one. */
+            signal?: string | null;
             /** @description The output was longer than a detail carries: `output` holds its end. */
             truncated: boolean;
         };

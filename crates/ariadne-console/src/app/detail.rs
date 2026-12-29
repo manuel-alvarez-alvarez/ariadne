@@ -127,6 +127,9 @@ fn typed(
                 Some(code) => lines.push(said(&format!("exit {code}"), FAIL)),
                 None => {}
             }
+            if let Some(signal) = &command.signal {
+                lines.push(said(&wrap::clip(&format!("signal {signal}"), room), FAIL));
+            }
             lines
         }
         ToolDetailDto::Diff(diff) => {

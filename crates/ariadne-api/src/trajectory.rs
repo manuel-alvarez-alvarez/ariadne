@@ -816,6 +816,9 @@ pub struct CommandDetailDto {
     /// What the command gave back, as far as it ran.
     pub output: Option<String>,
     pub exit_code: Option<i64>,
+    /// The signal that ended the command, where the agent names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
     /// The output was longer than a detail carries: `output` holds its end.
     pub truncated: bool,
 }

@@ -2110,6 +2110,34 @@ fn style_of(buffer: &Buffer, text: &str) -> ratatui::style::Style {
 }
 
 #[tokio::test]
+async fn an_open_command_a_signal_ended_says_so_and_that_its_output_was_cut() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "the end",
+                   "exit_code": null, "signal": "SIGKILL", "truncated": true}),
+        )],
+        ..Stub::default()
+    };
+    let mut bash = call("c1", "t1", "Bash", "failed");
+    bash["subject"] = json!("cargo test");
+
+    let (_, screen) = opened(&mut stub, vec![bash], vec![key(KeyCode::Enter)]).await;
+
+    for said in [
+        "… the start of the output was cut",
+        "the end",
+        "signal SIGKILL",
+    ] {
+        assert!(
+            screen.iter().any(|row| row.trim() == said),
+            "{said}: {screen:#?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_open_command_shows_the_command_and_its_output_folded_then_whole() {
     let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let mut stub = Stub {

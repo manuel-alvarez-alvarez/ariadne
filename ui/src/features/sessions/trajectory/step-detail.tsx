@@ -26,7 +26,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { BracesIcon, CopyIcon } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -203,13 +203,7 @@ function DetailView({
       return (
         <>
           <Section name="command" code={detail.command} language="shell" fold={fold} />
-          {detail.cwd || (detail.exit_code !== null && detail.exit_code !== undefined) ? (
-            <p className="px-2 font-mono text-xs text-muted-foreground">
-              {detail.cwd ? <span>in {detail.cwd}</span> : null}
-              {detail.cwd && detail.exit_code != null ? <span aria-hidden> · </span> : null}
-              {detail.exit_code != null ? <span>exit code {detail.exit_code}</span> : null}
-            </p>
-          ) : null}
+          <CommandFacts cwd={detail.cwd} exitCode={detail.exit_code} signal={detail.signal} />
           {detail.output ? (
             <Section
               name={detail.truncated ? "output (its end)" : "output"}
@@ -268,6 +262,34 @@ function DetailView({
       )
     }
   }
+}
+
+/** Where a command ran and how it ended, in one line. */
+function CommandFacts({
+  cwd,
+  exitCode,
+  signal,
+}: {
+  cwd?: string | null
+  exitCode?: number | null
+  signal?: string | null
+}) {
+  const facts = [
+    cwd ? `in ${cwd}` : null,
+    exitCode != null ? `exit code ${exitCode}` : null,
+    signal ? `signal ${signal}` : null,
+  ].filter((fact) => fact !== null)
+  if (facts.length === 0) return null
+  return (
+    <p className="px-2 font-mono text-xs text-muted-foreground">
+      {facts.map((fact, index) => (
+        <Fragment key={fact}>
+          {index > 0 ? <span aria-hidden> · </span> : null}
+          <span>{fact}</span>
+        </Fragment>
+      ))}
+    </p>
+  )
 }
 
 /** Text by its kind: indented JSON where it parses whole as JSON, else Markdown. */

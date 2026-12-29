@@ -8781,6 +8781,13 @@
             ],
             "description": "What the command gave back, as far as it ran."
           },
+          "signal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The signal that ended the command, where the agent names one."
+          },
           "truncated": {
             "type": "boolean",
             "description": "The output was longer than a detail carries: `output` holds its end."
