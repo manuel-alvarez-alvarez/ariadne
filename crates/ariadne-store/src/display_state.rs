@@ -1,6 +1,7 @@
 //! What an ACP agent last said about its session, kept for display (021
 //! rule 24): the session modes, the config options, the agent's title for
-//! the session, its cost, the commands it offers and whether it steers.
+//! the session, its cost, the commands it offers, whether it steers and what its
+//! prompts can hold.
 //!
 //! The state belongs to one launch. A report from a launch that the session
 //! has replaced changes nothing, and the first report of a new launch starts
@@ -30,11 +31,21 @@ pub struct SessionDisplayState {
     /// Whether the agent takes a message into its running turn. None where
     /// the launch has not said.
     pub steering: Option<bool>,
+    /// What the agent takes in a prompt beside text and links.
+    pub prompt_capabilities: PromptCapabilities,
     /// Each mode or option a user chose that the agent has not confirmed:
     /// the pending ones, and the refused ones with their reason (021 rule 27).
     pub choices: Vec<SessionChoice>,
     /// Login methods in the console's JSON shape while an action is blocked.
     pub login: Option<Value>,
+}
+
+/// The `promptCapabilities` of an agent that the daemon uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PromptCapabilities {
+    pub image: bool,
+    pub embedded_context: bool,
 }
 
 /// One mode or config option a user chose.

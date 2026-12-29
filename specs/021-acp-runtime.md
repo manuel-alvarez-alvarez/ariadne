@@ -22,6 +22,7 @@ tests:
   - crates/ariadne-daemon/src/acp_subagents.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/send_now.rs
+  - crates/ariadne-daemon/tests/it/attachments.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
   - crates/ariadne-daemon/tests/it/agent_install.rs
   - crates/ariadne-daemon/src/acp.rs
@@ -697,8 +698,9 @@ it leaves nothing to delete.
     - The session row keeps a display state, which
       `Store::session_display_state` reads:
       `{mode {current_id, available}, config_options, title,
-      cost {amount, currency}, commands, steering}`. Rule 28 sets
-      `steering`. Each mode, option and command is
+      cost {amount, currency}, commands, steering,
+      prompt_capabilities {image, embedded_context}}`. Rule 28 sets
+      `steering`, and rule 29 sets `prompt_capabilities`. Each mode, option and command is
       the ACP JSON. The state is in the store, so it survives a daemon
       restart. `Store::reported_display_state` reads it as none where the
       current launch has reported none, so a reader tells an empty report
@@ -805,7 +807,8 @@ it leaves nothing to delete.
       value as `steering`, so a relay reconnect reads the last one.
     - An agent that steers gets `_session/steering` with
       `{sessionId, prompt, _meta: {steering: {idleBehavior:
-      "promptRequired"}}}`. `prompt` is the text alone, with no seat brief.
+      "promptRequired"}}}`. `prompt` is the text and its attachments
+      (rule 29), with no seat brief.
       One request is out at a time, so the messages keep their order.
     - The outcome `injected` or `startedNewTurn` stores the message as
       `user_message` with `{session_id, content, text, source: "console"}`.
@@ -838,9 +841,39 @@ it leaves nothing to delete.
       The queue does not survive a daemon restart, and neither does a message
       that interrupted a turn or whose turn ended before it went out.
     - A step briefing, a post, news and a scheduler nudge never steer.
+29. Console input can carry `attachments` (008 rule 12a). Each one goes to
+    the agent as an ACP content block that the agent supports.
+    - The runtime reads `agentCapabilities.promptCapabilities` from the
+      `initialize` result of each launch. The display state keeps `image` and
+      `embeddedContext` as `prompt_capabilities`. An absent one is false.
+    - The blocks follow the text block, in the order of the list. An input
+      with attachments and no text sends no text block.
+    - An image goes as `image`. An agent without `image` refuses the input.
+    - A file goes as `resource`, with its text and its `file:` URI, where the
+      agent has `embeddedContext`. The file must be UTF-8 text of at most
+      256 KiB, with no NUL byte.
+    - Every other file, and each directory, goes as `resource_link` with its
+      path as `name`, its `file:` URI, and the `size` of a file.
+    - The daemon that runs the agent reads the file when it accepts the
+      input. A later change of the file does not change a queued input.
+    - The blocks stay with the input while it is queued, when it steers, when
+      it becomes the next prompt (rule 28), and through a relay reconnect.
+    - `user_prompt_submit` and `user_message` store the blocks in `content`
+      after the text. The input limits keep each block below the 1 MB limit
+      of a stored block (rule 6).
 
 ## Acceptance criteria
 
+- Rule 29, the capabilities:
+  `crates/ariadne-daemon/tests/it/attachments.rs::the_session_state_gives_the_prompt_capabilities_of_the_agent`.
+- Rule 29, an image: `::a_queued_image_goes_out_after_the_text_and_shows_in_the_trajectory`;
+  `::an_image_goes_out_with_no_text`;
+  `::an_image_is_refused_where_the_agent_takes_none`.
+- Rule 29, a file: `::a_file_is_embedded_and_what_cannot_be_is_linked`;
+  `::a_file_is_linked_where_the_agent_embeds_no_context`.
+- Rule 29, a message sent now: `::a_steered_message_carries_its_attachments`;
+  `::a_message_that_becomes_the_next_prompt_keeps_its_attachments`;
+  `::a_reconnect_keeps_the_attachments_of_a_steered_message`.
 - Rule 28, steering: the capability, the request, one stored message in its
   place and one turn
   (`crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).

@@ -284,6 +284,21 @@ impl GitManager {
         Ok(parse_tree(&listing))
     }
 
+    /// Every tracked file of the checkout at `dir`, and every untracked one
+    /// that Git does not ignore, relative to `dir`. A tracked file can be
+    /// gone from the disk. A path that is not UTF-8 is left out.
+    pub(crate) async fn checkout_files(&self, dir: &Path) -> Result<Vec<String>> {
+        let args = ["ls-files", "-z", "--cached", "--others"];
+        let listing = self
+            .git_bytes(dir, &[&args[..], &["--exclude-standard"]].concat())
+            .await?;
+        Ok(listing
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .filter_map(|path| String::from_utf8(path.to_vec()).ok())
+            .collect())
+    }
+
     /// What stands at `path` in `commit`'s tree. `path` is a file name as
     /// Git holds it.
     pub(crate) async fn tree_entry(

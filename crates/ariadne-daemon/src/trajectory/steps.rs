@@ -559,6 +559,10 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
             _ => SendNow::Interrupt,
         };
     }
+    if let Some(capabilities) = display.get("prompt_capabilities") {
+        session.prompt_capabilities =
+            serde_json::from_value(capabilities.clone()).unwrap_or_default();
+    }
     let commands = display.get("commands");
     if commands.is_some() {
         session.commands = commands_in(commands);

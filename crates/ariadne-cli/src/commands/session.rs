@@ -297,6 +297,7 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
                     Some(&ConsoleInputRequest {
                         text,
                         delivery: Default::default(),
+                        attachments: Vec::new(),
                     }),
                 )
                 .await?;

@@ -185,6 +185,7 @@ fn scratch(session_id: &str) -> Fold {
             model: None,
             effort: None,
             send_now: Default::default(),
+            prompt_capabilities: Default::default(),
         },
     )
 }

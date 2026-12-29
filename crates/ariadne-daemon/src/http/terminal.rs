@@ -393,9 +393,15 @@ struct Posts {
 
 impl Host for Posts {
     async fn send(&self, text: String) -> Result<(), String> {
-        console::take_input(&self.state, &self.id, text, InputDelivery::Queue)
-            .await
-            .map_err(|error| error.body.error.message)
+        console::take_input(
+            &self.state,
+            &self.id,
+            text,
+            InputDelivery::Queue,
+            Vec::new(),
+        )
+        .await
+        .map_err(|error| error.body.error.message)
     }
 
     async fn answer(&self, question_id: &str, answer: AnswerQuestionRequest) -> Result<(), String> {

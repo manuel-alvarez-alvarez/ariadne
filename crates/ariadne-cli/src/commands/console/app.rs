@@ -274,6 +274,7 @@ impl Host for Posts<'_> {
                 Some(&ConsoleInputRequest {
                     text,
                     delivery: Default::default(),
+                    attachments: Vec::new(),
                 }),
             )
             .await
