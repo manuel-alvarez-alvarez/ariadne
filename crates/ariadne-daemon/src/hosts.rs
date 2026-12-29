@@ -406,21 +406,22 @@ impl Hosts {
     /// or hold changed. The scheduler reads the hold (009). The sample
     /// blocks, so it runs off the async runtime.
     pub async fn start_load(&self) {
-        let mut sampler = crate::host_load::Sampler::new(&self.0.cfg.root);
         // The first sample is in before this returns: the scheduler starts
         // after it and never reads a machine that has not been measured.
-        let Some(back) = self.sample_load(sampler).await else {
-            return;
-        };
-        sampler = back;
+        let mut sampler = self
+            .sample_load(crate::host_load::Sampler::new(&self.0.cfg.root))
+            .await;
         let hosts = self.clone();
         let task = tokio::spawn(async move {
             loop {
                 sleep(hosts.0.timeouts.host_check).await;
-                let Some(back) = hosts.sample_load(sampler).await else {
-                    return;
-                };
-                sampler = back;
+                // A sample that failed took its sampler with it. The next
+                // check makes a new one: paced work waits for a newer sample
+                // (009, rule 53).
+                let next = sampler
+                    .take()
+                    .unwrap_or_else(|| crate::host_load::Sampler::new(&hosts.0.cfg.root));
+                sampler = hosts.sample_load(next).await;
             }
         });
         self.0.tasks.lock().unwrap().push(task);
