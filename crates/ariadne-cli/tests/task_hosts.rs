@@ -37,6 +37,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         host: host.into(),
         host_daemon_id: String::new(),
         host_unreachable,
+        host_pending: false,
     })
     .unwrap()
 }
@@ -132,6 +133,23 @@ async fn a_far_task_adds_a_host_column_after_the_title() {
     );
     assert!(row(&stdout, "far-task").contains("build"));
     assert!(row(&stdout, "local-task").contains("local"));
+}
+
+#[tokio::test]
+async fn a_task_with_no_host_yet_adds_the_host_column() {
+    let mut pending = task("01B", "pending-task", "local", false);
+    pending["host_pending"] = json!(true);
+    let (endpoint, server) = daemon(
+        json!([task("01A", "local-task", "local", false), pending]),
+        registry("http://127.0.0.1:1"),
+    )
+    .await;
+    let (code, stdout, _) = ariadne(&endpoint, "local", &["task", "ls"]).await;
+    server.abort();
+    assert_eq!(code, Some(0));
+    assert_eq!(header(&stdout)[..3], ["ID", "TITLE", "HOST"]);
+    assert!(row(&stdout, "pending-task").contains("not chosen"));
+    assert!(!row(&stdout, "local-task").contains("not chosen"));
 }
 
 #[tokio::test]

@@ -60,6 +60,7 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         host: "local".into(),
         host_daemon_id: String::new(),
         host_unreachable: false,
+        host_pending: false,
     };
     let mut sessions: Vec<SessionEntryDto> = [
         ("dismissed-permission", "running"),

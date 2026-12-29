@@ -555,10 +555,11 @@ same binary also serves (013).
 57. The three commands run on the local daemon of `--endpoint`.
     `--host all` is a usage error for them.
 58. `task ls` carries a `HOST` column after `title` when one task of the
-    list has a `host` other than `local`. Without such a task the table keeps
-    the columns it has without `HOST`.
+    list has a `host` other than `local`, or has `host_pending`. Without such a
+    task the table keeps the columns it has without `HOST`.
 59. A task with `host_unreachable` true shows its host followed by
-    `(unreachable)` in the `HOST` column.
+    `(unreachable)` in the `HOST` column. A task with `host_pending` (037 rule
+    133) shows `not chosen` there and as the host of `task inspect`.
 60. `task ls --format json` carries `host` and `host_unreachable` on each
     task.
 61. With `--host all`, the `HOST` column is the daemon that answered, as rule
@@ -1039,12 +1040,16 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   `commands/query.rs::tests::a_host_moves_the_route_under_the_hosts_prefix`).
 
 - `task ls` carries a `HOST` column after `title` when one task of the list
-  runs on another host, and keeps its columns without one, rule 58
+  runs on another host or has no host yet, and keeps its columns without one,
+  rule 58
   (`crates/ariadne-cli/tests/task_hosts.rs::a_far_task_adds_a_host_column_after_the_title`,
+  `::a_task_with_no_host_yet_adds_the_host_column`,
   `::a_list_without_a_far_task_keeps_its_columns`).
 - A task with `host_unreachable` true shows `(unreachable)` after its host,
   rule 59
   (`crates/ariadne-cli/tests/task_hosts.rs::a_far_task_on_an_unreachable_host_is_marked`).
+- A task with no host yet shows `not chosen`, rule 59
+  (`commands/task.rs::a_task_with_no_host_yet_says_so`).
 - `task ls --format json` carries `host` and `host_unreachable` on each task,
   rule 60
   (`crates/ariadne-cli/tests/task_hosts.rs::json_carries_the_host_and_the_unreachable_flag_of_each_task`).

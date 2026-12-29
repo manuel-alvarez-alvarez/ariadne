@@ -4605,7 +4605,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host.
+             *     best eligible host when the task can start.
              */
             host?: string | null;
             repo_id: string;
@@ -4628,7 +4628,7 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host; a task with an `origin_task_id` stays on this
+             *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
              *     daemon. New remote tasks become worker drafts during planning. The
              *     source authorizes execution after finalization and dependencies.
              * @example worker
@@ -7169,6 +7169,12 @@ export interface components {
              *     `execution_owner` and `/v1/remote-tasks/protocol` give it.
              */
             host_daemon_id?: string;
+            /**
+             * @description True while the daemon has still to choose the host of a task that
+             *     names none. It chooses when the task can start, and `host` is `local`
+             *     until then.
+             */
+            host_pending?: boolean;
             /**
              * @description True while source progress is stale after host or event-stream loss.
              *     The source keeps the last acknowledged worker state.
