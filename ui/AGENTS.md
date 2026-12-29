@@ -334,6 +334,10 @@ query (`qk.hosts.list()`, `useHosts()`) writes those addresses, and so does
 the dispatcher on `host_updated`. A screen that is not host-aware yet passes
 `"local"` explicitly.
 
+A new read that reaches `git` or the forge, or reads a full list, goes into
+`src/api/slow-reads.ts`, and its query passes `signal` to the call (spec 015,
+rule 140).
+
 Paths, query parameters, bodies and responses are all typed from the generated
 schema. `unwrap` returns the response body and throws an `ApiError` carrying the
 daemon's `{error: {code, message, details}}` envelope — branch on `error.code`
@@ -724,9 +728,12 @@ The parts in `console/` are:
   permission on its way, and each permission the session showed. Write to it through
   `updateViewState`; a pane mounted again reads it back, so expand, collapse
   and a change of tab, which each mount a new pane, keep them.
-- `composer.tsx` is the composer row (the input box, suggestions, Send and
-  Stop, footer), and `composer-menu.tsx` the plus menu: the agent's commands
-  and the session actions. Switch and Resume are `SwitchSessionDialog` and
+- `composer.tsx` is the composer row (the input box, suggestions and
+  the send button, whose menu holds Queue, send now and Stop during a turn),
+  and `composer-menu.tsx` the plus menu: Attach image, the mode and the
+  options (`trajectory/session-settings.tsx`), the session actions and the
+  agent's commands. The row has those two buttons: put a new action in one of
+  the two menus. Switch and Resume are `SwitchSessionDialog` and
   `useResumeAction` from `../session-actions.tsx`, the same ones the session
   panel uses.
 - `status.tsx` draws the two status rows (`StatusRow` and `FactRow`, which

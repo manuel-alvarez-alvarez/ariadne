@@ -88,7 +88,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sqlx::migrate::Migrator;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::{Pool, Sqlite};
 use tokio::sync::mpsc;
 
@@ -156,6 +158,54 @@ pub async fn pre_squash_database(path: impl AsRef<Path>) -> Option<String> {
     let old = applied_elsewhere(&pool).await.ok()?;
     pool.close().await;
     old.then(|| pre_squash_message(path))
+}
+
+/// The version of the newest migration this release ships. A database whose
+/// references have passed the check records this version.
+fn latest_version() -> i64 {
+    MIGRATIONS.iter().map(|m| m.version).max().unwrap_or(0)
+}
+
+/// The version recorded by the last passing foreign key check, kept in
+/// `PRAGMA user_version`. A new database reads 0.
+async fn checked_version(connection: &mut SqliteConnection) -> Result<i64> {
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(connection)
+        .await?;
+    Ok(version)
+}
+
+/// Records `version` as checked. The caller passes a number this binary
+/// computed, never input, so the statement can format it in.
+async fn record_checked_version(connection: &mut SqliteConnection, version: i64) -> Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {version}"
+    )))
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Fails when `PRAGMA foreign_key_check` finds a reference with no row.
+async fn check_foreign_keys(connection: &mut SqliteConnection) -> Result<()> {
+    #[cfg(test)]
+    let _ = FOREIGN_KEY_CHECKS.try_with(|checks| checks.set(checks.get() + 1));
+    let violations = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(connection)
+        .await?;
+    if !violations.is_empty() {
+        return Err(StoreError::Invalid(
+            "migration left invalid references".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Checks run by the `Store::open` that the current task awaits. A test
+    /// scopes its own counter, so parallel tests never share one.
+    static FOREIGN_KEY_CHECKS: std::cell::Cell<usize>;
 }
 
 /// Whether `_sqlx_migrations` records a migration this release does not ship —
@@ -271,13 +321,14 @@ impl Store {
             .execute(&mut *connection)
             .await?;
         migrated.map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
-        let violations = sqlx::query("PRAGMA foreign_key_check")
-            .fetch_all(&mut *connection)
-            .await?;
-        if !violations.is_empty() {
-            return Err(StoreError::Invalid(
-                "migration left invalid references".into(),
-            ));
+        // The check runs until a pass records the newest shipped version. A
+        // new migration leaves an older version recorded, so its start checks.
+        // A check that failed leaves the version unrecorded, so the next start
+        // checks again rather than opening the broken database.
+        let latest = latest_version();
+        if checked_version(&mut connection).await? < latest {
+            check_foreign_keys(&mut connection).await?;
+            record_checked_version(&mut connection, latest).await?;
         }
         drop(connection);
 
@@ -436,5 +487,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod open_tests;
 #[cfg(test)]
 mod skill_tests;

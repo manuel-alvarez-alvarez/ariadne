@@ -372,7 +372,10 @@ it("cancels a turn of a remote session on its host and shows the host's stream r
     stream.emit("snapshot", aSnapshot([aTurn({ state: "running", ended_at: null, answer: [] })]))
   })
 
-  fireEvent.click(await screen.findByRole("button", { name: "Stop the turn" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Send options" }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Stop the turn" }))
 
   await waitFor(() =>
     expect(seen.some((request) => request.url.pathname.endsWith("/console/cancel"))).toBe(true),

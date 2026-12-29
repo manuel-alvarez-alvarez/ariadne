@@ -24,8 +24,8 @@
  * where row 2 does not show; here each of them is a fact of row 2, so row 1
  * never shows them.
  *
- * Row 2 starts with the menu of the mode and the options (015, rule 136),
- * and each choice that the agent has not confirmed has a line under it.
+ * Each choice of the mode or an option that the agent has not confirmed has a
+ * line under row 2 (015, rule 136). The plus menu makes those choices.
  *
  * The subtitle is the title the agent gave the session, and nothing else: the
  * session panel already shows its own heading.
@@ -35,7 +35,7 @@ import type { SessionStatus, TrajectorySnapshotDto } from "@/api"
 import { cachedShare, formatTokens } from "@/lib/format"
 
 import { FactRow, type StateWord, type StatusFact, StatusRow } from "../console/status"
-import { SessionChoices, SessionSettingsMenu } from "./session-settings"
+import { SessionChoices } from "./session-settings"
 
 type SessionState = TrajectorySnapshotDto["session"]
 
@@ -71,7 +71,7 @@ export function TrajectoryStatus({
   request,
   session,
   onKeys,
-  settings,
+  live,
 }: {
   status: SessionStatus
   turn?: { tools?: number; tool?: string; seconds?: number }
@@ -86,12 +86,8 @@ export function TrajectoryStatus({
   session?: SessionState
   /** Open the list of keys: `? keys` at the right edge of row 1. */
   onKeys: () => void
-  /** The menu of the mode and the options (015, rule 136); none once the session ended. */
-  settings?: {
-    open: boolean
-    onOpenChange: (open: boolean) => void
-    onChoose: (optionId: string | null, value: string) => void
-  }
+  /** An ended session shows no unconfirmed choice. */
+  live: boolean
 }) {
   const details = session ? detailFacts(session) : { left: [], right: [] }
   const second = details.left.length + details.right.length > 0
@@ -155,15 +151,8 @@ export function TrajectoryStatus({
         turn={turn}
         facts={facts}
       />
-      {second ? (
-        <div className="flex items-center gap-x-2">
-          {session && settings ? <SessionSettingsMenu session={session} {...settings} /> : null}
-          <div className="min-w-0 flex-1">
-            <FactRow left={details.left} right={details.right} />
-          </div>
-        </div>
-      ) : null}
-      {session && settings ? <SessionChoices session={session} /> : null}
+      {second ? <FactRow left={details.left} right={details.right} /> : null}
+      {session && live ? <SessionChoices session={session} /> : null}
     </div>
   )
 }

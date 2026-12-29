@@ -129,10 +129,11 @@ export function IssuesPage() {
   const issueQueries = useQueries({
     queries: visible.map((repository) => ({
       queryKey: qk.issues.list(repository.host, repository.id, assigned),
-      queryFn: () =>
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
         unwrap(
           api(repository.host).GET("/v1/repositories/{id}/issues", {
             params: { path: { id: repository.id }, query: { assigned } },
+            signal,
           }),
         ),
     })),

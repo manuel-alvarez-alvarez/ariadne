@@ -135,6 +135,7 @@ import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan
 import { caretRows, typedPrompts } from "./prompt-history"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
+import { settingsOf } from "./session-settings"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import { groupSteps } from "./step-groups"
 import {
@@ -368,9 +369,9 @@ function TrajectoryPane({
   tabRef.current = tab
   /** The live request is out of view of the tab that shows. */
   const [away, setAway] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
+  /** The plus menu: closed, open, or open on the mode and the options. */
+  const [menuOpen, setMenuOpen] = useState<boolean | "settings">(false)
   const [keysOpen, setKeysOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   /** Where the box stands in the prompt history, and the draft that Down brings back. */
   const historyAt = useRef<number | null>(null)
   const stash = useRef("")
@@ -500,6 +501,7 @@ function TrajectoryPane({
 
   const live = isLiveStatus(status)
   const sessionState = state.session
+  const settings = live && sessionState ? settingsOf(sessionState) : []
   const queued = sessionState?.queued ?? []
   useEffect(() => {
     if (sessionState) onSessionState?.(sessionState)
@@ -569,10 +571,11 @@ function TrajectoryPane({
   const mention = offers && !matching ? mentionAt(draft, cursor) : undefined
   const files = useQuery({
     queryKey: qk.sessions.files(host, sessionId, mention?.query ?? ""),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api(host).GET("/v1/sessions/{id}/console/files", {
           params: { path: { id: sessionId }, query: { query: mention?.query ?? "" } },
+          signal,
         }),
       ),
     enabled: mention !== undefined,
@@ -1584,8 +1587,8 @@ function TrajectoryPane({
     addFiles(dropped)
   }
 
-  const rootKeys = useRef({ onTranscriptKey, onDrop })
-  rootKeys.current = { onTranscriptKey, onDrop }
+  const rootKeys = useRef({ onTranscriptKey, onDrop, hasSettings: settings.length > 0 })
+  rootKeys.current = { onTranscriptKey, onDrop, hasSettings: settings.length > 0 }
   useEffect(() => {
     const el = root.current
     if (!el) return
@@ -1593,12 +1596,14 @@ function TrajectoryPane({
       if (event.key !== "Escape") return
       // A composition's own Escape ends the composition, and nothing else.
       if (event.isComposing || event.keyCode === 229) return
-      // A dialog open over the console takes Escape. Focus can stay in the
+      // A dialog or a menu open over the console takes Escape. Focus can stay in the
       // console for a frame after it opens; stopping the event then would keep
       // it open. The dialog of the expanded console holds the console, and is
       // not one of them.
-      const over = el.ownerDocument.querySelectorAll('[role="dialog"][data-open]')
-      if (Array.from(over).some((dialog) => !dialog.contains(el))) return
+      const over = el.ownerDocument.querySelectorAll(
+        '[role="dialog"][data-open], [role="menu"][data-open]',
+      )
+      if (Array.from(over).some((popup) => !popup.contains(el))) return
       event.preventDefault()
       event.stopPropagation()
       // ⌘Escape leaves the console for the pane's Close button, and closes nothing.
@@ -1633,7 +1638,7 @@ function TrajectoryPane({
       if (event.key !== "g" || !event.ctrlKey) return
       if (event.metaKey || event.altKey || event.shiftKey) return
       event.preventDefault()
-      setSettingsOpen(true)
+      if (rootKeys.current.hasSettings) setMenuOpen("settings")
     }
     // The cursor starts on the newest item, as the terminal's Tab gives it.
     const onFocus = (event: FocusEvent) => {
@@ -1673,6 +1678,10 @@ function TrajectoryPane({
       onOpenChange={setMenuOpen}
       commands={commands}
       onCommand={insertCommand}
+      settings={settings}
+      onSetting={chooseSetting}
+      onFiles={live ? addFiles : undefined}
+      noFiles={sessionState?.prompt_capabilities.image === true ? undefined : NO_IMAGES}
       onSwitch={session && canSwitch ? () => setSwitchOpen(true) : undefined}
       onResume={live ? undefined : () => resume.resume(sessionId)}
       resumePending={resume.pending}
@@ -1962,9 +1971,7 @@ function TrajectoryPane({
         picked={pickedSuggestion}
         attachments={attachments}
         refusal={refusal}
-        takesImages={sessionState?.prompt_capabilities.image === true}
         onImages={addImages}
-        onFiles={addFiles}
         onRemoveAttachment={removeAttachment}
         onChange={edit}
         onSelect={setCursor}
@@ -1993,11 +2000,7 @@ function TrajectoryPane({
         }
         session={sessionState}
         onKeys={() => setKeysOpen(true)}
-        settings={
-          live
-            ? { open: settingsOpen, onOpenChange: setSettingsOpen, onChoose: chooseSetting }
-            : undefined
-        }
+        live={live}
       />
       <KeysOverlay open={keysOpen} onOpenChange={setKeysOpen} />
       {session ? (

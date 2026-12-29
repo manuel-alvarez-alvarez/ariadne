@@ -466,7 +466,7 @@ Out: the daemon endpoints themselves (012).
 22. An input box posts a prompt as `{"text"}` to
     `POST /v1/sessions/{id}/console/input`: Enter sends it, and Shift+Enter
     adds a line. A failed post is kept, rule 22d. The box is disabled while
-    the session is not live. A running turn, as rule 99b says, shows a Stop control that posts
+    the session is not live. While a turn runs, as rule 99b says, the send options (rule 22g) hold Stop, which posts
     `POST /v1/sessions/{id}/console/cancel` with no body, and Escape inside
     the console cancels it too. A pending permission is answered as rule 93
     says
@@ -477,7 +477,10 @@ Out: the daemon endpoints themselves (012).
     newlines and pasted text to six lines, then scrolls inside. Send is an icon
     button with a tooltip at its right edge, aligned with its last line and never
     wrapping under it, disabled while the draft is blank with no attachment (rule
-    22j) or the session is not live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
+    22j) or the session is not live. The composer has two buttons and no other:
+    the plus menu (rule 22e) at its left edge, and Send at its right edge.
+    While a turn runs, Send opens the send options (rule 22g)
+    (`ui/src/features/sessions/console/composer.test.tsx::has the plus menu on the left and Send on the right, and no other button, while %s`). Enter sends and Shift+Enter adds a
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
@@ -490,8 +493,10 @@ Out: the daemon endpoints themselves (012).
     change of tab keep them, and a send that fails after the pane was
     replaced shows in the pane now mounted. A refused message with attachments
     goes back to the composer instead (rule 22m).
-22e. A plus menu beside the composer searches, by name and description, the
-    agent's commands (rule 23c) and these actions: Switch agent/model, where
+22e. A plus menu beside the composer searches, by name and description, these
+    entries, in this order: `Attach image` (rule 22l), while the session is
+    live; the mode and the options (rule 136); the session actions; and the
+    agent's commands (rule 23c). The session actions are Switch agent/model, where
     the session's goal is not cancelled; Resume, only while the session is
     not live; and `Copy loaded transcript (main)`, which copies the prompt and
     the answer of each turn the console has loaded, and nothing older. Switch and Resume are the session actions of
@@ -570,20 +575,40 @@ Out: the daemon endpoints themselves (012).
     `ui/src/features/sessions/console/form-questions.test.ts::reads each field of the schema with its choices as the agent wrote them`).
 22g. During a turn, Enter queues the message (rule 22), and ⌘Enter or
     Ctrl+Enter sends the draft now: the post carries `delivery: "now"`
-    (008, rule 12). A button beside Send does the same. It reads what the
-    session's `send_now` says: `steer`, or `interrupt and send` for
-    `interrupt`. Its title names the action and the chord. In a narrow console
-    its words are cut, and the input and each control stay inside
-    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
-    and the chord sends as Enter does. With a blank draft, the button sends
-    nothing, and the chord sends the first queued message now (rule 22i).
+    (008, rule 12). While a turn runs, the send button is named `Send options`, and a click
+    opens a menu that sends nothing by itself. Its items are `Queue`, which
+    does what Enter does; the send-now action; and `Stop the turn`. The
+    send-now item reads what the session's `send_now` says: `Steer`, or
+    `Interrupt and send` for `interrupt`. The agent does one of the two, so
+    the menu never shows both. Each item shows its key. After a pick the input
+    has the keyboard. An Escape while the menu is open closes it and
+    cancels no turn. A menu that is open when the turn ends holds `Send` alone.
+    An Escape there gives the keyboard to the send button, or to the input
+    where the draft is blank. The send button is one element in both states:
+    it keeps the keyboard when a turn starts or ends, and gives it to the
+    input where the end of the turn disables it. The menu closes when the session ends, and
+    stays closed when the session is live again.
+    In a narrow console the input and each control stay inside
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns the button sends,
+    and the chord sends as Enter does. With a blank draft, `Queue` and the send-now
+    item are disabled, and the chord sends the first queued message now (rule 22i).
     With no queued message, it sends nothing. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
     completes the command as Enter does (rule 23c). The Retry of a refused
     message (rule 22d) queues it
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::queues on Enter during a turn, and sends now on %s+Enter`,
-    `::names the send-now button after %s during a turn, and sends now on a click`,
-    `::shows no send-now button between turns, and Control+Enter then sends as Enter does`,
+    `::opens the send options during a turn, names send now after %s, and sends now on a click`,
+    `::queues the draft from the send options`,
+    `::offers only Send in open send options once the turn ends`,
+    `::cancels no turn on Escape while the send options are open`,
+    `::opens no send options of its own when an ended session is live again`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives %s the keyboard on Escape in send options that outlive the turn, %s`,
+    `::gives %s the keyboard when the turn ends %s`,
+    `::keeps the keyboard on the send button when a turn starts`,
+    `::sends from the button between turns with the key '%s', and opens no menu`,
+    `::names the send options in a tooltip`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives the input the keyboard after a pick in the send options, and the button on Escape`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows no send options between turns, and Control+Enter then sends as Enter does`,
     `::sends nothing now from an empty draft, and never a queued message again`,
     `::answers a pending permission on Control+Enter as on Enter`,
     `::completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing`,
@@ -645,10 +670,10 @@ Out: the daemon endpoints themselves (012).
     `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
     `::completes a path on a click, and says where no file matches`).
 22l. An image attaches by a paste in the composer, by a drop on the console, or
-    from the file dialog of the `Attach image` button, inside the message box.
+    from the file dialog of `Attach image` in the plus menu (rule 22e).
     A paste that also holds text pastes the text too. A dropped or chosen file
     that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
-    false, the button is disabled with the reason "This agent takes no images.",
+    false, the entry is disabled with the reason "This agent takes no images.",
     and a paste or a drop says the same, also for a drop with other files. The Tauri window leaves drops to the
     webview (`dragDropEnabled: false`)
     (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
@@ -656,7 +681,8 @@ Out: the daemon endpoints themselves (012).
     `::attaches a dropped image, and says why it takes no other file`,
     `::says why a chosen file that is no image is refused`,
     `::says that the agent takes no images when a drop mixes them with other files`,
-    `::disables the image control with a reason where the agent takes no image`,
+    `::opens the image file dialog from the plus menu`,
+    `::disables the image entry with a reason where the agent takes no image`,
     `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
 22m. A refused input shows its reason over the message box. It keeps the draft
     and its attachments: a refused message with attachments goes back to the
@@ -2749,7 +2775,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     terminal console says the same text (008, rule 57). The state word comes from the `session.status` of the
     trajectory, and from the status of the session row only until the first
     snapshot. `thinking` and `running` show only while
-    `session.running_turn_id` names a turn, and the composer shows Stop only
+    `session.running_turn_id` names a turn, and the send options with Stop show only
     then (rule 22). `waiting for you` shows in the warning colour while a
     permission or a question is open, whether a turn runs or not. The text
     of the tools is cut with an ellipsis and takes no more than half of the
@@ -3140,7 +3166,7 @@ content blocks that are not text.
        console shows Retry and Edit of a failed prompt, and `Jump to latest`,
        which carries a mark `New output` while output is unread.
      - The header shows Search, whose tooltip names the palette chord, and
-       Settings and the sidebar toggle. The composer's Send and Stop use it.
+       Settings and the sidebar toggle. The composer's plus and Send use it.
      - The settings dialog shows `Retry connection` and `Reset to default` as
        icon buttons. `Save address` and `Close` keep their words.
      - A tooltip opened by focus never keeps the pane open: Escape on an icon
@@ -3594,15 +3620,19 @@ content blocks that are not text.
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
-136. The status rows of the console change the mode and the config options of a
-     live session (021, rule 27).
-     - A button at the start of row 2 opens a menu: the mode first, then each
-       option that has values, each value as a radio item. `Ctrl+G` opens it
-       from the console. The arrow keys and Enter pick.
+136. The plus menu of the console (rule 22e) changes the mode and the config
+     options of a live session (021, rule 27), such as the model and the effort.
+     - It lists the mode first, then each option that has values, each with its
+       current value. An entry opens its values in place of the list, as radio
+       items under a `Back` button, with the keyboard on the current one.
+     - `Ctrl+G` opens the menu from the console, with the keyboard on the first
+       of these entries. It opens nothing where there is none. The arrow keys
+       and Enter pick.
+     - The status rows have no button for them.
      - A line under the rows shows each pending choice, and each refused one
        with its reason, the value that stays and `Dismiss`.
      - A value shows as current when the session state holds it.
-     - An ended session has no button.
+     - An ended session lists neither the mode nor an option.
 137. A session that waits for a login (021 rule 26) shows a login card above
     the input of its console, while the session is live and its session state
     has a `login`. The card closes when the state has no `login`.
@@ -3686,8 +3716,34 @@ content blocks that are not text.
     - A Skeleton shows in the toolbar until the comments are read. A failed
       read shows its error with a retry.
 
+140. The app has no more than 2 slow reads of one host in flight at a time.
+    The webview opens at most 6 connections to a host, and each stream holds
+    one, so a fast read always finds a free one. A slow read reaches `git` or
+    the forge, or reads a full list. `ui/src/api/slow-reads.ts` alone names
+    them, by route:
+    - full lists: `/v1/goals`, `/v1/sessions` (each page) and `/v1/tasks`;
+    - `git`: `diff`, `files` and `tree` of a task and of a pull request, and
+      `/v1/sessions/{id}/console/files`;
+    - forge: `/v1/pull-requests/{id}/comments`,
+      `/v1/repositories/{id}/issues` and
+      `/v1/repositories/{id}/pull-requests/{number}`.
+
+    Only a `GET` counts. The other slow reads wait, and start in the order
+    they were asked. A read holds its place until its whole body arrives, it
+    fails or it is cancelled. Each query passes its abort signal to its slow
+    read, so a cancelled read that waits leaves the queue and is never sent.
+    A fast read never waits. The duration of rule 6 includes the wait.
+
 ## Acceptance criteria
 
+- Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
+  `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
+  `::frees the place of a read when %s`, `::drops a read that is cancelled while it waits`,
+  `::never runs a read that is cancelled before it starts`,
+  `::leaves no listener on the signal of a read that ended`,
+  `::frees the place of a read that is cancelled in flight`,
+  `::never sends %s whose query is cancelled while it waits` and
+  `::never sends the review comments that close while they wait`.
 - Rule 139, the threads:
   `ui/src/features/tasks/review-threads.test.tsx::shows a thread of $of below its line, with each comment in order`,
   `::shows none for a task with no request, and asks the forge nothing`,
@@ -3701,7 +3757,6 @@ content blocks that are not text.
 - Rule 139, the read:
   `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
   `ui/src/events/dispatch.test.ts::reads the forge comments again on pull_requests_changed, and not for each move of a session`.
-
 - Rule 138:
   `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
   `::keeps the hosts it read under a warning when a refresh fails`,
@@ -4428,8 +4483,7 @@ content blocks that are not text.
   a newline, a composition and a paste (rule 22b)
   (`ui/src/features/sessions/console/composer.test.tsx::starts at one line, grows with its text to six lines, then scrolls inside`,
   `::sends with Enter and the Send control, and keeps a newline, a composition and a paste`,
-  `::offers Stop beside Send while a turn runs`,
-  `::draws Send and Stop as icons without a label, on a row that never wraps`).
+  `::has the plus menu on the left and Send on the right, and no other button, while %s`).
 - A form question draws its message, fields and choices as written, in every
   field kind (rule 22f)
   (`ui/src/features/sessions/console/form-card.test.tsx::draws one question at a time with large choice rows`,
@@ -5209,8 +5263,10 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
-- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
-  the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
+- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the mode and each option with its value, and posts the picked one`,
+  `::goes back from the values of an option to the whole menu`,
+  `::opens nothing with Ctrl+G where the session has no mode and no option`,
+  `::opens with Ctrl+G and picks a mode by keyboard`,
   `::shows a choice as pending until the agent confirms it` and
   `::shows why a choice was refused beside the value that stays`.
 
