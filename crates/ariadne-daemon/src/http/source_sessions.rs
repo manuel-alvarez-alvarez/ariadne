@@ -300,6 +300,14 @@ pub(super) async fn route(
         target.push('?');
         target.push_str(query);
     }
+    if suffix == "console/terminal" && ctx.actor != ariadne_core::Actor::User {
+        target.push(if request.uri().query().is_some() {
+            '&'
+        } else {
+            '?'
+        });
+        target.push_str(super::terminal::FOR_AGENT);
+    }
     if matches!(suffix, "trajectory/stream") {
         let stream = client
             .stream(&target)

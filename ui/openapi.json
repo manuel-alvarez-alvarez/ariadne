@@ -5738,7 +5738,7 @@
           "sessions"
         ],
         "summary": "A session's full-screen console as a terminal.",
-        "description": "Upgrades to a WebSocket. The client sends JSON text frames — a `resize`\nwith the terminal's columns and rows first and on every change, a `key`\nper key press, a `paste` per pasted text and a `mouse` per wheel step or\nclick (`TerminalClientMessage`) — and reads binary frames of terminal\nbytes that draw the console, plus a text frame carrying the session's\nstatus as the socket opens and as it ends (`TerminalServerMessage`).\nClosing the socket ends the console and leaves the session running; the\nsession ending, Ctrl-C twice or Ctrl-D close the socket.",
+        "description": "Upgrades to a WebSocket. The client sends JSON text frames — a `resize`\nwith the terminal's columns and rows first and on every change, a `key`\nper key press, a `paste` per pasted text and a `mouse` per wheel step or\nclick (`TerminalClientMessage`) — and reads binary frames of terminal\nbytes that draw the console, plus a text frame carrying the session's\nstatus as the socket opens and as it ends (`TerminalServerMessage`).\nClosing the socket ends the console and leaves the session running; the\nsession ending, Ctrl-C twice or Ctrl-D close the socket. Only the user may\nchange the mode or a config option here: the console refuses an agent's\nchoice.",
         "operationId": "console_terminal",
         "parameters": [
           {

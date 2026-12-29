@@ -726,7 +726,9 @@ it leaves nothing to delete.
     `POST /v1/sessions/{id}/config`, body `{option_id, value}`. A null
     `option_id` names the mode.
     - Only the user may call it: an agent session gets `403`. A mode decides
-      which calls the agent approves by itself.
+      which calls the agent approves by itself. The console of
+      `GET /v1/sessions/{id}/console/terminal` refuses the choice of an agent
+      session too, also through the source of a far task (037).
     - The daemon answers `202`. A session with no running agent, an option
       the agent does not offer, or a value it does not offer gets `409`.
     - A choice of an option goes to the agent as
@@ -1250,7 +1252,10 @@ it leaves nothing to delete.
   (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
   says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
   user chooses, among what the agent offers
-  (`::only_the_user_chooses_and_only_what_the_agent_offers`).
+  (`::only_the_user_chooses_and_only_what_the_agent_offers`). The terminal
+  refuses an agent's choice
+  (`crates/ariadne-daemon/tests/it/acp_terminal.rs::an_agent_cannot_choose_a_mode_through_the_terminal`,
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session`).
 
 ## Known gap
 

@@ -3004,7 +3004,9 @@ export interface paths {
          *     bytes that draw the console, plus a text frame carrying the session's
          *     status as the socket opens and as it ends (`TerminalServerMessage`).
          *     Closing the socket ends the console and leaves the session running; the
-         *     session ending, Ctrl-C twice or Ctrl-D close the socket.
+         *     session ending, Ctrl-C twice or Ctrl-D close the socket. Only the user may
+         *     change the mode or a config option here: the console refuses an agent's
+         *     choice.
          */
         get: operations["sessions_console_terminal"];
         put?: never;
