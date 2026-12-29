@@ -66,8 +66,11 @@ impl App {
     }
 
     /// The send of the first queued message: what the key that sends now does
-    /// on an empty box.
+    /// on an empty box. None goes while a question or a permission waits.
     pub(super) fn send_first_queued(&self) -> Action {
+        if self.question().is_some() || self.permission().is_some() {
+            return Action::None;
+        }
         match self.queued().first() {
             Some(message) => Action::SendQueued(message.id.clone()),
             None => Action::None,

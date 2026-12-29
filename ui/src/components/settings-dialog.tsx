@@ -13,6 +13,7 @@ import { toast } from "sonner"
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from "@/api"
 import { IconButton } from "@/components/icon-button"
 import { ReleaseUpdates } from "@/components/release-updates"
+import { TerminalSettings } from "@/components/terminal-settings"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -158,6 +159,7 @@ export function SettingsDialog({
                 onCheckedChange={setDiagnosticsEnabled}
               />
             </Field>
+            <TerminalSettings />
             <div className="border-t pt-4">
               <TunnelSettings open={open} />
             </div>

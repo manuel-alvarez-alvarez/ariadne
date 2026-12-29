@@ -889,7 +889,8 @@ it leaves nothing to delete.
       `sent_now`, so rule 30 still reports a loss. With no turn that runs, it
       goes to the front of the queue and stays listed. A login wait refuses it.
     - Console input with `delivery: "now"` while a turn runs does not wait.
-      Its entry is marked `sent_now` from the start, so no list holds it.
+      Its entry is marked `sent_now` from the start, so no list holds it. A
+      relay reconnect keeps the mark on the entry of each steering request.
     - A move changes the order of the queue in one step. A message that the
       agent took meanwhile refuses it.
     - A message that went out refuses each of the three with `409`. So does a
@@ -912,6 +913,9 @@ it leaves nothing to delete.
   `::a_queued_message_sent_now_that_the_session_loses_is_reported`.
 - Rule 31, input sent now is not listed:
   `::a_message_sent_now_into_a_running_turn_is_not_listed`.
+- Rule 31, a relay reconnect:
+  `::a_reconnect_does_not_list_a_steered_message_as_queued`;
+  `::a_reconnect_marks_the_entry_of_a_steered_message`.
 - Rule 31, a refusal: `::a_change_to_a_message_that_went_out_is_refused`.
 - Rule 31, the followers: `::the_trajectory_stream_carries_each_change_of_the_queue`.
 - Rule 29, the capabilities:
