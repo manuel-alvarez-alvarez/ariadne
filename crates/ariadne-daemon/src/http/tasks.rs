@@ -443,11 +443,20 @@ pub(super) async fn update(
         let goal = state.store.task_goal(&task).await?;
         check_dependencies(&goal, deps)?;
     }
-    // A task gets its host for the staffing it has: the two never cross.
-    let _placing = match req.agents.is_some() && state.store.task_unplaced(&id).await? {
+    // A task gets its host for what it holds: an edit and a placement never
+    // cross.
+    let placing = match state.store.task_unplaced(&id).await? {
         true => Some(state.placement.clone().lock_owned().await),
         false => None,
     };
+    // `source_tasks::forward` sends the edit of a far task to its worker. A
+    // task that has a reference here left this daemon after that look.
+    if let Some(reference) = state.store.source_task_reference(&id).await? {
+        return Err(ApiError::conflict(format!(
+            "the task went to host {} during the edit; send the edit again",
+            reference.host
+        )));
+    }
     let current = state.store.get_task(&id).await?;
     check_unsent_host(&state, &current).await?;
     if current.goal_id.is_none() && req.depends_on.as_ref().is_some_and(|d| !d.is_empty()) {
@@ -506,6 +515,10 @@ pub(super) async fn update(
         .filter(|d| current.goal_id.is_some() || !d.is_empty())
     {
         state.store.set_task_dependencies(&id, &deps).await?;
+    }
+    // The edit can name what a free host runs: look at the hosts again.
+    if placing.is_some() {
+        state.notify_scheduler(&id);
     }
     let task = state.store.get_task(&task.id).await?;
     Ok(Json(task_dto_of(&state.store, task).await?))

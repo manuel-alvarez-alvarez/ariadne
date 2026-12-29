@@ -46,15 +46,22 @@ impl Placements {
     }
 }
 
-/// The worker that places the tasks of this daemon.
+/// The worker that places the tasks of this daemon. It stops with its handle.
+#[must_use = "the worker stops when its handle is dropped"]
 pub struct Placer(JoinHandle<()>);
+
+impl Drop for Placer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 impl Placer {
     /// Stop the worker: the daemon is stopping. A send to a far host that
     /// this ends is given up at the next start.
-    pub async fn shutdown(self) {
+    pub async fn shutdown(mut self) {
         self.0.abort();
-        let _ = self.0.await;
+        let _ = (&mut self.0).await;
     }
 }
 

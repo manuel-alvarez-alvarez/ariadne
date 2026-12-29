@@ -4,20 +4,22 @@
 //! The goal's daemon of each test samples no machine, so `local` has no
 //! stats, and the harness's far daemon does only where a test says so.
 
-use std::time::Duration;
-
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto, PressureLevel};
 use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::{Actor, TaskStatus};
 use ariadne_daemon::http::placement::place_task;
+use ariadne_daemon::timeouts::Timeouts;
 use axum::http::StatusCode;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::common::{Harness, TIMEOUT, eventually, eventually_some, patch_json, post, post_json};
+use crate::common::{
+    Harness, QUIET, TIMEOUT, eventually, eventually_some, patch_json, post, post_json,
+};
 use crate::far_tasks::{
-    Pair, activate, forge_repository, goal_on, host, pair, pair_limited, pair_on, task, task_body,
+    Pair, activate, forge_repository, goal_on, host, pair, pair_limited, pair_on, pair_timed,
+    pair_timeouts, task, task_body,
 };
 use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
@@ -25,9 +27,6 @@ use ariadne_api::repositories::RepositoryDto;
 /// The `[host_limits]` section that warns on any machine and holds none.
 const WARN: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { warn = 0 }\n\
                     swap_used_gb = {}\ndisk_free_gb = {}\n";
-
-/// The settle time of the hosts whose load a test records itself.
-const SETTLE: Duration = Duration::from_secs(60);
 
 /// `p`, with the goal's daemon listing the models of the far one, and a
 /// goal on a repository that both hold.
@@ -100,7 +99,8 @@ fn sample(h: &Harness, percent: f64, at: Instant) {
         "swap_used_gb": {}, "disk_free_gb": {},
     }))
     .unwrap();
-    h.launcher.cfg.load.record(stats, &limits, SETTLE, at);
+    let settle = h.timeouts.host_hold_settle;
+    h.launcher.cfg.load.record(stats, &limits, settle, at);
 }
 
 /// Wait until the goal's daemon reads host `far` as held, or not.
@@ -122,9 +122,10 @@ async fn far_held(p: &Pair, held: bool) {
 async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
     let p = pair_on(true).await;
     let (_, goal) = both(&p).await;
+    let settle = p.far.timeouts.host_hold_settle;
     let start = Instant::now();
     sample(&p.far, 95.0, start);
-    sample(&p.far, 1.0, start + SETTLE / 60);
+    sample(&p.far, 1.0, start + settle / 60);
     far_held(&p, true).await;
 
     let mut batch = Vec::new();
@@ -134,7 +135,7 @@ async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
     assert!(batch.iter().all(|task| task.host_pending));
     assert!(host(&p.local, "far").await.held, "far still settles");
 
-    sample(&p.far, 1.0, start + SETTLE * 2);
+    sample(&p.far, 1.0, start + settle * 2);
     far_held(&p, false).await;
     activate(&p.local, &goal).await;
     p.local.state.notify_scheduler_goal(&goal.id);
@@ -168,8 +169,9 @@ async fn a_task_waits_with_a_reason_while_every_host_is_held() {
     assert!(waits.host_pending);
     assert_eq!(waits.status, TaskStatus::Ready);
 
-    sample(&p.far, 1.0, start + SETTLE);
-    sample(&p.far, 1.0, start + SETTLE * 3);
+    let settle = p.far.timeouts.host_hold_settle;
+    sample(&p.far, 1.0, start + settle);
+    sample(&p.far, 1.0, start + settle * 3);
     far_held(&p, false).await;
     assert_eq!(placed(&p, &task).await, "far");
     assert_eq!(self::task(&p.local, &task.id).await.reason, None);
@@ -289,6 +291,78 @@ async fn an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_h
         .await
         .unwrap();
     let _: TaskDto = p.local.json(edit(&p.model), StatusCode::OK).await;
+}
+
+/// An edit that waits while the task goes to a far host changes neither copy,
+/// or both: the source and its worker never disagree.
+#[tokio::test]
+async fn an_edit_that_meets_the_send_of_its_task_never_changes_one_copy_alone() {
+    let p = pair().await;
+    let (_, goal) = both(&p).await;
+    let task = create(&p, &goal, "Before", json!({})).await;
+    let agents = task_body(&goal, "", &p.model, json!({}))["agents"].clone();
+    let path = format!("/v1/tasks/{}", task.id);
+
+    // The send is first in line for the placement, and the edit is after it.
+    let placing = p.local.state.placement.clone().lock_owned().await;
+    let mut send = Box::pin(
+        p.local
+            .send(post_json(&format!("{path}/move"), json!({"host": "far"}))),
+    );
+    assert!(tokio::time::timeout(QUIET, &mut send).await.is_err());
+    let mut edit = Box::pin(p.local.send(patch_json(
+        &path,
+        json!({"title": "After", "agents": agents}),
+    )));
+    assert!(tokio::time::timeout(QUIET, &mut edit).await.is_err());
+    drop(placing);
+    let ((sent, _), (edited, body)) = tokio::join!(send, edit);
+
+    assert_eq!(sent, StatusCode::OK);
+    // A slow machine can put the edit first, and then the send carries it.
+    let title = match edited {
+        StatusCode::CONFLICT => "Before",
+        StatusCode::OK => "After",
+        _ => panic!("{edited}: {}", String::from_utf8_lossy(&body)),
+    };
+    assert_eq!(self::task(&p.local, &task.id).await.title, title);
+    assert_eq!(self::task(&p.far, &task.id).await.title, title);
+}
+
+/// An edit of a task that waits for a host looks at the hosts again at once,
+/// not on the next pass of the scheduler.
+#[tokio::test]
+async fn an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again() {
+    let timeouts = Timeouts {
+        full_reconcile: TIMEOUT * 4,
+        ..pair_timeouts()
+    };
+    let p = pair_timed(true, None, timeouts).await;
+    let (_, goal) = both(&p).await;
+    let task = create(&p, &goal, "Waits", json!({})).await;
+    // The news of a held host wakes no placement, so only the edit does.
+    sample(&p.far, 95.0, Instant::now());
+    far_held(&p, true).await;
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    activate(&p.local, &goal).await;
+    p.local.notify(&task.id);
+    eventually(TIMEOUT, "the task waits for a host", async || {
+        self::task(&p.local, &task.id).await.reason.is_some()
+    })
+    .await;
+
+    p.local
+        .store
+        .set_model_enabled(&p.model, true)
+        .await
+        .unwrap();
+    let edit = patch_json(&format!("/v1/tasks/{}", task.id), json!({"title": "Again"}));
+    let _: TaskDto = p.local.json(edit, StatusCode::OK).await;
+    assert_eq!(placed(&p, &task).await, LOCAL_HOST);
 }
 
 /// Equal hosts tie by name, so `far` is first, and the task it then holds

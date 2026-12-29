@@ -118,6 +118,8 @@ pub(crate) struct Harness {
     /// The same instance the harness's own launcher drives its ACP runtime
     /// with (024), for a test about its shutdown.
     pub failure_diagnosis: ariadne_daemon::failure_diagnosis::FailureDiagnosis,
+    /// Runs beside the scheduler, and stops with this harness.
+    _placer: Option<http::placer::Placer>,
 }
 
 /// Stop this test home's relays even when an assertion fails.
@@ -677,9 +679,7 @@ impl HarnessBuilder {
             trajectories: Default::default(),
         };
         // The scheduler asks it for the host of each task that names none.
-        if sched.is_some() {
-            http::placer::start(&state);
-        }
+        let placer = sched.is_some().then(|| http::placer::start(&state));
         // Lazy: most tests never write behind the store's back, and a
         // connection opened for every harness in every binary is a hundred
         // file descriptors a full run has no use for.
@@ -701,6 +701,7 @@ impl HarnessBuilder {
             timeouts: self.timeouts,
             db,
             failure_diagnosis,
+            _placer: placer,
         };
         // A probe under full-suite load can run out its timeout: probe again
         // until the stub is accepted, so no test reads a timed-out snapshot.

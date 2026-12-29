@@ -1223,7 +1223,10 @@ picker, the Hosts screen and one stream per host — is spec
      - A task that starts on the branches of its unfinished upstreams (001 rule 10) is placed
        on `local` only, where those branches are.
      - Once a task has its host, a retry does not choose again. Rule 135 moves it.
-     - An edit of the staffing gets the checks of rule 132 while the task has no host.
+     - An edit of the staffing gets the checks of rule 132 while the task has no host. An edit
+       and a placement run one at a time. An edit that waits while the task goes to a far host
+       answers `409` and changes neither copy. Each other edit makes the daemon look at the
+       hosts again.
 129. A host is eligible only when all of these are true: its `status` is `ready`; it is not
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
      staffed model, turned on. A far host also speaks the protocol of rule 101: it is a
@@ -1434,7 +1437,9 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_named_host_pins_the_task`, `::a_task_with_no_goal_and_no_host_is_placed_too`,
   `::a_linked_goal_places_each_task_but_the_one_with_an_origin_task`,
   `::creates_that_arrive_together_spread_over_the_hosts`,
-  `::an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_host`.
+  `::an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_host`,
+  `::an_edit_that_meets_the_send_of_its_task_never_changes_one_copy_alone`,
+  `::an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again`.
 - Rule 129: `placement.rs::a_held_host_gets_no_task`,
   `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,

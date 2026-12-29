@@ -56,9 +56,10 @@ const LS: &[Column] = &[
     col("branch", 40).rank(0),
 ];
 
-/// The columns of `task ls` when one task of the list runs on another host:
+/// The columns of `task ls` when one task of the list runs on another host,
+/// or has no host yet:
 /// [`LS`] with `HOST` after the title, which names the host of each task.
-const LS_FAR: &[Column] = &[
+const LS_HOST: &[Column] = &[
     col("id", UNCAPPED).id(),
     col("title", 48).title(),
     col("host", UNCAPPED).rank(5),
@@ -762,15 +763,15 @@ async fn listing(
     let tasks: Vec<TaskDto> = client.get_json(&path).await?;
     let tasks = visible(tasks, all, statuses, step);
     let now = chrono::Utc::now();
-    // A list with no far task keeps its columns: `HOST` appears only when a
-    // task of the list runs somewhere other than the daemon that answered.
-    let far = tasks.iter().any(|t| t.host != LOCAL_HOST);
+    // `HOST` appears only when a task of the list runs somewhere other than
+    // the daemon that answered, or has no host yet.
+    let hosts = tasks.iter().any(|t| t.host != LOCAL_HOST || t.host_pending);
     Listing::of(
         &tasks,
-        if far { LS_FAR } else { LS },
+        if hosts { LS_HOST } else { LS },
         |t| {
             let mut row = ls_row(t, now);
-            if far {
+            if hosts {
                 row.insert(2, host_cell(t));
             }
             row
