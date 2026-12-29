@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 
 use super::Github;
 use crate::forge::pulls::{CONVERSATION, FailedCheck, ForgeDetails, split_slug};
-use ariadne_store::NewPullRequestComment;
+use ariadne_store::{CommentSide, NewPullRequestComment};
 
 /// The conclusions of a check run that count as a failure.
 const FAILED: [&str; 5] = [
@@ -51,6 +51,10 @@ struct ReviewComment {
     path: Option<String>,
     line: Option<i64>,
     original_line: Option<i64>,
+    /// `LEFT` for a line before the change, `RIGHT` for one after it.
+    side: Option<String>,
+    /// `file` for a comment on the whole file, which never has a line.
+    subject_type: Option<String>,
     created_at: String,
     /// The review this comment belongs to: GitHub's own undocumented
     /// behavior answers a comment of a still-pending review here too, not
@@ -250,6 +254,12 @@ impl Github {
                 body: c.body,
                 path: c.path,
                 line: c.line.or(c.original_line),
+                side: match c.side.as_deref() {
+                    Some("LEFT") => Some(CommentSide::Old),
+                    Some("RIGHT") => Some(CommentSide::New),
+                    _ => None,
+                },
+                outdated: c.line.is_none() && c.subject_type.as_deref() != Some("file"),
                 in_reply_to: c.in_reply_to_id.map(review_comment_id),
                 created_at: c.created_at,
                 resolved,
@@ -266,6 +276,8 @@ impl Github {
                 body: c.body,
                 path: None,
                 line: None,
+                side: None,
+                outdated: false,
                 in_reply_to: None,
                 created_at: c.created_at,
                 resolved: false,
@@ -294,6 +306,8 @@ impl Github {
                 body: r.body,
                 path: None,
                 line: None,
+                side: None,
+                outdated: false,
                 in_reply_to: None,
                 created_at: at,
                 resolved: false,
@@ -544,6 +558,75 @@ sys.exit(1)
             details.comments.iter().all(|c| c.thread_id != "RT_1"),
             "a thread whose only comments were pending does not appear: {:?}",
             details.comments
+        );
+    }
+
+    /// GitHub names the side of a review comment, and answers a null `line`
+    /// for one it no longer places on the diff: the line it was written on
+    /// stays its `line`, and `outdated` says so. A comment on the whole file
+    /// has no line either, and is not outdated for that (026 rule 10).
+    #[tokio::test]
+    async fn a_review_comment_keeps_its_side_and_says_when_it_is_outdated() {
+        let dir = tempfile::tempdir().unwrap();
+        let pull = r#"{"number":1,"url":"https://github.com/acme/widgets/pull/1",
+            "title":"Fix widgets","author":{"login":"other"},"state":"OPEN","isDraft":false,
+            "headRefName":"fix","headRefOid":"abc",
+            "headRepository":{"url":"https://github.com/acme/widgets"},
+            "baseRefName":"main","statusCheckRollup":[],"reviewDecision":"",
+            "createdAt":"2026-10-01T00:00:00Z"}"#;
+        let comments = r#"[
+            {"id":1,"user":{"login":"alice"},"body":"on a deleted line","path":"a.rs",
+             "line":11,"original_line":11,"side":"LEFT","created_at":"2026-10-01T00:00:00Z"},
+            {"id":2,"user":{"login":"alice"},"body":"on a new line","path":"a.rs",
+             "line":12,"original_line":9,"side":"RIGHT","created_at":"2026-10-01T00:01:00Z"},
+            {"id":3,"user":{"login":"alice"},"body":"on a line that is gone","path":"a.rs",
+             "line":null,"original_line":7,"side":"RIGHT","subject_type":"line",
+             "created_at":"2026-10-01T00:02:00Z"},
+            {"id":5,"user":{"login":"alice"},"body":"on the whole file","path":"a.rs",
+             "line":null,"original_line":null,"side":"RIGHT","subject_type":"file",
+             "created_at":"2026-10-01T00:02:30Z"}
+        ]"#;
+        let talk = r#"[{"id":4,"user":{"login":"alice"},"body":"on the conversation",
+            "created_at":"2026-10-01T00:03:00Z"}]"#;
+        let github = github(
+            dir.path(),
+            &[
+                (&["pr", "view"], pull),
+                (&["api", "repos/acme/widgets/pulls/1/comments"], comments),
+                (&["api", "repos/acme/widgets/issues/1/comments"], talk),
+                (&["api", "repos/acme/widgets/pulls/1/reviews"], "[]"),
+                (
+                    &["api", "graphql"],
+                    r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}"#,
+                ),
+                (
+                    &["api", "repos/acme/widgets/commits/abc/check-runs"],
+                    r#"{"check_runs": []}"#,
+                ),
+                (
+                    &["api", "repos/acme/widgets/compare/main...abc"],
+                    r#"{"behind_by": 0}"#,
+                ),
+            ],
+        );
+        let details = github
+            .details("github.com/acme/widgets", 1, "me")
+            .await
+            .unwrap();
+        let places: Vec<_> = details
+            .comments
+            .iter()
+            .map(|c| (c.forge_id.as_str(), c.line, c.side, c.outdated))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("rc-1", Some(11), Some(CommentSide::Old), false),
+                ("rc-2", Some(12), Some(CommentSide::New), false),
+                ("rc-3", Some(7), Some(CommentSide::New), true),
+                ("rc-5", None, Some(CommentSide::New), false),
+                ("ic-4", None, None, false),
+            ]
         );
     }
 }

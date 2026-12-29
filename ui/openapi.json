@@ -14071,6 +14071,10 @@
             ],
             "format": "int64"
           },
+          "outdated": {
+            "type": "boolean",
+            "description": "A review comment the forge no longer places on a line of the change:\n`line` is then the one it was written on."
+          },
           "path": {
             "type": [
               "string",
@@ -14083,6 +14087,17 @@
           "resolved": {
             "type": "boolean",
             "description": "The forge reports the thread resolved."
+          },
+          "side": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnchorSide",
+                "description": "The side of the change `line` is of, `old` or `new`; null where the\nforge names none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "thread_id": {
             "type": "string",

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The Explain action of the worktree browser and the walkthrough beside it: the
- * steps of an explanation, each opening its file at its lines.
+ * The Explain action of the worktree browser and the steps of an explanation:
+ * a card for each, in the diff at its lines, and the bar that moves over them.
  */
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -12,6 +12,7 @@ import type { ExplanationDto } from "@/api"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
 import { aWorktree, stubWorktree, type WorktreeStub } from "@/test/worktree"
 import { WorktreeBrowser } from "./worktree-browser"
+import type { WorktreeSubject } from "./worktree-queries"
 
 const TASK_ID = "01JTASK0000000000000000001"
 const PREFIX = `/v1/tasks/${TASK_ID}`
@@ -78,23 +79,35 @@ function worktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
   })
 }
 
-function renderBrowser(stub: WorktreeStub) {
-  stubWorktree(PREFIX, stub)
-  return renderScreen(<WorktreeBrowser subject={{ kind: "task", id: TASK_ID, host: "local" }} />, {
+const TASK = { kind: "task", id: TASK_ID, host: "local" } as const
+const REQUEST = { kind: "pull_request", id: "pull-42", host: "local" } as const
+
+function renderBrowser(stub: WorktreeStub, subject: WorktreeSubject = TASK) {
+  stubWorktree(subject.kind === "task" ? PREFIX : `/v1/pull-requests/${subject.id}`, stub)
+  return renderScreen(<WorktreeBrowser subject={subject} />, {
     route: `/goals?task=${TASK_ID}&tab=diff`,
   })
 }
 
 const explain = () => screen.findByRole("button", { name: "Explain" })
-const walkthrough = () => screen.findByRole("region", { name: "Walkthrough" })
-/** The steps of the pane, without the anchors each one lists. */
-const stepsOf = (pane: HTMLElement) => [...pane.querySelectorAll("ol > li")] as HTMLElement[]
+const notice = () => screen.findByRole("region", { name: "Explanation" })
+const card = (name: string) => screen.findByRole("article", { name })
+const bar = () => screen.findByRole("group", { name: "Steps" })
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement
 const marked = () =>
   [...document.querySelectorAll(".cm-focusLine")].map((line) => line.textContent?.trim())
-const picked = (name: string) =>
-  screen.getByRole("button", { name }).getAttribute("aria-current") === "true"
+const picked = (name: string) => button(name).getAttribute("aria-current") === "true"
+/** Whether `first` is drawn above `second`. */
+const above = (first: Element, second: Element) =>
+  first.compareDocumentPosition(second) === Node.DOCUMENT_POSITION_FOLLOWING
 
-afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"))
+/** The element of each `scrollIntoView`, in order. */
+function stubScroll(): Element[] {
+  return vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {}).mock
+    .contexts as Element[]
+}
+
+afterEach(() => void vi.restoreAllMocks())
 
 it("starts an explanation of a task, then holds the action and links the explainer", async () => {
   const stub = worktree({ start: explanation({ status: "running", steps: [] }) })
@@ -102,7 +115,7 @@ it("starts an explanation of a task, then holds the action and links the explain
 
   fireEvent.click(await explain())
 
-  const pane = await walkthrough()
+  const pane = await notice()
   expect(within(pane).getByRole("status").textContent).toContain("Explaining the change")
   expect(stub.posted).toEqual([`${PREFIX}/explanations`])
   expect(((await explain()) as HTMLButtonElement).disabled).toBe(true)
@@ -125,7 +138,7 @@ it("starts an explanation of a pull request under its own route", async () => {
 
   fireEvent.click(await explain())
 
-  await walkthrough()
+  await notice()
   expect(stub.posted).toEqual(["/v1/pull-requests/pull-42/explanations"])
 })
 
@@ -159,97 +172,160 @@ it("offers a retry when the explanation cannot be read", async () => {
   )
   renderScreen(<WorktreeBrowser subject={{ kind: "task", id: TASK_ID, host: "local" }} />)
 
-  const pane = await walkthrough()
+  const pane = await notice()
   expect(within(pane).getByText(/the store is closed/)).toBeTruthy()
   expect(within(pane).getByRole("button", { name: /Retry|Try again/ })).toBeTruthy()
 })
 
-it("shows no pane for a change with no explanation", async () => {
+it("shows neither a notice nor a step bar for a change with no explanation", async () => {
   renderBrowser(worktree())
 
-  // The action shows once the `404` is read, so the pane had its answer too.
+  // The action shows once the `404` is read, so both had their answer too.
   await explain()
 
-  expect(screen.queryByRole("region", { name: "Walkthrough" })).toBeNull()
+  expect(screen.queryByRole("region", { name: "Explanation" })).toBeNull()
+  expect(screen.queryByRole("group", { name: "Steps" })).toBeNull()
 })
 
 it("counts one step in the singular", async () => {
   const [only] = explanation().steps
   renderBrowser(worktree({ explanation: explanation({ steps: only ? [only] : [] }) }))
 
-  expect(within(await walkthrough()).getByText("1 step")).toBeTruthy()
+  expect(within(await bar()).getByText("1 step")).toBeTruthy()
 })
 
-it("lists each step with its title, its Markdown body and its anchors", async () => {
-  renderBrowser(worktree({ explanation: explanation() }))
+it.each([
+  { of: "a task", subject: TASK },
+  { of: "a request", subject: REQUEST },
+])(
+  "shows a step of $of as a card above its first line, with no pane of steps",
+  async ({ subject }) => {
+    renderBrowser(worktree({ explanation: explanation() }), subject)
 
-  const pane = await walkthrough()
-  const steps = stepsOf(pane)
-  expect(steps).toHaveLength(2)
-  expect(
-    within(steps[0] as HTMLElement).getByRole("button", { name: "The new lines" }),
-  ).toBeTruthy()
-  expect(within(steps[0] as HTMLElement).getByText("replaces").tagName).toBe("STRONG")
-  expect(
-    within(steps[0] as HTMLElement).getByRole("button", { name: "src/a.ts:11-12" }),
-  ).toBeTruthy()
-  expect(
-    within(steps[1] as HTMLElement).getByRole("button", { name: "src/before.ts:2 (old)" }),
-  ).toBeTruthy()
+    const step = await card("The new lines")
+    expect(within(step).getByText("The new lines")).toBeTruthy()
+    expect(within(step).getByText("replaces").tagName).toBe("STRONG")
+    expect(step.closest(".cm-editor")).toBeTruthy()
+    expect(above(step, screen.getByText("added line"))).toBe(true)
+    expect(above(screen.getByText("keep"), step)).toBe(true)
+    // The card of another file is not on show, and no list holds it.
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    expect(screen.queryByText("The rename")).toBeNull()
+    expect(screen.queryByRole("region", { name: "Explanation" })).toBeNull()
+  },
+)
+
+it("shows the card of a step at each of its anchors", async () => {
+  const anchors = [
+    { path: "src/a.ts", start_line: 10, end_line: 10, side: "new" as const },
+    { path: "src/a.ts", start_line: 12, end_line: 12, side: "new" as const },
+    { path: "src/after.ts", start_line: 2, end_line: 2, side: "new" as const },
+  ]
+  renderBrowser(
+    worktree({ explanation: explanation({ steps: [{ title: "Wide", body: "All.", anchors }] }) }),
+  )
+
+  const [first, second, ...more] = await screen.findAllByRole("article", { name: "Wide" })
+  expect(more).toEqual([])
+  expect(above(first as Element, screen.getByText("keep"))).toBe(true)
+  expect(above(screen.getByText("added line"), second as Element)).toBe(true)
+  expect(above(second as Element, screen.getByText("more lines"))).toBe(true)
+
+  fireEvent.click(button("after.ts renamed from src/before.ts"))
+  await waitFor(() => expect(screen.getByText("inserted")).toBeTruthy())
+  expect(screen.getAllByRole("article", { name: "Wide" })).toHaveLength(1)
 })
 
-it("opens the first anchor of a step at its lines, and a renamed file by its old path", async () => {
-  renderBrowser(worktree({ explanation: explanation() }))
-  const pane = await walkthrough()
+it("shows the card above the file for a line the diff leaves out and a file with no diff", async () => {
+  const scrolled = stubScroll()
+  const at = (path: string, start_line: number) => [
+    { path, start_line, end_line: start_line, side: "new" as const },
+  ]
+  const steps = [
+    { title: "Far away", body: "Line 90.", anchors: at("src/a.ts", 90) },
+    { title: "Left alone", body: "Not changed.", anchors: at("README.md", 2) },
+  ]
+  renderBrowser(worktree({ explanation: explanation({ steps }) }))
 
-  fireEvent.click(within(pane).getByRole("button", { name: "The new lines" }))
-  await waitFor(() => expect(marked()).toEqual(["added line", "more lines"]))
+  const far = await card("Far away")
+  expect(far.closest(".cm-editor")).toBeNull()
+  expect(above(far, screen.getByText("keep"))).toBe(true)
 
-  fireEvent.click(within(pane).getByRole("button", { name: "The rename" }))
-  // Old line 2 is `second kept`, which is line 3 of the new file.
-  await waitFor(() => expect(marked()).toEqual(["second kept"]))
-  expect(picked("after.ts renamed from src/before.ts")).toBe(true)
+  fireEvent.click(button("Next step"))
+  await waitFor(() => expect(scrolled.at(-1)?.contains(far)).toBe(true))
+  fireEvent.click(button("Next step"))
+
+  const alone = await card("Left alone")
+  await waitFor(() => expect(scrolled.at(-1)?.contains(alone)).toBe(true))
+  const code = document.querySelector("[data-code-block]") as Element
+  expect(code.textContent).toContain("line two")
+  expect(above(alone, code)).toBe(true)
+})
+
+it("shows a step of no file above the file on show while the bar is on it", async () => {
+  const [first] = explanation().steps
+  const steps = [...(first ? [first] : []), { title: "In short", body: "The end.", anchors: [] }]
+  renderBrowser(worktree({ explanation: explanation({ steps }) }))
+  await card("The new lines")
+  expect(screen.queryByText("In short")).toBeNull()
+
+  fireEvent.click(button("Next step"))
+  fireEvent.click(button("Next step"))
+
+  expect(above(await card("In short"), await screen.findByText("keep"))).toBe(true)
+  expect(picked("a.ts modified")).toBe(true)
 })
 
 it("moves from step to step with Previous and Next, stopping at each end", async () => {
+  const scrolled = stubScroll()
   renderBrowser(worktree({ explanation: explanation() }))
-  const pane = await walkthrough()
-  const previous = within(pane).getByRole("button", { name: "Previous step" }) as HTMLButtonElement
-  const next = within(pane).getByRole("button", { name: "Next step" }) as HTMLButtonElement
-  const current = () =>
-    stepsOf(pane).findIndex((step) => step.getAttribute("aria-current") === "step")
-  expect(previous.disabled).toBe(true)
+  const steps = await bar()
+  expect(within(steps).getByText("2 steps")).toBeTruthy()
+  expect(button("Previous step").disabled).toBe(true)
 
-  fireEvent.click(next)
-  expect(current()).toBe(0)
-  expect(previous.disabled).toBe(true)
-  fireEvent.click(next)
-  expect(current()).toBe(1)
-  expect(next.disabled).toBe(true)
-  await waitFor(() => expect(marked()).toEqual(["second kept"]))
-  fireEvent.click(previous)
-  expect(current()).toBe(0)
+  fireEvent.click(button("Next step"))
+  expect(within(steps).getByText("Step 1 of 2")).toBeTruthy()
+  expect(button("Previous step").disabled).toBe(true)
   await waitFor(() => expect(marked()).toEqual(["added line", "more lines"]))
+  const first = await card("The new lines")
+  expect(first.getAttribute("aria-current")).toBe("step")
+  await waitFor(() => expect(scrolled.at(-1)?.contains(first)).toBe(true))
+
+  fireEvent.click(button("Next step"))
+  expect(within(steps).getByText("Step 2 of 2")).toBeTruthy()
+  expect(button("Next step").disabled).toBe(true)
+  // Old line 2 is `second kept`, which is line 3 of the renamed file.
+  await waitFor(() => expect(marked()).toEqual(["second kept"]))
+  expect(picked("after.ts renamed from src/before.ts")).toBe(true)
+  const second = await card("The rename")
+  expect(above(second, screen.getByText("second kept"))).toBe(true)
+  await waitFor(() => expect(scrolled.at(-1)?.contains(second)).toBe(true))
+
+  fireEvent.click(button("Previous step"))
+  expect(within(steps).getByText("Step 1 of 2")).toBeTruthy()
+  await waitFor(() => expect(picked("a.ts modified")).toBe(true))
 })
 
 it("opens a path:line reference of a body at that line, and leaves an unknown path as text", async () => {
-  const scrolled = vi.fn()
-  Object.defineProperty(Element.prototype, "scrollIntoView", {
-    configurable: true,
-    value: scrolled,
-  })
-  renderBrowser(worktree({ explanation: explanation() }))
-  const pane = await walkthrough()
-  expect(within(pane).queryByRole("button", { name: "nowhere.ts:3" })).toBeNull()
-  expect(within(pane).getByText("nowhere.ts:3").tagName).toBe("CODE")
+  const body = "See `README.md:2` and (src/before.ts:2) for why. Not `nowhere.ts:3`."
+  const anchors = [{ path: "src/a.ts", start_line: 11, end_line: 11, side: "new" as const }]
+  renderBrowser(
+    worktree({ explanation: explanation({ steps: [{ title: "Why", body, anchors }] }) }),
+  )
+  const step = await card("Why")
+  expect(within(step).queryByRole("button", { name: "nowhere.ts:3" })).toBeNull()
+  expect(within(step).getByText("nowhere.ts:3").tagName).toBe("CODE")
 
-  fireEvent.click(within(pane).getByRole("button", { name: "README.md:2" }))
+  // The old path of a renamed file opens the file, at the line of its old side.
+  fireEvent.click(within(step).getByRole("button", { name: "src/before.ts:2" }))
+  await waitFor(() => expect(marked()).toEqual(["second kept"]))
+  expect(picked("after.ts renamed from src/before.ts")).toBe(true)
+
+  fireEvent.click(button("a.ts modified"))
+  fireEvent.click(within(await card("Why")).getByRole("button", { name: "README.md:2" }))
   await waitFor(() =>
     expect(document.querySelector("[data-marked]")?.textContent?.trim()).toBe("line two"),
   )
-
-  fireEvent.click(within(pane).getByRole("button", { name: "src/a.ts:11" }))
-  await waitFor(() => expect(marked()).toEqual(["added line"]))
 })
 
 it("shows why an explanation failed, and explains again", async () => {
@@ -258,7 +334,7 @@ it("shows why an explanation failed, and explains again", async () => {
     start: explanation({ id: "explanation-2", status: "running", steps: [] }),
   })
   renderBrowser(stub)
-  const pane = await walkthrough()
+  const pane = await notice()
   expect(within(pane).getByText("the agent quit early")).toBeTruthy()
 
   fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
@@ -273,7 +349,7 @@ it("says the change moved where the head is not the one explained, and explains 
     start: explanation({ id: "explanation-2", status: "running", steps: [] }),
   })
   renderBrowser(stub)
-  const pane = await walkthrough()
+  const pane = await notice()
   expect(within(pane).getByText(/The change moved/)).toBeTruthy()
 
   fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
@@ -281,10 +357,24 @@ it("says the change moved where the head is not the one explained, and explains 
   expect(await screen.findByText(/Explaining the change/)).toBeTruthy()
 })
 
-it("shows neither a notice nor a pane it has no reason for", async () => {
-  renderBrowser(worktree({ explanation: explanation() }))
-  const pane = await walkthrough()
+it("moves to a step on the one blank line that replaced the text of a file", async () => {
+  const scrolled = stubScroll()
+  const blank = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-all the text
++
+`
+  const anchors = [{ path: "src/a.ts", start_line: 1, end_line: 1, side: "new" as const }]
+  const steps = [{ title: "Emptied", body: "Nothing is left.", anchors }]
+  renderBrowser(worktree({ diffs: { "src/a.ts": blank }, explanation: explanation({ steps }) }))
+  const step = await card("Emptied")
+  expect(step.closest(".cm-editor")).toBeTruthy()
+  expect(above(screen.getByText("all the text"), step)).toBe(true)
 
-  expect(within(pane).queryByText(/The change moved/)).toBeNull()
-  expect(within(pane).queryByRole("button", { name: "Explain again" })).toBeNull()
+  fireEvent.click(button("Next step"))
+
+  await waitFor(() => expect(scrolled.at(-1)?.contains(step)).toBe(true))
+  expect(document.querySelectorAll(".cm-focusLine")).toHaveLength(1)
 })

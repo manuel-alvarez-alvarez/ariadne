@@ -6320,10 +6320,16 @@ export interface components {
             kind: string;
             /** Format: int64 */
             line?: number | null;
+            /**
+             * @description A review comment the forge no longer places on a line of the change:
+             *     `line` is then the one it was written on.
+             */
+            outdated?: boolean;
             path?: string | null;
             pull_request_id: string;
             /** @description The forge reports the thread resolved. */
             resolved: boolean;
+            side?: components["schemas"]["AnchorSide"] | null;
             /**
              * @description The forge's thread or discussion; the conversation of the request
              *     is one thread.

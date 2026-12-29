@@ -1016,6 +1016,15 @@ pub struct CommentMark {
     pub escalated_after: Option<String>,
 }
 
+/// The side of a change a review comment's line is on (026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentSide {
+    /// The file before the change.
+    Old,
+    /// The file after the change.
+    New,
+}
+
 /// One comment on a pull request, as the forge holds it and the daemon's
 /// marks read beside it (026): a review comment on a line, a comment on the
 /// conversation, or the body of a review.
@@ -1033,6 +1042,11 @@ pub struct PullRequestComment {
     pub body: String,
     pub path: Option<String>,
     pub line: Option<i64>,
+    /// The side of the change `line` is of; `None` where the forge names none.
+    pub side: Option<CommentSide>,
+    /// A review comment the forge no longer places on a line of the change:
+    /// `line` is then the one it was written on.
+    pub outdated: bool,
     pub in_reply_to: Option<String>,
     /// When the forge says the comment was written.
     pub created_at: String,
