@@ -752,10 +752,9 @@ async fn a_reconnect_reports_a_queued_message_as_not_sent() {
 
     let runtime = held.restart().await;
 
-    eventually(TIMEOUT, "the notice", || async {
-        held.stored("notice").await.len() == 1
-    })
-    .await;
+    // Reported before the new daemon takes input, so that the report never
+    // meets a message that this daemon queues.
+    assert_eq!(held.stored("notice").await.len(), 1);
     assert_eq!(queued(&held).await, Vec::<String>::new());
     held.finish();
     runtime.kill_and_wait(&held.session.id).await;

@@ -870,7 +870,8 @@ it leaves nothing to delete.
       when the running turn takes it (rule 28).
     - A session that ends first stores a `notice` of severity `warning` for
       each entry, titled `A queued message was not sent`, with its text.
-    - A daemon that reconnects to a relay does the same for each entry. A
+    - A daemon that reconnects to a relay does the same for each entry,
+      before the session takes console input. A
       steering request of the running turn keeps its entry. A request that
       the turn took has no entry, also where another message has its text.
 

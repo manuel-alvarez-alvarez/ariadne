@@ -997,6 +997,8 @@ struct DriverIo {
     /// Console input to deliver to the turn that runs.
     now: mpsc::UnboundedReceiver<QueuedPrompt>,
     pending: Arc<AtomicUsize>,
+    /// [`Rpc::recovered`], as [`AcpRuntime::recover_queue`] read it.
+    recovered: Vec<(String, Vec<v1::ContentBlock>, Option<String>)>,
 }
 
 impl AcpRuntime {
@@ -2243,6 +2245,12 @@ impl AcpRuntime {
         let outbound = Outbound::default();
         let subagents = Subagents::default();
         let pending = Arc::<AtomicUsize>::default();
+        // Before the session takes input: a message this daemon queues is
+        // not one the old daemon lost.
+        let recovered = match relay.as_ref().and_then(|relay| relay.recovery.as_ref()) {
+            Some(history) => self.recover_queue(&launch, task_id.clone(), history).await,
+            None => Vec::new(),
+        };
         self.inner
             .running
             .lock()
@@ -2291,6 +2299,7 @@ impl AcpRuntime {
                         reports,
                         now: sent_now,
                         pending,
+                        recovered,
                     },
                     stopped,
                     queued,
@@ -2567,6 +2576,55 @@ impl AcpRuntime {
             .collect()
     }
 
+    /// Read what a reconnect takes over from the old daemon's queue (021
+    /// rule 30). The messages of the turn are asked again, each with its
+    /// entry. Every other entry went with the old daemon, and is reported.
+    async fn recover_queue(
+        &self,
+        launch: &AcpLaunch,
+        task_id: Option<String>,
+        history: &crate::acp_recovery::RecoveryHistory,
+    ) -> Vec<(String, Vec<v1::ContentBlock>, Option<String>)> {
+        let sink = EventSink {
+            effect: None,
+            runtime: self.clone(),
+            session_id: launch.session_id.clone(),
+            launch_id: launch.launch_id.clone(),
+            task_id,
+            agent_session: Arc::new(OnceLock::new()),
+            console: self.console_of(&launch.session_id),
+        };
+        let mut listed = self
+            .inner
+            .store
+            .session_display_state(&launch.session_id)
+            .await
+            .map(|state| state.queued)
+            .unwrap_or_default();
+        let recovered: Vec<_> = history
+            .steered()
+            .iter()
+            .map(|request| {
+                let (text, attachments) = steered_message(request);
+                // A message the turn took left the list then: an entry of
+                // its text is another one.
+                let at = listed
+                    .iter()
+                    .position(|message| message.text == text)
+                    .filter(|_| !was_taken(request));
+                let id = at.map(|at| listed.remove(at).id);
+                (text, attachments, id)
+            })
+            .collect();
+        let kept: Vec<&str> = recovered
+            .iter()
+            .filter_map(|(_, _, id)| id.as_deref())
+            .collect();
+        sink.report_unsent(&sink.agent_session_id(&launch.config), &kept)
+            .await;
+        recovered
+    }
+
     /// Drop a driver's own entry, and only its own: by the time a replaced
     /// driver gets here, the seat's entry is its successor's, and removing
     /// that one would kill the very agent the relaunch just started.
@@ -2757,6 +2815,7 @@ impl AcpRuntime {
                     rpc.questions = questions.clone();
                     rpc.now = io.now;
                     rpc.pending = io.pending;
+                    rpc.recovered = io.recovered;
                     rpc.effects = effects.clone();
                     rpc.reconnected = recovery.is_some();
                     rpc.default_mode = launch.default_mode;
@@ -2767,39 +2826,6 @@ impl AcpRuntime {
                     rpc.brief = rpc.seat_brief.clone();
                     let mut config = launch.config.clone();
                     if let Some(history) = &recovery {
-                        // The messages of the turn are asked again. Every
-                        // other one went with the old daemon's queue.
-                        let session = rpc.sink.agent_session_id(&launch.config);
-                        let mut listed = rpc
-                            .sink
-                            .runtime
-                            .inner
-                            .store
-                            .session_display_state(&launch.session_id)
-                            .await
-                            .map(|state| state.queued)
-                            .unwrap_or_default();
-                        rpc.recovered = history
-                            .steered()
-                            .iter()
-                            .map(|request| {
-                                let (text, attachments) = steered_message(request);
-                                // A message the turn took left the list
-                                // then: an entry of its text is another one.
-                                let at = listed
-                                    .iter()
-                                    .position(|message| message.text == text)
-                                    .filter(|_| !was_taken(request));
-                                let id = at.map(|at| listed.remove(at).id);
-                                (text, attachments, id)
-                            })
-                            .collect();
-                        let kept: Vec<&str> = rpc
-                            .recovered
-                            .iter()
-                            .filter_map(|(_, _, id)| id.as_deref())
-                            .collect();
-                        rpc.sink.report_unsent(&session, &kept).await;
                         let pending = history.pending_prompt();
                         let had_prompt = history
                             .requests
