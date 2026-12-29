@@ -14,7 +14,7 @@ use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 
 use ariadne_api::agents::{AcpAgentDto, AcpAgentStatus, AgentOperationPhase, AgentOperationState};
 use ariadne_api::stream::DomainEvent;
@@ -1500,6 +1500,54 @@ async fn an_upgrade_replaces_the_record_after_its_probe_passes() {
     assert!(models.iter().any(|model| model["id"] == "goose:new-model"));
     let session = launch(&h, "goose").await.unwrap();
     runs(&new, &session).await;
+}
+
+/// The list reads more than one thing, and a whole upgrade, or its end, can
+/// come between two. The read is held after it read the old record.
+#[tokio::test]
+async fn a_list_read_that_an_upgrade_ends_inside_answers_the_new_version() {
+    let (_dir, stub) = stub(script());
+    for read_starts_before_the_upgrade in [true, false] {
+        let gate = Arc::new(Semaphore::new(0));
+        let archives = Archives::of(URL, archive(&stub).gated(&gate));
+        let h = outdated(&stub, &archives).await;
+        refresh(&h).await;
+        let held_read = || async {
+            let (waits, held) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            let registry = h.launcher.registry.clone();
+            let list =
+                tokio::spawn(async move { registry.agents_held(Some((waits, released))).await });
+            held.await.expect("the read is held");
+            (list, release)
+        };
+        let early = match read_starts_before_the_upgrade {
+            true => Some(held_read().await),
+            false => None,
+        };
+        let _: AcpAgentDto = h
+            .json(post(&uri("goose", "upgrade")), StatusCode::ACCEPTED)
+            .await;
+        eventually(TIMEOUT, "the download to run", || async {
+            archives.asked().len() == 1
+        })
+        .await;
+        let (list, release) = match early {
+            Some(read) => read,
+            None => held_read().await,
+        };
+        gate.add_permits(1);
+        assert_eq!(ready(&ended(&h, "goose").await), "2.0.0");
+        release.send(()).unwrap();
+
+        let agents = list.await.unwrap();
+        let goose = agents.iter().find(|agent| agent.id == "goose").unwrap();
+        assert_eq!(
+            ready(goose),
+            "2.0.0",
+            "read before the upgrade: {read_starts_before_the_upgrade}"
+        );
+    }
 }
 
 #[tokio::test]

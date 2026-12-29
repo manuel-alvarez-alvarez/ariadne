@@ -17,6 +17,8 @@ import { CircleAlertIcon, Loader2Icon, PackageIcon } from "lucide-react"
 import type { StepDto } from "@/api"
 import { cn } from "@/lib/format"
 
+import { contentText } from "./store"
+
 type NoteStep = Extract<StepDto, { type: "note" }>
 type CompactionStep = Extract<StepDto, { type: "compaction" }>
 export type PermissionStep = Extract<StepDto, { type: "permission" }>
@@ -25,6 +27,17 @@ type ToolStep = Extract<StepDto, { type: "tool_call" }>
 /** A step that shows as a line of its turn whatever the fold: a warning or a compaction. */
 export function isNotice(step: StepDto): step is NoteStep | CompactionStep {
   return (step.type === "note" && step.severity === "warning") || step.type === "compaction"
+}
+
+/**
+ * A finished compaction with a summary to open: its line is a toggle that
+ * opens the summary, and one with none keeps its plain line (spec 015 rule 135).
+ */
+export function hasSummary(step: CompactionStep): boolean {
+  if (step.status !== "completed" || step.error) return false
+  return (
+    contentText(step.summary).trim() !== "" || step.summary.some((block) => block.type !== "text")
+  )
 }
 
 export function NoticeLine({ step }: { step: NoteStep | CompactionStep }) {

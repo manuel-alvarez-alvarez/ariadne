@@ -257,7 +257,7 @@ async fn a_rank_survives_turning_a_model_off_and_on() {
 }
 
 #[tokio::test]
-async fn a_model_gained_on_refresh_arrives_unranked() {
+async fn with_no_decision_model_a_model_gained_on_refresh_arrives_unranked() {
     let dir = tempfile::tempdir().unwrap();
     let h = two_model_harness(dir.path()).await;
     let _: serde_json::Value = h
