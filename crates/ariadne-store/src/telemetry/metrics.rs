@@ -4,17 +4,21 @@
 //! (one per `le` label), `_sum` and `_count`. Decomposing a histogram point
 //! into those three is the exporter's job (it already holds the bucket
 //! boundaries OpenTelemetry gives it); this module stores whatever
-//! [`MetricPoint`]s it is handed.
+//! [`MetricPoint`]s it is handed, and of them only each change of value
+//! ([`super::exports`]).
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 
 use ariadne_core::id::new_id;
-use chrono::Timelike;
 use serde_json::Value;
-use sqlx::Row;
+use sqlx::{QueryBuilder, Row, SqliteConnection};
 
+use super::exports::{
+    Change, RESOURCE_SERVICE_LABEL, densify, export_times, first_export_from, record_export,
+};
 use super::labels::{LabelMatcher, matches_all};
 use super::{TelemetryStore, normalize_timestamp};
 use crate::{Result, StoreError, now};
@@ -118,72 +122,57 @@ fn canonical_labels(labels: &Value) -> (String, String) {
     (text, format!("{:016x}", hasher.finish()))
 }
 
-/// The first 13 characters of a canonical `now()` timestamp
-/// (`"2026-01-01T10"`) are its UTC hour; this is the bucket
-/// `metric_rollups_1h` groups raw samples into.
-fn hour_bucket(ts: &str) -> Result<String> {
-    let timestamp = chrono::DateTime::parse_from_rfc3339(ts)
-        .map_err(|error| {
-            StoreError::Invalid(format!("invalid RFC 3339 timestamp {ts:?}: {error}"))
-        })?
-        .with_timezone(&chrono::Utc);
-    timestamp
-        .with_minute(0)
-        .and_then(|timestamp| timestamp.with_second(0))
-        .and_then(|timestamp| timestamp.with_nanosecond(0))
-        .map(|timestamp| timestamp.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-        .ok_or_else(|| StoreError::Invalid(format!("cannot make an hourly bucket for {ts:?}")))
+/// The hour of a canonical timestamp: the bucket `metric_rollups_1h` groups
+/// raw samples into.
+fn hour_bucket(ts: &str) -> String {
+    format!("{}:00:00.000Z", &ts[..13])
+}
+
+/// The writer of a point: the service name its exporter put on it.
+fn writer_of(labels: &Value) -> &str {
+    labels
+        .get(RESOURCE_SERVICE_LABEL)
+        .and_then(Value::as_str)
+        .unwrap_or("")
 }
 
 impl TelemetryStore {
     /// Write a batch of metric points in one transaction, creating any
-    /// series a (name, labels) pair has not been seen under yet.
+    /// series a (name, labels) pair has not been seen under yet. The points
+    /// of one writer at one time are one export: every series the writer
+    /// holds then. Only a value that changed is stored.
     pub async fn write_metrics(&self, points: &[MetricPoint]) -> Result<()> {
         if points.is_empty() {
             return Ok(());
         }
-        let mut tx = self.w().begin().await?;
+        let mut exports: BTreeMap<(&str, String), Vec<&MetricPoint>> = BTreeMap::new();
         for point in points {
-            let timestamp = normalize_timestamp(&point.timestamp)?;
-            let (labels_text, label_hash) = canonical_labels(&point.labels);
-            let series_id: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM metric_series WHERE name = ? AND label_hash = ?",
+            let ts = normalize_timestamp(&point.timestamp)?;
+            exports
+                .entry((writer_of(&point.labels), ts))
+                .or_default()
+                .push(point);
+        }
+        let mut tx = self.w().begin().await?;
+        for ((writer, ts), points) in &exports {
+            let known: Option<(String, Option<String>)> = sqlx::query_as(
+                "SELECT newest_ts, rolled_before FROM metric_writers WHERE writer = ?",
             )
-            .bind(&point.name)
-            .bind(&label_hash)
+            .bind(writer)
             .fetch_optional(&mut *tx)
             .await?;
-            let series_id = match series_id {
-                Some(id) => id,
-                None => {
-                    let id = new_id();
-                    sqlx::query(
-                        "INSERT INTO metric_series
-                            (id, name, kind, unit, description, labels, label_hash, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    )
-                    .bind(&id)
-                    .bind(&point.name)
-                    .bind(point.kind.as_str())
-                    .bind(&point.unit)
-                    .bind(&point.description)
-                    .bind(&labels_text)
-                    .bind(&label_hash)
-                    .bind(now())
-                    .execute(&mut *tx)
-                    .await?;
-                    id
-                }
+            let (newest, rolled_before) = known.unzip();
+            let rolled_before = rolled_before.flatten();
+            if newest.as_ref().is_some_and(|newest| ts < newest) {
+                write_late(&mut tx, writer, ts, rolled_before.as_deref(), points).await?;
+                continue;
+            }
+            let export = match newest.as_ref() == Some(ts) {
+                true => Export::Again,
+                false if rolled_before.as_ref().is_some_and(|until| ts < until) => Export::Behind,
+                false => Export::New,
             };
-            sqlx::query(
-                "INSERT INTO metric_samples (id, series_id, ts, value) VALUES (?, ?, ?, ?)",
-            )
-            .bind(new_id())
-            .bind(&series_id)
-            .bind(timestamp)
-            .bind(point.value)
-            .execute(&mut *tx)
-            .await?;
+            write_export(&mut tx, writer, ts, export, points).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -270,21 +259,6 @@ impl TelemetryStore {
         .transpose()
     }
 
-    /// Raw samples of `series_id` in `range`, oldest first.
-    pub async fn read_samples(&self, series_id: &str, range: TimeRange) -> Result<Vec<Sample>> {
-        let since = normalize_timestamp(&range.since)?;
-        let until = normalize_timestamp(&range.until)?;
-        Ok(sqlx::query_as::<_, Sample>(
-            "SELECT ts, value FROM metric_samples
-             WHERE series_id = ? AND ts >= ? AND ts <= ? ORDER BY ts",
-        )
-        .bind(series_id)
-        .bind(since)
-        .bind(until)
-        .fetch_all(self.r())
-        .await?)
-    }
-
     /// Hourly rollups of `series_id` in `range`, oldest first.
     pub async fn read_rollups(
         &self,
@@ -309,10 +283,8 @@ impl TelemetryStore {
     /// reaches their configured retention cutoff.
     /// Returns how many raw samples were rolled up.
     ///
-    /// Grouping happens in Rust rather than SQL: the backlog a healthy
-    /// hourly job faces is small, and computing `first`/`last` per
-    /// `(series, hour)` group in plain SQLite needs a correlated subquery
-    /// per group, which a simple fold over one ordered read avoids.
+    /// Grouping happens in Rust rather than SQL: an export that did not
+    /// change a series stored no row, and still counts.
     #[cfg(test)]
     pub(crate) async fn rollup_old_samples(&self, cutoff: &str) -> Result<u64> {
         self.rollup_old_samples_after_select(cutoff, std::future::ready(()))
@@ -355,11 +327,10 @@ impl TelemetryStore {
     #[cfg(test)]
     pub(crate) async fn delete_old_samples(&self, before: &str) -> Result<u64> {
         let before = normalize_timestamp(before)?;
-        Ok(sqlx::query("DELETE FROM metric_samples WHERE ts < ?")
-            .bind(before)
-            .execute(self.w())
-            .await?
-            .rows_affected())
+        let mut tx = self.w().begin().await?;
+        let deleted = delete_samples_before(&mut tx, &before).await?;
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// Delete hourly rollups older than `before`
@@ -375,103 +346,537 @@ impl TelemetryStore {
     }
 }
 
-/// Fold each not-yet-rolled raw sample before `cutoff` into its hourly row,
-/// using the caller's already-exclusive writer transaction. The persisted
-/// marker makes repeats idempotent and preserves already-expired history
-/// while late samples merge into that hour.
+/// The series `point` belongs to, made at its first point.
+async fn series_id(connection: &mut SqliteConnection, point: &MetricPoint) -> Result<String> {
+    let (labels_text, label_hash) = canonical_labels(&point.labels);
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT id FROM metric_series WHERE name = ? AND label_hash = ?")
+            .bind(&point.name)
+            .bind(&label_hash)
+            .fetch_optional(&mut *connection)
+            .await?;
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO metric_series
+            (id, name, kind, unit, description, labels, label_hash, created_at, writer)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&point.name)
+    .bind(point.kind.as_str())
+    .bind(&point.unit)
+    .bind(&point.description)
+    .bind(&labels_text)
+    .bind(&label_hash)
+    .bind(now())
+    .bind(writer_of(&point.labels))
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}
+
+async fn insert_sample(
+    connection: &mut SqliteConnection,
+    series_id: &str,
+    ts: &str,
+    value: f64,
+    rolled_up: bool,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO metric_samples (id, series_id, ts, value, rolled_up) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(new_id())
+    .bind(series_id)
+    .bind(ts)
+    .bind(value)
+    .bind(rolled_up)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+async fn insert_end(connection: &mut SqliteConnection, series_id: &str, ts: &str) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO metric_series_ends (series_id, ts) VALUES (?, ?)")
+        .bind(series_id)
+        .bind(ts)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// How the newest time of a writer stands to what the store has of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Export {
+    /// A time after each one before it.
+    New,
+    /// A new time that the last hourly pass already passed. No later pass
+    /// reads this time again, so only a stored sample counts in its hour.
+    Behind,
+    /// More points of the newest time.
+    Again,
+}
+
+/// Write the newest export of `writer`: a sample for each series whose value
+/// changed, or for each series of an export [`Export::Behind`] the last pass.
+/// A new time also ends each series it does not hold.
+async fn write_export(
+    connection: &mut SqliteConnection,
+    writer: &str,
+    ts: &str,
+    export: Export,
+    points: &[&MetricPoint],
+) -> Result<()> {
+    let rows: Vec<(String, f64)> =
+        sqlx::query_as("SELECT series_id, value FROM metric_live WHERE writer = ?")
+            .bind(writer)
+            .fetch_all(&mut *connection)
+            .await?;
+    let mut live: HashMap<String, u64> = rows
+        .into_iter()
+        .map(|(id, value)| (id, value.to_bits()))
+        .collect();
+    let mut held = HashSet::new();
+    for point in points {
+        let id = series_id(connection, point).await?;
+        held.insert(id.clone());
+        // By bits, so a `NaN` that stays a `NaN` is no change.
+        if export != Export::Behind && live.get(&id) == Some(&point.value.to_bits()) {
+            continue;
+        }
+        insert_sample(connection, &id, ts, point.value, false).await?;
+        sqlx::query(
+            "INSERT INTO metric_live (series_id, writer, value) VALUES (?, ?, ?)
+             ON CONFLICT (series_id) DO UPDATE SET value = excluded.value",
+        )
+        .bind(&id)
+        .bind(writer)
+        .bind(point.value)
+        .execute(&mut *connection)
+        .await?;
+        live.insert(id, point.value.to_bits());
+    }
+    if export == Export::Again {
+        return Ok(());
+    }
+    for id in live.keys().filter(|id| !held.contains(*id)) {
+        insert_end(connection, id, ts).await?;
+        sqlx::query("DELETE FROM metric_live WHERE series_id = ?")
+            .bind(id)
+            .execute(&mut *connection)
+            .await?;
+    }
+    record_export(connection, writer, ts).await
+}
+
+/// The value `series_id` holds at `ts`, if it holds one.
+async fn value_at(
+    connection: &mut SqliteConnection,
+    series_id: &str,
+    ts: &str,
+) -> Result<Option<f64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT value FROM (
+             SELECT ts, value FROM metric_samples
+              WHERE series_id = ?1 AND ts <= ?2 ORDER BY ts DESC, rowid DESC LIMIT 1
+         ) AS sample
+         WHERE NOT EXISTS (
+             SELECT 1 FROM metric_series_ends
+              WHERE series_id = ?1 AND ts > sample.ts AND ts <= ?2
+         )",
+    )
+    .bind(series_id)
+    .bind(ts)
+    .fetch_optional(connection)
+    .await?)
+}
+
+/// What `series_id` holds just before `ts`: its value, and the time of the
+/// sample that set it.
+async fn held_before(
+    connection: &mut SqliteConnection,
+    series_id: &str,
+    ts: &str,
+) -> Result<Option<(String, f64)>> {
+    Ok(sqlx::query_as(
+        "SELECT ts, value FROM (
+             SELECT ts, value FROM metric_samples
+              WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC, rowid DESC LIMIT 1
+         ) AS sample
+         WHERE NOT EXISTS (
+             SELECT 1 FROM metric_series_ends
+              WHERE series_id = ?1 AND ts > sample.ts AND ts < ?2
+         )",
+    )
+    .bind(series_id)
+    .bind(ts)
+    .fetch_optional(connection)
+    .await?)
+}
+
+/// Write points older than the newest export of `writer`, as a clock that
+/// stepped back makes them. Each is stored, and the next export after them
+/// keeps the value it had.
+async fn write_late(
+    connection: &mut SqliteConnection,
+    writer: &str,
+    ts: &str,
+    rolled_before: Option<&str>,
+    points: &[&MetricPoint],
+) -> Result<()> {
+    // The first time after `ts`: stored times have millisecond precision.
+    let after = format!("{}~", ts);
+    let next = first_export_from(connection, writer, &after).await?;
+    for point in points {
+        let id = series_id(connection, point).await?;
+        let Some(next) = &next else {
+            insert_sample(connection, &id, ts, point.value, false).await?;
+            continue;
+        };
+        let before = value_at(connection, &id, next).await?;
+        insert_sample(connection, &id, ts, point.value, false).await?;
+        let after = value_at(connection, &id, next).await?;
+        if before.map(f64::to_bits) == after.map(f64::to_bits) {
+            continue;
+        }
+        match before {
+            Some(value) => {
+                let rolled_up = rolled_before.is_some_and(|until| next.as_str() < until);
+                insert_sample(connection, &id, next, value, rolled_up).await?;
+            }
+            None => insert_end(connection, &id, next).await?,
+        }
+    }
+    Ok(())
+}
+
+/// The read of the hourly pass: each sample not yet in a rollup. One row for
+/// each time, with its samples as `series value` pairs: a row of its own for
+/// each sample costs five times as much. `quote` keeps each bit of a value.
+const HOURLY_READ: &str = "SELECT ts, group_concat(series_id || ' ' || quote(value))
+     FROM metric_samples INDEXED BY idx_metric_samples_unrolled
+     WHERE ts < ? AND rolled_up = 0 GROUP BY ts ORDER BY ts";
+
+/// The mark of the samples [`HOURLY_READ`] read, in the order of their times,
+/// which is close to the order they were written in.
+const HOURLY_MARK: &str = "UPDATE metric_samples INDEXED BY idx_metric_samples_unrolled
+     SET rolled_up = 1 WHERE rolled_up = 0 AND ts < ?";
+
+/// The hourly rows one statement writes: ten values each, within SQLite's
+/// limit of 32,766.
+const ROLLUPS_PER_STATEMENT: usize = 500;
+
+/// One `(series, hour)` of a pass.
+struct Group {
+    min: f64,
+    max: f64,
+    sum: f64,
+    count: i64,
+    first: f64,
+    last: f64,
+    first_ts: String,
+    last_ts: String,
+}
+
+impl Group {
+    fn new(ts: &str, value: f64) -> Self {
+        Self {
+            min: value,
+            max: value,
+            sum: 0.0,
+            count: 0,
+            first: value,
+            last: value,
+            first_ts: ts.to_string(),
+            last_ts: ts.to_string(),
+        }
+    }
+
+    fn add(&mut self, ts: &str, value: f64) {
+        self.min = self.min.min(value);
+        self.max = self.max.max(value);
+        self.sum += value;
+        self.count += 1;
+        if ts < self.first_ts.as_str() {
+            self.first = value;
+            self.first_ts = ts.to_string();
+        }
+        if ts >= self.last_ts.as_str() {
+            self.last = value;
+            self.last_ts = ts.to_string();
+        }
+    }
+}
+
+/// Fold each export before `cutoff` that is not yet in an hourly row into
+/// it, using the caller's already-exclusive writer transaction. An export
+/// that stored no sample of a series counts with the value the series held.
+/// The persisted marks make repeats idempotent and preserve already-expired
+/// history while late samples merge into that hour. Returns how many stored
+/// samples were rolled up.
 pub(super) async fn rollup_old_samples_in_transaction<F>(
-    connection: &mut sqlx::SqliteConnection,
+    connection: &mut SqliteConnection,
     cutoff: &str,
     after_select: F,
 ) -> Result<u64>
 where
     F: Future<Output = ()>,
 {
-    let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
-        "SELECT id, series_id, ts, value FROM metric_samples
-         WHERE ts < ? AND rolled_up = 0 ORDER BY series_id, ts, id",
-    )
-    .bind(cutoff)
-    .fetch_all(&mut *connection)
-    .await?;
-    if rows.is_empty() {
-        return Ok(0);
-    }
+    let sampled: Vec<(String, String)> = sqlx::query_as(HOURLY_READ)
+        .bind(cutoff)
+        .fetch_all(&mut *connection)
+        .await?;
     after_select.await;
 
-    struct Agg {
-        min: f64,
-        max: f64,
-        sum: f64,
-        count: i64,
-        first: f64,
-        last: f64,
-        first_ts: String,
-        last_ts: String,
+    let series: Vec<(String, String)> = sqlx::query_as("SELECT id, writer FROM metric_series")
+        .fetch_all(&mut *connection)
+        .await?;
+    let writers: HashMap<String, String> = series.into_iter().collect();
+    let carried: Vec<(String, String, f64)> =
+        sqlx::query_as("SELECT series_id, ts, value FROM metric_carry")
+            .fetch_all(&mut *connection)
+            .await?;
+    let carried: HashMap<String, (String, f64)> = carried
+        .into_iter()
+        .map(|(id, ts, value)| (id, (ts, value)))
+        .collect();
+    let marks: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT writer, rolled_before FROM metric_writers")
+            .fetch_all(&mut *connection)
+            .await?;
+    // How far the last pass read each writer, and its export times from there.
+    let mut read_to: HashMap<String, (String, Vec<String>)> = HashMap::new();
+    for (writer, rolled_before) in marks {
+        let mark = rolled_before.unwrap_or_default();
+        let mut times = export_times(connection, &writer, &mark, cutoff).await?;
+        times.retain(|time| time.as_str() < cutoff);
+        read_to.insert(writer, (mark, times));
+    }
+    let ends: Vec<(String, String)> =
+        sqlx::query_as("SELECT series_id, ts FROM metric_series_ends WHERE ts < ?")
+            .bind(cutoff)
+            .fetch_all(&mut *connection)
+            .await?;
+    let mut ends_of: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, ts) in ends {
+        ends_of.entry(id).or_default().push(ts);
     }
 
-    let mut groups: std::collections::BTreeMap<(String, String), Agg> = Default::default();
-    for (_, series_id, ts, value) in &rows {
-        let key = (series_id.clone(), hour_bucket(ts)?);
-        groups
-            .entry(key)
-            .and_modify(|agg| {
-                agg.min = agg.min.min(*value);
-                agg.max = agg.max.max(*value);
-                agg.sum += value;
-                agg.count += 1;
-                agg.last = *value;
-                agg.last_ts = ts.clone();
-            })
-            .or_insert(Agg {
-                min: *value,
-                max: *value,
-                sum: *value,
-                count: 1,
-                first: *value,
-                last: *value,
-                first_ts: ts.clone(),
-                last_ts: ts.clone(),
-            });
+    // The samples of each series, oldest first.
+    let mut rows_of: HashMap<&str, Vec<(&str, f64)>> = HashMap::new();
+    let mut rolled = 0;
+    for (ts, samples) in &sampled {
+        for sample in samples.split(',') {
+            let (id, value) = sample
+                .split_once(' ')
+                .and_then(|(id, value)| Some((id, value.parse().ok()?)))
+                .ok_or_else(|| StoreError::Invalid(format!("unreadable sample: {sample:?}")))?;
+            rows_of.entry(id).or_default().push((ts, value));
+            rolled += 1;
+        }
     }
+    let ids: BTreeSet<&str> = rows_of
+        .keys()
+        .copied()
+        .chain(carried.keys().map(String::as_str))
+        .collect();
 
-    for ((series_id, hour), agg) in &groups {
+    let mut hours: Vec<(&str, String, Group)> = Vec::new();
+    for id in ids {
+        let carry = carried.get(id).map(|(ts, value)| (ts.as_str(), *value));
+        let since = carry.map_or("", |(ts, _)| ts);
+        let stored = rows_of.get(id).map(Vec::as_slice).unwrap_or_default();
+        let (mark, times) = writers
+            .get(id)
+            .and_then(|writer| read_to.get(writer))
+            .map(|(mark, times)| (mark.as_str(), times.as_slice()))
+            .unwrap_or_default();
+        // A sample older than the last pass counts in its own hour. It holds
+        // only until the sample or end written after it, so the store then
+        // says what the series held at that pass.
+        let (late, new): (Vec<_>, Vec<_>) = stored.iter().partition(|(ts, _)| *ts < mark);
+        let behind = match late.is_empty() {
+            true => None,
+            false => Some(held_before(connection, id, mark).await?),
+        };
+        let start = match &behind {
+            None => carry,
+            Some(held) => held.as_ref().map(|(ts, value)| (ts.as_str(), *value)),
+        };
+        let mut changes: Vec<Change> = new
+            .iter()
+            .map(|(ts, value)| (ts.to_string(), Some(*value)))
+            .chain(
+                ends_of
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|ts| match behind {
+                        None => ts.as_str() > since,
+                        Some(_) => ts.as_str() >= mark,
+                    })
+                    .map(|ts| (ts.clone(), None)),
+            )
+            .collect();
+        // Stable, and an end sorts before a sample of the same time.
+        changes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
+        let (points, held) = densify(start, &changes, times);
+
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        for &(ts, value) in late.iter().chain(&points) {
+            groups
+                .entry(hour_bucket(ts))
+                .or_insert_with(|| Group::new(ts, value))
+                .add(ts, value);
+        }
+        hours.extend(groups.into_iter().map(|(hour, group)| (id, hour, group)));
+
+        if held == carry {
+            continue;
+        }
+        match held {
+            Some((ts, value)) => {
+                sqlx::query(
+                    "INSERT INTO metric_carry (series_id, ts, value) VALUES (?, ?, ?)
+                     ON CONFLICT (series_id) DO UPDATE SET ts = excluded.ts, value = excluded.value",
+                )
+                .bind(id)
+                .bind(ts)
+                .bind(value)
+                .execute(&mut *connection)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM metric_carry WHERE series_id = ?")
+                    .bind(id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
+        }
+    }
+    for chunk in hours.chunks(ROLLUPS_PER_STATEMENT) {
+        write_rollups(connection, chunk).await?;
+    }
+    // The writer lock is held since before the read, so these are its rows.
+    sqlx::query(HOURLY_MARK)
+        .bind(cutoff)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(
+        "UPDATE metric_writers SET rolled_before = ?1
+         WHERE rolled_before IS NULL OR rolled_before < ?1",
+    )
+    .bind(cutoff)
+    .execute(&mut *connection)
+    .await?;
+    Ok(rolled)
+}
+
+/// Add each group to its hourly row, many rows in one statement.
+async fn write_rollups(
+    connection: &mut SqliteConnection,
+    groups: &[(&str, String, Group)],
+) -> Result<()> {
+    let mut query = QueryBuilder::new(
+        "INSERT INTO metric_rollups_1h
+                (series_id, hour, min, max, sum, count, first, last, first_ts, last_ts) ",
+    );
+    query.push_values(groups, |mut row, (series_id, hour, group)| {
+        row.push_bind(*series_id)
+            .push_bind(hour)
+            .push_bind(group.min)
+            .push_bind(group.max)
+            .push_bind(group.sum)
+            .push_bind(group.count)
+            .push_bind(group.first)
+            .push_bind(group.last)
+            .push_bind(&group.first_ts)
+            .push_bind(&group.last_ts);
+    });
+    query.push(
+        " ON CONFLICT (series_id, hour) DO UPDATE SET
+            min = MIN(metric_rollups_1h.min, excluded.min),
+            max = MAX(metric_rollups_1h.max, excluded.max),
+            sum = metric_rollups_1h.sum + excluded.sum,
+            count = metric_rollups_1h.count + excluded.count,
+            first = CASE WHEN excluded.first_ts < metric_rollups_1h.first_ts
+                THEN excluded.first ELSE metric_rollups_1h.first END,
+            last = CASE WHEN excluded.last_ts > metric_rollups_1h.last_ts
+                THEN excluded.last ELSE metric_rollups_1h.last END,
+            first_ts = MIN(metric_rollups_1h.first_ts, excluded.first_ts),
+            last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts)",
+    );
+    query.build().execute(connection).await?;
+    Ok(())
+}
+
+/// Delete the samples before `before`. A series that still holds its value at
+/// the first export from `before` on keeps it: its sample moves to that
+/// export, so no read within the retention loses it.
+pub(super) async fn delete_samples_before(
+    connection: &mut SqliteConnection,
+    before: &str,
+) -> Result<u64> {
+    let newest: Vec<(String, String, String)> = sqlx::query_as(
+        // The expired rows drive the join: without the index, SQLite scans
+        // every sample of every series.
+        "SELECT sample.series_id, MAX(sample.ts), series.writer
+         FROM metric_samples AS sample INDEXED BY idx_metric_samples_ts
+         CROSS JOIN metric_series AS series ON series.id = sample.series_id
+         WHERE sample.ts < ? GROUP BY sample.series_id",
+    )
+    .bind(before)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut kept_from: HashMap<String, Option<String>> = HashMap::new();
+    for (series_id, ts, writer) in &newest {
+        if !kept_from.contains_key(writer) {
+            let export = first_export_from(connection, writer, before).await?;
+            kept_from.insert(writer.clone(), export);
+        }
+        let Some(export) = &kept_from[writer] else {
+            continue;
+        };
         sqlx::query(
-            "INSERT INTO metric_rollups_1h
-                    (series_id, hour, min, max, sum, count, first, last, first_ts, last_ts)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (series_id, hour) DO UPDATE SET
-                min = MIN(metric_rollups_1h.min, excluded.min),
-                max = MAX(metric_rollups_1h.max, excluded.max),
-                sum = metric_rollups_1h.sum + excluded.sum,
-                count = metric_rollups_1h.count + excluded.count,
-                first = CASE WHEN excluded.first_ts < metric_rollups_1h.first_ts
-                    THEN excluded.first ELSE metric_rollups_1h.first END,
-                last = CASE WHEN excluded.last_ts > metric_rollups_1h.last_ts
-                    THEN excluded.last ELSE metric_rollups_1h.last END,
-                first_ts = MIN(metric_rollups_1h.first_ts, excluded.first_ts),
-                last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts)",
+            "UPDATE metric_samples SET ts = ?3
+             WHERE rowid = (SELECT rowid FROM metric_samples
+                             WHERE series_id = ?1 AND ts = ?2 ORDER BY rowid DESC LIMIT 1)
+               AND NOT EXISTS (SELECT 1 FROM metric_samples
+                                WHERE series_id = ?1 AND ts > ?2 AND ts <= ?3)
+               AND NOT EXISTS (SELECT 1 FROM metric_series_ends
+                                WHERE series_id = ?1 AND ts > ?2 AND ts <= ?3)",
         )
         .bind(series_id)
-        .bind(hour)
-        .bind(agg.min)
-        .bind(agg.max)
-        .bind(agg.sum)
-        .bind(agg.count)
-        .bind(agg.first)
-        .bind(agg.last)
-        .bind(&agg.first_ts)
-        .bind(&agg.last_ts)
+        .bind(ts)
+        .bind(export)
         .execute(&mut *connection)
         .await?;
     }
-    for (id, _, _, _) in &rows {
-        sqlx::query("UPDATE metric_samples SET rolled_up = 1 WHERE id = ?")
-            .bind(id)
-            .execute(&mut *connection)
-            .await?;
+    let deleted = sqlx::query("DELETE FROM metric_samples WHERE ts < ?")
+        .bind(before)
+        .execute(&mut *connection)
+        .await?
+        .rows_affected();
+    // A series with no sample left holds no value: its next export stores one.
+    for sql in [
+        "DELETE FROM metric_live WHERE NOT EXISTS
+            (SELECT 1 FROM metric_samples WHERE series_id = metric_live.series_id)",
+        "DELETE FROM metric_carry WHERE NOT EXISTS
+            (SELECT 1 FROM metric_samples WHERE series_id = metric_carry.series_id)",
+    ] {
+        sqlx::query(sql).execute(&mut *connection).await?;
     }
-    Ok(rows.len() as u64)
+    sqlx::query("DELETE FROM metric_series_ends WHERE ts < ?")
+        .bind(before)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("DELETE FROM metric_exports WHERE hour < substr(?, 1, 13)")
+        .bind(before)
+        .execute(&mut *connection)
+        .await?;
+    Ok(deleted)
 }
 
 #[cfg(test)]
@@ -500,6 +905,290 @@ mod tests {
             timestamp: ts.to_string(),
             value,
         }
+    }
+
+    /// One export of `name` for each `(series, value)` at minute `minute` past 10:00.
+    async fn export(store: &TelemetryStore, minute: u32, values: &[(&str, f64)]) {
+        let ts = format!("2026-01-01T10:{minute:02}:00.000Z");
+        let points: Vec<_> = values
+            .iter()
+            .map(|(series, value)| point("x", json!({"series": series}), &ts, *value))
+            .collect();
+        store.write_metrics(&points).await.unwrap();
+    }
+
+    async fn read_day(store: &TelemetryStore, series: &str) -> Vec<(String, f64)> {
+        let matcher = LabelMatcher::new("series", MatchOp::Eq, series);
+        let id = store.list_series(&[matcher]).await.unwrap()[0].id.clone();
+        let range = TimeRange {
+            since: "2026-01-01T00:00:00Z".to_string(),
+            until: "2026-01-02T00:00:00Z".to_string(),
+        };
+        store
+            .read_samples(&id, range)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|sample| (sample.ts[11..16].to_string(), sample.value))
+            .collect()
+    }
+
+    fn at_minutes(points: &[(u32, f64)]) -> Vec<(String, f64)> {
+        points
+            .iter()
+            .map(|(minute, value)| (format!("10:{minute:02}"), *value))
+            .collect()
+    }
+
+    /// Every row of every metric table.
+    async fn metric_rows(store: &TelemetryStore) -> i64 {
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'metric%'",
+        )
+        .fetch_all(store.r())
+        .await
+        .unwrap();
+        let mut rows = 0;
+        for table in tables {
+            let count: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(store.r())
+                    .await
+                    .unwrap();
+            rows += count;
+        }
+        rows
+    }
+
+    #[tokio::test]
+    async fn an_export_of_unchanged_series_stores_no_row() {
+        let (_dir, store) = store().await;
+        let names: Vec<String> = (0..50).map(|n| n.to_string()).collect();
+        let values: Vec<(&str, f64)> = names.iter().map(|name| (name.as_str(), 7.0)).collect();
+        export(&store, 0, &values).await;
+        let before = metric_rows(&store).await;
+
+        export(&store, 1, &values).await;
+        export(&store, 2, &values).await;
+
+        assert_eq!(metric_rows(&store).await, before);
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_series_reads_a_point_at_every_export() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0), ("b", 5.0)]).await;
+        export(&store, 1, &[("a", 1.0), ("b", 6.0)]).await;
+        export(&store, 2, &[("a", 1.0), ("b", 6.0)]).await;
+
+        assert_eq!(
+            read_day(&store, "a").await,
+            at_minutes(&[(0, 1.0), (1, 1.0), (2, 1.0)])
+        );
+        assert_eq!(
+            read_day(&store, "b").await,
+            at_minutes(&[(0, 5.0), (1, 6.0), (2, 6.0)])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_series_absent_from_an_export_reads_no_point_until_it_returns() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0), ("b", 1.0)]).await;
+        export(&store, 1, &[("b", 1.0)]).await;
+        export(&store, 2, &[("b", 1.0)]).await;
+        export(&store, 3, &[("a", 1.0), ("b", 1.0)]).await;
+        export(&store, 4, &[("a", 1.0), ("b", 1.0)]).await;
+
+        assert_eq!(
+            read_day(&store, "a").await,
+            at_minutes(&[(0, 1.0), (3, 1.0), (4, 1.0)])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_export_of_one_writer_does_not_end_the_series_of_another() {
+        let (_dir, store) = store().await;
+        let of = |writer: &str, minute: u32| {
+            point(
+                "x",
+                json!({"series": writer, "__resource_service_name__": writer}),
+                &format!("2026-01-01T10:{minute:02}:00Z"),
+                1.0,
+            )
+        };
+        store.write_metrics(&[of("daemon", 0)]).await.unwrap();
+        store.write_metrics(&[of("cli", 1)]).await.unwrap();
+        store.write_metrics(&[of("daemon", 2)]).await.unwrap();
+
+        assert_eq!(
+            read_day(&store, "daemon").await,
+            at_minutes(&[(0, 1.0), (2, 1.0)])
+        );
+        assert_eq!(read_day(&store, "cli").await, at_minutes(&[(1, 1.0)]));
+    }
+
+    #[tokio::test]
+    async fn a_late_export_adds_its_own_points_and_changes_no_other_read() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0)]).await;
+        export(&store, 4, &[("a", 1.0)]).await;
+
+        export(&store, 2, &[("a", 9.0), ("b", 3.0)]).await;
+
+        assert_eq!(
+            read_day(&store, "a").await,
+            at_minutes(&[(0, 1.0), (2, 9.0), (4, 1.0)])
+        );
+        assert_eq!(read_day(&store, "b").await, at_minutes(&[(2, 3.0)]));
+    }
+
+    #[tokio::test]
+    async fn a_rollup_counts_each_export_of_an_unchanged_series_once() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 2.0)]).await;
+        export(&store, 10, &[("a", 2.0)]).await;
+        export(&store, 20, &[("a", 5.0)]).await;
+        // Two passes: the second starts from the value the first left.
+        store
+            .rollup_old_samples("2026-01-01T10:25:00Z")
+            .await
+            .unwrap();
+        export(&store, 30, &[("a", 5.0)]).await;
+        export(&store, 40, &[("a", 5.0)]).await;
+        for _ in 0..2 {
+            store
+                .rollup_old_samples("2026-01-01T11:00:00Z")
+                .await
+                .unwrap();
+        }
+
+        let id = store.list_series(&[]).await.unwrap()[0].id.clone();
+        let range = TimeRange {
+            since: "2026-01-01T10:00:00Z".to_string(),
+            until: "2026-01-01T10:00:00Z".to_string(),
+        };
+        let hour = store.read_rollups(&id, range).await.unwrap().remove(0);
+        assert_eq!(
+            (
+                hour.min, hour.max, hour.sum, hour.count, hour.first, hour.last
+            ),
+            (2.0, 5.0, 19.0, 5, 2.0, 5.0)
+        );
+    }
+
+    /// The one hourly row of 10:00 of `series`: max, sum, count and last.
+    async fn ten_oclock(store: &TelemetryStore, series: &str) -> (f64, f64, i64, f64) {
+        let matcher = LabelMatcher::new("series", MatchOp::Eq, series);
+        let id = store.list_series(&[matcher]).await.unwrap()[0].id.clone();
+        let range = TimeRange {
+            since: "2026-01-01T10:00:00Z".to_string(),
+            until: "2026-01-01T10:00:00Z".to_string(),
+        };
+        let hour = store.read_rollups(&id, range).await.unwrap().remove(0);
+        (hour.max, hour.sum, hour.count, hour.last)
+    }
+
+    async fn roll_up_to(store: &TelemetryStore, minute: u32) {
+        let cutoff = format!("2026-01-01T10:{minute:02}:00Z");
+        store.rollup_old_samples(&cutoff).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_late_export_behind_the_last_pass_does_not_change_the_carried_value() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0)]).await;
+        export(&store, 4, &[("a", 1.0)]).await;
+        roll_up_to(&store, 5).await;
+
+        export(&store, 2, &[("a", 9.0)]).await;
+        export(&store, 6, &[("a", 1.0)]).await;
+        roll_up_to(&store, 10).await;
+        assert_eq!(ten_oclock(&store, "a").await, (9.0, 12.0, 4, 1.0));
+
+        export(&store, 12, &[("a", 1.0)]).await;
+        roll_up_to(&store, 15).await;
+        assert_eq!(ten_oclock(&store, "a").await, (9.0, 13.0, 5, 1.0));
+    }
+
+    #[tokio::test]
+    async fn an_export_behind_the_last_pass_counts_in_its_hour() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0), ("b", 1.0)]).await;
+        roll_up_to(&store, 30).await;
+
+        export(&store, 2, &[("b", 1.0)]).await;
+        export(&store, 40, &[("b", 1.0)]).await;
+        roll_up_to(&store, 50).await;
+
+        // `a` ended at 10:02. `b` did not change, and each export counts.
+        assert_eq!(ten_oclock(&store, "a").await, (1.0, 1.0, 1, 1.0));
+        assert_eq!(ten_oclock(&store, "b").await, (1.0, 3.0, 3, 1.0));
+    }
+
+    /// The exporter can write two exports within one millisecond.
+    #[tokio::test]
+    async fn of_two_values_at_one_time_the_series_holds_the_one_written_last() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 5.0)]).await;
+        export(&store, 0, &[("a", 2.0)]).await;
+        export(&store, 1, &[("a", 2.0)]).await;
+
+        assert_eq!(
+            read_day(&store, "a").await,
+            at_minutes(&[(0, 5.0), (0, 2.0), (1, 2.0)])
+        );
+        roll_up_to(&store, 5).await;
+        export(&store, 6, &[("a", 2.0)]).await;
+        roll_up_to(&store, 10).await;
+        assert_eq!(ten_oclock(&store, "a").await, (5.0, 11.0, 4, 2.0));
+    }
+
+    #[tokio::test]
+    async fn a_rollup_keeps_each_value_to_the_last_bit() {
+        let (_dir, store) = store().await;
+        let values = [
+            ("sum", 0.1 + 0.2),
+            ("third", 1.0 / 3.0),
+            ("large", 1.797_693_134_862_315_7e308),
+            ("small", 5e-324),
+            ("negative", -123_456_789.123_456_78),
+            ("infinite", f64::INFINITY),
+        ];
+        export(&store, 0, &values).await;
+        store
+            .rollup_old_samples("2026-01-01T11:00:00Z")
+            .await
+            .unwrap();
+
+        for (name, value) in values {
+            let matcher = LabelMatcher::new("series", MatchOp::Eq, name);
+            let id = store.list_series(&[matcher]).await.unwrap()[0].id.clone();
+            let range = TimeRange {
+                since: "2026-01-01T10:00:00Z".to_string(),
+                until: "2026-01-01T10:00:00Z".to_string(),
+            };
+            let hour = store.read_rollups(&id, range).await.unwrap().remove(0);
+            assert_eq!(hour.first.to_bits(), value.to_bits(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hourly_read_uses_the_partial_index() {
+        let (_dir, store) = store().await;
+        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {HOURLY_READ}"
+        )))
+        .bind("2026-01-01T11:00:00.000Z")
+        .fetch_all(store.r())
+        .await
+        .unwrap();
+
+        assert!(
+            plan.iter()
+                .any(|row| row.3.contains("idx_metric_samples_unrolled")),
+            "{plan:?}"
+        );
     }
 
     #[tokio::test]

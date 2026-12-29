@@ -1,7 +1,7 @@
 ---
 id: telemetry
 status: current
-updated: 2026-10-21
+updated: 2026-12-29
 areas: [store, daemon, cli, ui, scripts]
 commits: []
 tests:
@@ -13,6 +13,8 @@ tests:
   - crates/ariadne-daemon/src/telemetry/metrics_exporter.rs
   - crates/ariadne-daemon/src/config.rs
   - crates/ariadne-daemon/tests/it/logs.rs
+  - crates/ariadne-daemon/tests/it/telemetry_query.rs
+  - crates/ariadne-store/tests/telemetry_changes_migration.rs
   - scripts/tests/check-migrations.sh
   - ui/src/features/system/daemon-log-stream.test.ts
   - ui/src/features/system/daemon-logs-drawer.test.tsx
@@ -55,8 +57,10 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
 2. `metric_series` holds one row per time series: id, name, kind (`gauge`,
    `counter` or `histogram`), unit, description, labels as JSON, and a hash
    of the canonical (sorted-key) label JSON for the find-or-create lookup
-   every write makes. `metric_samples` holds one row per raw point: series
-   id, timestamp, value, indexed by series and time and by time alone. A
+   every write makes. `metric_samples` holds one row per change of a series
+   (rule 3a): series id, timestamp, value, indexed by series and time and by
+   time alone. A partial index on the time covers the samples with
+   `rolled_up = 0`. A
    histogram has no table of its own: it is stored the Prometheus way, as
    three ordinary series sharing a name stem — `<name>_bucket` (one series
    per bucket, labelled `le` with that bucket's upper bound or `+Inf`),
@@ -81,13 +85,60 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    every value of one label, each narrowed by matchers
    (`TelemetryStore::label_names`, `label_values`); and a metric's kind,
    unit and description by name (`TelemetryStore::metric_metadata`).
+   `TelemetryStore::sample_reader` reads many series over one range.
+
+3a. The store writes a sample only when the value of its series changes.
+    An *export* is the points of one writer at one time. The writer is the
+    `service.name` under `__resource_service_name__` (rule 6). Points with
+    no such label have one writer together. An export holds each series that
+    its writer has at that time. The metric exporter gives all points of one
+    collection one time. The store compares each value, bit for bit, with the
+    value of the series in the newest export. "No change" means this for
+    each kind:
+
+    - Counter: the running total is the same. The daemon exports cumulative
+      totals, so a missing sample means no increase.
+    - Gauge: the reading is the same. A gauge with no observation is not "no
+      change". Its series ends at that export (rule 3c).
+    - Histogram: the store compares each `_bucket`, `_sum` and `_count`
+      series on its own. Each one holds a running total, so the counter rule
+      applies to each.
+
+    No writer sends delta values. A delta value needs a different rule.
+
+    One series can get two values at one time. The store keeps both, and the
+    series holds the one written last.
+
+    An export can be the newest of its writer, but older than the last hourly
+    pass. The store writes each of its points, changed or not. No later pass
+    reads that time again, so only a stored sample counts in its hour.
+3b. The store keeps the export times of each writer in `metric_exports`, one
+    row for each writer and hour. An export adds no row for each series.
+3c. A series ends at the first export of its writer that does not hold it
+    (`metric_series_ends`). When it returns, the store writes its value
+    again. A restart of the daemon ends each series that the first new export
+    does not hold. A failed gauge read (035, rule 15) ends the series too.
+3d. A read gives each export its point. `read_samples` returns the stored
+    samples. For each export with no sample of the series, it also returns
+    the value that the series holds then. A time with no export has no
+    point. A query gets the same points as from a store of every export.
+3e. An export older than the newest one of its writer comes from a clock
+    that stepped back. The store writes each of its points. It keeps the
+    value that the next export reads for each series. The hourly pass counts
+    a late sample older than the last pass in its own hour. The sample does
+    not change the value that the pass carries forward.
+3f. Samples from before change-only storage read as they are stored. The
+    migration ends each series of that time, so no export repeats them.
 
 ### Retention
 
 4. A daemon job, `ariadne_daemon::telemetry::retention`, runs once an hour
    (`Timeouts::telemetry_retention`). Each run rolls every raw metric
    sample older than an hour into its `metric_rollups_1h` row and marks that
-   raw sample as represented. A repeated rollup ignores represented samples,
+   raw sample as represented. Each export counts once in the row, also where
+   it stored no sample (rule 3d). The pass reads the new samples by the
+   partial index of rule 2. It marks them with one statement, and writes
+   many hourly rows in one statement. A repeated rollup ignores represented samples,
    while a late sample merges with the preserved hourly summary. Raw samples
    remain until it deletes samples older than
    `telemetry_samples_days` (default 7), log records older than
@@ -99,6 +150,10 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    reducing the file's allocated size. All
    three retention keys must be a positive number of days; a non-positive
    one is refused at startup and by `ariadned --check-config`, by name.
+4a. Retention keeps the value of a series that still holds it. It moves the
+    newest expired sample of such a series to the first export that it
+    keeps. It deletes the export times before the cutoff. A series with no
+    sample left holds no value, so its next export stores one.
 
 ### The OpenTelemetry pipeline
 
@@ -176,6 +231,33 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `::regex_operators_match_and_negate`,
   `::an_invalid_regex_is_reported_rather_than_panicking`,
   `::an_empty_matcher_list_matches_everything`.
+- An export of unchanged series adds no row to any metric table (rule 3a):
+  `ariadne-store::telemetry::metrics::tests::an_export_of_unchanged_series_stores_no_row`.
+  All instruments of one collection have one time:
+  `ariadne-daemon::telemetry::metrics_exporter::tests::every_instrument_of_one_export_has_the_same_time`.
+- A read gives each export its point, ends a series that an export does not
+  hold, and keeps writers apart (rules 3c and 3d):
+  `ariadne-store::telemetry::metrics::tests::an_unchanged_series_reads_a_point_at_every_export`,
+  `::a_series_absent_from_an_export_reads_no_point_until_it_returns`,
+  `::an_export_of_one_writer_does_not_end_the_series_of_another`,
+  `telemetry_query.rs::an_unchanged_series_answers_as_if_each_export_was_stored`.
+- At one time, a series holds the value written last (rule 3a):
+  `ariadne-store::telemetry::metrics::tests::of_two_values_at_one_time_the_series_holds_the_one_written_last`,
+  `ariadne-store::telemetry::retention::tests::retention_keeps_the_value_written_last_at_one_time`.
+- A late export changes no other read and no carried value (rule 3e):
+  `ariadne-store::telemetry::metrics::tests::a_late_export_adds_its_own_points_and_changes_no_other_read`,
+  `::a_late_export_behind_the_last_pass_does_not_change_the_carried_value`.
+  An export behind the last pass counts in its hour, and a series that it
+  does not hold ends (rules 3a and 3c):
+  `::an_export_behind_the_last_pass_counts_in_its_hour`.
+- An upgraded database reads its old samples as before (rule 3f):
+  `telemetry_changes_migration.rs::an_upgrade_reads_the_old_samples_as_they_were`.
+- A rollup counts each export once and keeps each value exact:
+  `ariadne-store::telemetry::metrics::tests::a_rollup_counts_each_export_of_an_unchanged_series_once`,
+  `::a_rollup_keeps_each_value_to_the_last_bit`. The hourly read uses the
+  partial index: `::the_hourly_read_uses_the_partial_index`.
+- Retention keeps the value of an unchanged series (rule 4a):
+  `ariadne-store::telemetry::retention::tests::retention_keeps_the_value_of_an_unchanged_series`.
 - Log records are written and read back oldest first, narrowed by tail,
   service and level, an unknown level refused, and retention deletes only
   what is older than its cutoff:
