@@ -1,12 +1,12 @@
 /**
  * The worktree browser in real layout, in Chromium and WebKit: what jsdom
  * cannot lay out. A request to open a file at a line range brings that range
- * into view inside the pane that scrolls, and the walkthrough stands beside the
- * browser where there is room for both.
+ * into view inside the pane that scrolls, the walkthrough stands beside the
+ * browser where there is room for both, and the expanded view keeps one size.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import type { ComponentProps } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it } from "vitest"
@@ -38,7 +38,10 @@ function mount({
       return json({
         base_sha: "b".repeat(40),
         head_sha: "a".repeat(40),
-        entries: [{ path: "src/big.ts", kind: "file" }],
+        entries: [
+          { path: "src/big.ts", kind: "file" },
+          { path: "src/small.ts", kind: "file" },
+        ],
       })
     }
     if (url.pathname.endsWith("/explanation")) {
@@ -54,12 +57,13 @@ function mount({
         created_at: "2026-12-28T10:00:00Z",
       })
     }
+    const path = url.searchParams.get("path")
     return json({
       binary: false,
       head_sha: "a".repeat(40),
-      path: "src/big.ts",
+      path,
       size: 9000,
-      text: LINES.join("\n"),
+      text: path === "src/small.ts" ? "const small = 1" : LINES.join("\n"),
       truncated: false,
     })
   })
@@ -115,4 +119,28 @@ it.each([
   } else {
     expect(walk.bottom).toBeLessThanOrEqual(files.top)
   }
+})
+
+it("fills the window with the expanded view, whatever the length of the file", async () => {
+  mount({ open: { path: "src/small.ts" } })
+  await expect.poll(() => document.body.textContent).toContain("const small = 1")
+  fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
+  const dialog = await screen.findByRole("dialog")
+  const pane = within(dialog).getByTestId("diff-scroll")
+  // The layout size, which the zoom of the opening animation does not change.
+  const size = () => [dialog.offsetWidth, dialog.offsetHeight]
+  // A margin of one rem on each side, as the expanded console and panel have.
+  const full = [window.innerWidth - 32, window.innerHeight - 32]
+
+  await expect.poll(() => pane.textContent).toContain("const small = 1")
+  expect(size()).toEqual(full)
+  const height = pane.offsetHeight
+  // The pane takes the height the toolbar leaves, not the height of one line.
+  expect(height).toBeGreaterThan(dialog.offsetHeight / 2)
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next file" }))
+  await expect.poll(() => pane.textContent).toContain("const line300 = 300")
+  expect(size()).toEqual(full)
+  expect(pane.offsetHeight).toBe(height)
+  expect(pane.scrollHeight).toBeGreaterThan(height)
 })

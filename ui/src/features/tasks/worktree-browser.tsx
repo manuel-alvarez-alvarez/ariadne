@@ -343,21 +343,21 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
         }
       />
       <Dialog open onOpenChange={(next) => next || setExpanded(false)}>
-        {/* As tall as the diff needs and no taller, up to near-fullscreen: a
-            max-height over the popup's own `h-fit`, so a three-line diff gets a
-            three-line modal and a long one caps at the viewport. The popup is
-            already a flex column (see `dialog.tsx`), so when it does cap only
-            the panes scroll — the toolbar stays put above them. */}
+        {/* One size whatever file is open, the size of the expanded console and
+            panel: a fixed height over the popup's own `h-fit`, so a move from a
+            short file to a long one does not move the toolbar or the tree. The
+            popup is already a flex column (see `dialog.tsx`), so the panes take
+            the height the toolbar leaves, and only they scroll. */}
         <DialogContent
           showCloseButton={false}
-          className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-2rem)]"
+          className="h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-2rem)]"
         >
           <DialogTitle className="sr-only">
             {subject.kind === "task" ? "Diff of the task branch" : "Diff of the pull request"}
           </DialogTitle>
           {toolbar}
           {startError}
-          <div className="flex min-h-0 gap-3">
+          <div className="flex min-h-0 flex-1 gap-3">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {/* The padding keeps the Linux scrollbar (see `index.css`) off the diff
               text on a WebKitGTK that has no `scrollbar-gutter`; where it is
@@ -365,14 +365,14 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
               {raw ? (
                 <div
                   data-testid="diff-scroll"
-                  className="min-h-0 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
+                  className="min-h-0 flex-1 overflow-y-auto pr-2 [scrollbar-gutter:stable]"
                 >
                   {rawPane}
                 </div>
               ) : (
                 <div
                   className={cn(
-                    "grid min-h-0 gap-3",
+                    "grid min-h-0 flex-1 gap-3",
                     none && view === "changed"
                       ? "grid-cols-1"
                       : "grid-cols-[minmax(12rem,20rem)_minmax(0,1fr)]",
