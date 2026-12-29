@@ -10,7 +10,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { NetworkIcon, PlusIcon } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { type AiGatewayDto, LOCAL_HOST } from "@/api"
 import { EmptyState } from "@/components/empty-state"
@@ -33,6 +33,22 @@ export function AiGatewaysPage() {
   const [editing, setEditing] = useState<AiGatewayDto | null>(null)
   const [removeOpen, setRemoveOpen] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+
+  /** The opener, or the header's Add gateway where the opener left the screen. */
+  function finalFocus() {
+    return dialogTrigger.current?.isConnected ? dialogTrigger.current : addButton.current
+  }
+
+  // The list is read again after a dialog closes, and can take the opener away
+  // with the focus: a removed gateway's menu, or the button of the empty state.
+  const { data } = query
+  const dialogOpen = formOpen || removeOpen
+  useEffect(() => {
+    if (!data || dialogOpen || !dialogTrigger.current || dialogTrigger.current.isConnected) return
+    dialogTrigger.current = null
+    if (document.activeElement === document.body) addButton.current?.focus()
+  }, [data, dialogOpen])
 
   function openForm(gateway: AiGatewayDto | null, trigger: HTMLButtonElement) {
     dialogTrigger.current = trigger
@@ -46,7 +62,7 @@ export function AiGatewaysPage() {
         title="AI Gateways"
         description="OpenAI-compatible APIs that Ariadne lists models from."
         actions={
-          <Button onClick={(event) => openForm(null, event.currentTarget)}>
+          <Button ref={addButton} onClick={(event) => openForm(null, event.currentTarget)}>
             <PlusIcon />
             Add gateway
           </Button>
@@ -56,6 +72,7 @@ export function AiGatewaysPage() {
       {query.isPending ? <LoadingGateways /> : null}
       {query.isError && !query.data ? (
         <ErrorState
+          className="wrap-anywhere"
           title="Could not load the AI gateways"
           error={query.error}
           description={hostErrorDescription(LOCAL_HOST, query.error)}
@@ -64,6 +81,7 @@ export function AiGatewaysPage() {
       ) : null}
       {query.isError && query.data ? (
         <RefreshWarning
+          className="wrap-anywhere"
           what="the AI gateways"
           error={query.error}
           onRetry={() => void query.refetch()}
@@ -100,13 +118,13 @@ export function AiGatewaysPage() {
         />
       ))}
       <AiGatewayFormDialog
-        finalFocus={dialogTrigger}
+        finalFocus={finalFocus}
         open={formOpen}
         onOpenChange={setFormOpen}
         gateway={editing}
       />
       <RemoveAiGatewayDialog
-        finalFocus={dialogTrigger}
+        finalFocus={finalFocus}
         open={removeOpen}
         onOpenChange={setRemoveOpen}
         name={removing}
@@ -140,7 +158,7 @@ function DefaultModelError() {
   const { error } = useQuery(decisionModelQueryOptions())
   if (!error) return null
   return (
-    <p role="alert" className="text-sm text-destructive">
+    <p role="alert" className="text-sm wrap-anywhere text-destructive">
       Could not load the default decision model: {describeError(error)}
     </p>
   )

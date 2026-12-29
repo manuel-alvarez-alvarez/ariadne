@@ -491,6 +491,27 @@ it("gives the focus back to the control that opened each dialog", async () => {
   await dismiss(add)
 })
 
+it("focuses Add gateway when the section of an open dialog goes away before it closes", async () => {
+  const user = userEvent.setup({ delay: null })
+  const gateways = [OFFICE]
+  stubDaemon(
+    gateways,
+    withModels(() => fail()),
+  )
+  const { queryClient } = mount()
+  const add = addButton()
+  await openEdit(user, "office")
+
+  gateways.shift()
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", { event: "ai_gateway_deleted", data: OFFICE })
+  })
+  await waitFor(() => expect(screen.queryByText(OFFICE.base_url)).toBeNull())
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(add))
+})
+
 it("shows the error of a failed removal in a toast", async () => {
   const user = userEvent.setup({ delay: null })
   stubDaemon(
@@ -635,7 +656,7 @@ it("opens the panel from any cell of a model, and marks what the gateway does no
 it("says why a gateway does not answer", async () => {
   const user = userEvent.setup({ delay: null })
   let down = true
-  stubDaemon([OMLX], () =>
+  stubDaemon([{ ...OMLX, coding_models: ["qwen"] }], () =>
     down
       ? errorResponse(502, "ai_gateway_unreachable", "AI gateway omlx: connection refused")
       : jsonResponse({ items: MODELS }),
@@ -647,14 +668,28 @@ it("says why a gateway does not answer", async () => {
   expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
   const header = (await section("omlx")).querySelector("header") as HTMLElement
   expect(within(header).getByText("Not answering")).toBeTruthy()
-  // No count stands beside the state: the gateway listed nothing.
-  expect(await headerBadges("omlx")).toEqual(["No key"])
+  // The gateway listed no models, but its coding models are stored here.
+  expect(await headerBadges("omlx")).toEqual(["No key", "1 coding"])
 
   down = false
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
   await findModels()
   expect(within(header).queryByText("Not answering")).toBeNull()
-  expect(await headerBadges("omlx")).toEqual(["No key", "3 models", "0 coding"])
+  expect(await headerBadges("omlx")).toEqual(["No key", "3 models", "1 coding"])
+})
+
+it("shows the count of the coding models while the models load", async () => {
+  const gateway = { ...OMLX, coding_models: ["qwen", "plain"] }
+  daemonFetch.mockImplementation(async (input: Request) => {
+    const { pathname } = new URL(input.url)
+    if (pathname === "/v1/hosts") return jsonResponse([LOCAL])
+    if (pathname === "/v1/ai-gateways") return jsonResponse([gateway])
+    return await new Promise<Response>(() => {})
+  })
+  mount()
+
+  expect(await headerBadges("omlx")).toEqual(["No key", "2 coding"])
+  expect(screen.getByLabelText("Loading models of omlx")).toBeTruthy()
 })
 
 it("says that the models did not load when the daemon, not the gateway, fails", async () => {

@@ -81,7 +81,8 @@ export function AiGatewaySection({
                 No key
               </Badge>
             )}
-            <ModelBadges gateway={gateway} />
+            <ModelsBadge name={name} />
+            <Badge variant="outline">{gateway.coding_models.length} coding</Badge>
           </div>
         </div>
         <Button
@@ -111,13 +112,13 @@ export function AiGatewaySection({
   )
 }
 
-/** How many models the gateway lists and codes on, or that it does not answer. */
-function ModelBadges({ gateway }: { gateway: AiGatewayDto }) {
-  const models = useAiGatewayModels(gateway.name)
+/** How many models the gateway lists, or that it does not answer. */
+function ModelsBadge({ name }: { name: string }) {
+  const models = useAiGatewayModels(name)
   if (models.isPending) {
-    return <Skeleton aria-label={`Loading models of ${gateway.name}`} className="h-5 w-32" />
+    return <Skeleton aria-label={`Loading models of ${name}`} className="h-5 w-20" />
   }
-  // Counts of an earlier answer would hide that the gateway is down now.
+  // The count of an earlier answer would hide that the gateway is down now.
   if (models.isError) {
     const down = ApiError.is(models.error) && models.error.code === "ai_gateway_unreachable"
     return (
@@ -129,10 +130,5 @@ function ModelBadges({ gateway }: { gateway: AiGatewayDto }) {
       />
     )
   }
-  return (
-    <>
-      <Badge variant="outline">{plural(models.data.length, "model")}</Badge>
-      <Badge variant="outline">{gateway.coding_models.length} coding</Badge>
-    </>
-  )
+  return <Badge variant="outline">{plural(models.data.length, "model")}</Badge>
 }
