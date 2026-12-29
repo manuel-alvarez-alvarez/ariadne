@@ -686,6 +686,7 @@ describe("AI gateway events", () => {
       name: "omlx",
       base_url: "http://127.0.0.1:8000/v1",
       api_key_set: true,
+      coding_models: [],
       created_at: "2026-12-28T00:00:00Z",
       updated_at: "2026-12-28T00:00:00Z",
     }
@@ -693,8 +694,10 @@ describe("AI gateway events", () => {
     queryClient.setQueryData(qk.aiGateways.models("local", "omlx"), [])
 
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
 
     dispatch(queryClient, { event: "ai_gateway_updated", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toEqual(gateway)
     expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
@@ -702,7 +705,9 @@ describe("AI gateway events", () => {
 
     queryClient.setQueryData(qk.aiGateways.list("local"), [gateway])
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
     dispatch(queryClient, { event: "ai_gateway_deleted", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toBeUndefined()
     expect(queryClient.getQueryData(qk.aiGateways.models("local", "omlx"))).toBeUndefined()
@@ -757,6 +762,35 @@ describe("hosts", () => {
     expect(queryClient.getQueryData(qk.hosts.list())).toEqual([LOCAL, BOX])
     expect(stale(queryClient, qk.goals.list("box"))).toBe(true)
     forgetHosts()
+  })
+
+  it("reads a host's models again when host_updated says its sync ended", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const synced = (at: string) => ({ ...BOX, sync: { ...BOX.sync, last_in_sync_at: at } })
+    queryClient.setQueryData(qk.hosts.list(), [LOCAL, synced("2026-12-29T14:00:00Z")])
+    rememberHosts([LOCAL, synced("2026-12-29T14:00:00Z")])
+    queryClient.setQueryData(qk.models.list("box"), [])
+    queryClient.setQueryData(qk.models.list("local"), [])
+
+    // The same sync, with other load figures: nothing was pushed.
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:00:00Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(false)
+
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:40:50Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(true)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(false)
+    forgetHosts()
+  })
+
+  it("keeps the ranking and reads the models again on model_ranking_updated", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(qk.models.list("local"), [])
+    const ranking = { running: true, total: 3, ranked: 1, failed: [] }
+
+    dispatch(queryClient, { event: "model_ranking_updated", data: ranking })
+
+    expect(queryClient.getQueryData(qk.models.ranking("local"))).toEqual(ranking)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
   })
 
   it("ignores host_updated from a named host's own stream", () => {

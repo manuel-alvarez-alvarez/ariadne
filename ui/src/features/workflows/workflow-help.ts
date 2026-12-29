@@ -31,7 +31,7 @@ interface WorkflowHoverMatch {
 }
 
 const KEYS = ["skills", "ranks", "session", "gate"] as const
-const RANK_VALUES = ["fast", "balanced", "frontier", "local"] as const
+const RANK_VALUES = ["fast", "balanced", "frontier", "flagship", "local"] as const
 const GATE_VALUES = ["committed", "pushed", "merged", "request-merged"] as const
 
 /** Neither staffs a task agent, so a save refuses them in `skills:` (030 rule 3). */
@@ -40,14 +40,16 @@ const FORBIDDEN_SKILLS = new Set(["orchestration", "pr-reviewer"])
 const KEY_HELP: Record<(typeof KEYS)[number], string> = {
   skills: "Names the skills this column's agent loads, comma-separated, from the skill catalog.",
   ranks:
-    "Names the capability band for this column: fast, balanced, frontier and local, comma-separated and unordered.",
+    "Names the capability band for this column: fast, balanced, frontier, flagship and local, comma-separated and unordered.",
   session:
     "Names the earlier column; this column runs in the session of that column. That column has no session: key of its own, and this column has no ranks: key.",
   gate: "Names the work state required before this column completes: committed, pushed, merged or request-merged.",
 }
 
 const RANK_HELP: Record<(typeof RANK_VALUES)[number], string> = {
-  frontier: "Frontier means the strongest model, when a task earns it.",
+  flagship:
+    "Flagship means the vendor's most capable and most costly model, for the hardest work only.",
+  frontier: "Frontier means a highly capable model, for hard work.",
   balanced: "Balanced means the default for most tasks.",
   fast: "Fast means the cheapest model that still earns a task.",
   local: "Local means off the ladder, staffed only where a task names it.",

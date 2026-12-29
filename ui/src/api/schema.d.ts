@@ -60,8 +60,10 @@ export interface paths {
          * Download the index, and probe every installed and configured agent
          *     again. It installs nothing: an agent with a newer version in the index
          *     gets an `upgrade_version`.
-         * @description With a default decision model, `local` then gives each unranked model
-         *     of its own and of its ready hosts a rank (011).
+         * @description With a default decision model, `local` then starts to give each
+         *     unranked model of its own and of its ready hosts a rank (011). The
+         *     answer does not wait for it: `GET /v1/models/ranking` and the event
+         *     `model_ranking_updated` say how far it is.
          */
         post: operations["acp-agents_refresh"];
         delete?: never;
@@ -216,6 +218,23 @@ export interface paths {
         put: operations["ai-gateways_update"];
         post?: never;
         delete: operations["ai-gateways_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai-gateways/{name}/coding-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write the whole list of the coding models of a gateway. */
+        put: operations["ai-gateways_set_coding_models"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2109,6 +2128,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How far the ranking that a refresh started is, or how the last one
+         *     ended (011). A daemon start begins with no ranking.
+         */
+        get: operations["models_ranking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/models/sync": {
         parameters: {
             query?: never;
@@ -2392,11 +2431,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The change under review, read in the reviewer session's worktree (029):
-         *     `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
-         *     given. The base is the remote's copy of the base branch where the
-         *     checkout holds one, else the local branch. The request's explainer reads
-         *     the whole change as its explanation started on it (044).
+         * The change of the request (029): `git diff <base>...<head>`, or
+         *     `git diff <since>..<head>` where `since` is given, read where
+         *     [`read_change`] finds it. The base is the remote's copy of the base branch
+         *     where the checkout holds one, else the local branch. The request's
+         *     explainer reads the whole change as its explanation started on it (044).
          */
         get: operations["pull-requests_diff"];
         put?: never;
@@ -2435,7 +2474,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the request's change: a fresh explainer session
-         *     in the worktree of its live reviewer, or of the task that opened it.
+         *     in the worktree of its reviewer, or of the task that opened it, or in one
+         *     cut at the head of the request.
          */
         post: operations["explanations_start_of_pull_request"];
         delete?: never;
@@ -4084,6 +4124,8 @@ export interface components {
             api_key_set: boolean;
             /** @description The address the API paths are added to, with no trailing slash. */
             base_url: string;
+            /** @description The ids of the models selected for coding, in stored order. */
+            coding_models: string[];
             created_at: string;
             name: string;
             updated_at: string;
@@ -5012,6 +5054,14 @@ export interface components {
             data: components["schemas"]["ExplanationDto"];
             /** @enum {string} */
             event: "explanation_updated";
+        } | {
+            /**
+             * @description The ranking of the unranked models started, got an answer or ended
+             *     (011).
+             */
+            data: components["schemas"]["ModelRankingDto"];
+            /** @enum {string} */
+            event: "model_ranking_updated";
         };
         /**
          * @description One reasoning effort an entry can be run at: the name it is passed by, and
@@ -5911,15 +5961,38 @@ export interface components {
              *     where it is shown as off and refused as a pin.
              */
             enabled: boolean;
+            /** @description The AI gateway of a gateway row, absent on every other row. */
+            gateway?: string | null;
             /** @example claude-acp:claude-opus-5 */
             id: string;
             rank?: components["schemas"]["ModelRank"] | null;
         };
         /**
          * @description A user-set rank, independent of discovery and model availability.
+         *
+         *     `fast`, `balanced`, `frontier` and `flagship` are a ladder of capability
+         *     and cost, from `fast` up. `local` is off the ladder: it says where a model
+         *     runs.
          * @enum {string}
          */
-        ModelRank: "frontier" | "balanced" | "fast" | "local";
+        ModelRank: "flagship" | "frontier" | "balanced" | "fast" | "local";
+        /**
+         * @description The ranking of the unranked models by the default decision model: how far
+         *     it is, or how the last one ended.
+         */
+        ModelRankingDto: {
+            /**
+             * @description The ids of the models that got no rank: the decision model failed, did
+             *     not answer in time or gave an invalid answer.
+             */
+            failed: string[];
+            /** @description How many of them have a rank now. */
+            ranked: number;
+            /** @description Whether questions are still open. */
+            running: boolean;
+            /** @description How many models had no rank when it started. */
+            total: number;
+        };
         /** @description Body of `POST /v1/sessions/{id}/console/queue/{message_id}/move`. */
         MoveQueuedMessageRequest: {
             /**
@@ -6892,6 +6965,10 @@ export interface components {
          * @enum {string}
          */
         SessionStatus: "starting" | "running" | "idle" | "exited" | "failed";
+        /** @description Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list. */
+        SetCodingModelsRequest: {
+            models: string[];
+        };
         /**
          * @description Body of `PUT /v1/models/enabled`: one model of the catalog, turned on or
          *     off.
@@ -8494,6 +8571,58 @@ export interface operations {
             };
             /** @description no gateway has the name */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    "ai-gateways_set_coding_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCodingModelsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiGatewayDto"];
+                };
+            };
+            /** @description a model that is not a chat model of the gateway */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description unknown AI gateway */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the gateway does not answer */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10194,7 +10323,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description rank must be frontier, balanced, fast or local */
+            /** @description rank must be flagship, frontier, balanced, fast or local */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10268,12 +10397,38 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description rank must be frontier, balanced, fast or local */
+            /** @description `model_rank_fixed`: the rank of a gateway row is fixed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rank must be flagship, frontier, balanced, fast or local */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    models_ranking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRankingDto"];
+                };
             };
         };
     };
@@ -10922,6 +11077,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     explanations_of_pull_request: {
@@ -10984,7 +11145,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no worktree or model */
+            /** @description one runs already, there is no model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11041,6 +11202,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11136,6 +11303,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

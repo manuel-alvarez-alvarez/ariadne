@@ -6,6 +6,7 @@ areas: [api, store, daemon, mcp, prompts, core]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/explanations.rs
+  - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-store/tests/explanation_migration.rs
@@ -47,14 +48,18 @@ comments, which an explanation never writes.
    A task with no branch and no merge commit answers `409` (012).
    The explainer of a request runs in the request's `pr-<id>` worktree (029).
    Where that one is absent, it runs in the worktree of the task that opened the request.
-   With no worktree on disk, the start of a request answers `409`.
+   A directory that is no Git checkout any more counts as absent.
+   With neither on disk, the daemon fetches the head and the base of the request.
+   It then cuts a detached worktree at that head, as it does for a task.
+   A start that cannot fetch the head, tell the range (029 rule 12), or cut the worktree, answers `409` with the reason, and leaves no worktree.
 5. The model and effort are those of the agent on the task's first column.
    For a request that a task opened, they are that task's.
-   For any other request, they are those of its review.
+   For any other request, they are those of its review: the one asked, else its last review session.
    With no such pin, the start answers `409`.
 6. The start pins two commits: the head, and the merge base of the base and the head.
    The change of a task is the one of 012, "Task read routes" rule 1.
-   The change of a request is from its base to the `HEAD` of the worktree.
+   The change of a request is from its base to the `HEAD` of the worktree, or to its own head for a cut (rule 4).
+   The base of a request is the one of its diff read, with the shared fetch (026 rule 27).
    A later commit moves neither.
 7. A start whose agent does not start answers `409`. Its explanation is `failed`, with the reason.
 
@@ -91,7 +96,7 @@ comments, which an explanation never writes.
     A daemon that starts again fails each running explanation whose process is gone.
 18. An explainer outlives the end of its task while its worktree stays. The removal of the worktree ends it.
     An explanation that still runs then is `failed`.
-    The cleanup of a task leaves a cut worktree (rule 4).
+    The cleanup of a task or of a request leaves a cut worktree (rule 4).
     The daemon removes it after the explanation ends, in `done` or `failed`, and its agent is gone.
     A daemon that starts again removes each cut worktree that has no running explanation.
 19. An explanation goes with its task and with its pull request row. A running explainer is ended.
@@ -133,7 +138,15 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rules 4 and 5, a request of a task: `a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_task`.
 - Rule 5: `the_explainer_runs_on_the_pin_of_the_first_column`.
   Rules 4 and 5, the refusals: `a_task_with_nobody_on_its_first_column_or_with_no_change_starts_nothing`.
-  Rule 4, a request with no worktree: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
+  Rule 5, a request with no task and no review: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
+  Rules 4, 5, 6, 10 and 18, a request of a task with no worktree: `a_request_with_no_worktree_is_explained_in_one_cut_at_its_head`.
+  Rules 4, 5 and 18, a request whose review stopped:
+  `a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row`.
+  Rule 4, a worktree that is no checkout: `a_request_whose_worktree_lost_its_checkout_is_explained_in_a_cut`.
+  Rule 6, a merged request (029 rule 12): `a_merged_request_is_explained_against_what_its_merge_landed_on`.
+  Rules 4 and 6, a range that is not known: `a_request_whose_base_cannot_be_had_is_not_explained`,
+  `a_request_with_no_common_commit_is_not_explained`.
+  Rule 4, a request whose head cannot be fetched or cut: `a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none`.
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`.
 - Rules 9 and 10, the texts: `crates/ariadne-store/src/defaults.rs::the_agreed_texts_ship_word_for_word`,
@@ -153,7 +166,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rule 18: `a_failed_task_is_explained_while_its_worktree_stays`,
   `a_cleanup_ends_the_explainer_only_with_its_worktree`.
   Rule 18, a cut worktree: `a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head`,
-  `a_cut_worktree_goes_when_its_explanation_fails`, `a_cut_worktree_goes_with_the_goal_of_its_task`,
+  `a_cut_worktree_goes_when_its_explanation_fails`, `the_cut_of_a_request_goes_when_its_explanation_fails`,
+  `a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row`, `a_cut_worktree_goes_with_the_goal_of_its_task`,
   `a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation`,
   `a_daemon_that_starts_again_removes_a_cut_whose_repository_is_gone`.
 - Rule 19: `deleting_the_goal_of_a_task_ends_the_explainer_and_removes_the_explanation`,
@@ -166,6 +180,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `the_end_of_a_far_explanation_reaches_the_source_from_an_old_host`.
 - The migration keeps each session, its events and the triggers:
   `crates/ariadne-store/tests/explanation_migration.rs::an_upgrade_keeps_the_sessions_their_events_and_the_triggers`.
+- Rule 6, the start of a request shares the recent fetch of its base:
+  `crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs::the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base`.
 
 ## Known gap
 

@@ -149,7 +149,7 @@ it("shows Rank and Available as values and marks the current rank in the submenu
   await user().keyboard("{ArrowRight}")
   const rank = await screen.findByRole("menuitemradio", { name: "Frontier" })
   expect(rank.getAttribute("aria-checked")).toBe("true")
-  expect(rank.textContent).toContain("the strongest model, when a task earns it")
+  expect(rank.textContent).toContain("a highly capable model, for hard work")
   expect(
     screen.getAllByRole("menuitemradio").map((item) => item.getAttribute("aria-label")),
   ).toEqual(["Unranked", "Frontier", "Balanced", "Fast", "Local"])
@@ -484,5 +484,52 @@ describe("editing the selected rows", () => {
     )
     expect(screen.getByText("2 models selected")).toBeDefined()
     expect(rowCheckbox(ALPHA).getAttribute("aria-checked")).toBe("true")
+  })
+})
+
+describe("gateway rows", () => {
+  const GATEWAY = "claude-agent-acp:omlx/qwen"
+  const rows: HostRow<ModelDto>[] = [
+    ...CATALOG,
+    { ...aModel({ id: GATEWAY, rank: "local", gateway: "omlx" }), host: "local" },
+  ]
+
+  it("shows the rank local on a locked control, with the reason", async () => {
+    table({ models: rows })
+
+    const row = rowCheckbox(GATEWAY).closest("tr") as HTMLElement
+    expect(within(row).getByRole("cell", { name: "Local" })).toBeDefined()
+    const rank = (await openRowMenu(GATEWAY)).getByRole("menuitem", { name: "Rank" })
+    expect(rank.getAttribute("aria-disabled")).toBe("true")
+    expect(rank.getAttribute("aria-haspopup")).toBeNull()
+    const reason = document.getElementById(rank.getAttribute("aria-describedby") ?? "")
+    expect(reason?.textContent).toBe("A gateway model is always local")
+  })
+
+  it("leaves gateway rows out of a bulk rank edit", async () => {
+    table({ models: rows })
+    await user().click(headerCheckbox())
+
+    await user().click(screen.getByRole("combobox", { name: "Rank" }))
+    await user().click(await screen.findByRole("option", { name: "Fast" }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.body).toEqual({
+      models: [ALPHA, BETA, GAMMA, DELTA].map((id) => ({ id, rank: "fast" })),
+    })
+  })
+
+  it("offers no bulk rank for gateway rows alone, and keeps their switch", async () => {
+    table({ models: rows })
+    await user().click(rowCheckbox(GATEWAY))
+
+    const bulk = screen.getByRole("toolbar", { name: "Bulk actions" })
+    const rank = within(bulk).getByRole("combobox", { name: "Rank" })
+    expect((rank as HTMLButtonElement).disabled).toBe(true)
+    expect(within(bulk).getByText("The rank of a gateway model stays local")).toBeDefined()
+    await user().click(within(bulk).getByRole("button", { name: "Turn off" }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.body).toEqual({ models: [{ id: GATEWAY, enabled: false }] })
   })
 })

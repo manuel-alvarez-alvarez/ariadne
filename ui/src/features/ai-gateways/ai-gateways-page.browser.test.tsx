@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
+import { page } from "vitest/browser"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
@@ -66,4 +67,43 @@ it("pins both menus when an expanded gateway and its models scroll independently
   expect(await screen.findByRole("dialog", { name: "example" })).toBeTruthy()
   await user.keyboard("{Escape}")
   await expect.poll(() => document.activeElement).toBe(model)
+})
+
+it("keeps the coding controls of a gateway's models inside the narrowest screen", async () => {
+  await page.viewport(800, 600)
+  const id = "mlx-community/Qwen3-Coder-480B-A35B-Instruct-MLX-DWQ-4bit-with-a-long-suffix"
+  daemonFetch.mockImplementation(async (input) => {
+    const { pathname } = new URL((input as Request).url)
+    if (pathname === "/v1/ai-gateways")
+      return Response.json([
+        { name: "omlx", base_url: "http://omlx", api_key_set: true, coding_models: [id] },
+      ])
+    if (pathname === "/v1/decision-model") return Response.json({ gateway: null, model: null })
+    return Response.json({
+      items: [{ id, model_type: "llm", decision: false, details: { owned_by: "omlx" } }],
+    })
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        {/* The overview beside a pinned pane at the narrowest window (015 rule 2). */}
+        <div data-testid="frame" style={{ width: 33.9 * 16 }}>
+          <AiGatewaysPage />
+        </div>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "Actions for omlx" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Show models" }))
+
+  const trigger = await screen.findByRole("button", { name: `Actions for ${id}` })
+  const right = screen.getByTestId("frame").getBoundingClientRect().right
+  for (const element of [trigger, screen.getByText("coding", { exact: true })]) {
+    expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(right)
+  }
+  await user.click(trigger)
+  const remove = await screen.findByRole("menuitem", { name: "Remove from coding" })
+  await expect.poll(() => remove.getBoundingClientRect().right).toBeLessThanOrEqual(right)
 })

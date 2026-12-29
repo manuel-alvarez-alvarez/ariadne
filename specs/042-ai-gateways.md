@@ -14,6 +14,7 @@ tests:
   - ui/src/events/dispatch.test.ts
   - ui/src/features/ai-gateways/queries.test.tsx
   - ui/src/features/ai-gateways/ai-gateways-page.test.tsx
+  - ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx
 ---
 
 # AI gateways
@@ -97,8 +98,10 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 
 ### Desktop app
 
-22. `ai_gateway_updated` patches the gateway, and reads the gateway lists and
-    its models again. `ai_gateway_deleted` drops the gateway and its models.
+22. `ai_gateway_updated` patches the gateway, and reads the gateway lists, its
+    models and the model catalog again. `ai_gateway_deleted` drops the gateway
+    and its models, and reads the gateway lists and the catalog again. A write
+    of the coding models and a removal read the catalog again too.
 23. The AI Gateways page lists the gateways, adds, edits and removes them, and
     shows the models of each one with the decision models marked. It never
     shows a key. It says why a gateway does not answer.
@@ -116,6 +119,17 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     it is a decision model, the context window, the owner and `created`. Every
     other field follows under the gateway's own name, with a list or an object
     as JSON. Escape closes the panel and gives the focus back to the model.
+
+25a. A chat model is one whose `model_type` is `llm`, `vlm` or none. The menu
+     of each chat model row has **Use for coding** or **Remove from coding**,
+     and no other menu has either. The control writes the whole list to
+     `PUT /v1/ai-gateways/{name}/coding-models`, in stored order, with an
+     added model last. The write leaves out a stored ID that the gateway no
+     longer lists as a chat model, because the daemon refuses such a list. A
+     refusal shows its reason.
+25b. A model in the gateway's `coding_models` has a `coding` badge. The side
+     panel says whether the model is a coding model. `ai_gateway_updated`
+     updates both with no reload (rule 22).
 
 ### Default decision model
 
@@ -181,7 +195,8 @@ pushes, which is spec 037's (rules 23, 145 and 146).
   `reads the gateways and the models of one gateway`,
   `gives the reason of a gateway that does not answer`,
   `caches a created gateway and rereads the list`,
-  `replaces a gateway with no key in the body, and rereads its models`
+  `replaces a gateway with no key in the body, and rereads its models`,
+  `writes the coding models, and rereads the model catalog`
   and `drops a deleted gateway and its models`.
 - Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
   `shows a skeleton while the gateways load`,
@@ -201,6 +216,14 @@ pushes, which is spec 037's (rules 23, 145 and 146).
   `clears the key with api_key ""`
   and `offers no Clear key for a gateway with no key`.
 - Rule 25, in the same file: `marks the decision models of a gateway`.
+- Rule 25a, in the same file: `offers the coding control on chat models alone`,
+  `adds a model to the coding models and removes it, writing the whole list`,
+  `leaves a stored model that is no longer a chat model out of a write`
+  and `says why a write of the coding models is refused`.
+- Rule 25b, in the same file: `follows the coding models of ai_gateway_updated`
+  and `says in the side panel that a model is a coding model`. In
+  `ai-gateways-page.browser.test.tsx`:
+  `keeps the coding controls of a gateway's models inside the narrowest screen`.
 - Rule 26, in the same file:
   `shows the details of a model in a side panel`
   and `opens the panel from any cell of a model, and marks what the gateway does not say`.

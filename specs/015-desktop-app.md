@@ -160,7 +160,7 @@ Out: the daemon endpoints themselves (012).
    `ranks:` in a column with `session:`, `session:` in a column with
    `ranks:`, and `session:` where no earlier column can be named. It offers
    no value on a line of a key it would not offer. After `ranks:`, or after a comma in its
-   capability band, it offers each eligible `fast`, `balanced`, `frontier` or
+   capability band, it offers each eligible `fast`, `balanced`, `frontier`, `flagship` or
    `local` rank that the line does not already name. A capability band has no
    preference order. After `gate:` it offers `committed`, `pushed`, `merged`
    and `request-merged`. After `session:` it offers the id of each earlier
@@ -787,13 +787,20 @@ Out: the daemon endpoints themselves (012).
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
     calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
-    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
+    `local`, so that the ranking it starts reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
     control shows a pending state until every host has answered, and only then
-    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
-    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
-    refresh ranks each unranked model when a default decision model is set.
+    are the three reloaded, also where a call failed. A failed call is toasted.
+    The ranking that `local` starts (011, rule 17a) goes on after that: a note
+    beside the control, from `GET /v1/models/ranking` of `local` and
+    `model_ranking_updated`, says "Ranking models: N of M" while it runs, with
+    N the questions that ended. Each such event reloads the models of `local`,
+    so a rank shows when its answer arrives. Once it ends, the note says how
+    many models got no rank, and its tooltip names them; it shows nothing
+    where none failed. Its tooltip says that the
+    refresh ranks each unranked model in the background when a default
+    decision model is set.
     It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
@@ -812,9 +819,11 @@ Out: the daemon endpoints themselves (012).
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
     or both beside a host whose copy is not `local`'s yet. A model `local` does
-    not list has no difference to show.
+    not list has no difference to show. A `host_updated` of `local`'s stream
+    whose `sync.last_in_sync_at` moved reloads the models of that host, so the
+    note goes when the push of `local`'s rank has landed.
 30c. A filter bar above the table narrows its rows on the client: a text search
-    over the id and the description, Rank (All, Frontier, Balanced, Fast, Local,
+    over the id and the description, Rank (All, Flagship, Frontier, Balanced, Fast, Local,
     Unranked), Available (All, Available, Off) and, where several hosts are
     selected, Host. Every control must agree for a row to stay. Clear filters
     shows while one is on and resets them all, and the table says no model
@@ -827,7 +836,7 @@ Out: the daemon endpoints themselves (012).
     A row a filter hides is let go. The selection belongs to the open tab and
     ends when the tab changes.
 30e. Selecting a row shows a bulk bar with the count of selected models, a
-    Rank control (Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
+    Rank control (Flagship, Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
     row order: `rank` as its lowercase word or `null`, or `enabled`. Rank
@@ -887,6 +896,11 @@ Out: the daemon endpoints themselves (012).
     page over a batch in `ui/src/features/agents/agents-page.test.tsx`:
     “turns the selected models off through one batch write, and shows the answer in the rows” and
     “says the daemon's refusal of a batch, and leaves the rows selected”.
+30f. A gateway row is a model with a `gateway`. Its rank is fixed. A bulk
+     rank leaves gateway rows out of its batch, and the Rank control of the bulk
+     bar is disabled where only gateway rows are selected. The bar then says
+     that the rank of a gateway model stays local. Turn on and Turn off still
+     write every selected row.
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
@@ -899,9 +913,10 @@ Out: the daemon endpoints themselves (012).
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
 33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
-    `frontier`, `balanced`, `fast`, `local`, or unranked where it is `null`.
+    `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
+    is `null`.
     The Available cell beside it shows a badge. The Rank submenu of the row
-    menu marks the current rank. A pick of one of the four there, or of
+    menu marks the current rank. A pick of one of the five there, or of
     Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
@@ -912,6 +927,9 @@ Out: the daemon endpoints themselves (012).
     row from the daemon's answer through the same `models` query key that Turn on
     and Turn off use, and a refusal is toasted rather than swallowed, and the
     cell keeps what the daemon still says.
+33a. The Rank cell of a gateway row shows `local`. Its menu has a disabled
+     Rank item with the reason "A gateway model is always local", in place of
+     the submenu.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -3477,9 +3495,15 @@ content blocks that are not text.
        The walkthrough of rule 133 uses this hook.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
-       that the change shows while a review or babysit session runs, with the
-       panel's Start review action beside it, and reads nothing for a request
-       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+       "The repository holds no commit of this request", with the panel's
+       Start review action beside it:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       Any other refusal, as the range error of 029 rule 12, shows the daemon's reason with a retry:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::shows the daemon's reason for a range it cannot tell, not that no commit is held`.
+       The browser reads nothing for a request Ariadne holds no row of, and
+       says that the change shows after a review or babysit session starts:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.
+       Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
        refresh the tree, the open file's diff and the files read of a task.
      - A pull request reads its tree, stat, diff and files again when its tab
@@ -3528,6 +3552,8 @@ content blocks that are not text.
      default**, even if its model type changes. The default actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+134a. The same table, by its row menu, selects the coding models of a gateway (042, rules 25a
+      and 25b).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
     summary under it. The line is a row that opens a block, as rule 112a
@@ -3644,6 +3670,13 @@ content blocks that are not text.
   `::shows the error of a failed compaction, and no summary beside it`,
   `::draws the picture in the summary of a compaction, with no text section`,
   and `::shows no summary for a compaction that has none, as before`.
+
+- Rules 30f and 33a, in `ui/src/features/models/model-table.test.tsx`:
+  `shows the rank local on a locked control, with the reason`,
+  `leaves gateway rows out of a bulk rank edit` and
+  `offers no bulk rank for gateway rows alone, and keeps their switch`.
+
+- Rule 134a: the criteria of 042, rules 25a and 25b.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
@@ -4144,7 +4177,15 @@ content blocks that are not text.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
   `local` where a host's refresh failed
   (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
-  hosts, and shows its ranks where a host's refresh failed`), and the
+  hosts, and shows its ranks where a host's refresh failed`), the note
+  follows the ranking
+  (`ui/src/features/agents/agents-hosts.test.tsx::shows how far the ranking
+  is, then how many models it left unranked`,
+  `ui/src/events/dispatch.test.ts::keeps the ranking and reads the models
+  again on model_ranking_updated`), a host's models are read again when its
+  sync ends
+  (`ui/src/events/dispatch.test.ts::reads a host's models again when
+  host_updated says its sync ended`), and the
   tooltip names the ranking
   (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
   and puts the turned-off count in its hint`).
@@ -4156,7 +4197,7 @@ content blocks that are not text.
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
 - Each model’s Rank cell shows its rank or Unranked, names what each of the
-  four ranks means in the Rank submenu, sends each pick as its lowercase word and
+  ranks means in the Rank submenu, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
@@ -4766,11 +4807,12 @@ content blocks that are not text.
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request,
-  says the change shows while a session runs with Start review beside it,
-  and reads nothing for a request Ariadne holds no row of
+- The pull request panel's Changes tab mounts the browser on the request. On
+  a `409` it says that the repository holds no commit of the request, with Start
+  review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
-  `::says the change shows while a session runs, with Start review beside it`,
+  `::says that the repository holds no commit of the request, with Start review beside it`,
+  `::shows the daemon's reason for a range it cannot tell, not that no commit is held`,
   `::reads no change of a request Ariadne does not work on, and says why`).
 - The Terminal setting starts what the user picked and nothing else, with each
   argument whole

@@ -391,6 +391,7 @@ the host first; below, the host is left out of each key for brevity:
 ["workflows",    "parse", document]
 ["repositories", "list", filters]   ["repositories", "detail", id]
 ["agents",       "list", {}]        ["models",   "list", {}]
+["models",       "ranking"]
 ["attention",    "list", {}]
 ["acp-agents",   "list", {}]
 ["agent-events", "list", filters]
@@ -471,7 +472,7 @@ Which host a screen reads follows who owns what it shows:
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
   Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
-  `qk.models.list(host)` and refetches `local`'s alone, and the screen shows
+  `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
   which defaults to the picker. The dashboard iframe takes `host=` and its
@@ -547,9 +548,10 @@ event's row into each cached list it belongs in, newest activity first.
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
 | `acp_agent_updated` | patch the agent into `acpAgents.list` (refetch one whose read is under way; drop one `not_installed` with no `index_version`); with no `operation`, also invalidate `agents.lists` and `models.lists` |
 | `decision_model_updated` | patch `aiGateways.defaultModel(host)` with the gateway and model pair |
-| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models` and `permissions.ai()`, whose state is what the gateway answers |
-| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` and `permissions.ai()` |
-| `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
+| `model_ranking_updated` | patch `models.ranking(host)` whole, and invalidate `models.lists`: each answer stores a rank |
+| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models`, `models.lists` and `permissions.ai()`, whose state is what the gateway answers |
+| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists`, `models.lists` and `permissions.ai()` |
+| `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. Where its `sync.last_in_sync_at` moved, also invalidate `models.lists` of that host: the push of `local`'s ranks and switches landed. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
 | `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
 `dashboard_deleted` and `ai_gateway_deleted` are fat, like their own

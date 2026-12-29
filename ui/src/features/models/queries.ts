@@ -27,6 +27,17 @@ export function modelsQueryOptions(host: Host) {
   })
 }
 
+/**
+ * `GET /v1/models/ranking` — how far the ranking that a refresh started on
+ * this host is, or how the last one ended. `model_ranking_updated` moves it.
+ */
+export function modelRankingQueryOptions(host: Host) {
+  return queryOptions({
+    queryKey: qk.models.ranking(host),
+    queryFn: () => unwrap(api(host).GET("/v1/models/ranking")),
+  })
+}
+
 /** What a write answers for one model: the two fields a write moves. */
 type ModelState = Pick<ModelDto, "id" | "enabled"> & { rank?: ModelDto["rank"] }
 
@@ -39,9 +50,8 @@ type ModelState = Pick<ModelDto, "id" | "enabled"> & { rank?: ModelDto["rank"] }
  * the screen reads, in place: a screen of controls must not flicker back to
  * the old answer, and a model `local` does not list has no row of its own to
  * show it by, only the one of the host that does. Only `local`'s list is
- * refetched, since it is the one written to; another host is told by the push
- * and nothing on the stream says when it landed, so a refetch of it could
- * only bring back the answer from before.
+ * refetched, since it is the one written to; another host is told by the
+ * push, and its list is read again when `host_updated` says its sync ended.
  */
 function patchModels(queryClient: QueryClient, hosts: readonly Host[], updated: ModelState[]) {
   const byId = new Map(updated.map((model) => [model.id, model]))

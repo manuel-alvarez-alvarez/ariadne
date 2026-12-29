@@ -4,10 +4,12 @@
 use super::{
     AppState,
     caller::call_ctx,
+    channel::unresolved,
     convert::{forge_pull_dto, pull_request_comment_dto, pull_request_dto_of},
     error::{ApiError, ApiResult, Json},
     explanations::pinned_diff,
 };
+use crate::base_fetch::BaseBranch;
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
@@ -24,7 +26,8 @@ use ariadne_core::models::ModelRank;
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
     AgentSession, ExplanationSubject, ForgeIntegration, PrOperationEnd, PullRequest,
-    PullRequestComment, PullRequestFilter, PullRequestRow, SessionFilter, StartPrOperation,
+    PullRequestComment, PullRequestFilter, PullRequestRow, Repository, SessionFilter,
+    StartPrOperation,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -35,6 +38,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use utoipa::IntoParams;
 
@@ -982,14 +986,14 @@ fn is_sha(text: &str) -> bool {
     (4..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The change under review, read in the reviewer session's worktree (029):
-/// `git diff <base>...HEAD`, or `git diff <since>..HEAD` where `since` is
-/// given. The base is the remote's copy of the base branch where the
-/// checkout holds one, else the local branch. The request's explainer reads
-/// the whole change as its explanation started on it (044).
+/// The change of the request (029): `git diff <base>...<head>`, or
+/// `git diff <since>..<head>` where `since` is given, read where
+/// [`read_change`] finds it. The base is the remote's copy of the base branch
+/// where the checkout holds one, else the local branch. The request's
+/// explainer reads the whole change as its explanation started on it (044).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/diff", tag = "pull-requests",
     params(("id" = String, Path), PullRequestDiffQuery),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
+    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn diff(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1005,7 +1009,7 @@ pub(super) async fn diff(
     if let Some(diff) = pinned_diff(&state, &headers, &subject, &explained).await? {
         return Ok(diff);
     }
-    let worktree = read_worktree(&state, &headers, &row).await?;
+    let read = read_change(&state, &headers, &row).await?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
     let view = DiffView {
@@ -1014,13 +1018,13 @@ pub(super) async fn diff(
         quoted: false,
     };
     if let Some(since) = q.since.as_deref() {
-        if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
+        if !is_sha(since) || !git.has_commit(&read.dir, since).await.map_err(failed)? {
             return Err(ApiError::bad_request(format!(
-                "{since} names no commit of the worktree"
+                "{since} names no commit of the repository"
             )));
         }
         if !git
-            .is_ancestor(&worktree, since, "HEAD")
+            .is_ancestor(&read.dir, since, &read.head)
             .await
             .map_err(failed)?
         {
@@ -1028,75 +1032,242 @@ pub(super) async fn diff(
                 "{since} is not an ancestor of the current head: review the full diff"
             )));
         }
-        return git.diff_since(&worktree, since, view).await.map_err(failed);
+        return git
+            .diff_since(&read.dir, since, &read.head, view)
+            .await
+            .map_err(failed);
     }
-    let pull = read_held(&state, row).await?;
-    change_diff(&state, &worktree, &pull, view).await
+    let base = read.base(&state, &row).await?;
+    git.diff_view(&read.dir, &base, &read.head, view)
+        .await
+        .map_err(failed)
 }
 
-/// The worktree a read of the request's change takes. A session that names
-/// the request reads its own worktree, and a call with no session reads the
-/// worktree of the request's live reviewer, else its keeper. A session of
-/// another request is refused. With no such worktree the read answers 409.
-pub(super) async fn read_worktree(
+/// Where a read of a request's change takes its commits: the repository
+/// itself, which holds what every worktree of it commits and outlives them.
+pub(super) struct ReadAt {
+    pub(super) dir: PathBuf,
+    /// A full commit sha.
+    pub(super) head: String,
+    /// Whether the head is that of a live session: its base is fetched first.
+    live: bool,
+    /// Whether a session reads. One that works on the request is refused
+    /// rather than shown the change against a base that is not the forge's.
+    by_session: bool,
+}
+
+impl ReadAt {
+    /// The commit the change parted from its base at: a base brought current
+    /// from the remote for a live session, else the one the repository holds.
+    pub(super) async fn base(&self, state: &AppState, row: &PullRequestRow) -> ApiResult<String> {
+        let pull = match read_held(state, row.clone()).await {
+            Ok(pull) => Some(pull),
+            Err(error) if self.live && self.by_session => {
+                return Err(range_unknown(row, &error.body.error.message));
+            }
+            Err(_) => None,
+        };
+        let current = match &pull {
+            Some(pull) if self.live => match change_base(state, &self.dir, pull).await {
+                Ok(base) => Some(base),
+                Err(error) if self.by_session => {
+                    return Err(range_unknown(row, &error.body.error.message));
+                }
+                Err(_) => None,
+            },
+            _ => None,
+        };
+        let base = match current {
+            Some(base) => base,
+            None => held_base(state, &self.dir, row, pull.as_ref()).await?,
+        };
+        proven_base(state, &self.dir, row, &base, &self.head).await
+    }
+}
+
+/// The commit range of a request cannot be told, though the request is there
+/// to read: no conflict, which says that no commit of it is held (029).
+fn range_unknown(row: &PullRequestRow, why: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_GATEWAY,
+        "range_unknown",
+        format!(
+            "the commit range of pull request {} is not known: {why}",
+            row.id
+        ),
+    )
+}
+
+/// The commit `head` parted from `base` at. A request always has one, so a
+/// checkout that shows none is shallow, and the whole tree is not the change.
+pub(super) async fn proven_base(
+    state: &AppState,
+    dir: &std::path::Path,
+    row: &PullRequestRow,
+    base: &str,
+    head: &str,
+) -> ApiResult<String> {
+    state
+        .launcher
+        .git
+        .merge_base(dir, base, head)
+        .await
+        .ok_or_else(|| {
+            range_unknown(
+                row,
+                &format!(
+                    "the repository holds no common commit of its head {head} and its base {base}"
+                ),
+            )
+        })
+}
+
+/// Where the request's change is read (029). A session that names the request
+/// reads its own worktree, and a session of another request is refused. A
+/// call with no session reads the worktree of the live reviewer, else of the
+/// live keeper, else one that an ended session left on disk. With no such
+/// worktree the commits of the request are read in the repository itself.
+pub(super) async fn read_change(
     state: &AppState,
     headers: &HeaderMap,
     row: &PullRequestRow,
-) -> ApiResult<std::path::PathBuf> {
+) -> ApiResult<ReadAt> {
     refuse_other_sessions(state, headers, row).await?;
-    let live_worktree = |session: &AgentSession| {
-        session
-            .status()
-            .is_live()
-            .then(|| session_worktree(session))
-            .flatten()
+    let caller = call_ctx(&state.store, headers).await?.session;
+    let by_session = caller.is_some();
+    let sessions = match caller {
+        Some(session) => vec![session],
+        None => request_sessions(state, row).await?,
     };
-    let own = match call_ctx(&state.store, headers).await?.session {
-        Some(session) => live_worktree(&session),
-        None => {
-            // The reviewer or keeper session of the request, and the agent of
-            // the task that opened it, which keeps it with no request of its own (030).
-            let mut sessions = state
-                .store
-                .list_sessions(SessionFilter {
-                    pull_request_id: Some(row.id.clone()),
-                    live_only: true,
-                    ..Default::default()
-                })
-                .await?;
-            if row.role == "author"
-                && let Some(task_id) = row.origin_task_id.clone()
-            {
-                let task = state.store.get_task(&task_id).await?;
-                let current = state.store.current_column_agent(&task).await?;
-                let task_sessions = state
-                    .store
-                    .list_sessions(SessionFilter {
-                        task_id: Some(task_id),
-                        live_only: true,
-                        ..Default::default()
-                    })
-                    .await?;
-                // Only the agent of the current column keeps it (030), not a
-                // live session of an earlier column.
-                sessions.extend(task_sessions.into_iter().filter(|session| {
-                    session.seat() == Some(Seat::Agent)
-                        && session.task_agent_id.is_some()
-                        && session.task_agent_id.as_deref()
-                            == current.as_ref().map(|a| a.id.as_str())
-                }));
-            }
-            // An explainer reads the change and keeps nothing (044).
-            sessions.retain(|session| session.seat() != Some(Seat::Explainer));
-            sessions.sort_by_key(|session| session.seat() != Some(Seat::Reviewer));
-            sessions.iter().find_map(live_worktree)
+    let mut found = None;
+    for session in &sessions {
+        if let Some(dir) = session_worktree(session)
+            && let Some(head) = readable_head(state, &dir).await
+        {
+            found = Some((head, session.status().is_live()));
+            break;
         }
+    }
+    let repo = state.store.get_repository(&row.repository_id).await?;
+    let (head, live) = match found {
+        Some(found) => found,
+        None => (held_commits(state, row, &repo).await?, false),
     };
-    own.ok_or_else(|| {
-        ApiError::conflict(format!(
-            "pull request {} has no live reviewer or keeper worktree to read",
-            row.id
-        ))
+    let dir = PathBuf::from(&repo.path);
+    Ok(ReadAt {
+        dir,
+        head,
+        live,
+        by_session,
+    })
+}
+
+/// The head of the checkout at `dir`, where it still is one: a cleanup can
+/// take its files, or its registration, and leave the directory. Git would
+/// then answer for a repository around it.
+pub(super) async fn readable_head(state: &AppState, dir: &std::path::Path) -> Option<String> {
+    if !dir.join(".git").exists() {
+        return None;
+    }
+    state.launcher.git.checkout_head(dir).await.ok()
+}
+
+/// The sessions whose worktree shows the request's change, the first one to
+/// read first: live before ended, and the reviewer before the keeper.
+async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<Vec<AgentSession>> {
+    // The reviewer or keeper session of the request, and the agent of the
+    // task that opened it, which keeps it with no request of its own (030).
+    let mut sessions = state
+        .store
+        .list_sessions(SessionFilter {
+            pull_request_id: Some(row.id.clone()),
+            ..Default::default()
+        })
+        .await?;
+    if row.role == "author"
+        && let Some(task_id) = row.origin_task_id.clone()
+    {
+        let task = state.store.get_task(&task_id).await?;
+        let current = state.store.current_column_agent(&task).await?;
+        let task_sessions = state
+            .store
+            .list_sessions(SessionFilter {
+                task_id: Some(task_id),
+                ..Default::default()
+            })
+            .await?;
+        // Only the agent of the current column keeps it (030), not a
+        // session of an earlier column.
+        sessions.extend(task_sessions.into_iter().filter(|session| {
+            session.seat() == Some(Seat::Agent)
+                && session.task_agent_id.is_some()
+                && session.task_agent_id.as_deref() == current.as_ref().map(|a| a.id.as_str())
+        }));
+    }
+    // An explainer reads the change and keeps nothing (044).
+    sessions.retain(|session| session.seat() != Some(Seat::Explainer));
+    sessions.sort_by_key(|session| {
+        (
+            !session.status().is_live(),
+            session.seat() != Some(Seat::Reviewer),
+        )
+    });
+    Ok(sessions)
+}
+
+/// The newest commit of the request that `repo` holds: its
+/// head, else a head a session was told of or reviewed, else the branch of
+/// the task that opened it. A branch name alone proves no commit of the
+/// request: another change can have used it. The forge need not answer where
+/// Ariadne kept a commit. Nothing is fetched, except the head of a merged
+/// request of which the repository holds the merge: a squash and a rebase
+/// look the same there, so the merge does not say what range landed.
+async fn held_commits(
+    state: &AppState,
+    row: &PullRequestRow,
+    repo: &Repository,
+) -> ApiResult<String> {
+    let dir = PathBuf::from(&repo.path);
+    let pull = read_held(state, row.clone()).await;
+    let git = &state.launcher.git;
+    let mut none = ApiError::conflict(format!(
+        "the repository holds no commit of pull request {}",
+        row.id
+    ));
+    if let Ok(pull) = &pull
+        && let Some(merge) = &pull.merge_sha
+        && !git
+            .has_commit(&dir, &pull.head_sha)
+            .await
+            .map_err(unresolved)?
+        && git.has_commit(&dir, merge).await.map_err(unresolved)?
+        && let Err(error) = state.launcher.fetch_merged_head(pull, repo).await
+    {
+        none = range_unknown(
+            row,
+            &format!("the repository holds its merge and not its head: {error:#}"),
+        );
+    }
+    let branch = match &row.origin_task_id {
+        Some(id) => Some(state.store.get_task(id).await?.branch),
+        None => None,
+    };
+    let heads = [
+        pull.as_ref().ok().map(|pull| pull.head_sha.clone()),
+        row.told_head_sha.clone(),
+        row.told_keeper_head_sha.clone(),
+        row.reviewed_sha.clone(),
+        branch.map(|branch| format!("refs/heads/{branch}")),
+    ];
+    for head in heads.into_iter().flatten() {
+        if git.has_commit(&dir, &head).await.map_err(unresolved)? {
+            return git.commit_id(&dir, &head).await.map_err(unresolved);
+        }
+    }
+    // With no answer of the forge, no commit held can be told for its own.
+    Err(match pull {
+        Ok(_) => none,
+        Err(error) => range_unknown(row, &error.body.error.message),
     })
 }
 
@@ -1142,9 +1313,47 @@ async fn change_diff(
         .map_err(failed)
 }
 
+/// What the merge commit `merge` landed on, where the repository at `dir`
+/// holds it. The base branch holds the head of a merged request too, so it
+/// is no base to read the change against.
+async fn landed_on(
+    state: &AppState,
+    dir: &std::path::Path,
+    merge: &str,
+) -> ApiResult<Option<String>> {
+    let git = &state.launcher.git;
+    Ok(
+        match git.has_commit(dir, merge).await.map_err(unresolved)? {
+            true => Some(git.first_parent(dir, merge).await),
+            false => None,
+        },
+    )
+}
+
+/// Fetch `base` from `remote` in the checkout at `dir`, or take the answer of
+/// a recent read that did (026).
+async fn shared_base_fetch(
+    state: &AppState,
+    dir: &std::path::Path,
+    repository_id: &str,
+    remote: &str,
+    base: &str,
+) -> anyhow::Result<Option<String>> {
+    let branch = BaseBranch {
+        repository_id: repository_id.into(),
+        remote: remote.into(),
+        base: base.into(),
+    };
+    let (git, dir) = (state.launcher.git.clone(), dir.to_path_buf());
+    let (remote, base) = (remote.to_string(), base.to_string());
+    let fetch = async move { git.fetch_remote_base(&dir, &remote, &base).await };
+    state.base_fetches.get(branch, fetch).await
+}
+
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
-/// branch.
+/// branch. The remote is fetched first, unless a recent read did (026). A
+/// merged request is read against what its merge landed on.
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
@@ -1159,22 +1368,77 @@ pub(super) async fn change_base(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    Ok(
-        match git
-            .fetch_remote_base(worktree, &remote, &pull.base_branch)
-            .await
-        {
-            Ok(Some(_)) => tracking,
-            Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => pull.base_branch.clone(),
-            },
-            Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => return Err(failed(e)),
-            },
+    let fetched = shared_base_fetch(state, worktree, &repo.id, &remote, &pull.base_branch).await;
+    if let Some(merge) = &pull.merge_sha
+        && let Some(base) = landed_on(state, worktree, merge).await?
+    {
+        return Ok(base);
+    }
+    Ok(match fetched {
+        Ok(Some(_)) => tracking,
+        Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => pull.base_branch.clone(),
         },
-    )
+        Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => return Err(failed(e)),
+        },
+    })
+}
+
+/// The base of the request as the repository at `dir` holds it, or what the
+/// merge of a merged one landed on. Only a repository with
+/// no copy of the base branch fetches one. With no `pull`, the forge did not
+/// answer: a task opens its request on the repository's base branch, and the
+/// base of any other is not known. No other base stands in for one that
+/// cannot be had: the read is refused and says why.
+pub(super) async fn held_base(
+    state: &AppState,
+    dir: &std::path::Path,
+    row: &PullRequestRow,
+    pull: Option<&PullRequest>,
+) -> ApiResult<String> {
+    let git = &state.launcher.git;
+    let repo = state.store.get_repository(&row.repository_id).await?;
+    let (branch, merge) = match (pull, &row.origin_task_id) {
+        (Some(pull), _) => (pull.base_branch.clone(), pull.merge_sha.clone()),
+        (None, Some(id)) => (
+            repo.base_branch.clone(),
+            state.store.get_task(id).await?.merge_commit,
+        ),
+        (None, None) => {
+            return Err(range_unknown(
+                row,
+                "the forge does not answer what its base is",
+            ));
+        }
+    };
+    if let Some(merge) = merge
+        && let Some(base) = landed_on(state, dir, &merge).await?
+    {
+        return Ok(base);
+    }
+    let remote = repo
+        .forge
+        .map_or_else(|| "origin".to_string(), |forge| forge.remote);
+    for base in [
+        format!("refs/remotes/{remote}/{branch}"),
+        format!("refs/heads/{branch}"),
+    ] {
+        if git.has_commit(dir, &base).await.map_err(unresolved)? {
+            return Ok(base);
+        }
+    }
+    let why = match shared_base_fetch(state, dir, &repo.id, &remote, &branch).await {
+        Ok(Some(base)) => return Ok(base),
+        Ok(None) => format!("it has no remote {remote}"),
+        Err(error) => format!("{error:#}"),
+    };
+    Err(range_unknown(
+        row,
+        &format!("the repository does not hold its base {branch}, and cannot fetch it: {why}"),
+    ))
 }
 
 /// Post one round of a review of a request, in the user's name (029): only
@@ -1666,7 +1930,7 @@ async fn check_operation_band(
         "model {model} is {}: the {} column allows {} for {verb}",
         rank.map_or("unranked", |rank| rank.as_str()),
         fixed.id,
-        allowed.join(" and ")
+        allowed.join(", ")
     )))
 }
 

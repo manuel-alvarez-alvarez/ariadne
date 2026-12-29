@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -259,14 +259,37 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `kept_requests.rs::the_review_session_escalates_only_a_comment_the_review_posted`,
     `attention.rs::a_review_sessions_escalation_raises_the_same_item_as_a_keepers`,
     `mcp.rs::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`.
-12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...HEAD`
-    in the session's worktree, or `git diff <since>..HEAD` only where `since`
-    is an ancestor of the current head. The base is `<remote>/<base_branch>`,
+12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...<head>`
+    where rule 12a reads the change, or `git diff <since>..<head>` only where `since`
+    is an ancestor of that head. For a live session, the base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
-    base. A checkout with no such remote uses the tracking ref it holds, else
+    base. A recent fetch stands for a new one (026 rule 27). A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
-    existing tracking ref stands, and the call fails where there is none. A `since` that is
-    not a hex sha of a commit in the worktree, or is not an ancestor, answers
+    existing tracking ref stands. Where there is none, the call of a session answers the range error below:
+    `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
+    A call with no session then reads as with no live session.
+    With no live session, the read fetches nothing: the base is the tracking ref
+    that the repository holds, else the local base branch. Only a repository that
+    holds neither fetches the base. No other base stands in for it. Where that fetch
+    fails, the diff and the tree answer the range error and name the base:
+    `pull_request_reviews.rs::a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it`.
+    Where the forge does not answer and the daemon holds no read of the request, a request
+    that a task opened has the base branch of its repository:
+    `explanations.rs::a_request_of_a_task_is_read_from_the_branch_of_the_task`.
+    The base of any other request is then not known, because it is held in memory
+    alone (026 rule 4). The diff and the tree answer the range error:
+    `pull_request_reviews.rs::a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head`.
+    The change starts at the commit that the head and the base have in common. A
+    shallow checkout can lack it. The whole tree never stands in for the change:
+    the diff and the tree answer the range error:
+    `pull_request_reviews.rs::a_shallow_checkout_with_no_common_commit_shows_no_change`.
+    The range error is 502 with code `range_unknown` and the reason. It says that the range
+    of a request is not known. A 409 says that no commit of the request is held (rule 12a).
+    The base of a merged request is the
+    first parent of its merge commit, where the repository holds that commit, with a live session too:
+    `pull_request_reviews.rs::a_merged_request_is_read_against_what_its_merge_landed_on`.
+    A `since` that is
+    not a hex sha of a commit in the repository, or is not an ancestor, answers
     400 so rewritten history receives the full diff. `stat=true` adds
     `--stat`, and `path` adds the path after `--`, so a leading `-` is data,
     to either diff; a large diff is read as its stat and then file by file.
@@ -274,19 +297,47 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     absolute or has a `..` part answers 400.
 12a. `GET /v1/pull-requests/{id}/tree` answers `WorktreeTreeDto` and
     `GET /v1/pull-requests/{id}/files?path=` answers `FileContentsDto`, with
-    the limits of the task reads (012). Both read the head of the worktree
-    of the request's live reviewer session, else its live keeper: a keeper
-    session of the request, or the current agent of the task that opened it
-    (030). A session that has ended is not read, though its worktree is left.
-    A live explainer (044) lends no worktree to these reads:
+    the limits of the task reads (012). These routes and the diff read the
+    first of these that exists:
+    - The worktree of the request's live reviewer session, else of its live keeper: a
+      keeper session of the request, or the current agent of the task that opened it (030).
+    - The worktree that an ended session of the same kind left on disk, the
+      reviewer's first:
+      `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_read`.
+    - The first of these commits that the repository holds:
+      `pull_request_reviews.rs::a_request_with_no_worktree_is_read_from_its_commits`.
+      - The forge's head.
+      - A head that a session was told of or reviewed.
+      - The branch of the task that opened the request:
+        `explanations.rs::a_request_of_a_task_is_read_from_the_branch_of_the_task`.
+
+    A worktree gives its head alone. The commits are then read in the
+    repository, so a worktree that goes during the read refuses nothing:
+    `pull_request_reviews.rs::a_worktree_that_goes_during_the_read_leaves_its_head_to_read`.
+    A worktree directory that is no Git checkout any more is passed over:
+    `pull_request_reviews.rs::a_worktree_that_lost_its_checkout_is_passed_over`.
+    No head is fetched, with one exception: the repository holds the merge commit of
+    the request and not its head. A squash and a rebase look the same there, so
+    the merge does not prove the range that landed. The read then fetches
+    `refs/pull/<number>/head`. Where that fails and no older head is held, it answers the range error:
+    `pull_request_reviews.rs::a_merged_request_whose_head_is_gone_is_read_whole_or_refused`.
+    Where the forge does not answer, a file is read at a commit that Ariadne kept.
+    With no kept commit, the read answers the range error with the reason of the forge:
+    `pull_request_reviews.rs::a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head`.
+    A tracking ref with the name of the head branch is not read: another change can have used that name.
+
+    A repository that holds none of these commits answers 409 with
+    `the repository holds no commit of pull request <id>`:
+    `pull_request_reviews.rs::a_request_the_repository_holds_no_commit_of_is_refused`.
+    A session that names the request reads its own worktree, else the commits.
+    A session of another request gets 403:
+    `pull_request_reviews.rs::a_session_of_another_request_reads_none_of_the_change`.
+    An explainer (044) lends no worktree to these reads:
     `explanations.rs::an_explainer_lends_no_worktree_to_the_reads_of_its_request`.
-    There is no copy of the task's reads: `head_sha` is that head, and the base is the
-    one rule 12 picks. The file read needs no base: it reads no forge and
-    fetches no remote. A request with no such worktree answers 409 with
-    `no live reviewer or keeper worktree to read`, on these routes and on the
-    diff:
+    There is no copy of the task's reads: `head_sha` is the head read, and the base is the
+    one rule 12 picks. The file read needs no base. In a worktree it reads no forge and
+    fetches no remote:
     `pull_request_reviews.rs::the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree`,
-    `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_not_read`,
     `pull_request_reviews.rs::the_reads_of_a_task_kept_request_use_its_current_agents_worktree`,
     `pull_request_reviews.rs::a_file_read_needs_no_base_and_no_forge`.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
@@ -318,7 +369,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines. A comment on a line the change does not show answers 400 too,
     naming the path and the line, before anything reaches the forge: the
     lines are those `get_diff` shows on its new side, read from the same
-    diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
+    diff (`ShownLines`) against the same base (026 rule 27), since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
     half held. `ShownLines` reads a path that `git diff` quotes in C style
     (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.
@@ -599,7 +650,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   local branch:
   `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
 - Where the fetch fails, `get_diff` reads the kept tracking ref, and answers
-  409 with none:
+  502 with code `range_unknown` where there is none:
   `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
 - The reviewer briefing fills every placeholder it names:
   `prompts.rs::tests::the_pull_request_texts_fill_every_placeholder_they_name`.

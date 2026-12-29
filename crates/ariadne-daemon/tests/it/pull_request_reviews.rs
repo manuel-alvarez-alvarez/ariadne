@@ -3,22 +3,28 @@
 //! one review through the daemon, and taken down once the request ends or no
 //! longer asks for my review.
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::forge::{
-    StubForgeCli, answer, request_harness, settle_request_fetches, stub_forge_cli,
+    ReviewEvidence, StubForgeCli, answer, request_harness, seed_review_evidence,
+    settle_request_fetches, stub_forge_cli,
 };
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, get, next_event, post_json, sh,
+    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, get, harness, next_event,
+    post_json, sh,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::stream::DomainEvent;
-use ariadne_core::SessionStatus;
+use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::forge::poll::Mode;
-use ariadne_store::{AgentSession, SessionFilter};
+use ariadne_daemon::forge::pulls::ForgePullRequest;
+use ariadne_store::{
+    AgentSession, NewPullRequest, NewSession, PullRequestRow, SessionFilter, SetForgeIntegration,
+};
 
 pub(crate) const PIN: &str = "stub:review-model";
 
@@ -895,7 +901,7 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
 
 /// The tree and one file are read at the head of the reviewer worktree, with
 /// no session, and against the base the diff picks. A session of another
-/// request is refused, and a request with no worktree left answers 409.
+/// request is refused, and with the worktree gone the commits are read.
 #[tokio::test]
 async fn the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree() {
     let stub = stub_forge_cli(json!([]));
@@ -944,14 +950,12 @@ async fn the_tree_and_a_file_are_read_at_the_head_of_the_reviewer_worktree() {
     }
 
     std::fs::remove_dir_all(session.worktree_path.as_deref().unwrap()).unwrap();
-    for rest in ["tree", "files?path=b.txt", "diff"] {
-        let (status, body) = h.send(get(&format!("/v1/pull-requests/{id}/{rest}"))).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{rest}");
-        let body = String::from_utf8(body).unwrap();
-        assert!(
-            body.contains("no live reviewer or keeper worktree"),
-            "{body}"
-        );
+    for caller in [
+        get(&format!("/v1/pull-requests/{id}/tree")),
+        get_as(&format!("/v1/pull-requests/{id}/tree"), &session.id),
+    ] {
+        let read: Value = h.json(caller, StatusCode::OK).await;
+        assert_eq!(read, tree);
     }
 }
 
@@ -1080,7 +1084,7 @@ async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
 
 /// Where the remote cannot be fetched from, the diff reads the tracking ref
 /// the checkout already holds, not the local base branch; with no tracking
-/// ref, it is refused with 409.
+/// ref, it is refused, and not as a request with no commit is.
 #[tokio::test]
 async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
     let stub = stub_forge_cli(json!([]));
@@ -1104,8 +1108,10 @@ async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
     assert_eq!(String::from_utf8(body).unwrap(), "");
 
     sh(&path, "git update-ref -d refs/remotes/origin/main");
-    let (status, _) = h.send(get_as(&uri, &session.id)).await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    let refusal = h
+        .error(get_as(&uri, &session.id), StatusCode::BAD_GATEWAY)
+        .await;
+    assert_eq!(refusal.error.code, "range_unknown");
 }
 
 /// A review asking for changes runs the forge's review call with
@@ -2443,7 +2449,7 @@ async fn a_review_refuses_a_model_outside_the_workflow_band() {
             )
             .await;
         assert!(
-            error.error.message.contains("balanced and frontier"),
+            error.error.message.contains("balanced, frontier, flagship"),
             "{}",
             error.error.message
         );
@@ -2999,37 +3005,508 @@ async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it()
     );
 }
 
-/// A session that has ended keeps its worktree on disk, and the reads
-/// refuse it: only a live reviewer or keeper worktree is read.
+/// A request nobody works on, with `fix` at two commits, `a.txt` then
+/// `b.txt`, and no scheduler to start a session on it.
+struct Unkept {
+    h: Harness,
+    /// Kept for as long as the daemon can call it.
+    _stub: StubForgeCli,
+    path: PathBuf,
+    first: String,
+    second: String,
+    pull: PullRequestRow,
+}
+
+impl Unkept {
+    /// Every read that needs a fetch runs it.
+    async fn new() -> Self {
+        Self::reusing(Duration::ZERO).await
+    }
+
+    /// The reads share a fetch of the base for `reuse`.
+    async fn reusing(reuse: Duration) -> Self {
+        let stub = stub_forge_cli(json!([]));
+        let builder = harness();
+        let mut timeouts = builder.timeouts;
+        timeouts.base_fetch_reuse = reuse;
+        let h = builder.timeouts(timeouts).forge_cli(&stub).await;
+        let (path, first) = checkout(&h);
+        let second = push(&path);
+        stub.reprogram(script(&Shown::open(&second)));
+        let repo = repository(&h, &path).await;
+        let (pull, _) = h
+            .store
+            .upsert_pull_request(NewPullRequest {
+                repository_id: repo,
+                number: 2,
+                url: "https://github.com/acme/widgets/pull/2".into(),
+                role: "reviewer".into(),
+                origin_task_id: None,
+            })
+            .await
+            .unwrap();
+        let unkept = Unkept {
+            h,
+            _stub: stub,
+            path,
+            first,
+            second,
+            pull,
+        };
+        unkept.shows(&unkept.second);
+        unkept
+    }
+
+    /// Let the forge show the request open at `head`.
+    fn shows(&self, head: &str) {
+        seed_review_evidence(
+            &self.h,
+            &self.pull,
+            ReviewEvidence {
+                checks: "success",
+                review_decision: "none",
+                mergeable: "clean",
+                head_sha: head,
+                details_head_sha: None,
+                evidence_ok: true,
+                comments: Vec::new(),
+            },
+        );
+    }
+
+    /// Change what the last read of the forge found.
+    fn reads(&self, change: impl FnOnce(&mut ForgePullRequest)) {
+        let mut live = self.h.launcher.live.get(&self.pull.id).unwrap();
+        change(&mut live.pull);
+        self.h.launcher.live.set(&self.pull.id, live);
+    }
+
+    /// The refusal of the tree and of the diff, which say the same.
+    async fn refused(&self) -> String {
+        let tree = self
+            .h
+            .error(get(&self.uri("tree")), StatusCode::BAD_GATEWAY)
+            .await;
+        let diff = self
+            .h
+            .error(get(&self.uri("diff")), StatusCode::BAD_GATEWAY)
+            .await;
+        assert_eq!(tree.error.code, "range_unknown");
+        assert_eq!(tree.error.message, diff.error.message);
+        tree.error.message
+    }
+
+    /// A session of the request in a worktree of its own at `rev`.
+    async fn session(&self, seat: Seat, rev: &str) -> AgentSession {
+        let worktree = self.h.at(seat.as_str());
+        sh(
+            &self.path,
+            &format!("git worktree add -q --detach {} {rev}", worktree.display()),
+        );
+        self.h
+            .store
+            .create_session(NewSession {
+                goal_id: None,
+                task_id: None,
+                seat: Some(seat),
+                task_agent_id: None,
+                model: PIN.into(),
+                effort: None,
+                worktree_path: Some(worktree.display().to_string()),
+                pull_request_id: Some(self.pull.id.clone()),
+            })
+            .await
+            .unwrap()
+    }
+
+    fn uri(&self, rest: &str) -> String {
+        format!("/v1/pull-requests/{}/{rest}", self.pull.id)
+    }
+
+    async fn diff(&self, query: &str) -> String {
+        let (status, body) = self.h.send(get(&self.uri(&format!("diff{query}")))).await;
+        let body = String::from_utf8(body).unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    /// The head that the tree and the file reads answer, which is one.
+    async fn head(&self) -> String {
+        let tree: Value = self.h.get(&self.uri("tree")).await;
+        let file: Value = self.h.get(&self.uri("files?path=a.txt")).await;
+        assert_eq!(tree["head_sha"], file["head_sha"]);
+        tree["head_sha"].as_str().unwrap().to_string()
+    }
+}
+
+/// With no live session, the reads take the worktree an ended session left
+/// on disk, not the newer head of the request. A live one goes first.
 #[tokio::test]
-async fn an_ended_session_with_its_worktree_left_is_not_read() {
-    let stub = stub_forge_cli(json!([]));
-    let h = request_harness().forge_cli(&stub).await;
-    let (path, _) = checkout(&h);
-    let second = push(&path);
-    stub.reprogram(script(&Shown::open(&second)));
-    let repo = repository(&h, &path).await;
-    let id = the_request(&h).await;
-    ask_review(&h, &id, &repo, 1, PIN).await;
-    let session = idle_session(&h, &id).await;
-    h.store
-        .set_session_status(&session.id, SessionStatus::Exited)
+async fn an_ended_session_with_its_worktree_left_is_read() {
+    let u = Unkept::new().await;
+    let reviewer = u.session(Seat::Reviewer, &u.first).await;
+    u.h.store
+        .set_session_status(&reviewer.id, SessionStatus::Exited)
         .await
         .unwrap();
-    assert!(Path::new(session.worktree_path.as_deref().unwrap()).is_dir());
 
-    for rest in ["tree", "files?path=b.txt", "diff"] {
-        let uri = format!("/v1/pull-requests/{id}/{rest}");
-        h.error(get(&uri), StatusCode::CONFLICT).await;
-        h.error(get_as(&uri, &session.id), StatusCode::CONFLICT)
+    assert_eq!(u.head().await, u.first);
+    let diff = u.diff("").await;
+    assert!(
+        diff.contains("+++ b/a.txt") && !diff.contains("b.txt"),
+        "{diff}"
+    );
+    let own: Value =
+        u.h.json(get_as(&u.uri("tree"), &reviewer.id), StatusCode::OK)
             .await;
+    assert_eq!(own["head_sha"], u.first);
+
+    u.session(Seat::Keeper, &u.second).await;
+    assert_eq!(u.head().await, u.second);
+}
+
+/// With no worktree at all, the reads take the commits of the request that
+/// the repository holds, and fetch nothing.
+#[tokio::test]
+async fn a_request_with_no_worktree_is_read_from_its_commits() {
+    let u = Unkept::new().await;
+    sh(&u.path, "mv ../widgets-origin.git ../widgets-origin.gone");
+
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["head_sha"], u.second);
+    assert_eq!(tree["base_sha"], sh(&u.path, "git merge-base main fix"));
+    let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+    assert_eq!(file["head_sha"], u.second);
+    assert_eq!(file["text"], "b\n");
+    let whole = u.diff("").await;
+    assert!(
+        whole.contains("+++ b/a.txt") && whole.contains("+++ b/b.txt"),
+        "{whole}"
+    );
+    let since = u.diff(&format!("?since={}", u.first)).await;
+    assert!(
+        since.contains("+++ b/b.txt") && !since.contains("a.txt"),
+        "{since}"
+    );
+
+    let stranger = u.h.lone_session("stranger").await;
+    for rest in ["tree", "files?path=b.txt", "diff"] {
+        u.h.error(get_as(&u.uri(rest), &stranger.id), StatusCode::FORBIDDEN)
+            .await;
+    }
+}
+
+/// The base branch of a merged request holds its head, and the change is
+/// still what the merge brought.
+#[tokio::test]
+async fn a_merged_request_is_read_against_what_its_merge_landed_on() {
+    let u = Unkept::new().await;
+    let base = sh(&u.path, "git merge-base main fix");
+    sh(
+        &u.path,
+        "git -c user.email=t@t -c user.name=t merge -q --no-ff -m land fix",
+    );
+    u.reads(|pull| {
+        pull.state = "merged".into();
+        pull.merge_sha = Some(sh(&u.path, "git rev-parse main"));
+    });
+
+    // The live session's read fetches the base, which holds the merge too.
+    sh(&u.path, "git push -q origin main");
+
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let tree: Value = u.h.get(&u.uri("tree")).await;
+        assert_eq!(tree["head_sha"], u.second);
+        assert_eq!(tree["base_sha"], base, "live: {live}");
+        assert!(u.diff("").await.contains("+++ b/b.txt"));
+    }
+}
+
+/// A rebase merge can leave its landed commits alone in the repository, and
+/// the last one is not the change. The head the forge keeps for the request
+/// is fetched. Where it cannot be, the reads say that the range is not known.
+#[tokio::test]
+async fn a_merged_request_whose_head_is_gone_is_read_whole_or_refused() {
+    let u = Unkept::new().await;
+    let base = sh(&u.path, "git rev-parse main");
+    let commit = "git -c user.email=t@t -c user.name=t";
+    // The head as the forge alone holds it: `fix` with one more commit.
+    let far = sh(
+        &u.path,
+        &format!(
+            "git -C ../widgets-origin.git fetch -q '{}' fix && \
+             cd ../widgets-origin.git && \
+             {commit} commit-tree 'FETCH_HEAD^{{tree}}' -p FETCH_HEAD -m far",
+            u.path.display()
+        ),
+    );
+    // The base moved on, so each landed commit is another one than its own.
+    sh(
+        &u.path,
+        &format!("{commit} commit -q --allow-empty -m moved && {commit} cherry-pick {base}..fix"),
+    );
+    let landed = sh(&u.path, "git rev-parse main");
+    u.reads(|pull| {
+        pull.state = "merged".into();
+        pull.head_sha = far.clone();
+        pull.merge_sha = Some(landed);
+    });
+
+    let why = u.refused().await;
+    assert!(why.contains("holds its merge and not its head"), "{why}");
+
+    sh(
+        &u.path,
+        &format!("git -C ../widgets-origin.git update-ref refs/pull/2/head {far}"),
+    );
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["head_sha"], far);
+    assert_eq!(tree["base_sha"], base);
+    let diff = u.diff("").await;
+    assert!(
+        diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
+        "{diff}"
+    );
+}
+
+/// A shallow checkout can hold the head and the base and not where they
+/// parted. The whole tree is not the change, so the reads of it say why.
+#[tokio::test]
+async fn a_shallow_checkout_with_no_common_commit_shows_no_change() {
+    let u = Unkept::new().await;
+    sh(&u.path, "git rev-parse main fix > .git/shallow");
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let why = u.refused().await;
+        assert!(why.contains("no common commit"), "{why}");
+        let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+        assert_eq!(file["head_sha"], u.second);
+    }
+}
+
+/// A cleanup can take the worktree once its head is read: the fetch of the
+/// base, which comes next, removes it here. The commits outlive it.
+#[tokio::test]
+async fn a_worktree_that_goes_during_the_read_leaves_its_head_to_read() {
+    let u = Unkept::new().await;
+    for (seat, rest) in [(Seat::Reviewer, "tree"), (Seat::Keeper, "diff")] {
+        let session = u.session(seat, &u.first).await;
+        let worktree = session.worktree_path.unwrap();
+        sh(
+            &u.path,
+            &format!(
+                "git config remote.origin.uploadpack \"rm -rf '{worktree}'; git-upload-pack\""
+            ),
+        );
+        let (status, body) = u.h.send(get(&u.uri(rest))).await;
+        let body = String::from_utf8(body).unwrap();
+        assert!(!Path::new(&worktree).exists());
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("a.txt") && !body.contains("b.txt"), "{body}");
+    }
+}
+
+/// A directory that is no checkout any more is passed over: the next
+/// worktree is read, else the commits.
+#[tokio::test]
+async fn a_worktree_that_lost_its_checkout_is_passed_over() {
+    let u = Unkept::new().await;
+    let reviewer = u.session(Seat::Reviewer, &u.first).await;
+    let keeper = u.session(Seat::Keeper, &u.first).await;
+    for session in [&reviewer, &keeper] {
+        u.h.store
+            .set_session_status(&session.id, SessionStatus::Exited)
+            .await
+            .unwrap();
+    }
+    let dir = |session: &AgentSession| PathBuf::from(session.worktree_path.as_deref().unwrap());
+
+    std::fs::remove_file(dir(&reviewer).join(".git")).unwrap();
+    assert_eq!(u.head().await, u.first);
+    // The registration goes, and the directory still names it.
+    sh(&u.path, "rm -r .git/worktrees/keeper");
+    assert!(dir(&keeper).join(".git").exists());
+    assert_eq!(u.head().await, u.second);
+    assert!(u.diff("").await.contains("+++ b/b.txt"));
+}
+
+/// A head the repository lacks leaves the older ones a session was told of.
+/// With none of them the reads are refused, and say why: a branch of the
+/// same name can hold another change.
+#[tokio::test]
+async fn a_request_the_repository_holds_no_commit_of_is_refused() {
+    let u = Unkept::new().await;
+    u.shows(&"d".repeat(40));
+    sh(
+        &u.path,
+        &format!("git update-ref refs/remotes/origin/fix {}", u.first),
+    );
+    for rest in ["tree", "files?path=a.txt", "diff"] {
+        let refusal = u.h.error(get(&u.uri(rest)), StatusCode::CONFLICT).await;
+        let why = refusal.error.message;
+        assert!(why.contains("holds no commit"), "{why}");
+    }
+
+    u.h.store
+        .set_pull_request_told_head(&u.pull.id, &u.second)
+        .await
+        .unwrap();
+    assert_eq!(u.head().await, u.second);
+}
+
+/// A daemon that holds no read of the request, on a repository whose
+/// integration is off, reads a file at the head it kept. It does not know the
+/// base, and says so.
+#[tokio::test]
+async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
+    let u = Unkept::new().await;
+    let repo =
+        u.h.store
+            .get_repository(&u.pull.repository_id)
+            .await
+            .unwrap();
+    let forge = repo.forge.unwrap();
+    u.h.store
+        .set_forge_integration(SetForgeIntegration {
+            repository_id: repo.id,
+            kind: forge.kind(),
+            host: forge.host,
+            owner: forge.owner,
+            name: forge.name,
+            remote: forge.remote,
+            enabled: false,
+            login: forge.login,
+            webhook_enabled: forge.webhook_enabled,
+            poll_interval_minutes: forge.poll_interval_minutes,
+        })
+        .await
+        .unwrap();
+    u.h.launcher.live.remove(&u.pull.id);
+
+    // With no kept head either, no commit can be told for the request's.
+    let why = u.refused().await;
+    assert!(why.contains("integration is off"), "{why}");
+    u.h.error(get(&u.uri("files?path=b.txt")), StatusCode::BAD_GATEWAY)
+        .await;
+
+    u.h.store
+        .set_pull_request_told_head(&u.pull.id, &u.second)
+        .await
+        .unwrap();
+    let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+    assert_eq!(file["head_sha"], u.second);
+    let why = u.refused().await;
+    assert!(why.contains("the forge does not answer"), "{why}");
+}
+
+/// A repository with no copy of the base branch fetches it. Where it cannot,
+/// no other base stands in: the reads of the change say why, also in the
+/// worktree of a live session, and a file is still read.
+#[tokio::test]
+async fn a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it() {
+    let u = Unkept::new().await;
+    let bare = u.h.at("widgets-origin.git");
+    sh(
+        &u.path,
+        &format!(
+            "git -C '{}' update-ref refs/heads/release {}",
+            bare.display(),
+            u.first
+        ),
+    );
+    u.reads(|pull| pull.base_branch = "release".into());
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["base_sha"], u.first);
+    let diff = u.diff("").await;
+    assert!(
+        diff.contains("+++ b/b.txt") && !diff.contains("a.txt"),
+        "{diff}"
+    );
+
+    sh(
+        &u.path,
+        "git update-ref -d refs/remotes/origin/release && \
+         mv ../widgets-origin.git ../widgets-origin.gone",
+    );
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let why = u.refused().await;
+        assert!(why.contains("does not hold its base release"), "{why}");
+        let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+        assert_eq!(file["head_sha"], u.second);
+    }
+}
+
+/// The reads with no live session, and the start of an explanation in a cut,
+/// share one fetch of a base the repository lacks (026).
+#[tokio::test]
+async fn reads_with_no_worktree_share_one_fetch_of_the_base() {
+    let u = Unkept::reusing(TIMEOUT * 10).await;
+    // The pin of the explanation is that of the last review.
+    let reviewer = u.session(Seat::Reviewer, &u.second).await;
+    u.h.store
+        .set_session_status(&reviewer.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(reviewer.worktree_path.unwrap()).unwrap();
+    u.reads(|pull| pull.base_branch = "release".into());
+    let log = u.h.at("fetches");
+    sh(
+        &u.path,
+        &format!(
+            "git config remote.origin.uploadpack \"echo >> '{}' && false\"",
+            log.display()
+        ),
+    );
+
+    u.refused().await;
+    let refusal =
+        u.h.error(
+            crate::common::post(&u.uri("explanations")),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    let why = refusal.error.message;
+    assert!(why.contains("does not hold its base release"), "{why}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+}
+
+/// A session reads its own request alone, whatever worktrees there are.
+#[tokio::test]
+async fn a_session_of_another_request_reads_none_of_the_change() {
+    let u = Unkept::new().await;
+    let own = u.session(Seat::Reviewer, &u.first).await;
+    let (other, _) =
+        u.h.store
+            .upsert_pull_request(NewPullRequest {
+                repository_id: u.pull.repository_id.clone(),
+                number: 3,
+                url: "https://github.com/acme/widgets/pull/3".into(),
+                role: "reviewer".into(),
+                origin_task_id: None,
+            })
+            .await
+            .unwrap();
+    for rest in ["tree", "files?path=a.txt", "diff"] {
+        let uri = format!("/v1/pull-requests/{}/{rest}", other.id);
+        u.h.error(get_as(&uri, &own.id), StatusCode::FORBIDDEN)
+            .await;
+        let (status, _) = u.h.send(get_as(&u.uri(rest), &own.id)).await;
+        assert_eq!(status, StatusCode::OK, "{rest}");
     }
 }
 
 /// The current column's agent of the task that opened a request keeps it
 /// with no request of its own (030): its worktree is the one read, with no
 /// session, and not that of a live session of an earlier column. A task with
-/// no current agent has none to read.
+/// no current agent leaves the commits of the request to read.
 #[tokio::test]
 async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
     let stub = stub_forge_cli(json!([]));
@@ -3108,13 +3585,8 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 
     h.unstaff_column(&task, task.step.as_deref().unwrap()).await;
-    for rest in ["tree", "files?path=b.txt", "diff"] {
-        h.error(
-            get(&format!("/v1/pull-requests/{}/{rest}", pull.id)),
-            StatusCode::CONFLICT,
-        )
-        .await;
-    }
+    let tree: Value = h.get(&format!("/v1/pull-requests/{}/tree", pull.id)).await;
+    assert_eq!(tree["head_sha"], second);
 }
 
 /// One file is read at the worktree head with no base: no forge read and no

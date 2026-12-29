@@ -79,7 +79,13 @@ describe("workflowCompletionsAt", () => {
 
   it("offers the rank words after ranks:", () => {
     const match = completionsAt("    ranks: ")
-    expect(match?.options.map((o) => o.label)).toEqual(["fast", "balanced", "frontier", "local"])
+    expect(match?.options.map((o) => o.label)).toEqual([
+      "fast",
+      "balanced",
+      "frontier",
+      "flagship",
+      "local",
+    ])
   })
 
   it("filters rank words by what is already typed", () => {
@@ -262,7 +268,7 @@ describe("workflowHoverAt", () => {
   it("explains the ranks key", () => {
     const line = "    ranks: balanced"
     const match = hoverOn(line, "ranks")
-    expect(match?.text).toContain("fast, balanced, frontier and local")
+    expect(match?.text).toContain("fast, balanced, frontier, flagship and local")
   })
 
   it("explains the gate key", () => {
@@ -272,7 +278,11 @@ describe("workflowHoverAt", () => {
   })
 
   it.each([
-    ["frontier", "Frontier means the strongest model, when a task earns it."],
+    [
+      "flagship",
+      "Flagship means the vendor's most capable and most costly model, for the hardest work only.",
+    ],
+    ["frontier", "Frontier means a highly capable model, for hard work."],
     ["balanced", "Balanced means the default for most tasks."],
     ["fast", "Fast means the cheapest model that still earns a task."],
     ["local", "Local means off the ladder, staffed only where a task names it."],
@@ -285,7 +295,7 @@ describe("workflowHoverAt", () => {
   it("explains a rank value named among others on the same ranks: line", () => {
     const line = "    ranks: balanced, frontier"
     const match = hoverOn(line, "frontier")
-    expect(match?.text).toBe("Frontier means the strongest model, when a task earns it.")
+    expect(match?.text).toBe("Frontier means a highly capable model, for hard work.")
   })
 
   it.each([

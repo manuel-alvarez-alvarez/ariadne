@@ -1654,32 +1654,43 @@ impl Launcher {
         format!("ariadne/keep-{pull_request_id}")
     }
 
-    /// The worktree of a request the user reviews (029), detached at the
-    /// request's head: created on the first spawn, and moved to the head on
-    /// every later call. A head the checkout lacks is fetched into
-    /// `FETCH_HEAD` alone, from the head repository of a fork, else from the
-    /// repository's own remote: the head branch may share its name with a
-    /// branch of the checkout. The base branch is fetched into its
-    /// remote-tracking ref alone.
-    pub(crate) async fn review_worktree(
+    /// Bring the head of a merged request into the checkout, where only its
+    /// merge is there. The merge alone does not say how many commits landed.
+    pub(crate) async fn fetch_merged_head(
         &self,
         pull: &PullRequest,
         repo: &Repository,
-    ) -> Result<PathBuf> {
-        let worktree = self.pull_request_worktree_path(&pull.id);
+    ) -> Result<()> {
         let repo_path = PathBuf::from(&repo.path);
         let remote = repo
             .forge
             .as_ref()
-            .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
-        // The reviewer diffs against the forge's base: bring it current. A
-        // failed fetch leaves the tracking ref it had, which `get_diff` reads.
-        if let Err(e) = self
-            .git
-            .fetch_remote_base(&repo_path, &remote, &pull.base_branch)
-            .await
+            .map_or("origin", |forge| forge.remote.as_str());
+        self.git
+            .fetch_pull_head(&repo_path, remote, pull.number)
+            .await?;
+        if !self.git.has_commit(&repo_path, &pull.head_sha).await? {
+            anyhow::bail!("{remote} does not hold the head {}", pull.head_sha);
+        }
+        Ok(())
+    }
+
+    /// Bring the head of a request into the checkout. One the checkout lacks
+    /// is fetched into `FETCH_HEAD` alone, from the head repository of a
+    /// fork, else from the repository's own remote: the head branch may share
+    /// its name with a branch of the checkout.
+    pub(crate) async fn fetch_request_head(
+        &self,
+        pull: &PullRequest,
+        repo: &Repository,
+    ) -> Result<()> {
+        let repo_path = PathBuf::from(&repo.path);
+        // The head branch of a merged request is often gone.
+        if pull.merge_sha.is_some()
+            && !self.git.has_commit(&repo_path, &pull.head_sha).await?
+            && let Err(e) = self.fetch_merged_head(pull, repo).await
         {
-            tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the base branch");
+            tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the head of the merged request");
         }
         if !self.git.has_commit(&repo_path, &pull.head_sha).await? {
             let from = pull.head_repo.clone().unwrap_or_else(|| {
@@ -1705,6 +1716,34 @@ impl Launcher {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// The worktree of a request the user reviews (029), detached at the
+    /// request's head: created on the first spawn, and moved to the head on
+    /// every later call. The base branch is fetched into its remote-tracking
+    /// ref alone.
+    pub(crate) async fn review_worktree(
+        &self,
+        pull: &PullRequest,
+        repo: &Repository,
+    ) -> Result<PathBuf> {
+        let worktree = self.pull_request_worktree_path(&pull.id);
+        let repo_path = PathBuf::from(&repo.path);
+        let remote = repo
+            .forge
+            .as_ref()
+            .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
+        // The reviewer diffs against the forge's base: bring it current. A
+        // failed fetch leaves the tracking ref it had, which `get_diff` reads.
+        if let Err(e) = self
+            .git
+            .fetch_remote_base(&repo_path, &remote, &pull.base_branch)
+            .await
+        {
+            tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the base branch");
+        }
+        self.fetch_request_head(pull, repo).await?;
         if worktree.is_dir() {
             self.git
                 .checkout_detached(&worktree, &pull.head_sha)
@@ -2373,8 +2412,8 @@ impl Launcher {
             .map_err(Into::into)
     }
 
-    /// Cut a detached worktree at `head` for an explanation of a task whose
-    /// own worktree is not on disk. A cut that fails leaves nothing behind.
+    /// Cut a detached worktree at `head` for an explanation of a change that
+    /// has no worktree of its own on disk. A cut that fails leaves nothing behind.
     pub(crate) async fn cut_explanation_worktree(
         &self,
         repo: &Path,

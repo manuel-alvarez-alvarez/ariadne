@@ -166,7 +166,7 @@ pub(crate) struct HarnessBuilder {
     dies: bool,
     discover_agents: bool,
     second_agent: Option<String>,
-    timeouts: Timeouts,
+    pub(crate) timeouts: Timeouts,
     failure_diagnosis_deadline: Option<Arc<Notify>>,
     path: std::ffi::OsString,
     index: String,
@@ -671,12 +671,16 @@ impl HarnessBuilder {
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
+            base_fetches: ariadne_daemon::base_fetch::BaseFetches::new(
+                self.timeouts.base_fetch_reuse,
+            ),
             placement: Default::default(),
             source_posts: Default::default(),
             link: ariadne_daemon::link::Ring::start(store.clone(), &bus),
             closing: Default::default(),
             fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),
+            model_ranking: Default::default(),
         };
         // The scheduler asks it for the host of each task that names none.
         let placer = sched.is_some().then(|| http::placer::start(&state));

@@ -6,7 +6,7 @@
  * on or off. A model turned off is refused as a pin and never offered to an
  * orchestrator sizing a plan, while work already staffed on it keeps running.
  *
- * The rank beside it is a second, independent decision: frontier, balanced,
+ * The rank beside it is a second, independent decision: flagship, frontier, balanced,
  * fast or local, so the orchestrator staffs the smallest one a task earns
  * rather than always reaching for the strongest model in the catalog. An
  * unranked model stays usable — a fresh install still works — with a ranked
@@ -21,6 +21,9 @@
  * Over several hosts a model is still one row: the hosts that offer it are
  * pills in the Hosts column, beside a word where a host's rank or availability is
  * not `local`'s yet. A checkbox column picks rows for a bulk rank or availability.
+ *
+ * A gateway row's rank is fixed at `local`: its menu says so in place of the ranks, and a bulk
+ * rank leaves it out.
  *
  * A disabled row stays where it is, greyed, rather than moving to a section
  * of its own: what a reader came for is "is this one on", and a row that
@@ -64,7 +67,7 @@ import { useBatchUpdateModels, useSetModelEnabled, useSetModelRank } from "./que
 const UNRANKED = "unranked"
 
 /**
- * The four ranks a model can be given, in ladder order, and the one line each
+ * The ranks a model can be given, in ladder order, and the one line each
  * means on screen — the picker's own list is where a reader learns what they
  * are, since there is nowhere else on this screen to put it.
  *
@@ -73,7 +76,12 @@ const UNRANKED = "unranked"
  * it on its own — only a pin that names it does.
  */
 const RANKS: { value: ModelRank; label: string; meaning: string }[] = [
-  { value: "frontier", label: "Frontier", meaning: "the strongest model, when a task earns it" },
+  {
+    value: "flagship",
+    label: "Flagship",
+    meaning: "the vendor's most capable and most costly model, for the hardest work only",
+  },
+  { value: "frontier", label: "Frontier", meaning: "a highly capable model, for hard work" },
   { value: "balanced", label: "Balanced", meaning: "the default for most tasks" },
   { value: "fast", label: "Fast", meaning: "the cheapest model that still earns a task" },
   {
@@ -152,6 +160,7 @@ export function ModelTable({
 
   const visible = filterModels(merged, filters)
   const chosen = visible.filter((model) => selected.has(model.id))
+  const rankable = chosen.filter((model) => !model.gateway)
   const everyChosen = visible.length > 0 && chosen.length === visible.length
 
   /** A selection is always of what is on screen: a row a filter hides is let go. */
@@ -192,9 +201,13 @@ export function ModelTable({
     })
   }
 
-  function bulk(change: { enabled: boolean } | { rank: ModelRank | null }, done: string) {
+  function bulk(
+    rows: MergedModel[],
+    change: { enabled: boolean } | { rank: ModelRank | null },
+    done: string,
+  ) {
     batch.mutate(
-      chosen.map((model) => ({ id: model.id, ...change })),
+      rows.map((model) => ({ id: model.id, ...change })),
       {
         onSuccess: () => toast.success(done),
         // The selection stays: a refused batch is one the reader will change
@@ -229,13 +242,14 @@ export function ModelTable({
               if (value === null) return
               const rank = value === UNRANKED ? null : (value as ModelRank)
               bulk(
+                rankable,
                 { rank },
                 rank === null
-                  ? `Cleared the rank of ${plural(chosen.length, "model")}`
-                  : `Ranked ${plural(chosen.length, "model")} ${rankLabel(rank)}`,
+                  ? `Cleared the rank of ${plural(rankable.length, "model")}`
+                  : `Ranked ${plural(rankable.length, "model")} ${rankLabel(rank)}`,
               )
             }}
-            disabled={batch.isPending}
+            disabled={batch.isPending || rankable.length === 0}
             items={RANK_ITEMS}
           >
             <SelectTrigger size="sm" className="w-32" aria-label="Rank">
@@ -254,7 +268,9 @@ export function ModelTable({
             variant="outline"
             size="sm"
             disabled={batch.isPending}
-            onClick={() => bulk({ enabled: true }, `Turned on ${plural(chosen.length, "model")}`)}
+            onClick={() =>
+              bulk(chosen, { enabled: true }, `Turned on ${plural(chosen.length, "model")}`)
+            }
           >
             Turn on
           </Button>
@@ -262,10 +278,17 @@ export function ModelTable({
             variant="outline"
             size="sm"
             disabled={batch.isPending}
-            onClick={() => bulk({ enabled: false }, `Turned off ${plural(chosen.length, "model")}`)}
+            onClick={() =>
+              bulk(chosen, { enabled: false }, `Turned off ${plural(chosen.length, "model")}`)
+            }
           >
             Turn off
           </Button>
+          {rankable.length < chosen.length ? (
+            <span className="text-muted-foreground text-xs">
+              The rank of a gateway model stays local
+            </span>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -600,7 +623,7 @@ function ModelRow({
         {valuesPending ? (
           <Skeleton aria-label={`Loading ${model.id} rank`} className="h-4 w-16" />
         ) : (
-          rankLabel(model.rank ?? null)
+          rankLabel(model.gateway ? "local" : (model.rank ?? null))
         )}
       </TableCell>
       <TableCell>
@@ -620,25 +643,29 @@ function ModelRow({
               pending={setEnabled.isPending}
               onClick={() => toggle(!model.enabled)}
             />
-            <RowMenuSubmenu label="Rank" pending={setRank.isPending}>
-              <DropdownMenuRadioGroup value={model.rank ?? UNRANKED} onValueChange={changeRank}>
-                <DropdownMenuRadioItem value={UNRANKED} aria-label="Unranked">
-                  Unranked
-                </DropdownMenuRadioItem>
-                {RANKS.map((rank) => (
-                  <DropdownMenuRadioItem
-                    key={rank.value}
-                    value={rank.value}
-                    aria-label={rank.label}
-                  >
-                    <span className="flex flex-col py-0.5">
-                      <span>{rank.label}</span>
-                      <span className="text-xs text-muted-foreground">{rank.meaning}</span>
-                    </span>
+            {model.gateway ? (
+              <RowMenuItem label="Rank" disabledReason="A gateway model is always local" />
+            ) : (
+              <RowMenuSubmenu label="Rank" pending={setRank.isPending}>
+                <DropdownMenuRadioGroup value={model.rank ?? UNRANKED} onValueChange={changeRank}>
+                  <DropdownMenuRadioItem value={UNRANKED} aria-label="Unranked">
+                    Unranked
                   </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </RowMenuSubmenu>
+                  {RANKS.map((rank) => (
+                    <DropdownMenuRadioItem
+                      key={rank.value}
+                      value={rank.value}
+                      aria-label={rank.label}
+                    >
+                      <span className="flex flex-col py-0.5">
+                        <span>{rank.label}</span>
+                        <span className="text-xs text-muted-foreground">{rank.meaning}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </RowMenuSubmenu>
+            )}
           </RowMenu>
         )}
       </TableCell>

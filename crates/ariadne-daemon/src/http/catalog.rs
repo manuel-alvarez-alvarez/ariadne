@@ -316,8 +316,10 @@ pub(super) mod acp_agents {
     /// again. It installs nothing: an agent with a newer version in the index
     /// gets an `upgrade_version`.
     ///
-    /// With a default decision model, `local` then gives each unranked model
-    /// of its own and of its ready hosts a rank (011).
+    /// With a default decision model, `local` then starts to give each
+    /// unranked model of its own and of its ready hosts a rank (011). The
+    /// answer does not wait for it: `GET /v1/models/ranking` and the event
+    /// `model_ranking_updated` say how far it is.
     #[utoipa::path(post, path = "/v1/acp-agents/refresh", tag = "acp-agents",
         responses((status = 200, body = [AcpAgentDto])))]
     pub(crate) async fn refresh(
@@ -328,10 +330,8 @@ pub(super) mod acp_agents {
             .download_and_refresh(&state.launcher.cfg.acp_registry_url)
             .await;
         // A host takes its ranks from its source.
-        if !state.agent_registry.source_manages()
-            && let Err(error) = crate::model_ranking::rank_unranked(&state).await
-        {
-            tracing::warn!(error = %error, "ranking the unranked models failed");
+        if !state.agent_registry.source_manages() {
+            crate::model_ranking::start(&state);
         }
         Ok(Json(agents))
     }
@@ -451,8 +451,8 @@ pub(super) mod models {
     use axum::extract::State;
 
     use ariadne_api::models::{
-        BatchUpdateModelsRequest, BatchUpdateModelsResponse, ModelDto, SetModelEnabledRequest,
-        SetModelRankRequest, SyncModelsRequest, UpdatedModelDto,
+        BatchUpdateModelsRequest, BatchUpdateModelsResponse, ModelDto, ModelRankingDto,
+        SetModelEnabledRequest, SetModelRankRequest, SyncModelsRequest, UpdatedModelDto,
     };
     use ariadne_core::models::{ModelRank, ModelRef};
 
@@ -549,7 +549,7 @@ pub(super) mod models {
         responses(
             (status = 200, body = ModelDto),
             (status = 404, description = "no such model on this daemon or any ready host"),
-            (status = 422, description = "rank must be frontier, balanced, fast or local")
+            (status = 422, description = "rank must be flagship, frontier, balanced, fast or local")
         ))]
     pub(crate) async fn set_rank(
         State(state): State<AppState>,
@@ -591,7 +591,7 @@ pub(super) mod models {
             (status = 200, body = BatchUpdateModelsResponse),
             (status = 400, description = "no models, or an id that is not `<agent>:<model>`"),
             (status = 409, description = "it would leave no enabled model in the local catalog"),
-            (status = 422, description = "rank must be frontier, balanced, fast or local")
+            (status = 422, description = "rank must be flagship, frontier, balanced, fast or local")
         ))]
     pub(crate) async fn batch(
         State(state): State<AppState>,
@@ -654,24 +654,24 @@ pub(super) mod models {
         }))
     }
 
-    /// Store each rank for a model that still has none, and push them to the
+    /// How far the ranking that a refresh started is, or how the last one
+    /// ended (011). A daemon start begins with no ranking.
+    #[utoipa::path(get, path = "/v1/models/ranking", tag = "models",
+        responses((status = 200, body = ModelRankingDto)))]
+    pub(crate) async fn ranking(State(state): State<AppState>) -> Json<ModelRankingDto> {
+        Json(state.model_ranking.status())
+    }
+
+    /// Store the rank for a model that still has none, and push it to the
     /// hosts.
-    pub(crate) async fn add_ranks(
+    pub(crate) async fn add_rank(
         state: &AppState,
-        ranks: Vec<(String, ModelRank)>,
+        id: &str,
+        rank: ModelRank,
     ) -> anyhow::Result<()> {
-        if ranks.is_empty() {
-            return Ok(());
-        }
         let _write = MODEL_WRITES.lock().await;
-        let held = state.store.model_ranks().await?;
-        let ranks: Vec<_> = ranks
-            .iter()
-            .filter(|(id, _)| !held.contains_key(id))
-            .map(|(id, rank)| (id.as_str(), Some(*rank)))
-            .collect();
-        if !ranks.is_empty() {
-            state.store.set_model_ranks(&ranks).await?;
+        if !state.store.model_ranks().await?.contains_key(id) {
+            state.store.set_model_rank(id, Some(rank)).await?;
             state.hosts.models_changed();
         }
         Ok(())
