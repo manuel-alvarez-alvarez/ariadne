@@ -113,6 +113,9 @@ pub struct AppState {
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
+    /// The recent fetches of base branches that the reads of pull requests
+    /// share (026).
+    pub base_fetches: crate::base_fetch::BaseFetches,
     /// Held from the choice of a task's host until the task has it, so each
     /// choice counts the tasks placed before it (037).
     pub placement: std::sync::Arc<tokio::sync::Mutex<()>>,

@@ -5,6 +5,7 @@ updated: 2026-12-29
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/src/base_fetch.rs
   - crates/ariadne-daemon/src/forge/mod.rs
   - crates/ariadne-daemon/src/forge/news.rs
   - crates/ariadne-daemon/src/forge/live.rs
@@ -17,6 +18,7 @@ tests:
   - crates/ariadne-daemon/src/launcher.rs
   - crates/ariadne-daemon/src/scheduler/tasks.rs
   - crates/ariadne-daemon/tests/it/pull_requests.rs
+  - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
   - crates/ariadne-daemon/tests/it/pull_request_detail_skip.rs
   - crates/ariadne-daemon/tests/it/pull_request_lists.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
@@ -294,6 +296,19 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     ever runs a shell over it: `GitManager` always passes it as its own
     argument, and the keeper's own push command (032 rule 4) quotes it
     into one.
+
+## The fetch of the base branch
+
+27. Four reads compare a request's change with its base branch.
+    They are the diff read and the tree read (029 rules 12 and 12a), the line check of a review (029 rule 13) and the start of an explanation (044 rule 6).
+    029 rule 12 names the base and what stands where the remote gives none.
+    The four reads share one fetch for each repository, remote and base branch.
+    The answer of a fetch stands for `Timeouts::base_fetch_reuse` (30 seconds) from its end.
+    A failed fetch and a checkout with no such remote stand for the same time.
+    A read in that time runs no fetch.
+    Reads at the same time wait for one fetch, and each gets its answer.
+    A read that goes away does not stop that fetch.
+    Each read takes the head from the worktree, so a new commit shows in the next read.
 
 ## HTTP
 
@@ -727,6 +742,22 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   keeper recovery leaves a reviewer recovery item on the same row alone
   (`::a_keeper_recovery_keeps_a_reviewers_give_up_mark`).
 
+- Rule 27, a fetch stands for 30 seconds, for its own repository, remote and base branch:
+  `base_fetch.rs::tests::a_fetch_stands_for_30_seconds`,
+  `::each_repository_remote_and_base_has_a_fetch_of_its_own`.
+- Rule 27, the reads of one request share one fetch, and a new commit shows in the next read:
+  `pull_request_base_fetch.rs::the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base`.
+- Rule 27, reads at the same time run one fetch, though the first of them goes away:
+  `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_run_one_fetch_of_its_base`,
+  `base_fetch.rs::tests::a_read_that_goes_away_leaves_its_fetch_to_the_reads_that_wait`.
+- Rule 27, reads at the same time share a failed fetch:
+  `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_share_a_failed_fetch_of_its_base`.
+- Rule 27, a failed fetch stands too, and the read takes the refs on disk:
+  `pull_request_base_fetch.rs::a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk`,
+  `base_fetch.rs::tests::a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time`.
+- A checkout with no such remote reads the refs on disk:
+  `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
+
 ## Known gap
 
 GitHub's `reviewRequests` names a team by a slug or a name, never a login.
@@ -751,7 +782,7 @@ raises no row and starts no session (029).
 `crates/ariadne-daemon/src/launcher.rs`, `crates/ariadne-daemon/src/scheduler/pull_requests.rs`,
 `crates/ariadne-cli/src/commands/mcp.rs`, `crates/ariadne-cli/src/commands/mcp/tools.rs`,
 `crates/ariadne-daemon/src/forge/`, `crates/ariadne-daemon/src/forge/live.rs`,
-`crates/ariadne-daemon/src/http/pull_requests.rs`,
+`crates/ariadne-daemon/src/http/pull_requests.rs`, `crates/ariadne-daemon/src/base_fetch.rs`,
 `crates/ariadne-daemon/src/http/channel.rs`, `crates/ariadne-daemon/src/bus.rs`,
 `crates/ariadne-cli/src/commands/pr.rs`, `ui/src/features/pull-requests/`,
 `ui/src/api/queries.ts`, `.github/pull_request_template.md`.
