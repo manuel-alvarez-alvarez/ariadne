@@ -172,6 +172,7 @@ impl App {
                     self.plan_scroll.get(),
                     width,
                     most.min(room),
+                    &self.markdown,
                 );
                 self.plan_scroll.set(scroll);
                 self.plan_shown.set(shown);
@@ -1245,7 +1246,17 @@ impl App {
     /// groups stand in as many columns as the width holds, and the screen
     /// shows no text cursor under them.
     fn draw_keys(&self, frame: &mut Draw, area: Rect) {
-        let groups = KEYS
+        // The cancel of a subagent is listed only where it would act (008, rule 70).
+        let mut keys: Vec<(&str, Vec<(&str, &str)>)> = KEYS
+            .iter()
+            .map(|(zone, keys)| (*zone, keys.to_vec()))
+            .collect();
+        if self.cancellable_subagent().is_some()
+            && let Some((_, tabs)) = keys.iter_mut().find(|(zone, _)| *zone == "Tabs")
+        {
+            tabs.push(("ctrl-x", "in a subagent tab, cancel it"));
+        }
+        let groups = keys
             .iter()
             .map(|(zone, keys)| {
                 let mut lines = vec![Line::styled(format!(" {zone}"), QUESTION)];
@@ -1265,7 +1276,7 @@ impl App {
                 lines
             })
             .collect::<Vec<_>>();
-        let wide = KEYS
+        let wide = keys
             .iter()
             .flat_map(|(_, keys)| keys.iter())
             .map(|(_, what)| wrap::width(what))
@@ -1641,7 +1652,7 @@ pub(super) fn permission_detail(permission: &PermissionStepDto) -> Vec<String> {
 
 /// The first line of a prompt that has text, without its Markdown block
 /// mark: a heading, a quote, a list bullet or a number.
-fn prompt_line(said: &str) -> &str {
+pub(super) fn prompt_line(said: &str) -> &str {
     for line in said.lines() {
         let mut line = line.trim();
         loop {

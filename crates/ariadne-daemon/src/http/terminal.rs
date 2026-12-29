@@ -422,6 +422,12 @@ impl Host for Posts {
         let _ = console::cancel_turn(&self.state, &self.id).await;
     }
 
+    async fn cancel_subagent(&self, subagent_id: &str) {
+        // As `cancel`: a subagent that ended or cannot be cancelled says so
+        // with a conflict, which the console does not show.
+        let _ = console::cancel_subagent_turn(&self.state, &self.id, subagent_id).await;
+    }
+
     async fn steps(&self, turn_id: &str) -> Result<Vec<StepDto>, String> {
         let mut steps = Vec::new();
         let mut before = None;

@@ -1,4 +1,4 @@
-//! The mode and the config options of the session (008, rule 70): the picker
+//! The mode and the config options of the session (008, rule 71): the picker
 //! that `Ctrl-G` opens over the screen, and the rows above the input that
 //! show each choice the agent has not confirmed.
 

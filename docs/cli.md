@@ -266,9 +266,10 @@ place:
 Press Enter on the row to open the tab of the subagent. The tab shows the
 task of the subagent and a row for each of its steps, the same rows as an
 open turn shows. Press Ctrl-N for the next tab and Ctrl-P for the tab
-before. Press Escape in a subagent tab to go back to `main`. Each tab keeps
-its own scroll and its own cursor. The input box sends to the session from
-every tab.
+before. Press Escape in a subagent tab to go back to `main`. Press Ctrl-X in
+a subagent tab to cancel that subagent, while it runs and permits cancel; the
+turn of the session keeps running. Each tab keeps its own scroll and its own
+cursor. The input box sends to the session from every tab.
 
 Open one of those steps to see its detail. A permission from a subagent
 shows above the input with the name of the subagent:
@@ -399,6 +400,7 @@ cursor.
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
+| Ctrl-X | In a subagent tab, cancels that subagent while it runs and permits cancel; the turn of the session keeps running |
 | Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again |
 
 Pasting puts the text into the input box where the cursor is, line breaks

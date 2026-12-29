@@ -33,7 +33,7 @@ interface Setting {
 /**
  * The mode of the session first, then each config option that has values. The
  * mode is the option of category `mode` where the agent has one, else its ACP
- * session modes (008, rule 70).
+ * session modes (008, rule 71).
  */
 function settingsOf(session: SessionState): Setting[] {
   const settingOf = (option: ConfigOption): Setting => ({
