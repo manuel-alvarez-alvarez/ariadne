@@ -83,9 +83,13 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use sqlx::migrate::Migrator;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::migrate::{Migrate, Migrator};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::{Pool, Sqlite};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 use ariadne_core::TransitionError;
@@ -153,6 +157,40 @@ pub async fn pre_squash_database(path: impl AsRef<Path>) -> Option<String> {
     pool.close().await;
     old.then(|| pre_squash_message(path))
 }
+
+/// How many migrations `_sqlx_migrations` records. It creates the table on a
+/// new database, as the migrator does before it reads the table.
+async fn recorded_migrations(connection: &mut SqliteConnection) -> Result<usize> {
+    connection
+        .ensure_migrations_table("_sqlx_migrations")
+        .await
+        .map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
+    let applied = connection
+        .list_applied_migrations("_sqlx_migrations")
+        .await
+        .map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
+    Ok(applied.len())
+}
+
+/// Fails when `PRAGMA foreign_key_check` finds a reference with no row.
+async fn check_foreign_keys(connection: &mut SqliteConnection) -> Result<()> {
+    #[cfg(test)]
+    FOREIGN_KEY_CHECKS.fetch_add(1, Ordering::SeqCst);
+    let violations = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(connection)
+        .await?;
+    if !violations.is_empty() {
+        return Err(StoreError::Invalid(
+            "migration left invalid references".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that `Store::open` has run in this process. Each nextest test is
+/// its own process, so a test reads only the checks of its own starts.
+#[cfg(test)]
+static FOREIGN_KEY_CHECKS: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether `_sqlx_migrations` records a migration this release does not ship —
 /// a later version of the squashed-away chain, or a version 1 whose checksum
@@ -259,6 +297,7 @@ impl Store {
         // Rebuilds preserve child rows only with foreign keys off outside
         // the migration transaction. Restore enforcement before any writer runs.
         let mut connection = write.acquire().await?;
+        let recorded_before = recorded_migrations(&mut connection).await?;
         sqlx::query("PRAGMA foreign_keys = OFF")
             .execute(&mut *connection)
             .await?;
@@ -267,13 +306,11 @@ impl Store {
             .execute(&mut *connection)
             .await?;
         migrated.map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
-        let violations = sqlx::query("PRAGMA foreign_key_check")
-            .fetch_all(&mut *connection)
-            .await?;
-        if !violations.is_empty() {
-            return Err(StoreError::Invalid(
-                "migration left invalid references".into(),
-            ));
+        // Only a start that applied a migration checks references: the check
+        // guards the rebuilds that migrations do, and a start without one
+        // has nothing new to check.
+        if recorded_migrations(&mut connection).await? > recorded_before {
+            check_foreign_keys(&mut connection).await?;
         }
         drop(connection);
 
@@ -432,5 +469,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod open_tests;
 #[cfg(test)]
 mod skill_tests;
