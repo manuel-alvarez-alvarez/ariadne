@@ -3400,7 +3400,7 @@ content blocks that are not text.
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
 136. The status rows of the console change the mode and the config options of a
-     live session (021, rule 26).
+     live session (021, rule 27).
      - A button at the start of row 2 opens a menu: the mode first, then each
        option that has values, each value as a radio item. `Ctrl+G` opens it
        from the console. The arrow keys and Enter pick.

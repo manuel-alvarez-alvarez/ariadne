@@ -595,7 +595,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Proof: `ariadne-console::app::tests::ctrl_x_in_a_subagent_tab_cancels_that_subagent_only`, `::ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel`, `::ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn`, `::ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel`, `::help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel`.
     The daemon terminal console sends the same cancel: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal`.
 71. `Ctrl-G` opens a picker of the mode and the config options of the session
-    (021, rule 26), over the screen.
+    (021, rule 27), over the screen.
     - It lists the mode first, then each option that has values, each with
       its current value. The mode takes its values from the option of
       category `mode`, else from the ACP session modes. A boolean option

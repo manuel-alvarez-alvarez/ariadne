@@ -25,7 +25,14 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         if !session.status().is_live() || !super::work_is_active_checked(store, &session).await? {
             continue;
         }
+        let login = reason == AttentionReason::WaitingInput
+            && store
+                .session_display_state(&session.id)
+                .await?
+                .login
+                .is_some();
         let summary = match reason {
+            AttentionReason::WaitingInput if login => "The agent needs you to log in.",
             AttentionReason::WaitingPermission => "The agent needs permission to continue.",
             AttentionReason::WaitingInput => "The agent needs input to continue.",
             AttentionReason::WaitingUser if session.pull_request_id.is_none() => {

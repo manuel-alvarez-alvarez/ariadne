@@ -371,6 +371,7 @@ impl Launcher {
                 program,
                 agent_id: agent_id.to_string(),
                 args,
+                agent_env: launched.env.clone(),
                 // What Ariadne sets comes last, over the same name.
                 env: launched.env.into_iter().chain(plan.env).collect(),
                 cwd: plan.cwd,
@@ -2546,7 +2547,7 @@ fn tail(id: &str) -> &str {
 /// call to `GitManager`: the remote and a forge-held branch name reach that
 /// line unescaped otherwise, and a branch name may hold `$`, `(`, `;`, `|`,
 /// `&` or a backtick.
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 

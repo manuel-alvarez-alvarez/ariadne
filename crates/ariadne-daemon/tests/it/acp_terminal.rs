@@ -1041,7 +1041,7 @@ async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
 }
 
 /// An agent that opens the terminal of its own session cannot change its mode
-/// with the keys of the picker: only the user may (021, rule 26).
+/// with the keys of the picker: only the user may (021, rule 27).
 #[tokio::test]
 async fn an_agent_cannot_choose_a_mode_through_the_terminal() {
     let agent_dir = tempfile::tempdir().unwrap();

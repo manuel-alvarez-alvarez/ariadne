@@ -77,6 +77,10 @@ pub struct TrajectorySnapshotDto {
 pub struct SessionStateDto {
     pub status: SessionStatus,
     pub attention_reason: Option<AttentionReason>,
+    /// The agent's login methods while an ACP action is blocked.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub login: Option<SessionLoginDto>,
     /// The turn that runs now, if one does.
     pub running_turn_id: Option<String>,
     /// The title the agent gave the session, where it gave one.
@@ -118,6 +122,31 @@ pub struct SessionStateDto {
     #[serde(default)]
     #[schema(required = true)]
     pub effort: Option<String>,
+}
+
+/// Login methods available to a blocked ACP session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SessionLoginDto {
+    pub methods: Vec<LoginMethodDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct LoginMethodDto {
+    pub id: String,
+    pub name: String,
+    #[schema(required = true)]
+    pub description: Option<String>,
+    pub kind: LoginMethodKind,
+    /// The command for the user to run on the session's host.
+    #[schema(required = true)]
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginMethodKind {
+    Agent,
+    Terminal,
 }
 
 /// The host of a state that names none: the daemon's own.

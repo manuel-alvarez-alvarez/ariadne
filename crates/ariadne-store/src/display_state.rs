@@ -28,8 +28,10 @@ pub struct SessionDisplayState {
     /// Each command the agent offers, as the JSON the agent sent.
     pub commands: Vec<Value>,
     /// Each mode or option a user chose that the agent has not confirmed:
-    /// the pending ones, and the refused ones with their reason (021 rule 26).
+    /// the pending ones, and the refused ones with their reason (021 rule 27).
     pub choices: Vec<SessionChoice>,
+    /// Login methods in the console's JSON shape while an action is blocked.
+    pub login: Option<Value>,
 }
 
 /// One mode or config option a user chose.

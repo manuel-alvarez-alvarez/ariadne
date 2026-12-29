@@ -175,6 +175,7 @@ export function aSnapshot(
     rev: 1,
     session: {
       status: "idle",
+      login: null,
       running_turn_id: turns.find((turn) => turn.state === "running")?.id ?? null,
       commands: [],
       config_options: [],
