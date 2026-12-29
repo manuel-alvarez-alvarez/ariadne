@@ -497,35 +497,47 @@ it("toasts a model switched, and a rank the daemon refuses", async () => {
   await waitFor(() => expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank"))
 })
 
-it("shows the ranks of local's refresh even where a host's refresh failed first", async () => {
+it("refreshes local after the hosts, and shows its ranks where a host's refresh failed", async () => {
   let rank: "fast" | null = null
-  let release: () => void = () => {}
-  stubHosts({
+  let failBox: () => void = () => {}
+  let answerLocal: () => void = () => {}
+  const seen = stubHosts({
     local: {
       ...answers("--on-local", true),
       "/v1/models": () => jsonResponse([aModel({ id: MODEL, rank })]),
       "/v1/acp-agents/refresh": () =>
         new Promise<Response>((resolve) => {
-          release = () => {
+          answerLocal = () => {
             rank = "fast"
             resolve(jsonResponse([]))
           }
         }),
     },
-    box: { ...answers("--on-box", true), "/v1/acp-agents/refresh": broken },
+    box: {
+      ...answers("--on-box", true),
+      "/v1/acp-agents/refresh": () =>
+        new Promise<Response>((resolve) => {
+          failBox = () => resolve(broken())
+        }),
+    },
   })
   const failed = vi.spyOn(toast, "error")
   renderScreen(<AgentsPage />)
   expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
     "Unranked",
   )
+  const refreshes = () =>
+    seen.filter((request) => request.url.pathname === "/v1/acp-agents/refresh")
 
   const button = screen.getByRole("button", { name: "Refresh" })
   await user().click(button)
-  // The host has answered; local still ranks.
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  // `local` ranks what the hosts list, so it waits for their probes.
+  await waitFor(() => expect(refreshes()).toHaveLength(1))
+  expect(refreshes()[0]?.origin).not.toBe("http://127.0.0.1:7676")
+  failBox()
+  await waitFor(() => expect(refreshes()).toHaveLength(2))
   expect(button.getAttribute("aria-busy")).toBe("true")
-  release()
+  answerLocal()
 
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: `${MODEL} rank` }).textContent).toContain("Fast"),
