@@ -2464,13 +2464,17 @@ impl Launcher {
 const EXPLANATION_CUT_PREFIX: &str = "explain-";
 
 /// Remove a worktree cut for an explanation. Git runs inside it, which needs
-/// no repository row. A failure waits for the next start of the daemon.
+/// no repository row. Where Git cannot, as with its repository gone from
+/// disk, the directory goes alone. A failure waits for the next start.
 async fn remove_cut(git: &GitManager, worktree: &Path) {
     if !worktree.exists() {
         return;
     }
     if let Err(e) = git.remove_worktree(worktree, worktree).await {
-        tracing::warn!(worktree = %worktree.display(), error = %e, "removing the explanation's worktree failed");
+        tracing::warn!(worktree = %worktree.display(), error = %e, "git cannot remove the explanation's worktree, removing its directory");
+        if let Err(e) = std::fs::remove_dir_all(worktree) {
+            tracing::warn!(worktree = %worktree.display(), error = %e, "removing the explanation's worktree failed");
+        }
     }
 }
 

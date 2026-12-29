@@ -459,6 +459,24 @@ async fn a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation
     assert!(!left.exists());
 }
 
+#[tokio::test]
+async fn a_daemon_that_starts_again_removes_a_cut_whose_repository_is_gone() {
+    let t = Changed::new().await;
+    let gone = t.h.git_repo("gone");
+    let left = t
+        .worktree
+        .parent()
+        .unwrap()
+        .with_file_name("explain-orphan");
+    sh(
+        &gone,
+        &format!("git worktree add -q --detach '{}'", left.display()),
+    );
+    std::fs::remove_dir_all(&gone).unwrap();
+    t.h.launcher.remove_stale_explanation_cuts().await.unwrap();
+    assert!(!left.exists());
+}
+
 /// The agent of the pin left the registry, so no process can start.
 #[tokio::test]
 async fn a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why() {

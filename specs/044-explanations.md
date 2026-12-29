@@ -151,7 +151,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `a_cleanup_ends_the_explainer_only_with_its_worktree`.
   Rule 18, a cut worktree: `a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head`,
   `a_cut_worktree_goes_when_its_explanation_fails`, `a_cut_worktree_goes_with_the_goal_of_its_task`,
-  `a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation`.
+  `a_daemon_that_starts_again_removes_each_cut_with_no_running_explanation`,
+  `a_daemon_that_starts_again_removes_a_cut_whose_repository_is_gone`.
 - Rule 19: `deleting_the_goal_of_a_task_ends_the_explainer_and_removes_the_explanation`,
   `removing_the_request_row_removes_its_explanations_and_ends_the_explainer`,
   `crates/ariadne-store/tests/store.rs::an_explanation_goes_with_its_pull_request_row`.
