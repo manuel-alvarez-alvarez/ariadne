@@ -162,7 +162,7 @@ export function Composer({
   return (
     <div className="mx-3 my-2 flex items-end gap-1.5 rounded-lg border bg-background p-2 shadow-xs">
       {menu}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-12 flex-1">
         <textarea
           ref={fieldRef}
           aria-label="Message the agent"
@@ -198,12 +198,13 @@ export function Composer({
       {sendNow ? (
         <Button
           variant="outline"
-          title={`Send now (${shortcutLabel({ key: "Enter" })})`}
+          title={`${SEND_NOW_LABELS[sendNow]}: send now (${shortcutLabel({ key: "Enter" })})`}
           onClick={onSendNow}
           disabled={!live || draft.trim().length === 0}
-          className="shrink-0"
+          // In a narrow console it gives up its words, never Send its place.
+          className="min-w-0 shrink px-2"
         >
-          {SEND_NOW_LABELS[sendNow]}
+          <span className="truncate">{SEND_NOW_LABELS[sendNow]}</span>
         </Button>
       ) : null}
       <IconButton

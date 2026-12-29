@@ -25,26 +25,6 @@ export function typedPrompts(turns: readonly TurnDto[]): string[] {
   return prompts
 }
 
-/**
- * The history of the console: the prompts the turns hold, then the prompts
- * sent here that no turn holds yet. A sent prompt joins once it is sent and
- * leaves once the prompts the turns hold end with it.
- */
-export function withSent(typed: readonly string[], sent: readonly string[]): string[] {
-  let confirmed = 0
-  for (let count = sent.length; count >= 0; count -= 1) {
-    const head = sent.slice(0, count)
-    if (
-      head.length <= typed.length &&
-      head.every((one, at) => one === typed[typed.length - head.length + at])
-    ) {
-      confirmed = count
-      break
-    }
-  }
-  return [...typed, ...sent.slice(confirmed)]
-}
-
 /** Where the caret of a box stands: on its first visual row, on its last, or both. */
 export function caretRows(field: HTMLTextAreaElement): { first: boolean; last: boolean } {
   const caret = field.selectionStart

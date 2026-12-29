@@ -122,7 +122,7 @@ import {
   requestItem,
 } from "./live-request"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
-import { caretRows, typedPrompts, withSent } from "./prompt-history"
+import { caretRows, typedPrompts } from "./prompt-history"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
@@ -352,8 +352,6 @@ function TrajectoryPane({
   const [menuOpen, setMenuOpen] = useState(false)
   const [keysOpen, setKeysOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** The prompts sent here: the history holds them until a turn does. */
-  const [sent, setSent] = useState<string[]>([])
   /** Where the box stands in the prompt history, and the draft that Down brings back. */
   const historyAt = useRef<number | null>(null)
   const stash = useRef("")
@@ -912,7 +910,6 @@ function TrajectoryPane({
   /** Send one prompt: it shows queued until a turn holds it, and a refusal keeps it. */
   function dispatch(text: string, now = false) {
     sendCount += 1
-    setSent((now) => [...now, text])
     const id = `queued:${sendCount}`
     setState((current) => queuePrompt(current, text, id, now))
     // The prompt shows at the end of main, and the tab that shows goes to its end too.
@@ -1483,8 +1480,12 @@ function TrajectoryPane({
   const nowIso = new Date(now).toISOString()
   const waiting = permissions.length > 0 || questionSteps.length > 0
   const shown = shownTurns(state)
-  /** The prompts typed at this console, oldest first: what Up in the box walks. */
-  const prompts = useMemo(() => withSent(typedPrompts(shown), sent), [shown, sent])
+  // What Up in the box walks, oldest first: the prompts the turns hold, then
+  // the ones sent here that no turn holds, refused or still queued.
+  const prompts = useMemo(
+    () => [...typedPrompts(shown), ...[...failed, ...state.queued].map((one) => one.text)],
+    [shown, failed, state.queued],
+  )
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
   const strip = stripSubagents(state)

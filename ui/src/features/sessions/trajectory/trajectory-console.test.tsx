@@ -631,8 +631,11 @@ it("sends nothing now from an empty draft, and never a queued message again", as
   await user.type(input(), "after this{Enter}")
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
   fireEvent.click(screen.getByRole("button", { name: "steer" }))
+  // Posts arrive in order: once this one is in, an earlier one would be too.
+  await user.type(input(), "last{Enter}")
 
-  expect(sentBodies()).toEqual([{ text: "after this" }])
+  await waitFor(() => expect(sentBodies()).toContainEqual({ text: "last" }))
+  expect(sentBodies()).toEqual([{ text: "after this" }, { text: "last" }])
 })
 
 it("answers a pending permission on Control+Enter as on Enter", async () => {
@@ -697,6 +700,32 @@ it("shows a steered message as the user's where the agent took it, and drops its
   expect(input()).toHaveProperty("value", "use tabs")
 })
 
+it("recalls each prompt once after one sent now overtakes a queued one", async () => {
+  const user = userEvent.setup({ delay: null })
+  const { source, turn } = renderRunning("steer", aTurn({ state: "running", ended_at: null }))
+
+  await user.type(input(), "after this{Enter}")
+  fireEvent.change(input(), { target: { value: "use tabs" } })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+  const steered = aMessageStep(turn.id, { content: text("use tabs"), source: "console" })
+  const prompt = { brief: null, id: "p", content: text("after this"), source: "console" }
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: steered },
+        { op: "turn_upsert", turn: aTurn({ prompt }) },
+      ]),
+    ),
+  )
+
+  const recalled = [1, 2, 3, 4].map(() => {
+    fireEvent.keyDown(input(), { key: "ArrowUp" })
+    return (input() as HTMLTextAreaElement).value
+  })
+  expect(recalled).toEqual(["after this", "use tabs", "Fix the bug", "Fix the bug"])
+})
+
 it("keeps the queued block of a message sent now until its own echo, not an older one", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const earlier = aMessageStep(turn.id, { content: text("go on"), source: "console" })
@@ -719,7 +748,7 @@ it("keeps the queued block of a message sent now until its own echo, not an olde
   expect(within(transcript()).queryByText("queued")).toBeNull()
 })
 
-it("completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing", () => {
+it("completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing", async () => {
   const snapshot = aSnapshot([aTurn({ state: "running" })])
   snapshot.session.commands = [{ name: "review", description: "Review the change" }]
   renderConsole(snapshot, "running")
@@ -729,7 +758,10 @@ it("completes a suggested command on Control+Enter during a turn, as on Enter, a
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
 
   expect(input()).toHaveProperty("value", "/review ")
-  expect(sentBodies()).toEqual([])
+  // Posts arrive in order: once this one is in, an earlier one would be too.
+  fireEvent.keyDown(input(), { key: "Enter" })
+  await waitFor(() => expect(sentBodies()).toContainEqual({ text: "/review " }))
+  expect(sentBodies()).toEqual([{ text: "/review " }])
 })
 
 it("queues the Retry of a refused message that was sent now", async () => {

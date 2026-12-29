@@ -547,7 +547,9 @@ Out: the daemon endpoints themselves (012).
     Ctrl+Enter sends the draft now: the post carries `delivery: "now"`
     (008, rule 12). A button beside Send does the same. It reads what the
     session's `send_now` says: `steer`, or `interrupt and send` for
-    `interrupt`. Its title names the chord. Between turns there is no button,
+    `interrupt`. Its title names the action and the chord. In a narrow console
+    its words are cut, and the input and each control stay inside
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
     and the chord sends as Enter does. With a blank draft, neither sends
     anything, and no queued message goes again. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
@@ -564,10 +566,12 @@ Out: the daemon endpoints themselves (012).
     message at its place in the turn, where the agent took it, and never as
     the agent's. Its queued block leaves once that message holds its text; a
     message of the same text that was already there does not remove the block. The
-    input's prompt history holds it
+    input's prompt history holds it, and each sent prompt once, also where a
+    message sent now overtakes a queued one
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a steered message as the user's where the agent took it, and drops its queued block`,
     `::keeps the queued block of a message sent now until its own echo, not an older one`,
     `::leaves a steered message with no text out of the prompt history`,
+    `::recalls each prompt once after one sent now overtakes a queued one`,
     `::keeps the answer of a turn of no segments that holds a steered message`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
