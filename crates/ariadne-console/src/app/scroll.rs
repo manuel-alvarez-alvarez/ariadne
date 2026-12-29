@@ -9,12 +9,14 @@ use std::collections::HashMap;
 use super::{App, Item};
 
 /// What a line of the transcript belongs to: an item, the divider and the
-/// prompt of a turn, or a whole message or question step.
+/// prompt of a turn, a whole message or question step, or the login view.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Block {
     Item(Item),
     Turn(String),
     Step(String),
+    /// The login view.
+    Login,
 }
 
 /// The blocks a held view showed at a width, each with the line it starts

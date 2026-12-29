@@ -9,7 +9,7 @@ use futures_util::stream::FuturesUnordered;
 use ariadne_api::sessions::QuestionDto;
 use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TurnDto};
 
-use super::{App, Host, Item, Lane, runs};
+use super::{App, Host, Item, Lane, LoginReport, runs};
 use crate::trajectory::step_id;
 
 /// What one read of the host gave back, and what it was asked for.
@@ -20,6 +20,7 @@ pub(super) enum Read {
     Lane(Lane, Result<LaneRead, String>),
     Detail(String, bool, Box<Result<ToolCallDetailDto, String>>),
     Questions(Result<Vec<QuestionDto>, String>),
+    LoginReport(Result<Option<LoginReport>, String>),
 }
 
 pub(super) enum LaneRead {
@@ -36,6 +37,7 @@ enum Asked {
     Lane(Lane),
     Detail(String, bool),
     Questions,
+    LoginReport,
 }
 
 impl Read {
@@ -46,6 +48,7 @@ impl Read {
             Read::Lane(lane, _) => Asked::Lane(lane.clone()),
             Read::Detail(step, raw, _) => Asked::Detail(step.clone(), *raw),
             Read::Questions(_) => Asked::Questions,
+            Read::LoginReport(_) => Asked::LoginReport,
         }
     }
 }
@@ -116,6 +119,11 @@ impl<'a> Reads<'a> {
                 Read::Questions(host.questions().await)
             });
         }
+        if app.wants_login_report() {
+            self.push(Asked::LoginReport, async move {
+                Read::LoginReport(host.login_report().await)
+            });
+        }
     }
 
     fn push(&mut self, asked: Asked, read: impl std::future::Future<Output = Read> + Send + 'a) {
@@ -140,8 +148,12 @@ impl<'a> Reads<'a> {
     /// runs, the lanes and the questions it read before it. The steps of a
     /// closed turn and a detail stay what they were.
     pub(super) fn reconnected(&mut self) {
-        self.newest
-            .retain(|asked, _| matches!(asked, Asked::Steps(_) | Asked::Detail(..)));
+        self.newest.retain(|asked, _| {
+            matches!(
+                asked,
+                Asked::Steps(_) | Asked::Detail(..) | Asked::LoginReport
+            )
+        });
     }
 }
 
@@ -194,6 +206,7 @@ impl App {
             Read::Lane(_, Err(reason)) => self.failed(&reason),
             Read::Detail(step, raw, detail) => self.detail_read(step, raw, *detail),
             Read::Questions(Ok(questions)) => self.questions_read(questions),
+            Read::LoginReport(report) => self.login_report_read(report),
             Read::Questions(Err(reason)) => {
                 self.question_failures += 1;
                 self.asked_questions.clear();

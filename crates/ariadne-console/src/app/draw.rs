@@ -11,9 +11,9 @@ use ratatui::widgets::{Clear, Paragraph};
 use serde_json::Value;
 
 use ariadne_api::trajectory::{
-    CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
-    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, SendNow, StepDto,
-    SubagentStepDto, ToolCallStatus, TurnDto, TurnState,
+    CompactionStatus, ContentBlockDto, LoginMethodKind, MAIN_LANE, NoteSeverity,
+    PermissionOptionDto, PermissionState, PermissionStepDto, QuestionState, QuestionStepDto,
+    SendNow, StepDto, SubagentStepDto, ToolCallStatus, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -56,6 +56,8 @@ const PROMPT_FOLD: usize = 12;
 const PROMPT_KEEP: usize = 8;
 /// The label in the rule over a pending permission.
 const PERMISSION_LABEL: &str = "permission";
+/// The label in the rule over the login view.
+const LOGIN_LABEL: &str = "login";
 /// The tag of a permission option whose answer holds after this call.
 const LASTING: &str = "remembered";
 /// What the permission bar says where the call and the picked option do not
@@ -463,9 +465,10 @@ impl App {
         if let Some(subagent) = self.shown_subagent() {
             self.tab_rows(subagent, width, &mut rows);
             self.notice_rows(width, &mut rows);
+            self.login_rows(width, &mut rows);
             return rows;
         }
-        if self.turns().is_empty() && self.pending.is_empty() {
+        if self.turns().is_empty() && self.pending.is_empty() && self.login().is_none() {
             for line in EMPTY {
                 rows.push(Row::of(Line::styled(wrap::clip(line, width), DIM), None));
             }
@@ -481,7 +484,78 @@ impl App {
             ));
         }
         self.notice_rows(width, &mut rows);
+        self.login_rows(width, &mut rows);
         rows
+    }
+
+    /// The login the session waits for: why, each terminal method with the
+    /// command to run on the host, and last the options, so that they are on
+    /// the screen at the end of the transcript.
+    fn login_rows(&self, width: usize, rows: &mut Vec<Row>) {
+        let (Some(login), Some(view)) = (self.login(), self.view.as_ref()) else {
+            return;
+        };
+        let width = width.max(1);
+        let block = |text: &str, indent: &str, style: Style| {
+            let mut lines = markdown::plain(text, width.saturating_sub(indent.len()), style);
+            for line in &mut lines {
+                line.spans.insert(0, Span::raw(indent.to_string()));
+            }
+            lines
+        };
+        gap(rows);
+        let mut lines = vec![bar_rule(LOGIN_LABEL, width)];
+        lines.extend(block("The agent needs you to log in.", "  ", QUESTION));
+        if let Some(report) = &self.login.report {
+            lines.extend(block(&report.reason, "    ", FAIL));
+        }
+        let host = &view.session().host;
+        for method in &login.methods {
+            if method.kind != LoginMethodKind::Terminal {
+                continue;
+            }
+            lines.extend(block(&method.name, "  ", Style::new()));
+            if let Some(description) = &method.description {
+                lines.extend(block(description, "    ", DIM));
+            }
+            if let Some(command) = &method.command {
+                let run = format!("run on host {host}, then retry:");
+                lines.extend(block(&run, "    ", DIM));
+                lines.extend(block(command, "      ", FILE_STYLE));
+            }
+        }
+        if self.login.sent.is_some() {
+            lines.extend(block("the login request is sent", "  ", DIM));
+        }
+        let first = rows.len();
+        rows.extend(lines.into_iter().map(|line| Row::of(line, None)));
+        rows[first].block = Some(Block::Login);
+
+        let methods = login
+            .methods
+            .iter()
+            .filter(|method| method.kind == LoginMethodKind::Agent)
+            .map(|method| (method.name.as_str(), method.description.as_deref()))
+            .chain([("Retry · after you log in", None)]);
+        let count = super::login::options(login).len();
+        for (at, (name, description)) in methods.enumerate() {
+            let (mark, style) = match at == self.login.picked.min(count - 1) {
+                true => (theme::OPTION_PICKED, PICKED),
+                false => (theme::OPTION_IDLE, Style::new()),
+            };
+            let mut option = block(&format!("{}. {name}", at + 1), "    ", style);
+            if let Some(first) = option.first_mut() {
+                first.spans[0] = Span::raw("  ");
+                first.spans.insert(1, Span::styled(mark, style));
+            }
+            if let Some(description) = description {
+                option.extend(block(description, "       ", DIM));
+            }
+            rows.extend(option.into_iter().map(|line| Row {
+                choice: Some(Choice::Login(at)),
+                ..Row::of(line, None)
+            }));
+        }
     }
 
     /// What the console says about a post that did not arrive, in every
@@ -1458,6 +1532,15 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("1-9", "pick the option of that number"),
             ("enter", "answer with the picked option"),
             ("click", "answer with that option"),
+        ],
+    ),
+    (
+        "Login",
+        &[
+            ("↑ ↓", "pick a method, empty box"),
+            ("1-9", "pick the method of that number"),
+            ("enter", "start the picked method, empty box"),
+            ("click", "start that method"),
         ],
     ),
     (
