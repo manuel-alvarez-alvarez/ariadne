@@ -116,7 +116,11 @@ by default: on macOS it also counts threads that wait on the disk, so it can
 be high while the CPU is idle. A negative level stops the
 daemon at startup and names the key.
 
-While a metric is at its hold level, the host is held:
+A CPU hold starts when the mean CPU use of the last 30 seconds reaches its
+hold level. So one high sample holds nothing, and a new daemon holds on the CPU
+only after 30 seconds of samples. The other holds start on one sample.
+
+While a metric is held, the host is held:
 
 - The host starts no new task and no next column of a task. It starts no
   review or babysit session either.
