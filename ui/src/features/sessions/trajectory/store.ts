@@ -55,6 +55,8 @@ interface QueuedPrompt {
   after: string
   /** Sent to the running turn, which can take it as a message of its own. */
   now: boolean
+  /** The names of what went with it. */
+  attachments: string[]
 }
 
 export interface TrajectoryState {
@@ -250,12 +252,13 @@ export function queuePrompt(
   text: string,
   id: string,
   now = false,
+  attachments: string[] = [],
 ): TrajectoryState {
   const after = state.turns.at(-1)?.id ?? ""
   const echoed = now
     ? [...new Set([...state.echoed, ...state.turns.flatMap(sentIntoTurn).map((step) => step.id)])]
     : state.echoed
-  return { ...state, queued: [...state.queued, { id, text, after, now }], echoed }
+  return { ...state, queued: [...state.queued, { id, text, after, now, attachments }], echoed }
 }
 
 /** The messages the user sent into a turn while it ran (021, rule 28), oldest first. */

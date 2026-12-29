@@ -671,6 +671,12 @@ stays with Retry and Edit. If the daemon goes away mid-session, the console
 says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
 
+In the browser and desktop console, a message can carry attachments. Type `@`
+and pick a path of the session's working directory to attach it. Paste or drop
+an image, or use the image button in the input box, where the agent takes
+images. A refused message with attachments goes back to the input box with the
+reason.
+
 Change the mode or an option of the agent with Ctrl-G in either console. The
 desktop app also has a button at the start of the second status row. A choice
 made during a turn shows as pending until the turn ends. A refused choice

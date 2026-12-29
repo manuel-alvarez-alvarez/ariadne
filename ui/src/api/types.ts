@@ -119,6 +119,7 @@ export type ExplanationDto = Schemas["ExplanationDto"]
 export type AnchorDto = Schemas["AnchorDto"]
 
 export type QueuedMessageDto = Schemas["QueuedMessageDto"]
+export type InputAttachment = Schemas["InputAttachment"]
 export type QuestionDto = Schemas["QuestionDto"]
 
 /** A session folded into turns by the daemon (040): the snapshot, its updates and their parts. */

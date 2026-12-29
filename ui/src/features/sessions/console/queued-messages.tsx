@@ -9,6 +9,9 @@ import { type KeyboardEvent, useLayoutEffect, useRef } from "react"
 import type { QueuedMessageDto } from "@/api"
 import { IconButton } from "@/components/icon-button"
 
+/** A message with no text holds attachments alone, which the queue does not list. */
+const ATTACHMENTS_ONLY = "(attachments only)"
+
 export interface QueueActions {
   send: (id: string) => void
   edit: (id: string) => void
@@ -39,6 +42,9 @@ export function QueuedMessages({
 
   if (queued.length === 0) return null
 
+  // Edit gives back the text alone, so a message with none would lose what it holds.
+  const editable = (id: string) => queued.some((one) => one.id === id && one.text.length > 0)
+
   function move(id: string, position: number) {
     if (position < 0 || position >= queued.length) return
     moved.current = id
@@ -58,8 +64,9 @@ export function QueuedMessages({
       if (key === "ArrowUp") move(id, at - 1)
       else if (key === "ArrowDown") move(id, at + 1)
       else return
-    } else if (key === "Enter") actions.edit(id)
-    else if (key === "Delete" || key === "Backspace") actions.remove(id)
+    } else if (key === "Enter") {
+      if (editable(id)) actions.edit(id)
+    } else if (key === "Delete" || key === "Backspace") actions.remove(id)
     else return
     event.preventDefault()
   }
@@ -76,14 +83,14 @@ export function QueuedMessages({
           data-queued={message.id}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the row takes the keys of the queue
           tabIndex={0}
-          aria-label={`Queued message: ${message.text}`}
+          aria-label={`Queued message: ${message.text || ATTACHMENTS_ONLY}`}
           onKeyDown={(event) => onKey(event, message.id, at)}
           className="flex items-center gap-2 rounded-md border border-dashed px-2 py-1 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <span className="shrink-0 text-muted-foreground">
             <span aria-hidden>○ </span>queued
           </span>
-          <span className="min-w-0 flex-1 truncate">{message.text}</span>
+          <span className="min-w-0 flex-1 truncate">{message.text || ATTACHMENTS_ONLY}</span>
           <IconButton
             size="icon-xs"
             icon={<SendIcon />}
@@ -94,6 +101,7 @@ export function QueuedMessages({
             size="icon-xs"
             icon={<PencilIcon />}
             label="Edit"
+            disabled={!editable(message.id)}
             onClick={() => actions.edit(message.id)}
           />
           <IconButton
