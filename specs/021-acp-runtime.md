@@ -748,6 +748,9 @@ it leaves nothing to delete.
       interrupted.
     - A message that waits as the next prompt goes out before every queued
       prompt. Several such messages keep the order they were sent in.
+    - A message acts only on the turn it was sent in. One that the turn did
+      not take before it ended waits as a next prompt, and neither steers nor
+      cancels a later turn.
     - A turn that ends with a request still out waits for its answer up to
       `Timeouts::steering_answer` (5 seconds), before its `stop`. No answer
       counts as `failed`. The runtime ignores a later answer, so an agent
@@ -770,6 +773,8 @@ it leaves nothing to delete.
   its notice (`::a_message_the_agent_refuses_heads_the_queue_with_a_notice`);
   `-32601` (`::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`);
   no answer (`::a_message_with_no_answer_heads_the_queue_after_the_turn`).
+- Rule 26, a message left at the end of its turn:
+  `::a_message_left_when_its_turn_ends_leaves_the_next_turn_alone`.
 - Rule 26, interrupt: `::an_agent_without_steering_is_interrupted`.
 - Rule 26, what stays queued or normal:
   `::a_message_sent_now_between_turns_is_a_normal_prompt`,

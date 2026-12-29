@@ -460,6 +460,48 @@ async fn a_message_with_no_answer_heads_the_queue_after_the_turn() {
     assert_eq!(held.stored("notice").await.len(), 1);
 }
 
+/// A second message sent now, still behind the first when their turn ends,
+/// is a later prompt. It neither steers nor cancels the turn of the first.
+#[tokio::test]
+async fn a_message_left_when_its_turn_ends_leaves_the_next_turn_alone() {
+    for answer in [
+        json!({"error": {"code": -32601, "message": "unknown method"}}),
+        json!({"result": {"outcome": "promptRequired"}}),
+        json!({"result": {"outcome": "failed"}}),
+    ] {
+        let files = tempfile::tempdir().unwrap();
+        let second = files.path().join("second");
+        let mut steer = answer.clone();
+        steer["answer_at"] = json!("turn_end");
+        let mut scripted = steering(json!([steer]));
+        scripted["prompts"] = json!([{"wait_for": second}]);
+        let held = Held::start(scripted).await;
+        held.queue("queued").await;
+        held.now("first").await;
+        held.steers(1).await;
+        held.now("second").await;
+        held.finish();
+        eventually(TIMEOUT, "the second turn to be held open", || async {
+            files.path().join("second.reached").exists()
+        })
+        .await;
+        std::fs::write(&second, "go").unwrap();
+
+        assert_eq!(
+            held.later_prompts(3).await,
+            ["first", "second", "queued"],
+            "{answer}"
+        );
+        assert_eq!(held.stub.calls_of("_session/steering").len(), 1, "{answer}");
+        assert!(held.stub.calls_of("session/cancel").is_empty(), "{answer}");
+        let stops = held.stored("stop").await;
+        assert!(
+            stops.iter().all(|stop| stop["stop_reason"] == "end_turn"),
+            "{answer}: {stops:?}"
+        );
+    }
+}
+
 /// A daemon that reconnects to the relay of a steered turn stores the
 /// message once, in its place, and the message the turn refused is its next
 /// prompt.

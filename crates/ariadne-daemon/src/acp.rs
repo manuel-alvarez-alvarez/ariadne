@@ -1614,9 +1614,10 @@ impl AcpRuntime {
                 anyhow!("the ACP agent for session {session_id} is no longer waiting")
             });
         }
-        // A turn that ends before the driver takes the message leaves it to
-        // go out as the next prompt.
-        let to_turn = delivery == InputDelivery::Now && turn.lock().await.running;
+        // Held until the message is in, so that the end of the turn finds it
+        // (`prompt_once`) and it never reaches the turn after.
+        let turn = turn.lock().await;
+        let to_turn = delivery == InputDelivery::Now && turn.running;
         let queue = if to_turn { now } else { prompts };
         queue
             .send(Prompt {
@@ -3386,20 +3387,15 @@ impl Rpc {
         self.settle_steering(prompt, outcome, false).await
     }
 
-    /// The next prompt: a message sent now, then the queue. None once the
-    /// console side is gone.
+    /// The next prompt: a message sent now that no turn took, then the queue.
+    /// None once the console side is gone.
     async fn next_prompt(
         first: &mut VecDeque<Prompt>,
-        now: &mut mpsc::UnboundedReceiver<Prompt>,
         queued: &mut mpsc::UnboundedReceiver<Prompt>,
     ) -> Option<Prompt> {
-        if let Some(prompt) = first.pop_front() {
-            return Some(prompt);
-        }
-        tokio::select! {
-            biased;
-            Some(prompt) = now.recv() => Some(prompt),
-            prompt = queued.recv() => prompt,
+        match first.pop_front() {
+            Some(prompt) => Some(prompt),
+            None => queued.recv().await,
         }
     }
 }
@@ -4722,7 +4718,7 @@ async fn serve_with_input(
                     None => switches_open = false,
                 }
             }
-            prompt = Rpc::next_prompt(&mut rpc.first, &mut rpc.now, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
+            prompt = Rpc::next_prompt(&mut rpc.first, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
                     Some(prompt) => {
                         if !claim_message(rpc, &prompt).await {
@@ -5525,7 +5521,10 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         }
         let closing = rpc.closing.clone();
         let response = loop {
+            // In order: a turn that has ended takes no message and no cancel,
+            // whatever else is ready with its end.
             tokio::select! {
+                biased;
                 response = &mut request => break response,
                 Some(prompt) = rpc.now.recv(),
                     if steering.is_empty() && !closing.load(Ordering::SeqCst) =>
@@ -5585,6 +5584,11 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             abandon_calls(&mut turn, &rpc.sink, reason).await;
         }
         turn.running = false;
+        // What the turn did not take waits as a prompt. Under the lock that
+        // `send_input` sends in, so none is left for the next turn to act on.
+        while let Ok(prompt) = rpc.now.try_recv() {
+            rpc.first.push_back(prompt);
+        }
     }
     let response = response?;
     if hit_a_limit(&response) {
