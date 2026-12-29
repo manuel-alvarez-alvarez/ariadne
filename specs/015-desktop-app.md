@@ -2183,12 +2183,15 @@ history and the `?` overlay (rules 120 to 124).
 90. A turn shows as 008, rules 41, 42 and 59 state. Each turn starts with a
     divider: the start of the turn as the local time of day, `HH:MM`, its
     duration once it ended, and `✗ failed`, `⊘ cancelled` or `⊘ interrupted`
-    where it did not end well. The seat brief is one folded row, `System
+    where it did not end well. A completed turn whose stop reason is not
+    `end_turn` says `⚠ refusal`, `⚠ max_tokens` or `⚠ max_turn_requests` there
+    (008, rule 41). The seat brief is one folded row, `System
     instructions · N lines`, that opens to its whole text. Then come the
     prompt, and the messages and the questions of `TurnDto.segments` in
     order, each whole, with each run between them as one collapsible
     (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
     `::says on the divider how a turn ended where it did not end well`,
+    `::says on the divider why a completed turn stopped for a reason other than end_turn`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
     `::shows the seat brief as one folded row above the whole prompt, and keeps the untrusted highlights`,
     `::pages one open run by its cursor and keeps messages between run handles`).

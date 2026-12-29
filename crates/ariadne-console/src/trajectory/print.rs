@@ -13,6 +13,8 @@ use ariadne_api::trajectory::{
 };
 use chrono::{DateTime, TimeZone};
 
+use crate::theme;
+
 /// The text of content blocks. A block that is not text reads as a short
 /// placeholder on a line of its own.
 pub fn text(blocks: &[ContentBlockDto]) -> String {
@@ -261,7 +263,9 @@ pub(crate) fn activity(turn: &TurnDto) -> String {
     let state = match turn.state {
         TurnState::Running => "running".to_string(),
         TurnState::Completed => match turn.stop_reason.as_deref() {
-            Some(reason) if reason != "end_turn" => format!("completed ({reason})"),
+            Some(reason) if reason != "end_turn" => {
+                format!("completed · {} {reason}", theme::STOP_NOTE)
+            }
             _ => "completed".to_string(),
         },
         TurnState::Cancelled => "cancelled".to_string(),
@@ -543,6 +547,28 @@ mod tests {
              10:02:00  AGENT  All tests pass.\n\
              \n"
         );
+    }
+
+    #[test]
+    fn a_turn_that_stopped_for_a_reason_other_than_end_turn_says_so_on_its_line() {
+        let stopped = |reason: &str| {
+            typed_turn(turn(
+                "t1",
+                "completed",
+                json!({"stop_reason": reason, "activity": {"steps": 2, "tool_calls": 0,
+                    "files_changed": 0, "failed": 0, "cancelled": 0, "thoughts": 0,
+                    "subagents": 0}}),
+            ))
+        };
+
+        for reason in ["refusal", "max_tokens", "max_turn_requests"] {
+            assert_eq!(
+                activity(&stopped(reason)),
+                format!("completed · ⚠ {reason} · 2 steps"),
+                "{reason}"
+            );
+        }
+        assert_eq!(activity(&stopped("end_turn")), "completed · 2 steps");
     }
 
     #[test]
