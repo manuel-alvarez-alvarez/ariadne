@@ -75,7 +75,8 @@ The seat's pin moves with the new session, so later spawns and resumes reach
 the new one.
 
 A switch to the same agent keeps the conversation: the agent takes the new
-model in place.
+model in place. A switch to or from a [model of an AI
+gateway](ai-gateways.md#run-claude-code-on-a-model) starts a new session.
 
 ## When it refuses
 

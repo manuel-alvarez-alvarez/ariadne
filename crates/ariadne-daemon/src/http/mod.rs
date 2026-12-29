@@ -190,7 +190,7 @@ impl AppState {
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
         ai_gateways::default_model, ai_gateways::set_default_model,
-        ai_gateways::list, ai_gateways::create, ai_gateways::get, ai_gateways::update, ai_gateways::delete, ai_gateways::models,
+        ai_gateways::list, ai_gateways::create, ai_gateways::get, ai_gateways::update, ai_gateways::delete, ai_gateways::set_coding_models, ai_gateways::models,
         fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::sync, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
         repositories::create, repositories::clone, repositories::list, repositories::get,
@@ -244,7 +244,7 @@ impl AppState {
         ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
         ariadne_api::ai_gateways::AiGatewayDto, ariadne_api::ai_gateways::CreateAiGatewayRequest,
-        ariadne_api::ai_gateways::UpdateAiGatewayRequest, ariadne_api::ai_gateways::AiGatewayModelDto,
+        ariadne_api::ai_gateways::UpdateAiGatewayRequest, ariadne_api::ai_gateways::SetCodingModelsRequest, ariadne_api::ai_gateways::AiGatewayModelDto,
         ariadne_api::ai_gateways::AiGatewayModelsResponse, ariadne_api::ai_gateways::DecisionModelDto,
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
@@ -466,6 +466,10 @@ pub fn router(state: AppState) -> Router {
             get(ai_gateways::get)
                 .put(ai_gateways::update)
                 .delete(ai_gateways::delete),
+        )
+        .route(
+            "/v1/ai-gateways/{name}/coding-models",
+            put(ai_gateways::set_coding_models),
         )
         .route("/v1/ai-gateways/{name}/models", get(ai_gateways::models))
         .route(

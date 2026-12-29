@@ -7,6 +7,7 @@ commits: []
 tests:
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/tests/it/ai_gateways.rs
+  - crates/ariadne-daemon/tests/it/coding_models.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-cli/tests/ai_gateways.rs
   - crates/ariadne-cli/src/hosts.rs
@@ -20,11 +21,12 @@ tests:
 
 An AI gateway is an OpenAI-compatible API that the user names. The daemon
 keeps its address and its key, lists its models, and marks the decision models.
+Claude Code runs sessions on the chat models that the user selects.
 
 ## Scope
 
 In: the stored gateways, their routes and events, the read of their models,
-the default decision model, the sync digest, `ariadne ai-gateway`, and the desktop app's data layer
+the default decision model, the coding models, the sync digest, `ariadne ai-gateway`, and the desktop app's data layer
 and page. Out: what a decision model is used for, and the order of the host
 pushes, which is spec 037's (rules 23, 145 and 146).
 
@@ -33,13 +35,14 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 ### Gateways
 
 1. A gateway is a row of `ai_gateways`: `name` (the key), `base_url`,
-   `api_key` (or none), `created_at` and `updated_at`.
+   `api_key` (or none), `coding_models`, `created_at` and `updated_at`.
 2. `GET /v1/ai-gateways` lists the gateways by name.
    `GET /v1/ai-gateways/{name}` reads one.
 3. `POST /v1/ai-gateways` creates one and answers `201`. A name that exists
    is a `409`.
-4. `PUT /v1/ai-gateways/{name}` writes the whole row, and adds it where no
-   gateway has the name. It answers `200` in both cases.
+4. `PUT /v1/ai-gateways/{name}` writes the address and the key, and adds the
+   row where no gateway has the name. It answers `200` in both cases. The
+   coding models stay (rule 33).
 5. `DELETE /v1/ai-gateways/{name}` answers `204`.
 6. A name that no gateway has is a `404` with the code `unknown_ai_gateway`,
    on every route but the `PUT`.
@@ -136,7 +139,86 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 32. `ariadne ai-gateway models NAME` marks the row matching both fields.
     The desktop controls follow 015, rule 134.
 
+### Coding models
+
+33. A gateway has a list of coding models: the ids of the models that a
+    coding agent can run on. The list is empty by default. Every
+    `AiGatewayDto` carries it as `coding_models`, in stored order.
+34. `PUT /v1/ai-gateways/{name}/coding-models` with `{"models": [...]}` writes
+    the whole list, without its duplicates. It answers `200` with the
+    `AiGatewayDto` and publishes `ai_gateway_updated`.
+35. The gateway must list each model that is new to the list as a chat model:
+    a `model_type` of `llm` or `vlm`, or none. Another model is a `400` that
+    names it, and a gateway that does not answer is the `502` of rule 15. A
+    write that only takes models away does not read the gateway.
+36. `synced: true` in the body stores the list with no read of the gateway.
+    Only a daemon that pushes its list to a host sends it (037, rule 145a).
+37. `ariadne ai-gateway coding` has `ls NAME`, `add NAME MODEL...` and
+    `rm NAME MODEL...`. Each one prints the list after its change. `rm`
+    refuses a model that is not in the list. All three run on `local` only.
+38. The catalog of `claude-acp` has the row `claude-acp:<gateway>/<model>` for
+    each coding model that the gateway of this daemon lists as a chat model
+    (011, rule 16a). The daemon reads the gateways when it starts, on each
+    refresh of the agents and after each write of rule 34. A gateway that
+    does not answer gives no row, and the refresh succeeds.
+
+### Sessions on a gateway model
+
+39. A pin is on a gateway where its agent can run on one, a stored gateway
+    has the name before the first `/` of its model, and the agent's own
+    catalog does not list the model. A coding model of the gateway is always
+    on the gateway.
+40. A session with such a pin starts `claude-acp` with the environment that
+    `omlx launch claude` sets:
+    - `ANTHROPIC_BASE_URL`: the `base_url` without its `/v1`.
+    - `ANTHROPIC_AUTH_TOKEN`: the key, or a placeholder where the gateway has
+      none. `ANTHROPIC_API_KEY` is empty.
+    - `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`,
+      `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` and
+      `CLAUDE_CODE_SUBAGENT_MODEL`: the model.
+    - `CLAUDE_CODE_MAX_CONTEXT_TOKENS`: the context window (rule 25), where
+      the gateway gives one. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` has the same
+      value where it is from 100,000 to 1,000,000.
+    - `API_TIMEOUT_MS` is `3000000`, and
+      `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is `1`.
+    The daemon does not send the model or an effort as a configuration option
+    (021, rule 3). A session on the agent's own model gets none of these.
+41. The launch reads the model list of the gateway first. It fails with the
+    reason where the gateway does not answer, does not list the chat model, or
+    gives it a context window below 49,152 tokens.
+42. A switch to a gateway model, from one, or between two starts a new session
+    with the handoff of 008, rule 25. The environment of a running agent
+    cannot change. The daemon reads the new gateway before it stops the old
+    agent, so a refused switch leaves the session as it is.
+43. The agent has the key in its environment. The daemon puts `[key]` in its
+    place in the events, the live updates, the session title and the log lines
+    of a session on a gateway.
+
+## Known gap
+
+A key that the agent prints in two parts, one in each of two live chunks, is
+not replaced in those chunks. The stored message has `[key]`.
+
 ## Acceptance criteria
+
+- Rules 4, 33 and 34:
+  `store.rs::the_coding_models_of_a_gateway_are_an_ordered_list_an_update_keeps`,
+  `coding_models.rs::the_selection_is_empty_by_default_and_an_update_keeps_it`
+  and `::openapi_carries_the_selection_and_the_fixed_rank`.
+- Rule 35: `coding_models.rs::only_a_chat_model_of_the_gateway_is_accepted`.
+- Rule 36: `host_sync.rs::the_coding_models_reach_the_host_and_the_digest_repairs_their_drift`.
+- Rule 37: `tests/ai_gateways.rs::coding_shows_adds_and_removes_the_coding_models`
+  and `::coding_writes_nothing_for_a_model_that_is_not_selected_or_another_host`.
+- Rule 38: `coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`.
+- Rules 39 and 40:
+  `coding_models.rs::a_session_on_a_gateway_row_starts_claude_code_against_the_gateway`,
+  `::a_gateway_with_no_key_and_no_context_window_sends_a_token_and_no_window`
+  and `::a_session_on_the_agents_own_model_gets_no_gateway_setting`.
+- Rule 41: `coding_models.rs::a_launch_the_gateway_cannot_serve_fails_with_the_reason`.
+- Rule 42: `coding_models.rs::a_switch_to_and_from_a_gateway_row_lands_on_the_new_model`
+  and `::a_switch_to_a_gateway_that_is_down_leaves_the_session_as_it_is`.
+- Rule 43: `coding_models.rs::no_event_answer_or_log_carries_the_key_the_agent_prints`
+  and `::the_error_of_a_failed_session_carries_no_key`.
 
 - Rule 27: `store.rs::the_default_decision_model_is_one_persistent_pair`
   and `ai_gateways.rs::the_default_can_be_set_and_cleared_even_after_gateway_deletion`.
@@ -214,4 +296,5 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 `crates/ariadne-cli/src/commands/ai_gateway.rs`,
 `ui/src/features/ai-gateways/`.
 External: the OpenAI API reference, `GET /v1/models`. The `model_type` field is
-an extension of the gateway, for example oMLX.
+an extension of the gateway, for example oMLX. The environment of rule 40 is
+that of `omlx launch claude`.

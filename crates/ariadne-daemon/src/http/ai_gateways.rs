@@ -3,7 +3,7 @@ use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use ariadne_api::ai_gateways::{
     AiGatewayDto, AiGatewayModelDto, AiGatewayModelsResponse, CreateAiGatewayRequest,
-    DecisionModelDto, UpdateAiGatewayRequest,
+    DecisionModelDto, SetCodingModelsRequest, UpdateAiGatewayRequest,
 };
 use ariadne_api::error::ErrorBody;
 use ariadne_store::{StoreError, StoredAiGateway};
@@ -16,6 +16,7 @@ fn dto(row: StoredAiGateway) -> AiGatewayDto {
         name: row.name,
         base_url: row.base_url,
         api_key_set: row.api_key.is_some(),
+        coding_models: row.coding_models,
         created_at: row.created_at,
         updated_at: row.updated_at,
     }
@@ -106,8 +107,9 @@ pub(super) async fn get(
     Ok(Json(dto(row)))
 }
 
-/// Write the whole gateway, and add it where no gateway has the name. An
-/// absent `api_key` keeps the stored key, and an empty one clears it.
+/// Write the address and the key of a gateway, and add it where no gateway has
+/// the name. An absent `api_key` keeps the stored key, and an empty one clears
+/// it. The coding models stay.
 #[utoipa::path(put, path = "/v1/ai-gateways/{name}", tag = "ai-gateways",
     params(("name" = String, Path)),
     request_body = UpdateAiGatewayRequest,
@@ -145,8 +147,67 @@ pub(super) async fn delete(
         .delete_ai_gateway(&name)
         .await
         .map_err(gateway_error)?;
+    s.agent_registry.read_gateway(&name).await;
     s.events.ai_gateway_deleted(dto(row));
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Replace the coding models of a gateway: the models that a coding agent can
+/// run on. The gateway must list each model that is new to the list as a chat
+/// model. A list that takes models away reads no gateway.
+#[utoipa::path(put, path = "/v1/ai-gateways/{name}/coding-models", tag = "ai-gateways",
+    params(("name" = String, Path)),
+    request_body = SetCodingModelsRequest,
+    responses(
+        (status = 200, body = AiGatewayDto),
+        (status = 400, body = ErrorBody, description = "a model is not a chat model of the gateway; the message names it"),
+        (status = 404, body = ErrorBody, description = "no gateway has the name"),
+        (status = 502, body = ErrorBody, description = "the gateway did not answer or refused; the message says why"),
+    ))]
+pub(super) async fn set_coding_models(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<SetCodingModelsRequest>,
+) -> ApiResult<Json<AiGatewayDto>> {
+    let gateway = s.store.get_ai_gateway(&name).await.map_err(gateway_error)?;
+    let mut models: Vec<String> = Vec::new();
+    for model in body.models {
+        if !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    let added: Vec<&String> = models
+        .iter()
+        .filter(|model| !gateway.coding_models.contains(model))
+        .collect();
+    if !body.synced && !added.is_empty() {
+        let listed = listed_models(&s, &gateway).await?;
+        for model in added {
+            if !listed
+                .iter()
+                .any(|entry| entry.id == *model && crate::ai_gateways::is_chat(entry))
+            {
+                return Err(ApiError::bad_request(format!(
+                    "{model} is not a chat model of AI gateway {name}"
+                )));
+            }
+        }
+    }
+    let row = s
+        .store
+        .set_ai_gateway_coding_models(&name, &models)
+        .await
+        .map_err(gateway_error)?;
+    if body.synced {
+        // The source does not wait for a gateway that this host cannot reach.
+        let registry = s.agent_registry.clone();
+        tokio::spawn(async move { registry.read_gateway(&name).await });
+    } else {
+        s.agent_registry.read_gateway(&name).await;
+    }
+    let gateway = dto(row);
+    s.events.ai_gateway_updated(gateway.clone());
+    Ok(Json(gateway))
 }
 
 /// The models the gateway lists now, read from the gateway itself.

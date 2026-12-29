@@ -446,7 +446,7 @@
         "tags": [
           "ai-gateways"
         ],
-        "summary": "Write the whole gateway, and add it where no gateway has the name. An\nabsent `api_key` keeps the stored key, and an empty one clears it.",
+        "summary": "Write the address and the key of a gateway, and add it where no gateway has\nthe name. An absent `api_key` keeps the stored key, and an empty one clears\nit. The coding models stay.",
         "operationId": "update",
         "parameters": [
           {
@@ -509,6 +509,76 @@
           "204": {},
           "404": {
             "description": "no gateway has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ai-gateways/{name}/coding-models": {
+      "put": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "summary": "Replace the coding models of a gateway: the models that a coding agent can\nrun on. The gateway must list each model that is new to the list as a chat\nmodel. A list that takes models away reads no gateway.",
+        "operationId": "set_coding_models",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCodingModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a model is not a chat model of the gateway; the message names it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no gateway has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "the gateway did not answer or refused; the message says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -3516,7 +3586,7 @@
             "description": "no models, or an id that is not `<agent>:<model>`"
           },
           "409": {
-            "description": "it would leave no enabled model in the local catalog"
+            "description": "it would leave no enabled model in the local catalog, or `model_rank_fixed`: it ranks a model of an AI gateway"
           },
           "422": {
             "description": "rank must be flagship, frontier, balanced, fast or local"
@@ -3590,6 +3660,9 @@
           },
           "404": {
             "description": "no such model on this daemon or any ready host"
+          },
+          "409": {
+            "description": "`model_rank_fixed`: a model of an AI gateway always has the rank local"
           },
           "422": {
             "description": "rank must be flagship, frontier, balanced, fast or local"
@@ -8290,6 +8363,7 @@
           "name",
           "base_url",
           "api_key_set",
+          "coding_models",
           "created_at",
           "updated_at"
         ],
@@ -8301,6 +8375,13 @@
           "base_url": {
             "type": "string",
             "description": "The address the API paths are added to, with no trailing slash."
+          },
+          "coding_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the models selected as coding models, in stored order."
           },
           "created_at": {
             "type": "string"
@@ -13005,6 +13086,13 @@
             "type": "boolean",
             "description": "Whether an agent can be staffed on this entry. Every model is enabled\nuntil the user turns it off; a disabled one stays in the catalog,\nwhere it is shown as off and refused as a pin."
           },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The AI gateway that serves the model (042). Absent on every other row."
+          },
           "id": {
             "type": "string",
             "example": "claude-acp:claude-opus-5"
@@ -13013,7 +13101,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ModelRank",
-                "description": "The user-set rank, or `null` when the model is unranked."
+                "description": "The user-set rank, or `null` when the model is unranked. A gateway\nrow always has the rank `local`."
               },
               {
                 "type": "null"
@@ -15581,6 +15669,26 @@
           "exited",
           "failed"
         ]
+      },
+      "SetCodingModelsRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "Store the list without a read of the gateway. A daemon sets it on the\nlist that it pushes to its hosts, because it checked the list itself."
+          }
+        },
+        "additionalProperties": false
       },
       "SetModelEnabledRequest": {
         "type": "object",

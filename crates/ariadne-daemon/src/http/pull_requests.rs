@@ -1917,7 +1917,10 @@ async fn check_operation_band(
         None => fixed.ranks,
     };
     let ranks = state.store.model_ranks().await?;
-    let rank = ranks.get(model).copied();
+    let rank = match state.agent_registry.gateway_of(model).await? {
+        Some(_) => Some(ModelRank::Local),
+        None => ranks.get(model).copied(),
+    };
     if band.is_empty() || rank.is_some_and(|rank| band.contains(&rank)) {
         return Ok(());
     }

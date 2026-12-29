@@ -12,6 +12,7 @@ type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 fn gateway(key: bool) -> Value {
     json!({
         "name": "omlx", "base_url": "http://127.0.0.1:8000/v1", "api_key_set": key,
+        "coding_models": ["qwen", "glm"],
         "created_at": "2026-12-28T00:00:00Z", "updated_at": "2026-12-28T00:00:00Z"
     })
 }
@@ -50,6 +51,11 @@ async fn daemon() -> (String, Seen) {
                     Json(json!({"gateway": "omlx", "model": "d3-ultra"})).into_response()
                 }
                 (Method::PUT, "/v1/decision-model") => Json(body).into_response(),
+                (Method::PUT, "/v1/ai-gateways/omlx/coding-models") => {
+                    let mut changed = gateway(true);
+                    changed["coding_models"] = body["models"].clone();
+                    Json(changed).into_response()
+                }
                 (Method::GET, "/v1/ai-gateways") => {
                     let mut open = gateway(false);
                     open["name"] = json!("open");
@@ -256,4 +262,63 @@ async fn default_refuses_writes_to_other_hosts() {
             .iter()
             .all(|(method, _, _)| method == "GET")
     );
+}
+
+#[tokio::test]
+async fn coding_shows_adds_and_removes_the_coding_models() {
+    for (args, sent, shown) in [
+        (vec!["coding", "ls", "omlx"], None, vec!["qwen", "glm"]),
+        (
+            vec!["coding", "add", "omlx", "org/new"],
+            Some(json!({"models": ["qwen", "glm", "org/new"]})),
+            vec!["qwen", "glm", "org/new"],
+        ),
+        (
+            vec!["coding", "rm", "omlx", "qwen"],
+            Some(json!({"models": ["glm"]})),
+            vec!["glm"],
+        ),
+    ] {
+        let (endpoint, seen) = daemon().await;
+        let (code, table, error) = run(&endpoint, &args).await;
+        assert_eq!(code, Some(0), "{args:?}: {error}");
+        let ids: Vec<&str> = table.lines().skip(1).map(str::trim).collect();
+        assert_eq!(ids, shown, "{table}");
+        let seen = seen.lock().unwrap();
+        let write = seen.iter().find(|(method, ..)| method != "GET");
+        assert_eq!(
+            write.map(|(method, path, body)| (method.as_str(), path.as_str(), body)),
+            sent.as_ref()
+                .map(|body| ("PUT", "/v1/ai-gateways/omlx/coding-models", body))
+        );
+    }
+}
+
+#[tokio::test]
+async fn coding_writes_nothing_for_a_model_that_is_not_selected_or_another_host() {
+    for (args, reason) in [
+        (
+            vec!["coding", "rm", "omlx", "other"],
+            "other is not a coding model of AI gateway omlx",
+        ),
+        (
+            vec!["coding", "add", "gone", "qwen"],
+            "AI gateway not found: gone",
+        ),
+        (
+            vec!["coding", "add", "--host", "far", "omlx", "qwen"],
+            "run it with --host local",
+        ),
+        (
+            vec!["coding", "ls", "--host", "far", "omlx"],
+            "run it with --host local",
+        ),
+    ] {
+        let (endpoint, seen) = daemon().await;
+        let (code, _, error) = run(&endpoint, &args).await;
+        assert_ne!(code, Some(0));
+        assert!(error.contains(reason), "{error}");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|(method, ..)| method == "GET"), "{seen:?}");
+    }
 }

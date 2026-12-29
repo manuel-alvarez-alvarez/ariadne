@@ -25,15 +25,16 @@ use ariadne_api::models::{EffortDto, ModelDto};
 use ariadne_api::stream::DomainEvent;
 use ariadne_client::endpoint::AcpAgentConfig;
 use ariadne_core::models::agent_of;
-use ariadne_store::{InstalledAgent, Store, StoreError};
+use ariadne_store::{InstalledAgent, Store, StoreError, StoredAiGateway};
 
-use crate::acp::{apply_agent_launch_environment, find_config_option};
+use crate::acp::{GatewayModel, apply_agent_launch_environment, find_config_option};
 use crate::acp_calls::{auth_required, call};
 use crate::acp_index::{self, IndexAgent};
 use crate::acp_transport::pipes;
 use crate::agent_install::{
     ArchiveFetch, ArchiveLimits, Failure, Installer, Operations, SyncedSet,
 };
+use crate::ai_gateways::{self, CodingModels};
 use crate::bus::EventBus;
 use crate::timeouts::Timeouts;
 
@@ -70,6 +71,8 @@ pub struct AgentRegistry {
     /// Read by a launch until its session names the version it runs, and
     /// written by whoever moves or removes a version directory (043, rule 33).
     pub(crate) files: Arc<RwLock<()>>,
+    /// The models of the AI gateways that agents run on (042).
+    coding: CodingModels,
     /// Who is told that an agent changed; nobody before the daemon has a bus.
     events: Option<EventBus>,
 }
@@ -249,6 +252,7 @@ impl AgentRegistry {
             operations: Operations::default(),
             set: SyncedSet::default(),
             files: Arc::default(),
+            coding: CodingModels::default(),
             events: None,
         }
     }
@@ -410,7 +414,7 @@ impl AgentRegistry {
     pub async fn discover(&self) -> Vec<AcpAgentDto> {
         self.remove_unused_everywhere().await;
         let _guard = self.discovery.lock().await;
-        self.probe_all(false, None).await;
+        tokio::join!(self.probe_all(false, None), self.read_gateways());
         self.agents().await
     }
 
@@ -467,7 +471,7 @@ impl AgentRegistry {
     /// configured, or installed locally.
     pub async fn refresh(&self) -> Vec<AcpAgentDto> {
         let _guard = self.discovery.lock().await;
-        self.probe_all(true, None).await;
+        tokio::join!(self.probe_all(true, None), self.read_gateways());
         self.agents().await
     }
 
@@ -488,7 +492,7 @@ impl AgentRegistry {
             .into_iter()
             .map(|agent| (agent.id, agent.upgrade_version))
             .collect();
-        self.probe_all(true, index.as_deref()).await;
+        tokio::join!(self.probe_all(true, index.as_deref()), self.read_gateways());
         let agents = self.agents().await;
         for agent in &agents {
             let older = before.get(&agent.id).and_then(Option::as_ref);
@@ -858,34 +862,95 @@ impl AgentRegistry {
     /// its command — the models it offered when it last answered, which
     /// nothing has taken back. An agent that answered and was rejected has
     /// no catalog, and offers nothing.
+    ///
+    /// The rows of the AI gateways follow the models of their agent. A ready
+    /// agent has them with no catalog of its own too, because a gateway needs
+    /// no login of the agent. A gateway row replaces an own row of its id.
     pub(crate) async fn models(&self) -> Vec<ModelDto> {
-        self.results
-            .read()
-            .await
+        let results = self.results.read().await;
+        results
             .iter()
-            .filter(|result| !result.catalog.models.is_empty())
+            .filter(|result| {
+                result.agent.status == AcpAgentStatus::Ready || !result.catalog.models.is_empty()
+            })
             .flat_map(|result| {
-                let catalog = &result.catalog;
-                catalog.models.iter().map(|model| ModelDto {
-                    id: format!("{}:{}", result.agent.id, model.value),
-                    agent_id: result.agent.id.clone(),
-                    description: model.description.clone(),
-                    efforts: catalog
-                        .efforts
-                        .iter()
-                        .map(|effort| EffortDto {
-                            id: effort.value.clone(),
-                            description: effort.description.clone(),
-                            default: catalog.default_effort.as_deref()
-                                == Some(effort.value.as_str()),
-                        })
-                        .collect(),
-                    enabled: true,
-                    rank: None,
-                })
+                let gateway_rows = self.coding.rows(&result.agent.id);
+                let mut models = own_models(result);
+                models.retain(|own| gateway_rows.iter().all(|row| row.id != own.id));
+                models.extend(gateway_rows);
+                models
             })
             .collect()
     }
+
+    /// Read the AI gateways again for the rows of their coding models.
+    async fn read_gateways(&self) {
+        let limit = self.timeouts.ai_gateway_models;
+        self.coding.read_all(&self.store, limit).await;
+    }
+
+    /// Read one AI gateway again, after it changed or went.
+    pub(crate) async fn read_gateway(&self, name: &str) {
+        let limit = self.timeouts.ai_gateway_models;
+        self.coding.read_one(&self.store, name, limit).await;
+    }
+
+    /// The AI gateway and its model that `pin` runs on, or `None` for a pin on
+    /// a model of the agent itself. A pin keeps its gateway after the user
+    /// takes the model off the list. It never moves to the agent's vendor.
+    pub(crate) async fn gateway_of(
+        &self,
+        pin: &str,
+    ) -> Result<Option<(StoredAiGateway, String)>, StoreError> {
+        let Some((gateway, model)) = ai_gateways::named_by(&self.store, pin).await? else {
+            return Ok(None);
+        };
+        if !gateway.coding_models.contains(&model) {
+            let results = self.results.read().await;
+            if results.iter().flat_map(own_models).any(|own| own.id == pin) {
+                return Ok(None);
+            }
+        }
+        Ok(Some((gateway, model)))
+    }
+
+    /// What a launch on `pin` needs of its AI gateway, or `None` for a pin on
+    /// a model of the agent itself.
+    pub(crate) async fn gateway_launch(&self, pin: &str) -> Result<Option<GatewayModel>> {
+        let Some((gateway, model)) = self.gateway_of(pin).await? else {
+            return Ok(None);
+        };
+        let limit = self.timeouts.ai_gateway_models;
+        ai_gateways::launch(gateway, model, agent_of(pin), limit)
+            .await
+            .map(Some)
+    }
+}
+
+/// The models that the agent of `result` offers itself.
+fn own_models(result: &Discovery) -> Vec<ModelDto> {
+    let catalog = &result.catalog;
+    catalog
+        .models
+        .iter()
+        .map(|model| ModelDto {
+            id: format!("{}:{}", result.agent.id, model.value),
+            agent_id: result.agent.id.clone(),
+            description: model.description.clone(),
+            efforts: catalog
+                .efforts
+                .iter()
+                .map(|effort| EffortDto {
+                    id: effort.value.clone(),
+                    description: effort.description.clone(),
+                    default: catalog.default_effort.as_deref() == Some(effort.value.as_str()),
+                })
+                .collect(),
+            enabled: true,
+            rank: None,
+            gateway: None,
+        })
+        .collect()
 }
 
 /// What the list says of the agents beside their probes.
@@ -1091,7 +1156,7 @@ async fn probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None);
+    apply_agent_launch_environment(&mut command, &entry.id, None, None);
     let child = command.spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -1314,7 +1379,7 @@ async fn delete_opencode_catalog_session(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None);
+    apply_agent_launch_environment(&mut command, &entry.id, None, None);
     match tokio::time::timeout(timeout, command.status()).await {
         Ok(Ok(status)) if status.success() => {}
         Ok(Ok(status)) => {

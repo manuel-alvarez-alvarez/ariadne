@@ -8,6 +8,7 @@
 //!
 //! A new file under this directory is a test only when it is named here.
 
+mod coding_models;
 mod common;
 
 mod acp_console;

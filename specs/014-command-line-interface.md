@@ -433,7 +433,7 @@ same binary also serves (013).
     host-owned write (`repo add`, `repo update`, `repo rm`); and local only. `forge tunnel on|off`,
     `models rank|enable|disable`, `dashboard set|rm|reset`,
     `agent install|upgrade|uninstall` (043, rule 48) and
-    `ai-gateway add|edit|rm`, `ai-gateway default GATEWAY MODEL` and
+    `ai-gateway add|edit|rm`, `ai-gateway coding ls|add|rm`, `ai-gateway default GATEWAY MODEL` and
     `ai-gateway default --clear` (042) are local only:
     `local` writes them and syncs them to every host (037, rule 126).
 46. With `all`, the CLI reads a list from each ready host at the same time,
@@ -606,6 +606,10 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 - Rule 45, default decision model: `tests/ai_gateways.rs::default_reads_sets_and_clears_the_pair`
   and `::default_refuses_writes_to_other_hosts`. The output and model marker
   follow 042, rules 31 and 32.
+
+- Rule 45, coding models: `tests/ai_gateways.rs::coding_shows_adds_and_removes_the_coding_models`
+  and `::coding_writes_nothing_for_a_model_that_is_not_selected_or_another_host`.
+  The commands follow 042, rule 37.
 
 - `ariadne query` accepts instant and range flags, and refuses `--at` with
   `--since` and `--step` without `--since`

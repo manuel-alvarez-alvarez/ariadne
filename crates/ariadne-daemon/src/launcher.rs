@@ -357,6 +357,11 @@ impl Launcher {
             .launch_program(agent_id, &session.id)
             .await
             .with_context(|| format!("session {} is pinned to `{}`", session.id, session.model))?;
+        let gateway = self
+            .registry
+            .gateway_launch(&session.model)
+            .await
+            .with_context(|| format!("session {} is pinned to `{}`", session.id, session.model))?;
         if plan.config.resume_session_id.is_some() {
             self.assert_acp_session_resumable(session, agent_id).await?;
         }
@@ -382,6 +387,7 @@ impl Launcher {
                 repository_path,
                 permission_mode,
                 default_mode: crate::acp::starts_in_default_mode(agent_id),
+                gateway,
                 orchestrated_goal: match (session.seat(), &session.pull_request_id) {
                     (Some(Seat::Orchestrator), None) => session.goal_id.clone(),
                     _ => None,
@@ -1042,7 +1048,7 @@ impl Launcher {
     }
 
     /// Switch a session onto another pin. Keep its conversation when the
-    /// registry agent stays the same, and tell an idle agent there to go on.
+    /// registry agent stays the same and neither pin is on an AI gateway, and tell an idle agent there to go on.
     ///
     /// The old agent is cancelled, killed and reaped before anything new
     /// starts, so two agents never work on one seat. The old row is marked
@@ -1084,7 +1090,15 @@ impl Launcher {
                 successor.id
             );
         }
-        if ariadne_core::models::agent_of(&old.model) == ariadne_core::models::agent_of(model) {
+        // An agent takes its AI gateway from its environment, so a switch to or
+        // from one starts a new agent. A gateway that cannot serve the new
+        // model refuses the switch while the old agent still runs.
+        let on_gateway = self.registry.gateway_launch(model).await?.is_some()
+            || self.registry.gateway_of(&old.model).await?.is_some()
+            || self.acp.is_on_gateway(&old.id);
+        if !on_gateway
+            && ariadne_core::models::agent_of(&old.model) == ariadne_core::models::agent_of(model)
+        {
             let pin = AgentPin {
                 model: model.to_string(),
                 effort: effort.map(str::to_string),
