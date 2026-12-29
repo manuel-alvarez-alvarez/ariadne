@@ -22,25 +22,26 @@ use serde_json::{Value, json};
 
 use crate::common::acp::script;
 use crate::common::{
-    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, post, put_json, sh,
-    test_pin,
+    Harness, TIMEOUT, as_session, eventually, eventually_some, harness, heard_from, post, put_json,
+    sh, test_pin,
 };
 use crate::host_load::timeouts;
 
 /// A wait between two starts that no test sits out.
 const LONG: Duration = TIMEOUT.saturating_mul(2);
 
-/// Record a sample of a 16-core machine at `cpu` percent. A hold lifts with
-/// the first sample below its level.
-pub(crate) fn sample(h: &Harness, cpu: f64) {
+/// Record a sample of a 16-core machine with `memory` percent in use. One
+/// sample at the hold level starts a hold, and it lifts with the first sample
+/// below that level.
+pub(crate) fn sample(h: &Harness, memory: f64) {
     const GIB: u64 = 1024 * 1024 * 1024;
     h.launcher.cfg.load.record(
         HostStatsDto {
             sampled_at: "2026-12-29T02:40:00Z".into(),
-            cpu_percent: cpu,
+            cpu_percent: 10.0,
             load_per_core: 1.0,
             cores: 16,
-            memory_used_percent: 50.0,
+            memory_used_percent: memory,
             memory_total_bytes: 64 * GIB,
             memory_available_bytes: 32 * GIB,
             swap_used_bytes: 0,
@@ -188,7 +189,7 @@ async fn reason(h: &Harness, task: &Task) -> String {
 }
 
 fn waits_for_hold(reason: &str) -> bool {
-    reason.starts_with("Waiting: host ") && reason.ends_with(" is over capacity (cpu 95 %)")
+    reason.starts_with("Waiting: host ") && reason.ends_with(" is over capacity (memory 95 %)")
 }
 
 pub(crate) fn waits_for_pace(reason: &str) -> bool {
@@ -212,6 +213,10 @@ pub(crate) fn hold_turns(h: &Harness, marker: &str, file: &Path) {
 
 /// Kill the agent of `session` and revive it as a user does. The agent is up,
 /// its session says running, and it has no turn.
+///
+/// The resume answers before the new agent reports `session_start`. That
+/// report stamps `last_activity_at` and undoes an earlier backdate, so this
+/// waits for it.
 pub(crate) async fn revive(h: &Harness, session: &AgentSession) {
     for action in ["kill", "resume"] {
         let _: Value = h
@@ -221,6 +226,10 @@ pub(crate) async fn revive(h: &Harness, session: &AgentSession) {
             )
             .await;
     }
+    eventually(TIMEOUT, "the report of the revived agent", async || {
+        heard_from(&h.store.get_session(&session.id).await.unwrap())
+    })
+    .await;
     assert!(h.launcher.acp.is_running(&session.id));
     assert_eq!(h.session_status(session).await, SessionStatus::Running);
 }

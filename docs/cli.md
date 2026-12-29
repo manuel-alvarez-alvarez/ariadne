@@ -684,19 +684,22 @@ the transcript region. Each tab keeps its own place, and Escape goes back to
 `main`. The input box always sends to the session.
 
 Type in the input box: Enter sends, and Shift+Enter adds a line. While a turn
-runs, the Stop button or Escape in the console cancels it. A refused prompt
+runs, the send button opens a menu: **Queue** sends the message after the turn,
+**Steer** or **Interrupt and send** sends it now, and **Stop the turn** cancels
+the turn. Your agent does one of the two, and the menu names it. Escape in the
+console cancels the turn too. A refused prompt
 stays with Retry and Edit. If the daemon goes away mid-session, the console
 says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
 
 In the browser and desktop console, a message can carry attachments. Type `@`
 and pick a path of the session's working directory to attach it. Paste or drop
-an image, or use the image button in the input box, where the agent takes
+an image, or pick **Attach image** in the plus menu, where the agent takes
 images. A refused message with attachments goes back to the input box with the
 reason.
 
 Change the mode or an option of the agent with Ctrl-G in either console. The
-desktop app also has a button at the start of the second status row. A choice
+browser and desktop console also list them in the plus menu. A choice
 made during a turn shows as pending until the turn ends. A refused choice
 shows the reason, and the old value stays. A choice lasts for this launch of
 the agent. It does not change the model or the effort of the task.
@@ -912,9 +915,10 @@ yours, and the `ariadne` column says whether Ariadne keeps it for a task,
 reviews it, babysits it by hand, both of the last two together, or does
 nothing with it; `branches` reads `head → base`, and `session` links the
 request's newest session.
-`ariadne pr inspect <repo> <number>` prints every field of one request,
-read off the forge now, as a key-value block in a fixed reading order, the
-body last after a `---` line. `ariadne pr search` searches an enabled
+`ariadne pr inspect <repo> <number>` prints every field of one request as a
+key-value block in a fixed reading order, the body last after a `---` line.
+Where the daemon holds a read of the request, it prints that read and reads
+the forge again in the background. Else it reads the forge first. `ariadne pr search` searches an enabled
 repository's last fetched open requests, by number, title or author, your
 own left out. `ariadne pr refresh` requests an immediate fetch for one
 repository, or every enabled one. It returns after it wakes the fetch, not

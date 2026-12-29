@@ -393,8 +393,8 @@ Out: the daemon endpoints themselves (012).
     the seat a session holds as a badge, the goal it is under and the task
     under that, each of which narrows the table to its sessions when picked —
     the agent, the age and the tokens. It reads `GET /v1/sessions` whole,
-    ended sessions included, and every row shows its working directory under
-    its title. A filter bar above the table narrows the listing by agent —
+    ended sessions included, and every row shows its short id and its working
+    directory under its title. A filter bar above the table narrows the listing by agent —
     the registry of `GET /v1/acp-agents` — status, seat, directory, a since
     day, an until day, and a search over the titles; `?goal=` and `?task=`
     narrow it further, as a chip above the table. The search leads the bar,
@@ -466,7 +466,7 @@ Out: the daemon endpoints themselves (012).
 22. An input box posts a prompt as `{"text"}` to
     `POST /v1/sessions/{id}/console/input`: Enter sends it, and Shift+Enter
     adds a line. A failed post is kept, rule 22d. The box is disabled while
-    the session is not live. A running turn, as rule 99b says, shows a Stop control that posts
+    the session is not live. While a turn runs, as rule 99b says, the send options (rule 22g) hold Stop, which posts
     `POST /v1/sessions/{id}/console/cancel` with no body, and Escape inside
     the console cancels it too. A pending permission is answered as rule 93
     says
@@ -477,7 +477,10 @@ Out: the daemon endpoints themselves (012).
     newlines and pasted text to six lines, then scrolls inside. Send is an icon
     button with a tooltip at its right edge, aligned with its last line and never
     wrapping under it, disabled while the draft is blank with no attachment (rule
-    22j) or the session is not live, and Stop is one beside it while a turn runs. Enter sends and Shift+Enter adds a
+    22j) or the session is not live. The composer has two buttons and no other:
+    the plus menu (rule 22e) at its left edge, and Send at its right edge.
+    While a turn runs, Send opens the send options (rule 22g)
+    (`ui/src/features/sessions/console/composer.test.tsx::has the plus menu on the left and Send on the right, and no other button, while %s`). Enter sends and Shift+Enter adds a
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
@@ -490,8 +493,10 @@ Out: the daemon endpoints themselves (012).
     change of tab keep them, and a send that fails after the pane was
     replaced shows in the pane now mounted. A refused message with attachments
     goes back to the composer instead (rule 22m).
-22e. A plus menu beside the composer searches, by name and description, the
-    agent's commands (rule 23c) and these actions: Switch agent/model, where
+22e. A plus menu beside the composer searches, by name and description, these
+    entries, in this order: `Attach image` (rule 22l), while the session is
+    live; the mode and the options (rule 136); the session actions; and the
+    agent's commands (rule 23c). The session actions are Switch agent/model, where
     the session's goal is not cancelled; Resume, only while the session is
     not live; and `Copy loaded transcript (main)`, which copies the prompt and
     the answer of each turn the console has loaded, and nothing older. Switch and Resume are the session actions of
@@ -570,20 +575,40 @@ Out: the daemon endpoints themselves (012).
     `ui/src/features/sessions/console/form-questions.test.ts::reads each field of the schema with its choices as the agent wrote them`).
 22g. During a turn, Enter queues the message (rule 22), and ⌘Enter or
     Ctrl+Enter sends the draft now: the post carries `delivery: "now"`
-    (008, rule 12). A button beside Send does the same. It reads what the
-    session's `send_now` says: `steer`, or `interrupt and send` for
-    `interrupt`. Its title names the action and the chord. In a narrow console
-    its words are cut, and the input and each control stay inside
-    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
-    and the chord sends as Enter does. With a blank draft, the button sends
-    nothing, and the chord sends the first queued message now (rule 22i).
+    (008, rule 12). While a turn runs, the send button is named `Send options`, and a click
+    opens a menu that sends nothing by itself. Its items are `Queue`, which
+    does what Enter does; the send-now action; and `Stop the turn`. The
+    send-now item reads what the session's `send_now` says: `Steer`, or
+    `Interrupt and send` for `interrupt`. The agent does one of the two, so
+    the menu never shows both. Each item shows its key. After a pick the input
+    has the keyboard. An Escape while the menu is open closes it and
+    cancels no turn. A menu that is open when the turn ends holds `Send` alone.
+    An Escape there gives the keyboard to the send button, or to the input
+    where the draft is blank. The send button is one element in both states:
+    it keeps the keyboard when a turn starts or ends, and gives it to the
+    input where the end of the turn disables it. The menu closes when the session ends, and
+    stays closed when the session is live again.
+    In a narrow console the input and each control stay inside
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns the button sends,
+    and the chord sends as Enter does. With a blank draft, `Queue` and the send-now
+    item are disabled, and the chord sends the first queued message now (rule 22i).
     With no queued message, it sends nothing. While a permission waits, the
     chord does what Enter does. While the suggestion list shows, the chord
     completes the command as Enter does (rule 23c). The Retry of a refused
     message (rule 22d) queues it
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::queues on Enter during a turn, and sends now on %s+Enter`,
-    `::names the send-now button after %s during a turn, and sends now on a click`,
-    `::shows no send-now button between turns, and Control+Enter then sends as Enter does`,
+    `::opens the send options during a turn, names send now after %s, and sends now on a click`,
+    `::queues the draft from the send options`,
+    `::offers only Send in open send options once the turn ends`,
+    `::cancels no turn on Escape while the send options are open`,
+    `::opens no send options of its own when an ended session is live again`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives %s the keyboard on Escape in send options that outlive the turn, %s`,
+    `::gives %s the keyboard when the turn ends %s`,
+    `::keeps the keyboard on the send button when a turn starts`,
+    `::sends from the button between turns with the key '%s', and opens no menu`,
+    `::names the send options in a tooltip`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::gives the input the keyboard after a pick in the send options, and the button on Escape`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows no send options between turns, and Control+Enter then sends as Enter does`,
     `::sends nothing now from an empty draft, and never a queued message again`,
     `::answers a pending permission on Control+Enter as on Enter`,
     `::completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing`,
@@ -645,10 +670,10 @@ Out: the daemon endpoints themselves (012).
     `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
     `::completes a path on a click, and says where no file matches`).
 22l. An image attaches by a paste in the composer, by a drop on the console, or
-    from the file dialog of the `Attach image` button, inside the message box.
+    from the file dialog of `Attach image` in the plus menu (rule 22e).
     A paste that also holds text pastes the text too. A dropped or chosen file
     that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
-    false, the button is disabled with the reason "This agent takes no images.",
+    false, the entry is disabled with the reason "This agent takes no images.",
     and a paste or a drop says the same, also for a drop with other files. The Tauri window leaves drops to the
     webview (`dragDropEnabled: false`)
     (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
@@ -656,7 +681,8 @@ Out: the daemon endpoints themselves (012).
     `::attaches a dropped image, and says why it takes no other file`,
     `::says why a chosen file that is no image is refused`,
     `::says that the agent takes no images when a drop mixes them with other files`,
-    `::disables the image control with a reason where the agent takes no image`,
+    `::opens the image file dialog from the plus menu`,
+    `::disables the image entry with a reason where the agent takes no image`,
     `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
 22m. A refused input shows its reason over the message box. It keeps the draft
     and its attachments: a refused message with attachments goes back to the
@@ -776,8 +802,8 @@ Out: the daemon endpoints themselves (012).
     on any of them, the configs first in the daemons' order. 043 rule 50 says
     which agents have no tab. A tab is every
     selected host at once, with no switcher chip per host, and `local` is read
-    beside the selected hosts, since it owns the flags, the rank and the switch
-    of every agent (037). Each tab holds the agent's extra flags and the
+    beside the selected hosts, since it owns the flags, the rank and the
+    availability of every model (037). Each tab holds the agent's extra flags and the
     models of the catalog whose `agent_id` is that agent, one row for each
     model `id`. The flags shown are `local`'s where it lists the agent, else
     the first selected host's, and a Skeleton stands for them, and disables
@@ -813,8 +839,8 @@ Out: the daemon endpoints themselves (012).
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
     does. Until `local`'s catalog answers, a row shows a Skeleton for both, is
-    not muted for a switch that is off, and the Rank and Available filters are
-    disabled (rule 113). An Efforts column lists the efforts of every host that offers the
+    not muted for a model that is off, offers no row menu, and the Rank and
+    Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
@@ -839,13 +865,15 @@ Out: the daemon endpoints themselves (012).
     Rank control (Flagship, Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
-    row order: `rank` as its lowercase word or `null`, or `enabled`. A single
-    row's switch and rank write `PUT /v1/models/enabled` and
-    `PUT /v1/models/rank` to `local` the same way, for a model only a remote
-    host offers too. Each answer is written into the cached model list of every
+    row order: `rank` as its lowercase word or `null`, or `enabled`. Rank
+    and Available show the saved values. A row menu offers Turn on or Turn
+    off and a Rank submenu. The submenu shows each rank's meaning, Unranked
+    and a check on the current rank. The menu writes `PUT /v1/models/enabled`
+    and `PUT /v1/models/rank` to `local`, including for a model only a remote
+    host offers. Each answer is written into the cached model list of every
     host read, so a control does not flicker back, and only `local`'s list is
     refetched. An outcome is toasted, and a refusal is toasted with the
-    daemon's message, `409` for a switch that would leave no model on
+    daemon's message, `409` for a Turn off that would leave no model on
     included, and leaves the selection as it was.
     Tests in `ui/src/features/agents/agents-hosts.test.tsx`:
     “makes one tab and one row of an agent and a model two hosts share, with no switcher chips”,
@@ -910,20 +938,24 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
-33. Beside each model's switch, a picker shows its `rank` from `GET
-    /v1/models`: `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
-    is `null`. Picking one of the five, or Unranked to clear it, sends `PUT
+33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
+    `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
+    is `null`.
+    The Available cell beside it shows a badge. The Rank submenu of the row
+    menu marks the current rank. A pick of one of the five there, or of
+    Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
-    `:` and, for opencode's, `/`. The picker's own list says what each rank
+    `:` and, for opencode's, `/`. The submenu says what each rank
     means, in one line apiece: the orchestrator staffs the smallest ranked
     model a task earns, with `local` off that ladder — staffed only where a
     task names it — and an unranked model still usable. A write patches the
-    row from the daemon's answer through the same `models` query key a switch
-    write uses, and a refusal is toasted rather than swallowed, springing the
-    picker back to what the daemon still says.
-33a. The picker of a gateway row shows `local` and is locked. The reason,
-     "A gateway model is always local", stands under it and describes it.
+    row from the daemon's answer through the same `models` query key that Turn on
+    and Turn off use, and a refusal is toasted rather than swallowed, and the
+    cell keeps what the daemon still says.
+33a. The Rank cell of a gateway row shows `local`. Its menu has a disabled
+     Rank item with the reason "A gateway model is always local", in place of
+     the submenu.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -961,8 +993,8 @@ Out: the daemon endpoints themselves (012).
     moment it is made, there is no Save button, and a handle sends once, on
     release, never on every drag step — and a refusal is toasted with the
     daemon's own message and puts the control back to the row the daemon
-    still holds, the same as the agents screen's flag editor and rank
-    picker. The `ai_permissions_updated` event (012, 022) patches the same
+    still holds, the same as the agents screen's flag editor and Rank
+    submenu. The `ai_permissions_updated` event (012, 022) patches the same
     query key any of those writes does, since the row has no list beside it. An
     AI gateway event reads the status again, since its state is what the
     gateway answers
@@ -982,8 +1014,8 @@ Out: the daemon endpoints themselves (012).
     daemon's own CLI-flavoured words.
 35. The Permissions screen's Learned tab lists every learned approval
     (`GET /v1/permissions/learned`, filtered by `?repository=` when the URL
-    carries one), its actions column pinned to the trailing edge the way
-    `models/model-table.tsx`'s Available column is: the repository by its
+    carries one), its actions column pinned to the trailing edge (rule 138):
+    the repository by its
     folder name — the last path segment, a `title` of the full path on the
     cell — the tool name and the kind each cut with an ellipsis and a `title`
     of the full value, a Request column after Kind reading the `command` of a
@@ -1003,15 +1035,11 @@ Out: the daemon endpoints themselves (012).
     than the trigger's own width, and a `?repository=` id the registry does
     not carry still shows a readable label instead of an empty trigger. A
     filtered empty state offers Clear filter, which drops `?repository=`. The
-    tab shows no row count above the table. Add
-    approval opens a form for the repository, the tool name and the kind
-    (`POST /v1/permissions/learned`), whose own repository picker follows the
-    same folder-name-with-path convention; each row's Edit changes the tool
-    name and the kind (`PUT .../{id}`) and Delete removes it
-    (`DELETE .../{id}`) after a confirm naming the repository's folder and the
-    row's own request rather than only the tool name, and a refusal from any
-    of the three is toasted with the daemon's own message rather than held on
-    the dialog. A row opens a detail panel with every field, the repository's
+    tab shows no row count above the table. The row menu's Open shows the
+    detail, and its Remove removes the row (`DELETE .../{id}`) after a confirm
+    naming the repository's folder and the row's own request rather than only
+    the tool name. A refusal is toasted with the daemon's own message rather
+    than held on the dialog. A row opens a detail panel with every field, the repository's
     full path as a `title` on its cut fact, its level, family, normalized key,
     risk tags and scope, the stored `tool_call` and
     `options` pretty-printed for a console row (a manual row says none was
@@ -1447,11 +1475,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 52. The Hosts screen, at `#/hosts` and titled "Hosts", lists each host's `name`,
     `kind`, `status`, `endpoint` and `error`, the facts `ariadne host ls`
     prints, live through `host_updated`. Hosts come from setup or the settings daemon's `config.toml`. It stays with `local` alone.
-    Each named host's row has a reconnect button, named "Reconnect" and the
-    host name, in each status. A click sends `POST /v1/hosts/{name}/reconnect`
-    to the settings daemon and the button is disabled while that request
-    runs. A request that fails shows its error in a toast. The row shows each
-    new status through `host_updated`. `local` has no button. The Status
+    Each named host's row menu offers **Reconnect** in each status. It sends
+    `POST /v1/hosts/{name}/reconnect` to the settings daemon and is disabled
+    while the request runs. A request that fails shows its error in a toast.
+    The row shows each new status through `host_updated`. The Status
     column shows the app's reach of the host, in the words of rule 55, and
     the Error column its reason. For a host that the app reaches, the Error
     column shows `error`, else `sync.error`: the last failure of the sync, or
@@ -1463,16 +1490,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     A Sync column, after Status, shows the state line of rule 55
     (`HostSyncState`) for each named host, live through `host_updated`. The
     row of `local` and the row of a saved setup show "-".
-    Each named host's row has a "Sync now" button, named "Sync now" and the
-    host name. A click sends `POST /v1/hosts/{name}/sync`, with no body, to
-    the settings daemon, which starts a full sync (037). The button shows
-    progress and is disabled while that request runs. A request that fails
-    shows its error in a toast. While the host's `status` is not `ready`, the
-    button is disabled and its tooltip and description say "Sync now needs a
-    ready host." with the status; it stays focusable. `local` has no button.
-    Each host row, `local` included, has a "View logs" button, named "View
-    logs of" and the host name. It opens the daemon logs drawer (rule 71)
-    with that host picked.
+    The menu's **Sync now** sends `POST /v1/hosts/{name}/sync`, with no body,
+    to the settings daemon, which starts a full sync (037). The menu trigger
+    shows progress and the item is disabled while the request runs. A request
+    that fails shows its error in a toast. While the host's status is anything
+    other than `ready`, the item is disabled and says "Sync now needs a
+    ready host." with the status. **View logs** opens the daemon logs drawer
+    (rule 71) with the row's host picked, including `local`.
     The actions column stays at the table's trailing edge, so every row action
     is in view in the narrowest window while the other columns scroll.
     The screen reads the hosts of `local` only, so the header host picker
@@ -1895,7 +1919,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     flags are not `local`'s yet (rule 65); the ACP status of rule 30a shows
     discovery, not sync.
     While a selected host's models load, the table keeps the rows that arrived
-    and appends a loading row, or shows loading rows alone while none has
+    and appends loading rows, or shows loading rows alone while none has
     arrived, and says "No models" only once every host answered none. If they
     failed and no row is left, the table shows each error with the host name and
     Retry. A tab count waits until every selected host has answered, and the
@@ -2784,7 +2808,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     terminal console says the same text (008, rule 57). The state word comes from the `session.status` of the
     trajectory, and from the status of the session row only until the first
     snapshot. `thinking` and `running` show only while
-    `session.running_turn_id` names a turn, and the composer shows Stop only
+    `session.running_turn_id` names a turn, and the send options with Stop show only
     then (rule 22). `waiting for you` shows in the warning colour while a
     permission or a question is open, whether a turn runs or not. The text
     of the tools is cut with an ellipsis and takes no more than half of the
@@ -3175,7 +3199,7 @@ content blocks that are not text.
        console shows Retry and Edit of a failed prompt, and `Jump to latest`,
        which carries a mark `New output` while output is unread.
      - The header shows Search, whose tooltip names the palette chord, and
-       Settings and the sidebar toggle. The composer's Send and Stop use it.
+       Settings and the sidebar toggle. The composer's plus and Send use it.
      - The settings dialog shows `Retry connection` and `Reset to default` as
        icon buttons. `Save address` and `Close` keep their words.
      - A tooltip opened by focus never keeps the pane open: Escape on an icon
@@ -3612,14 +3636,14 @@ content blocks that are not text.
        offers no second start.
 
 134. The AI Gateways models table reads the default decision model from
-     `local` when a gateway opens (042, rule 28). A Skeleton stands in for
-     the decision model actions while the read is pending. A decision model
-     has a **Set as default** action. The row matching both selection fields
-     shows a `default` badge and **Clear default**, even if its model type
-     changes. Unselected models of other types have no action. The actions
+     `local` when a gateway opens (042, rule 28). Each row opens its detail
+     by pointer, Enter, Space or its first menu item, **Open**. Once the
+     selection loads, a decision model offers **Set as default**. The row
+     matching both selection fields shows a `default` badge and **Clear
+     default**, even if its model type changes. The default actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
-134a. The same table selects the coding models of a gateway (042, rules 25a
+134a. The same table, by its row menu, selects the coding models of a gateway (042, rules 25a
       and 25b).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
@@ -3629,15 +3653,19 @@ content blocks that are not text.
     compaction with no summary text and no other block keeps its plain line,
     with no button. A failed compaction shows its error as before, and no
     summary takes its place.
-136. The status rows of the console change the mode and the config options of a
-     live session (021, rule 27).
-     - A button at the start of row 2 opens a menu: the mode first, then each
-       option that has values, each value as a radio item. `Ctrl+G` opens it
-       from the console. The arrow keys and Enter pick.
+136. The plus menu of the console (rule 22e) changes the mode and the config
+     options of a live session (021, rule 27), such as the model and the effort.
+     - It lists the mode first, then each option that has values, each with its
+       current value. An entry opens its values in place of the list, as radio
+       items under a `Back` button, with the keyboard on the current one.
+     - `Ctrl+G` opens the menu from the console, with the keyboard on the first
+       of these entries. It opens nothing where there is none. The arrow keys
+       and Enter pick.
+     - The status rows have no button for them.
      - A line under the rows shows each pending choice, and each refused one
        with its reason, the value that stays and `Dismiss`.
      - A value shows as current when the session state holds it.
-     - An ended session has no button.
+     - An ended session lists neither the mode nor an option.
 137. A session that waits for a login (021 rule 26) shows a login card above
     the input of its console, while the session is live and its session state
     has a `login`. The card closes when the state has no `login`.
@@ -3674,6 +3702,32 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
+    - Hosts, AI Gateways and gateway models scroll sideways with the menu
+      pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
+      now, View logs, Edit and Remove where applicable. Saved setups and
+      updates offer their Continue action and, for a stopped setup, Discard
+      setup. A gateway menu offers Show models or Hide models, Edit and Remove.
+      The models open in a table below the gateway's row. When the first read
+      of the hosts fails, the Hosts table says "Could not load the hosts" with
+      the reason and a Retry, and keeps the row of `local` and the saved
+      setups. Rows that mount do not read the hosts again after that failure.
+      When a later read fails, it shows the refresh warning of rule 20.
+    - Repositories, Learned permissions and agent models also scroll sideways
+      with their menus pinned. Repository menus offer Edit and Remove. Learned
+      permission menus offer Open and Remove. A pointer click, Enter or Space
+      on a learned permission row still opens its detail. The model checkboxes
+      and bulk controls keep their places (rule 30d–30e).
+    - The Sessions screen and the sessions table of a panel scroll sideways
+      with their menus pinned. A session menu offers **Open**, the copy and
+      console entries of the session, Switch, then Resume or Kill. Switch,
+      Resume and Kill show under the conditions of the session panel, and act
+      on the host of the session. Switch waits for the goal status, which the
+      first menu opening loads. Kill asks for confirmation. Its dialog stays
+      open with its progress or its error when a filter hides the row. The
+      session id is plain text, whole in its title. A click, Enter or Space on
+      a row opens the session. Closing a panel opened from the menu returns
+      focus to the trigger.
+
 139. Review comments. The worktree browser of rule 132 shows the forge comments
     of its change, the same for a task and for a pull request.
     - A request shows the comments of `GET /v1/pull-requests/{id}/comments`. A
@@ -3695,8 +3749,34 @@ content blocks that are not text.
     - A Skeleton shows in the toolbar until the comments are read. A failed
       read shows its error with a retry.
 
+140. The app has no more than 2 slow reads of one host in flight at a time.
+    The webview opens at most 6 connections to a host, and each stream holds
+    one, so a fast read always finds a free one. A slow read reaches `git` or
+    the forge, or reads a full list. `ui/src/api/slow-reads.ts` alone names
+    them, by route:
+    - lists: `/v1/goals`, and each page of `/v1/sessions` and `/v1/tasks`;
+    - `git`: `diff`, `files` and `tree` of a task and of a pull request, and
+      `/v1/sessions/{id}/console/files`;
+    - forge: `/v1/pull-requests/{id}/comments`,
+      `/v1/repositories/{id}/issues` and
+      `/v1/repositories/{id}/pull-requests/{number}`.
+
+    Only a `GET` counts. The other slow reads wait, and start in the order
+    they were asked. A read holds its place until its whole body arrives, it
+    fails or it is cancelled. Each query passes its abort signal to its slow
+    read, so a cancelled read that waits leaves the queue and is never sent.
+    A fast read never waits. The duration of rule 6 includes the wait.
+
 ## Acceptance criteria
 
+- Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
+  `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
+  `::frees the place of a read when %s`, `::drops a read that is cancelled while it waits`,
+  `::never runs a read that is cancelled before it starts`,
+  `::leaves no listener on the signal of a read that ended`,
+  `::frees the place of a read that is cancelled in flight`,
+  `::never sends %s whose query is cancelled while it waits` and
+  `::never sends the review comments that close while they wait`.
 - Rule 139, the threads:
   `ui/src/features/tasks/review-threads.test.tsx::shows a thread of $of below its line, with each comment in order`,
   `::shows none for a task with no request, and asks the forge nothing`,
@@ -3710,8 +3790,21 @@ content blocks that are not text.
 - Rule 139, the read:
   `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
   `ui/src/events/dispatch.test.ts::reads the forge comments again on pull_requests_changed, and not for each move of a session`.
-
 - Rule 138:
+  `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
+  `::keeps the hosts it read under a warning when a refresh fails`,
+  `ui/src/components/data-table.browser.test.tsx::draws the pinned cell of a selected row in the color of the row`,
+  `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
+  `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
+  `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
+  `::keeps the confirmed Kill and its error visible when the live row disappears`,
+  `::resumes an ended session on the host of the panel list and offers no Switch for a cancelled goal`,
+  `ui/src/features/sessions/sessions-tables.browser.test.tsx::pins the row menu of %s while it scrolls sideways`,
+  `::returns focus to the row menu from a session panel opened by %s with the %s`,
+  `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
+  `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
+  `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -3737,9 +3830,7 @@ content blocks that are not text.
 - Rules 30f and 33a, in `ui/src/features/models/model-table.test.tsx`:
   `shows the rank local on a locked control, with the reason`,
   `leaves gateway rows out of a bulk rank edit` and
-  `offers no bulk rank for gateway rows alone, and keeps their switch`. In
-  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx`:
-  `keeps the reason of a locked rank inside its cell, under the control`.
+  `offers no bulk rank for gateway rows alone, and keeps their switch`.
 
 - Rule 134a: the criteria of 042, rules 25a and 25b.
 
@@ -4267,8 +4358,8 @@ content blocks that are not text.
   The webview's `img-src` allows `'self'`, `blob:`, and
   `https://cdn.agentclientprotocol.com` and no other host
   (`ui/src/lib/tauri-config.test.ts::lets images load from the app, proxied blobs, and the ACP registry CDN alone`).
-- Each model has a switch, and the screen says why where the daemon refuses
-  one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
+- Each model's row menu turns it on or off, and the screen says why where the
+  daemon refuses (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
@@ -4293,14 +4384,14 @@ content blocks that are not text.
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
-- Each model's rank picker shows its rank or Unranked, names what each of the
-  ranks means in its own list, sends each pick as its lowercase word and
+- Each model’s Rank cell shows its rank or Unranked, names what each of the
+  ranks means in the Rank submenu, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
   model, and an unranked model as unranked`,
-  `::says what each rank means, in the picker's own list`,
-  `::sends each rank as its lowercase word, with the id in the body`,
+  `::says what each rank means, in the Rank submenu`,
+  `::sends %s as its lowercase word, with the id in the body`,
   `::sends null to clear a rank back to unranked`,
   `::refreshes the catalog through the models query key after a change`,
   `::says why, where the daemon refuses to rank a model`).
@@ -4451,8 +4542,7 @@ content blocks that are not text.
   a newline, a composition and a paste (rule 22b)
   (`ui/src/features/sessions/console/composer.test.tsx::starts at one line, grows with its text to six lines, then scrolls inside`,
   `::sends with Enter and the Send control, and keeps a newline, a composition and a paste`,
-  `::offers Stop beside Send while a turn runs`,
-  `::draws Send and Stop as icons without a label, on a row that never wraps`).
+  `::has the plus menu on the left and Send on the right, and no other button, while %s`).
 - A form question draws its message, fields and choices as written, in every
   field kind (rule 22f)
   (`ui/src/features/sessions/console/form-card.test.tsx::draws one question at a time with large choice rows`,
@@ -5069,11 +5159,11 @@ content blocks that are not text.
   narrowest window and the narrowest board
   (`ui/src/features/hosts/hosts-page.browser.test.tsx::keeps every row action in view and usable at the narrowest window`,
   `::keeps every row action in view and usable at the narrowest board`);
-  each named host has a reconnect button in its Hosts row, and `local` has
+  each named host has Reconnect in its Hosts row menu, and `local` has
   none
   (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,
   `::shows the error of a reconnect that fails`,
-  `::shows no reconnect button while the daemon lists local alone`);
+  `::shows neither Reconnect nor Sync now in the local menu`);
   the Hosts table shows the reach of each host with its reason, and the
   daemon version and uptime
   (`ui/src/features/hosts/hosts-page.test.tsx::shows the reach of a socket-path host and its reason in the words of the picker`,
@@ -5236,8 +5326,10 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
-- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
-  the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
+- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the mode and each option with its value, and posts the picked one`,
+  `::goes back from the values of an option to the whole menu`,
+  `::opens nothing with Ctrl+G where the session has no mode and no option`,
+  `::opens with Ctrl+G and picks a mode by keyboard`,
   `::shows a choice as pending until the agent confirms it` and
   `::shows why a choice was refused beside the value that stays`.
 

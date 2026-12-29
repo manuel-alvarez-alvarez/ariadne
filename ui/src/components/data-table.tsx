@@ -4,7 +4,6 @@ import { type Host, LOCAL_HOST } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostErrorDescription, RefreshWarning } from "@/components/error-state"
 import { ScrollableTable } from "@/components/scroll-edge"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/format"
@@ -32,6 +31,7 @@ const FOLD = [
 const PINNED_END = [
   "[&_tr>:last-child:not([colspan])]:sticky [&_tr>:last-child:not([colspan])]:right-0",
   "[&_tr>:last-child:not([colspan])]:z-20 [&_tr>:last-child:not([colspan])]:bg-background",
+  "[&_tbody>tr[data-state=selected]:not(:hover)>td:last-child:not([colspan])]:bg-muted",
   "[&_tbody>tr:not([data-table-loading]):hover>td:last-child:not([colspan])]:bg-[linear-gradient(var(--pinned-hover),var(--pinned-hover))]",
   "[--pinned-hover:color-mix(in_oklab,var(--muted)_50%,transparent)]",
 ].join(" ")
@@ -48,27 +48,31 @@ interface DataColumn {
 }
 
 /** What every list screen reads off its query. */
-interface ListQuery<T> {
+type ListQuery<T> = {
   data?: T[]
   isPending: boolean
-  isError: boolean
-  error: unknown
-  refetch: () => unknown
-}
+  /** Whether `data` holds an earlier answer. False for rows that need no read, such as `local`. */
+  cached?: boolean
+} & ({ isError: boolean; error: unknown; refetch: () => unknown } | { isError?: false })
 
 export function DataTable<T>({
   query,
+  label,
   errorTitle,
   columns,
   empty,
   rowKey,
   renderRow,
+  loadingLabel,
   keepRowsWhilePending = false,
   pinnedEnd = false,
   fold = false,
   host = LOCAL_HOST,
 }: {
   query: ListQuery<T>
+  label?: string
+  /** What the loading rows wait for, for a screen reader: "Loading hosts". */
+  loadingLabel?: string
   /** Keep partial multi-host answers above the loading rows. */
   keepRowsWhilePending?: boolean
   /** "Could not load profiles" — the alert's heading when the read fails. */
@@ -85,6 +89,7 @@ export function DataTable<T>({
   /** The host the list is read from; its name goes on the error. */
   host?: Host
 }) {
+  // Rows on screen stay there, whether they were read before or need no read.
   const stale = query.isError && query.data !== undefined
   if (query.isError && !stale) {
     return (
@@ -106,6 +111,7 @@ export function DataTable<T>({
     <ScrollableTable
       className={cn(FRAME, fold && FOLD, pinnedEnd && !fold && PINNED_END)}
       pinnedEnd={pinnedEnd && !fold}
+      label={label}
     >
       <TableHeader>
         <TableRow className="hover:bg-transparent">
@@ -114,7 +120,11 @@ export function DataTable<T>({
               // Columns are a fixed list per screen; a heading may repeat.
               // biome-ignore lint/suspicious/noArrayIndexKey: the position is the identity
               key={index}
-              className={cn(column.className, column.alignRight && "text-right")}
+              className={cn(
+                column.className,
+                column.alignRight && "text-right",
+                pinnedEnd && index === columns.length - 1 && "w-0 min-w-14",
+              )}
             >
               {column.header ?? <span className="sr-only">Actions</span>}
             </TableHead>
@@ -131,12 +141,15 @@ export function DataTable<T>({
               {columns.map((_column, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells have no identity
                 <TableCell key={index}>
-                  <Skeleton className="h-4 w-full" />
+                  <Skeleton
+                    aria-label={row === 0 && index === 0 ? loadingLabel : undefined}
+                    className="h-4 w-full"
+                  />
                 </TableCell>
               ))}
             </TableRow>
           ))
-        ) : !rows?.length ? (
+        ) : !rows?.length && empty != null ? (
           <TableRow className="hover:bg-transparent">
             {/* The table's own frame is the box around the empty state. */}
             <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
@@ -156,6 +169,7 @@ export function DataTable<T>({
         <RefreshWarning
           what={errorTitle.replace(/^Could not load /, "")}
           error={query.error}
+          cached={query.cached}
           onRetry={() => void query.refetch()}
         />
       ) : null}
@@ -164,27 +178,43 @@ export function DataTable<T>({
   )
 }
 
-/** The quiet empty state inside the table frame. */
-export function TableEmpty(
-  props: Pick<ComponentProps<typeof EmptyState>, "title" | "description" | "icon">,
-) {
-  return <EmptyState {...props} emphasis="quiet" className="border-0 py-10" />
-}
-
-/** One of the ghost icon buttons at the end of a row. */
-export function RowAction({
-  icon,
-  label,
-  onClick,
-}: {
-  icon: ReactNode
-  /** Both the accessible name and the tooltip: "Edit rust-author". */
-  label: string
-  onClick: () => void
+/** A detail row opens from its cells or from Enter or Space on the focused row. */
+export function OpenTableRow({
+  onOpen,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof TableRow>, "onClick" | "onKeyDown"> & {
+  onOpen: (row: HTMLTableRowElement) => void
 }) {
   return (
-    <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={onClick}>
-      {icon}
-    </Button>
+    <TableRow
+      {...props}
+      data-table-row
+      tabIndex={0}
+      className={cn(
+        "cursor-pointer focus-visible:outline-none focus-visible:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-ring/50",
+        className,
+      )}
+      onClick={(event) => {
+        const row = event.currentTarget
+        const target = event.target as Element
+        if (!row.contains(target) || target.closest("button, a, input, [role=checkbox]")) return
+        row.focus({ preventScroll: true })
+        onOpen(row)
+      }}
+      onKeyDown={(event) => {
+        if (event.currentTarget !== event.target || (event.key !== "Enter" && event.key !== " "))
+          return
+        event.preventDefault()
+        onOpen(event.currentTarget)
+      }}
+    />
   )
+}
+
+/** The quiet empty state inside the table frame. */
+export function TableEmpty(
+  props: Pick<ComponentProps<typeof EmptyState>, "title" | "description" | "icon" | "action">,
+) {
+  return <EmptyState {...props} emphasis="quiet" className="border-0 py-10" />
 }

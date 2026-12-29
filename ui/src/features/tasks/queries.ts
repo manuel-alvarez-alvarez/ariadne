@@ -55,7 +55,7 @@ const PAGE_LIMIT = 200
 export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) {
   return infiniteQueryOptions({
     queryKey: qk.tasks.list(host, filters),
-    queryFn: async ({ pageParam }) =>
+    queryFn: async ({ pageParam, signal }) =>
       taskPage(
         await unwrap(
           api(host).GET("/v1/tasks", {
@@ -67,6 +67,7 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
                 cursor: pageParam ?? undefined,
               },
             },
+            signal,
           }),
         ),
       ),

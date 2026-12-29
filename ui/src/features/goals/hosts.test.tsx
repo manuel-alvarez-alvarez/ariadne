@@ -499,8 +499,9 @@ it("says the tasks of a host are not loaded in its goals, and names the host, lo
   expect(within(alert).queryByText(/may be outdated/)).toBeNull()
   const goal = screen.getByRole("group", { name: `${MINE.title}: Tasks` })
   expect(within(goal).getByText("Tasks are not loaded")).toBeTruthy()
-  const other = screen.getByRole("group", { name: `${THEIRS.title}: Tasks` })
-  expect(within(other).getByText(/No tasks/)).toBeTruthy()
+  // Box answers on its own: its reads can land after the error of local.
+  const other = await screen.findByRole("group", { name: `${THEIRS.title}: Tasks` })
+  expect(await within(other).findByText(/No tasks/)).toBeTruthy()
 })
 
 it("says the last read may be outdated only while one is on screen", async () => {

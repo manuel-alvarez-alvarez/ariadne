@@ -21,6 +21,7 @@ import { recordApiRequest } from "@/telemetry/telemetry"
 
 import { ApiError } from "./errors"
 import type { paths } from "./schema"
+import { createSlowReadQueue, isSlowRead } from "./slow-reads"
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:7676"
 
@@ -119,10 +120,25 @@ export function api(host: Host): Client<paths> {
 }
 
 function createTelemetryClient(url: string): Client<paths> {
-  const next = createClient<paths>({ baseUrl: url })
+  // One client per address, so one queue of slow reads per host.
+  const slowReads = createSlowReadQueue()
+  const slow = new WeakSet<Request>()
+  const next = createClient<paths>({
+    baseUrl: url,
+    fetch: (request) =>
+      slow.has(request)
+        ? slowReads(request.signal, async () => {
+            const response = await fetch(request)
+            // The read holds its connection until the whole body has arrived.
+            await response.clone().arrayBuffer()
+            return response
+          })
+        : fetch(request),
+  })
   const started = new Map<string, number>()
   next.use({
-    onRequest: ({ id }) => {
+    onRequest: ({ id, request, schemaPath }) => {
+      if (isSlowRead(request.method, schemaPath)) slow.add(request)
       started.set(id, performance.now())
     },
     onResponse: ({ id, request, response, schemaPath }) => {

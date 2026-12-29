@@ -4,7 +4,9 @@
 //! The daemon samples its machine at each host check: CPU use, the 1-minute
 //! load per logical core, memory used from the available memory, swap used, and
 //! the free and total space of the volume that holds the Ariadne home. Each
-//! metric gets a level against the global host limits. A metric at `hold`
+//! metric gets a level against the global host limits. A CPU hold starts on
+//! the mean of the samples of the last 30 seconds, since a build uses every
+//! core for some seconds. The other holds start on one sample. A metric at `hold`
 //! leaves it only after it stays below its hold level for the settle time,
 //! so a load that moves about its limit does not start and stop work again
 //! and again. While the worst level is `hold`, the scheduler starts no new
@@ -13,6 +15,7 @@
 //! It also keeps when the daemon last started an agent, for the pacing of the
 //! starts, and the limit on the agents at work (009, rules 53 and 54).
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -55,6 +58,7 @@ struct State {
     stats: Option<HostStatsDto>,
     pressure: Option<HostPressureDto>,
     settle: Settle,
+    cpu_window: CpuWindow,
     /// When the latest sample was recorded.
     sampled_at: Option<Instant>,
     /// When the daemon last started an agent for a task or a request.
@@ -68,6 +72,53 @@ pub(crate) enum Pace {
     Interval(Instant),
     /// A load sample newer than the last start.
     Sample,
+}
+
+/// How much of the latest CPU use a CPU hold starts on.
+const CPU_WINDOW: Duration = Duration::from_secs(30);
+
+/// The time the first sample of a daemon stands for: one sample interval.
+/// Its own reading is far shorter, but with that six samples cover less
+/// than [`CPU_WINDOW`].
+const CPU_FIRST_SPAN: Duration = Duration::from_secs(5);
+
+/// One CPU sample of the window.
+struct CpuSample {
+    at: Instant,
+    /// The time since the sample before it, which its use is measured over.
+    span: Duration,
+    percent: f64,
+}
+
+/// The CPU samples of the last [`CPU_WINDOW`].
+#[derive(Default)]
+struct CpuWindow(VecDeque<CpuSample>);
+
+impl CpuWindow {
+    /// Add the sample of `now`. Answers the mean of the window, or `None`
+    /// while it cannot start a hold: the samples do not cover it yet, or
+    /// this one is alone in it.
+    fn push(&mut self, now: Instant, percent: f64) -> Option<f64> {
+        let span = self
+            .0
+            .back()
+            .map_or(CPU_FIRST_SPAN, |last| now.duration_since(last.at));
+        self.0.push_back(CpuSample {
+            at: now,
+            span,
+            percent,
+        });
+        while self
+            .0
+            .front()
+            .is_some_and(|sample| now.duration_since(sample.at) >= CPU_WINDOW)
+        {
+            self.0.pop_front();
+        }
+        let covered: Duration = self.0.iter().map(|sample| sample.span).sum();
+        (self.0.len() > 1 && covered >= CPU_WINDOW)
+            .then(|| self.0.iter().map(|sample| sample.percent).sum::<f64>() / self.0.len() as f64)
+    }
 }
 
 /// The settle state of each metric, in the order of [`metrics`].
@@ -140,7 +191,8 @@ impl HostLoad {
     }
 
     /// Keep `stats` as the latest sample, with its pressure against `limits`
-    /// at `now`. A metric at `hold` stays there until it has been below its
+    /// at `now`. A CPU hold starts on the mean of the CPU use of the last
+    /// [`CPU_WINDOW`], and any other hold on this sample. A metric at `hold` stays there until it has been below its
     /// hold level for `settle`. Answers whether the stats, the pressure or
     /// the hold changed.
     pub fn record(
@@ -153,8 +205,9 @@ impl HostLoad {
         let changed = {
             let mut state = self.state.lock().unwrap();
             let before = state.settle;
-            let pressure = pressure(&stats, limits, &mut state.settle, settle, now);
-            log_holds(&stats, limits, &before, &state.settle);
+            let cpu_mean = state.cpu_window.push(now, stats.cpu_percent);
+            let pressure = pressure(&stats, cpu_mean, limits, &mut state.settle, settle, now);
+            log_holds(&stats, cpu_mean, limits, &before, &state.settle);
             let changed = state.stats.as_ref() != Some(&stats) || state.pressure != Some(pressure);
             state.stats = Some(stats);
             state.pressure = Some(pressure);
@@ -257,6 +310,9 @@ fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto,
     ]
 }
 
+/// Where the CPU use is in [`metrics`].
+const CPU: usize = 0;
+
 /// The settings key of each metric, in the order of [`metrics`].
 const METRICS: [&str; 5] = [
     "cpu_percent",
@@ -266,12 +322,20 @@ const METRICS: [&str; 5] = [
     "disk_free_gb",
 ];
 
-/// Log each metric whose hold started or lifted with this sample.
-fn log_holds(stats: &HostStatsDto, limits: &HostLimitsDto, before: &Settle, after: &Settle) {
+/// Log each metric whose hold started or lifted with this sample. A CPU hold
+/// that starts gives the mean it started on.
+fn log_holds(
+    stats: &HostStatsDto,
+    cpu_mean: Option<f64>,
+    limits: &HostLimitsDto,
+    before: &Settle,
+    after: &Settle,
+) {
     for (index, (value, limit, _)) in metrics(stats, limits).into_iter().enumerate() {
         let (metric, hold) = (METRICS[index], limit.hold);
         match (before[index].held, after[index].held) {
             (false, true) => {
+                let value = cpu_mean.filter(|_| index == CPU).unwrap_or(value);
                 tracing::warn!(metric, value, ?hold, "the host hold started");
             }
             (true, false) => {
@@ -283,9 +347,11 @@ fn log_holds(stats: &HostStatsDto, limits: &HostLimitsDto, before: &Settle, afte
 }
 
 /// The level of each metric of `stats` against `limits` at `now`, with the
-/// settle time of a metric that leaves `hold` kept in `held`.
+/// settle time of a metric that leaves `hold` kept in `held`. A CPU hold
+/// starts on `cpu_mean`, the mean of [`CpuWindow::push`].
 fn pressure(
     stats: &HostStatsDto,
+    cpu_mean: Option<f64>,
     limits: &HostLimitsDto,
     held: &mut Settle,
     settle: Duration,
@@ -294,7 +360,13 @@ fn pressure(
     let mut levels = [PressureLevel::Ok; 5];
     for (index, (value, limit, reach)) in metrics(stats, limits).into_iter().enumerate() {
         let holding = &mut held[index];
-        if reach.reaches(value, limit.hold) {
+        let start = match index {
+            CPU => cpu_mean,
+            _ => Some(value),
+        };
+        let starts = start.is_some_and(|start| reach.reaches(start, limit.hold));
+        // A held metric stays on its latest sample, also for the CPU.
+        if (holding.held && reach.reaches(value, limit.hold)) || (!holding.held && starts) {
             *holding = Holding {
                 held: true,
                 below_since: None,
@@ -463,6 +535,7 @@ mod tests {
     fn levels(stats: &HostStatsDto) -> HostPressureDto {
         pressure(
             stats,
+            Some(stats.cpu_percent),
             &HostLimitsDto::default(),
             &mut Settle::default(),
             Duration::ZERO,
@@ -584,6 +657,86 @@ mod tests {
         assert!(!*held.borrow());
     }
 
+    /// The holds that start when `cpu` is replayed, one sample each 5 s, on
+    /// the default limits.
+    fn replayed_holds(cpu: &[f64]) -> usize {
+        let load = HostLoad::default();
+        let start = Instant::now();
+        let mut holds = 0;
+        for (index, cpu) in (0..).zip(cpu) {
+            let was = load.held_reason().is_some();
+            load.record(
+                stats(50.0, *cpu, 100, 0),
+                &HostLimitsDto::default(),
+                Duration::from_secs(60),
+                start + Duration::from_secs(5 * index),
+            );
+            holds += usize::from(!was && load.held_reason().is_some());
+        }
+        holds
+    }
+
+    /// A CPU hold starts on the mean of 30 s: one sample at 100 % among five
+    /// at 20 % starts none, wherever it comes, and six at 95 % start one.
+    #[test]
+    fn a_cpu_hold_starts_on_the_mean_of_30_seconds_not_on_one_sample() {
+        for spike in 0..6 {
+            let mut cpu = [20.0; 6];
+            cpu[spike] = 100.0;
+            assert_eq!(replayed_holds(&cpu), 0, "the spike is sample {spike}");
+        }
+        assert_eq!(replayed_holds(&[95.0; 6]), 1);
+        assert_eq!(replayed_holds(&[95.0; 5]), 0, "25 s of samples");
+    }
+
+    /// A sample that is alone in its 30 s, because the samples before it are
+    /// old, starts no CPU hold.
+    #[test]
+    fn a_sample_after_a_gap_starts_no_cpu_hold() {
+        let load = HostLoad::default();
+        let start = Instant::now();
+        for (secs, cpu) in [(0, 20.0), (5, 20.0), (65, 100.0)] {
+            load.record(
+                stats(50.0, cpu, 100, 0),
+                &HostLimitsDto::default(),
+                Duration::from_secs(60),
+                start + Duration::from_secs(secs),
+            );
+        }
+        assert_eq!(load.held_reason(), None);
+    }
+
+    /// The 30 s are covered by the time each sample itself stands for, not
+    /// by the latest interval: two samples 15 s apart cover 20 s, and five
+    /// samples over 31 s cover them with one late sample among them.
+    #[test]
+    fn uneven_samples_cover_30_seconds_by_their_own_intervals() {
+        let held_after = |samples: &[(u64, f64)]| {
+            let load = HostLoad::default();
+            let start = Instant::now();
+            for &(secs, cpu) in samples {
+                load.record(
+                    stats(50.0, cpu, 100, 0),
+                    &HostLimitsDto::default(),
+                    Duration::from_secs(60),
+                    start + Duration::from_secs(secs),
+                );
+            }
+            load.held_reason()
+        };
+        assert_eq!(held_after(&[(0, 95.0), (15, 95.0)]), None);
+        let late = [
+            (0, 20.0),
+            (5, 20.0),
+            (16, 100.0),
+            (21, 100.0),
+            (26, 100.0),
+            (31, 100.0),
+            (36, 100.0),
+        ];
+        assert_eq!(held_after(&late).as_deref(), Some("cpu 100 %"));
+    }
+
     /// The next start waits for the interval, then for a sample newer than
     /// the last start. A machine that nothing samples paces nothing.
     #[test]
@@ -659,12 +812,14 @@ mod tests {
             .finish();
         tracing::subscriber::with_default(subscriber, || {
             let load = HostLoad::default();
-            for cpu in [50.0, 93.0, 95.0, 41.0, 40.0] {
+            let start = Instant::now();
+            let samples = [96.0, 96.0, 96.0, 96.0, 96.0, 84.0, 95.0, 41.0, 40.0];
+            for (index, cpu) in (0..).zip(samples) {
                 load.record(
                     stats(50.0, cpu, 100, 0),
                     &HostLimitsDto::default(),
                     Duration::ZERO,
-                    Instant::now(),
+                    start + Duration::from_secs(5 * index),
                 );
             }
         });
@@ -672,7 +827,7 @@ mod tests {
         let logged: Vec<&str> = logged.lines().collect();
         assert_eq!(logged.len(), 2, "{logged:?}");
         assert!(logged[0].contains("the host hold started"), "{logged:?}");
-        assert!(logged[0].contains("metric=\"cpu_percent\" value=93"));
+        assert!(logged[0].contains("metric=\"cpu_percent\" value=94"));
         assert!(logged[1].contains("the host hold lifted"), "{logged:?}");
         assert!(logged[1].contains("metric=\"cpu_percent\" value=41"));
     }

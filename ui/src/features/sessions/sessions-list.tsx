@@ -25,21 +25,18 @@
  */
 
 import { useQueries } from "@tanstack/react-query"
+import { useState } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import type { Host, SessionDto } from "@/api"
-import { CopyableIdMenu } from "@/components/copyable-id"
-import { EmptyState } from "@/components/empty-state"
+import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
 import { ErrorState, hostTitle } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
-import { ScrollableTable } from "@/components/scroll-edge"
 import { TokenHalves } from "@/components/token-figure"
-import { Skeleton } from "@/components/ui/skeleton"
-import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell } from "@/components/ui/table"
 import { When, WhenDetail } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
-import { sessionMenuEntries } from "@/lib/clipboard"
-import { cn, shortId } from "@/lib/format"
+import { shortId } from "@/lib/format"
 
 import { type SessionListFilters, sessionsQueryOptions } from "./queries"
 import {
@@ -48,7 +45,15 @@ import {
   seatLabel,
   shownAttention,
 } from "./session-display"
-import { useWebConsole } from "./web-console"
+import { type SessionRowDialog, SessionRowDialogs, SessionRowMenu } from "./session-row-menu"
+
+const COLUMNS = [
+  { header: "Session", className: "min-w-36" },
+  { header: "Model", className: "min-w-36" },
+  { header: "Status" },
+  { header: "Last activity", alignRight: true },
+  {},
+]
 
 /**
  * The rows in the order the table shows them: whatever moved last, first.
@@ -138,6 +143,7 @@ export function HostSessionsList({
   onSelect: (session: SessionDto, host: Host) => void
 }) {
   const [search] = useSearchParams()
+  const [dialog, setDialog] = useState<SessionRowDialog | null>(null)
   const selected = selectedId ?? search.get("session") ?? undefined
   const reads = useQueries({
     queries: lists.map(({ host, filters }) => sessionsQueryOptions(host, filters)),
@@ -172,42 +178,28 @@ export function HostSessionsList({
         ) : null,
       )}
 
-      <ScrollableTable className="rounded-lg border">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Session</TableHead>
-            <TableHead>Model</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Last activity</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {pending && rows.length === 0 ? <LoadingRows /> : null}
-          {empty ? (
-            <TableRow>
-              <TableCell colSpan={4} className="p-0">
-                {/* Inside the table's own frame, so the empty state drops its box. */}
-                <EmptyState
-                  emphasis="quiet"
-                  title={emptyTitle(lists[0]?.filters ?? {})}
-                  className="border-0"
-                />
-              </TableCell>
-            </TableRow>
-          ) : null}
-          {rows.map(({ session, host }) => (
-            <SessionRow
-              key={`${host} ${session.id}`}
-              host={host}
-              showHost={showHost}
-              session={session}
-              selected={session.id === selected}
-              step={sessionStep?.(session)}
-              onSelect={() => onSelect(session, host)}
-            />
-          ))}
-        </TableBody>
-      </ScrollableTable>
+      <DataTable
+        pinnedEnd
+        keepRowsWhilePending
+        label="Sessions"
+        query={{ data: rows, isPending: pending }}
+        errorTitle="Could not load sessions"
+        columns={COLUMNS}
+        empty={empty ? <TableEmpty title={emptyTitle(lists[0]?.filters ?? {})} /> : null}
+        rowKey={({ host, session }) => `${host} ${session.id}`}
+        renderRow={({ host, session }) => (
+          <SessionRow
+            host={host}
+            showHost={showHost}
+            session={session}
+            selected={session.id === selected}
+            step={sessionStep?.(session)}
+            onSelect={(next) => onSelect(next, host)}
+            onDialog={setDialog}
+          />
+        )}
+      />
+      <SessionRowDialogs dialog={dialog} onClose={() => setDialog(null)} />
     </div>
   )
 }
@@ -219,6 +211,7 @@ function SessionRow({
   selected,
   step,
   onSelect,
+  onDialog,
 }: {
   host: Host
   /** Whether the row names its host: the list reads more than one. */
@@ -227,27 +220,17 @@ function SessionRow({
   selected: boolean
   /** The title of the workflow step the session's agent works, if any. */
   step?: string
-  onSelect: () => void
+  onSelect: (session: SessionDto) => void
+  onDialog: (dialog: SessionRowDialog) => void
 }) {
   const attention = shownAttention(session)
-  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
+  const seat = seatLabel(session.seat)
   return (
-    <TableRow
-      className="cursor-pointer"
+    <OpenTableRow
+      onOpen={() => onSelect(session)}
+      aria-label={`Open ${seat} session ${shortId(session.id)}`}
+      data-focus-return={session.id}
       data-state={selected ? "selected" : undefined}
-      // Anywhere on the row picks the session, down to the controls that carry
-      // an action of their own: the copy trigger keeps its menu and the seat
-      // button below selects by itself. The id *text* is not one of them — it
-      // is read here, and clicking it is still a click on the row.
-      //
-      // The `contains` is what keeps the copy menu whole: React events travel
-      // the component tree rather than the DOM, so a click on an entry of a
-      // menu portalled out of the table arrives here all the same — and it is
-      // a copy, not a pick.
-      onClick={(event) => {
-        const target = event.target as Element
-        if (event.currentTarget.contains(target) && !target.closest("button, a")) onSelect()
-      }}
     >
       {/* The seat and the id on the same line, small and quiet enough that
           the seat is still what the cell reads as. The step, where the
@@ -256,15 +239,11 @@ function SessionRow({
           both kinds. */}
       <TableCell>
         <span className="flex items-center gap-2">
-          <SessionRole session={session} onSelect={onSelect} />
+          <span>{seat}</span>
           {showHost ? <HostLabel host={host} /> : null}
-          <CopyableIdMenu
-            value={session.id}
-            display={shortId}
-            label="session id"
-            entries={sessionMenuEntries(session.id, host, webConsole)}
-            className="text-xs"
-          />
+          <span className="font-mono text-xs text-muted-foreground" title={session.id}>
+            {shortId(session.id)}
+          </span>
         </span>
         {step ? <span className="block text-xs text-muted-foreground">{step}</span> : null}
       </TableCell>
@@ -273,7 +252,7 @@ function SessionRow({
           the model of it as one id, with the effort after an `@` where one is
           pinned. The seat is already on the row, so it is not repeated here.
           It is the session's own snapshot: what it was launched on. */}
-      <TableCell className="max-w-36 text-xs text-muted-foreground lg:max-w-56">
+      <TableCell className="max-w-36 text-muted-foreground lg:max-w-56">
         <ModelPin model={session.model} effort={session.effort} mode="row" />
       </TableCell>
       {/* The reason rides in the status cell rather than taking a fifth
@@ -307,50 +286,9 @@ function SessionRow({
           }
         />
       </TableCell>
-    </TableRow>
-  )
-}
-
-/**
- * The seat, as the thing that opens the session.
- *
- * The row above takes the pointer clicks; this button is the same action for
- * the keyboard, which cannot reach a `<tr onClick>` — and it is why the row
- * lets buttons through rather than picking twice. Nothing is stretched over the
- * row: `position` on a `<tr>` is undefined per spec, and an overlay that
- * resolves against the table container instead swallows every other row's
- * clicks.
- */
-function SessionRole({ session, onSelect }: { session: SessionDto; onSelect: () => void }) {
-  const label = seatLabel(session.seat)
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      // The visible word is the seat; what Enter does is open the session,
-      // and "Author" on its own says none of that. The id is what the
-      // panel it opens is drilled into — see `useFocusReturn`.
-      aria-label={`Open ${label} session`}
-      data-focus-return={session.id}
-      className={cn(
-        "rounded-xs text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50",
-      )}
-    >
-      {label}
-    </button>
-  )
-}
-
-function LoadingRows() {
-  return (
-    <>
-      {[0, 1, 2].map((row) => (
-        <TableRow key={row}>
-          <TableCell colSpan={4}>
-            <Skeleton className="h-5 w-full" />
-          </TableCell>
-        </TableRow>
-      ))}
-    </>
+      <TableCell className="text-right">
+        <SessionRowMenu host={host} session={session} onSelect={onSelect} onDialog={onDialog} />
+      </TableCell>
+    </OpenTableRow>
   )
 }

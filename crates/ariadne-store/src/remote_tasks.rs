@@ -313,14 +313,6 @@ impl Store {
             .await?)
     }
 
-    pub async fn tasks_without_local_goals(&self) -> Result<Vec<Task>> {
-        Ok(sqlx::query_as(
-            "SELECT t.* FROM tasks t WHERE t.goal_id IS NULL OR EXISTS (SELECT 1 FROM remote_task_contexts r WHERE r.task_id = t.id) ORDER BY t.id",
-        )
-        .fetch_all(self.r())
-        .await?)
-    }
-
     /// Repeat creation without replacing an edited draft or a running task.
     pub async fn create_remote_task(&self, mut new: NewRemoteTask) -> Result<(Task, bool)> {
         self.get_repository(&new.repo_id).await?;

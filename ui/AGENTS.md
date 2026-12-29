@@ -334,6 +334,10 @@ query (`qk.hosts.list()`, `useHosts()`) writes those addresses, and so does
 the dispatcher on `host_updated`. A screen that is not host-aware yet passes
 `"local"` explicitly.
 
+A new read that reaches `git` or the forge, or reads a full list, goes into
+`src/api/slow-reads.ts`, and its query passes `signal` to the call (spec 015,
+rule 140).
+
 Paths, query parameters, bodies and responses are all typed from the generated
 schema. `unwrap` returns the response body and throws an `ApiError` carrying the
 daemon's `{error: {code, message, details}}` envelope — branch on `error.code`
@@ -479,15 +483,15 @@ Which host a screen reads follows who owns what it shows:
   the forge name (`features/forge/forge-hosts.ts`). `usePullRequestLists`
   merges one infinite query per host.
 - The agents screen is both. A tab is one agent over every selected host, with
-  `local` read beside them, because the agents' flags, ranks and switches are
+  `local` read beside them, because the agents' flags, ranks and availability are
   `local`'s and are pushed (037). `ModelTable` merges each model into one row
   (`features/models/merge-models.ts`): `local`'s `rank` and `enabled` where
   `local` lists the model, else the host's, with the Efforts and Hosts columns
-  and a filter bar over the rows. The checkboxes select rows for a bulk rank or
-  switch. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
+  and a filter bar over the rows. The Rank and Available cells show values,
+  and the row menu changes them. The checkboxes select rows for a bulk change. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
-  rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
+  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
@@ -737,9 +741,12 @@ The parts in `console/` are:
   permission on its way, and each permission the session showed. Write to it through
   `updateViewState`; a pane mounted again reads it back, so expand, collapse
   and a change of tab, which each mount a new pane, keep them.
-- `composer.tsx` is the composer row (the input box, suggestions, Send and
-  Stop, footer), and `composer-menu.tsx` the plus menu: the agent's commands
-  and the session actions. Switch and Resume are `SwitchSessionDialog` and
+- `composer.tsx` is the composer row (the input box, suggestions and
+  the send button, whose menu holds Queue, send now and Stop during a turn),
+  and `composer-menu.tsx` the plus menu: Attach image, the mode and the
+  options (`trajectory/session-settings.tsx`), the session actions and the
+  agent's commands. The row has those two buttons: put a new action in one of
+  the two menus. Switch and Resume are `SwitchSessionDialog` and
   `useResumeAction` from `../session-actions.tsx`, the same ones the session
   panel uses.
 - `status.tsx` draws the two status rows (`StatusRow` and `FactRow`, which
@@ -1013,6 +1020,16 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
+Hosts, AI Gateways, expanded gateway models, Repositories, Learned
+permissions, agent models and both sessions tables use horizontal scrolling
+with `pinnedEnd`.
+A gateway expands through **Show models** in its menu. An interactive detail
+row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
+is **Open**. A model's Rank and Available cells show values. Its menu changes
+availability or opens the Rank submenu, and the select-all checkbox, row
+checkboxes and bulk actions keep their places.
+Both sessions tables use `SessionRowMenu`. The table holds its
+`SessionRowDialogs`, so a dialog stays open when its row leaves the list.
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

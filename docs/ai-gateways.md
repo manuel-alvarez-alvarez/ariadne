@@ -103,15 +103,16 @@ Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
 `set` or `—` for the key of each gateway.
 
 - **Add gateway** asks for a name, a base URL and an optional API key.
-- The pencil edits a gateway. The name stays. Leave **API key** empty to keep
+- Each row has a **⋮** menu with **Show models**, **Edit** and **Remove**.
+- **Edit** changes a gateway. The name stays. Leave **API key** empty to keep
   the stored key, or select **Clear key** to remove it.
-- The bin removes a gateway, after you confirm.
-- The arrow shows the models of a gateway in a table: the ID, the type, the
+- **Remove** removes a gateway, after you confirm.
+- **Show models** shows the models of a gateway in a table: the ID, the type, the
   context window and the owner. Each decision model has a **decision** badge.
   When the gateway does not answer, it shows the reason.
-- Select **Set as default** on a decision model. The selected model shows a
-  **default** badge and a **Clear default** action.
-- Select **Use for coding** on a chat model to add it to the coding models. A
+- Select **Set as default** in the **⋮** menu of a decision model. The selected
+  model shows a **default** badge, and its menu has **Clear default**.
+- Select **Use for coding** in the **⋮** menu of a chat model to add it to the coding models. A
   chat model has the type `llm` or `vlm`, or no type. The model shows a
   **coding** badge. Select **Remove from coding** to remove it.
 - Select a model to open its details in a side panel. The panel shows every

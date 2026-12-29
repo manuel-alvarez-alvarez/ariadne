@@ -33,18 +33,21 @@ export function pullRequestQueryOptions(host: Host, id: string) {
 }
 
 /**
- * One open request by its repository and number, read off the forge with
- * its checks and comments: what its panel shows, whether Ariadne works on
- * it or not. `pull_requests_changed` reads it again.
+ * One open request by its repository and number, with its checks and
+ * comments: what its panel shows, whether Ariadne works on it or not. The
+ * daemon answers the read it holds at once and reads the forge behind the
+ * answer; `pull_requests_changed` reads it again where that read found a
+ * change.
  */
 export function pullRequestByKeyQueryOptions(host: Host, key: string) {
   const { repository, number } = splitPullRequestKey(key)
   return queryOptions({
     queryKey: qk.pullRequests.detail(host, key),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api(host).GET("/v1/repositories/{id}/pull-requests/{number}", {
           params: { path: { id: repository, number } },
+          signal,
         }),
       ),
   })

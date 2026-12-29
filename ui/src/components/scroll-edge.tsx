@@ -31,11 +31,13 @@ import { cn } from "@/lib/format"
  */
 export function ScrollableTable({
   className,
+  label,
   pinnedEnd = false,
   children,
 }: {
   /** The frame: its radius and border, which differ between the list screens and the panels. */
   className?: string
+  label?: string
   /**
    * The last column is pinned to the trailing edge, so that edge is not faded.
    *
@@ -52,7 +54,9 @@ export function ScrollableTable({
   const scroll = useHorizontalOverflow<HTMLDivElement>()
   return (
     <div className={cn("relative overflow-hidden", className)}>
-      <Table containerRef={scroll.ref}>{children}</Table>
+      <Table containerRef={scroll.ref} aria-label={label}>
+        {children}
+      </Table>
       <ScrollEdge side="start" show={scroll.overflow.start} />
       <ScrollEdge side="end" show={!pinnedEnd && scroll.overflow.end} />
     </div>

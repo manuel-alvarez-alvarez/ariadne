@@ -58,7 +58,7 @@ pub(crate) enum PrCommand {
         #[arg(long)]
         watch: bool,
     },
-    /// Show every field of one open pull request, read off the forge now
+    /// Show every field of one open pull request
     Inspect {
         /// The repository, by id or path
         repo: String,
