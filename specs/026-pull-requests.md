@@ -245,7 +245,7 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     A review session's reply is marked `from_review`. The repository is fetched again, which reads the reply back.
     The current column agent's `reply_comment` answers an inline review comment, the thread of the defect. In the conversation, it answers a comment of the other side once. It may not answer a comment of its own side. A `from_review` comment, a review's own summary, is one of those. It may not answer a comment that its own side already answered in the conversation. The daemon reads the seat (`Seat::Agent`), as for rule 17. A review session is never this seat. The daemon refuses any other conversation reply of the agent with 400, and makes no forge call. A review session keeps its wider reach, into the conversation and a defect's thread alike (029).
     No body the daemon posts on a request's behalf — this reply, `open_pull_request`'s own body, and a review's summary and findings (029) — carries a trailer an agent's skill appends: a `Generated with` footer, a `Co-Authored-By`, or a tool's `Signed-off-by`, and the blank line before it, are stripped before the post.
-17. No session reports readiness. The daemon decides from forge evidence (031 rule 15).
+17. No session reports readiness. The daemon decides from forge evidence (rule 27).
     Comments and replies accept only the request's own sessions. Other sessions receive 403.
 17a. A repository's `auto_merge` setting defaults to false, including existing repositories.
      HTTP repository create, read and update, CLI `--auto-merge`, and Desktop expose it.
@@ -414,12 +414,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
     GitHub reads `mergeable` beside `mergeStateStatus` on both lists and single-request reads.
     For `isDraft: true` with `mergeStateStatus: DRAFT`, `mergeable: MERGEABLE` counts as clean for promotion.
     `CONFLICTING` blocks promotion. Unknown or missing conflict evidence withholds it.
-    Readiness attention still requires a non-draft with a clean merge state (031 rule 15).
     Only the integration login's own request is marked, at most once per head.
     The scheduler remembers successful marks in memory, once per head in its lifetime.
     A refused mark is logged and retried on a later pass without stopping other work.
     After a restart the forge accepts a repeat without changing a non-draft request.
-    The forge restarts checks on the mark. The readiness item waits for fresh evidence.
+    The forge restarts checks on the mark. No attention item follows them (031 rule 15).
     No seat has a draft-mark tool or route.
 ## Acceptance criteria
 

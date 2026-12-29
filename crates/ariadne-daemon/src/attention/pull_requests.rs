@@ -1,10 +1,10 @@
 //! The pull-request producer: a request's next step.
 //!
-//! Three items, each raised from the forge's own evidence of the last fetch
-//! (026) rather than a guess: a review request nobody is assigned to, a
-//! kept request ready to merge from current comment, check and mergeability
-//! evidence for the current head, and a review thread its keeping agent
-//! escalated that no human has settled yet. A request automatic recovery has given
+//! Two items, each raised from the forge's own evidence of the last fetch
+//! (026) rather than a guess: a review request nobody is assigned to, and a
+//! review thread its keeping agent escalated that no human has settled yet.
+//! A request that is ready to merge raises none: `ready_evidence` serves
+//! draft promotion alone. A request automatic recovery has given
 //! up starting a reviewer for (`PullRequestRow::reviewer_given_up_at`) is
 //! `recovery`'s own item (009, 031); this producer never raises a second
 //! one for it, since both would carry the same underlying request.
@@ -36,34 +36,17 @@ pub(crate) async fn items(store: &Store, cache: &LivePulls) -> Result<Vec<Attent
             .as_ref()
             .map(|i| format!("{}/{}", i.owner, i.name))
             .unwrap_or_else(|| pull.repository_id.clone());
-        let active = pull.state == "open" && !pull.draft;
-        let review = if active && pull.role == "reviewer" {
+        let review = if pull.state == "open" && !pull.draft && pull.role == "reviewer" {
             review_start_item(&pull, &repo)
         } else {
             None
         };
-        let ready = if active && (pull.origin_task_id.is_some() || pull.babysit_asked) {
-            let enabled = integration.is_some_and(|i| i.enabled);
-            readiness_item(store, cache, &pull, enabled, &repo).await?
-        } else {
-            None
-        };
-        for (kind, item) in [("review_start", review), ("ready", ready)] {
-            let id = format!("pull_request:{kind}:{}", pull.id);
-            let state = if item.is_some() {
-                if kind == "ready" {
-                    pull.head_sha.as_str()
-                } else {
-                    "active"
-                }
-            } else {
-                ""
-            };
-            let version = store.observe_attention(&id, state).await?;
-            if let Some(mut item) = item {
-                item.occurrence = version.to_string();
-                items.push(item);
-            }
+        let id = format!("pull_request:review_start:{}", pull.id);
+        let state = if review.is_some() { "active" } else { "" };
+        let version = store.observe_attention(&id, state).await?;
+        if let Some(mut item) = review {
+            item.occurrence = version.to_string();
+            items.push(item);
         }
         if pull.state == "open" {
             items.extend(escalated_items(store, cache, &pull, &repo).await?);
@@ -197,36 +180,7 @@ fn review_start_item(pull: &PullRequest, repo: &str) -> Option<AttentionItemDto>
     })
 }
 
-async fn readiness_item(
-    store: &Store,
-    cache: &LivePulls,
-    pull: &PullRequest,
-    integration_enabled: bool,
-    repo: &str,
-) -> Result<Option<AttentionItemDto>> {
-    if !ready_evidence(store, cache, pull, integration_enabled).await? {
-        return Ok(None);
-    }
-    let since = pull.forge_updated_at.clone();
-    Ok(Some(AttentionItemDto {
-        occurrence: String::new(),
-        id: format!("pull_request:ready:{}", pull.id),
-        producer: AttentionProducer::PullRequest,
-        reason: AttentionCause::Unknown,
-        summary: format!(
-            "{} passes every check, and the forge reports it clear to merge.",
-            label(pull, repo)
-        ),
-        required_action: "Merge it yourself: Ariadne gives no approval.".into(),
-        since,
-        affected: vec![subject(pull, repo)],
-        target: AttentionTarget::PullRequest {
-            pull_request_id: pull.id.clone(),
-        },
-    }))
-}
-
-/// Current forge evidence shared by readiness attention and draft promotion.
+/// Current forge evidence for draft promotion (026 rule 27).
 pub(crate) async fn ready_evidence(
     store: &Store,
     cache: &LivePulls,

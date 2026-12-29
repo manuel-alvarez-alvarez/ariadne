@@ -188,8 +188,8 @@ reads behind them ([026](026-pull-requests.md)).
     way it accepts a task's column agent: a request a task keeps is
     refused the ask (rule 1), so no row ever carries both, and the seat
     alone tells the two apart.
-14. No keeper reports readiness. The daemon decides from forge evidence (031 rule 15).
-15. The readiness item covers a hand-kept request with the same evidence as a task-kept request (031 rule 15).
+14. No keeper reports readiness. The daemon decides from forge evidence (026 rule 27).
+15. A hand-kept request that is ready to merge raises no attention item, as a task-kept one raises none (031 rule 15).
 ## Desktop
 
 16. The Pull requests panel offers Start babysit and Stop babysit in the
@@ -219,8 +219,7 @@ reads behind them ([026](026-pull-requests.md)).
 
 - A request of Ariadne's maps to the author role; Dependabot's and another
   person's map to reviewer. A manual ask for each starts a keeper that
-  receives comments and failing-check news, raises readiness attention once
-  backed by forge evidence, and cleans up on merge:
+  receives comments and failing-check news, and cleans up on merge:
   `forge/pulls.rs::tests::an_integrations_author_is_its_author_and_everyone_else_is_a_reviewer`,
   `pull_request_babysit.rs::asking_keeps_a_request_of_mine_by_hand_until_the_merge`,
   `::asking_keeps_a_dependabot_request_until_the_merge`,
@@ -235,7 +234,7 @@ reads behind them ([026](026-pull-requests.md)).
 
 - Asking on a request starts one keeper session, seat `keeper`,
   with `pr-babysit` indexed, its worktree on `ariadne/keep-<id>`; a comment
-  by another login reaches it once; daemon readiness uses forge evidence; and the
+  by another login reaches it once; and the
   merge ends it, with its worktree and its branch gone and the row gone:
   `pull_request_babysit.rs::asking_keeps_a_dependabot_request_until_the_merge`.
 - A babysit ask makes one task with no goal and no orchestrator, in the

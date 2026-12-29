@@ -61,8 +61,7 @@ pub enum AttentionProducer {
     /// A live session's own question, permission, input or error reminder.
     AgentRequest,
     /// `crate::attention::pull_requests` (`ariadne-daemon`): a review
-    /// request nobody is assigned to, or a request a babysitting task has
-    /// confirmed ready to merge.
+    /// request nobody is assigned to, or a review thread an agent escalated.
     PullRequest,
 }
 

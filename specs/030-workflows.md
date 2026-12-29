@@ -422,7 +422,7 @@ every other kebab-case word in it; the wire spells the same gate
     commit remains an ancestor; otherwise it reviews the full current
     diff and does not reuse check evidence that no longer covers it. It
     reads the head again after its fixes. The daemon marks a checked draft ready for review
-    and raises readiness attention from current forge evidence (026 rule 27, 031 rule 15). On
+    from current forge evidence (026 rule 27). On
     merge, it brings the remote base into the checkout — the primary
     checkout, the `Repo:` path of the briefing, as `merge` names it —
     before completing

@@ -817,9 +817,8 @@ impl super::Scheduler {
     /// was flagged with, for the caller that has that row.
     ///
     /// A request that last read ready to merge is deliberately not read
-    /// here any more: whether it still is is the `pull_request` attention
-    /// producer's own call, read fresh off the forge's own evidence every
-    /// time (031) rather than this session's bare `ready` flag, which on
+    /// here any more: no attention item says that a request is ready
+    /// (031 rule 15), and this session's bare `ready` flag on
     /// its own says nothing about a current approval, an open review
     /// comment, a failing check or an unconfirmed mergeability.
     pub(super) async fn keep_waiting_user(

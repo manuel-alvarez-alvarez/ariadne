@@ -113,8 +113,7 @@ more try, verified at the head — a second fix or a reason the code stays
 — and a second rejection goes to you without another reply or fix. It also answers,
 once, a comment of yours on the conversation: it cannot reply twice to
 the same one, and it cannot reply to its own earlier words there. It
-posts no status comment: the daemon readiness item below is how it reaches
-you. A
+posts no status comment. A
 finding that carries a suggestion block the agent accepts is applied as
 given, and rewritten only where it fails to compile or pass; one it does
 not accept keeps the code, with a reply that says why. It **resolves no
@@ -136,7 +135,7 @@ After a rebase it pushes the request's head branch with a lease pinned
 to the tip it fetched.
 It keeps every commit others added. It never force-pushes main.
 The daemon marks your checked draft ready for review automatically.
-It raises readiness attention from current forge evidence: successful checks, clean mergeability and no unanswered comments.
+It promotes from current forge evidence: successful checks, clean mergeability and no unanswered comments.
 Comments reach the keeping agent immediately. A new head from another person also reaches it once.
 A head that matches the agent's worktree is its own push and sends no prompt.
 A review on the same request still receives its new-head round.
@@ -233,7 +232,7 @@ A failed fix gets one `Still there: <what the head shows>.` reply.
 A P2 kept with `Not changed:` is resolved.
 The first P0 or P1 rejection gets one current-head reproduction, or a withdrawal and resolution.
 The second rejection escalates the first comment through `escalate_comment` and gets no further comment.
-You see that thread in [Needs attention](#needs-attention-an-unassigned-review-a-ready-request-an-escalated-thread).
+You see that thread in [Needs attention](#needs-attention-an-unassigned-review-an-escalated-thread).
 Each question gets one sentence. Thanks gets no reply.
 The reviewer leaves threads another login opened.
 
@@ -279,8 +278,8 @@ worktree and no keeper session. A keeper launch or later report clears its
 own item and does not clear a reviewer's item on the same request. It hears
 the same news a task's keeping agent
 does — a comment of the other side, a failed check at final rollup,
-a confirmed base conflict, a `mergeable` that reads `behind`, a merge or a close — replies and fixes the same
-way, and receives daemon readiness attention the same way.
+a confirmed base conflict, a `mergeable` that reads `behind`, a merge or a close — and replies and fixes the same
+way.
 It reports no readiness, marks no draft, posts no status comment and leaves threads open.
 It asks you once about a failure the request did not cause and fixes none. Unlike a self-review,
 which only ends when you stop asking, babysitting also ends on the merge
@@ -297,19 +296,16 @@ thread a session resolves is a review thread it opened itself: on a later
 round, once a push fixed that finding, it replies and resolves it. Every
 thread anyone else opened stays yours to resolve.
 
-## Needs attention: an unassigned review, a ready request, an escalated thread
+## Needs attention: an unassigned review, an escalated thread
 
-The daemon decides readiness from the forge. Three things reach Needs
-attention instead, in `ariadne attention` and the desktop app's attention
+Two things reach Needs
+attention, in `ariadne attention` and the desktop app's attention
 strip, each naming the request's title, its repository, the one action that
 clears it and how long it has waited, and each linking to the request's own
 panel:
 
 - **Review needed** — a request that asks for your review and has no
   review asked yet: see the previous section for starting one by hand.
-- **Ready to merge** — a kept request out of draft, with successful checks, clean mergeability and no unanswered comments.
-  The evidence must be current for its head. The daemon waits for fresh checks after draft promotion.
-  You merge the request yourself.
 - **An escalated thread** — one item for each review thread the keeping
   agent or the reviewer escalated with `escalate_comment`, because the two
   disagree. The item names the thread by its path and its first line, and

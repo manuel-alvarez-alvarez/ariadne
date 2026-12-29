@@ -465,15 +465,6 @@ async fn keep_until_merge(author: &str) {
     })
     .await;
 
-    // Forge evidence backs the report, regardless of who authored the PR.
-    eventually(TIMEOUT, "readiness to reach attention", async || {
-        let list: ariadne_api::attention::AttentionListDto = h.get("/v1/attention").await;
-        list.items
-            .iter()
-            .any(|item| item.id == format!("pull_request:ready:{id}"))
-    })
-    .await;
-
     // The merge takes the keeper session, its worktree and its branch
     // down: nothing keeps the row any more, since no task opened it and
     // no review was ever asked of it.
