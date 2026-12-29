@@ -22,6 +22,11 @@ const SILENCE_AND_ERROR: &str = " AND attention_reason IN (?, ?)";
 /// [`AttentionReason::is_for_the_user`].
 const NOT_OVER_THE_USER: &str = " AND (attention_reason IS NULL OR attention_reason <> ?)";
 
+/// The most relay frames one write of
+/// [`Store::delete_ended_relay_outputs`] takes, so that a large backlog never
+/// holds the write connection for long.
+const RELAY_CLEANUP_BATCH: i64 = 200;
+
 #[derive(Debug, Clone)]
 pub struct NewSession {
     pub goal_id: Option<String>,
@@ -83,23 +88,85 @@ impl Store {
     ) -> Result<bool> {
         sqlx::query("INSERT INTO relay_outputs (session_id, launch_id, seq, frame) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
             .bind(session).bind(launch).bind(seq).bind(frame).execute(self.w()).await?;
-        Ok(!sqlx::query_scalar::<_, bool>("SELECT processed FROM relay_outputs WHERE session_id = ? AND launch_id = ? AND seq = ?")
-            .bind(session).bind(launch).bind(seq).fetch_one(self.r()).await?)
+        // No row: the frame was processed, and the end of its session took it.
+        let processed = sqlx::query_scalar::<_, bool>("SELECT processed FROM relay_outputs WHERE session_id = ? AND launch_id = ? AND seq = ?")
+            .bind(session).bind(launch).bind(seq).fetch_optional(self.r()).await?;
+        Ok(processed == Some(false))
     }
     /// Restore output that the previous daemon stored but did not process.
     pub async fn pending_relay_outputs(&self, session: &str, launch: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar("SELECT frame FROM relay_outputs WHERE session_id = ? AND launch_id = ? AND processed = 0 ORDER BY seq")
             .bind(session).bind(launch).fetch_all(self.r()).await?)
     }
-    /// Mark a frame processed only after its runtime effects are stored.
+    /// Mark a frame processed only after its runtime effects are stored. The
+    /// session can have ended meanwhile, its agent's last frames still being
+    /// handled: no reconnect reads those, so the frame is deleted.
     pub async fn mark_relay_output_processed(
         &self,
         session: &str,
         launch: &str,
         seq: i64,
     ) -> Result<()> {
-        sqlx::query("UPDATE relay_outputs SET processed = 1 WHERE session_id = ? AND launch_id = ? AND seq = ?")
-            .bind(session).bind(launch).bind(seq).execute(self.w()).await?;
+        let ended: Option<bool> = sqlx::query_scalar("UPDATE relay_outputs SET processed = 1 WHERE session_id = ? AND launch_id = ? AND seq = ? RETURNING (SELECT status IN ('exited', 'failed') FROM agent_sessions WHERE id = ?)")
+            .bind(session).bind(launch).bind(seq).bind(session).fetch_optional(self.w()).await?;
+        if ended == Some(true) {
+            sqlx::query(
+                "DELETE FROM relay_outputs WHERE session_id = ? AND launch_id = ? AND seq = ?",
+            )
+            .bind(session)
+            .bind(launch)
+            .bind(seq)
+            .execute(self.w())
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Delete the processed relay frames of every ended session, for the rows
+    /// an earlier daemon left when it kept them. Each write takes a bounded
+    /// batch, and asks again whether the session is still ended: one resumed
+    /// meanwhile keeps the frames of its new launch.
+    pub async fn delete_ended_relay_outputs(&self) -> Result<()> {
+        let ended: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM agent_sessions WHERE status IN ('exited', 'failed')
+                AND EXISTS (SELECT 1 FROM relay_outputs WHERE session_id = agent_sessions.id)",
+        )
+        .fetch_all(self.r())
+        .await?;
+        for session in ended {
+            loop {
+                let deleted = sqlx::query(
+                    "DELETE FROM relay_outputs WHERE rowid IN (
+                         SELECT o.rowid FROM relay_outputs o
+                           JOIN agent_sessions s ON s.id = o.session_id
+                          WHERE o.session_id = ? AND o.processed = 1
+                                AND s.status IN ('exited', 'failed')
+                          LIMIT ?)",
+                )
+                .bind(&session)
+                .bind(RELAY_CLEANUP_BATCH)
+                .execute(self.w())
+                .await?
+                .rows_affected();
+                if deleted < RELAY_CLEANUP_BATCH as u64 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The delete a session's end makes, in the write that ends it, so that no
+    /// reader sees an ended session with processed frames. A frame not yet
+    /// processed goes when it is ([`Store::mark_relay_output_processed`]).
+    async fn delete_processed_relay_outputs_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        session: &str,
+    ) -> Result<()> {
+        sqlx::query("DELETE FROM relay_outputs WHERE session_id = ? AND processed = 1")
+            .bind(session)
+            .execute(&mut **tx)
+            .await?;
         Ok(())
     }
 
@@ -264,6 +331,7 @@ impl Store {
             SessionStatus::Exited | SessionStatus::Failed => Some(now()),
             _ => None,
         };
+        let mut tx = self.w().begin().await?;
         let n = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE agent_sessions SET status = ?, ended_at = COALESCE(?, ended_at)
               WHERE id = ? AND status <> ?{LIVE_STATUSES}
@@ -275,9 +343,13 @@ impl Store {
         .bind(status.as_str())
         .bind(launch)
         .bind(launch)
-        .execute(self.w())
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        if n > 0 && !status.is_live() {
+            Self::delete_processed_relay_outputs_in_tx(&mut tx, id).await?;
+        }
+        tx.commit().await?;
         if n == 0 {
             // Withheld, or no such session: only the second is an error.
             return self.get_session(id).await.map(|_| ());
@@ -344,6 +416,7 @@ impl Store {
             .bind(AttentionReason::WaitingInput.as_str())
             .execute(&mut *tx)
             .await?;
+            Self::delete_processed_relay_outputs_in_tx(&mut tx, id).await?;
         }
         let session: AgentSession =
             Self::fetch_by_in_tx(&mut tx, "session", "agent_sessions", id).await?;
