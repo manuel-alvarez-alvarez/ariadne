@@ -1751,13 +1751,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     pending permission shows no button and keeps the console link. The
     trajectory is read again after each change of the host's attention list.
     The board, the popover and the drawer show the same buttons
-    (`ui/src/features/goals/attention-permissions.test.tsx::draws the same buttons in the popover and in the drawer`). An attention
-    attention items, their loading state and their errors come from each host's
+    (`ui/src/features/goals/attention-permissions.test.tsx::draws the same buttons in the popover and in the drawer`). Attention
+    items, their loading state and their errors come from each host's
     `GET /v1/attention` alone. They read no goal, task or session list, so a
     screen that shows no task list reads none
     (`ui/src/components/app-shell.test.tsx::reads no task, goal or session list on a screen that shows none`).
-    Retry reads the failed host's attention list again
-    (`ui/src/features/goals/attention-header.test.tsx::shows a failed attention read with a Retry that reads it again`). An attention
+    Retry reads again each attention list that failed or is incomplete
+    (`ui/src/features/goals/attention-header.test.tsx::shows a failed attention read with a Retry that reads it again`,
+    `::reads an incomplete attention list again on Retry`). An attention
     error of one host follows rule 75: it names that host and has Retry; the items of the other
     hosts stay and their toasts continue. The first answer of a host raises no
     toast, also for a host that answers late, becomes listed, or comes back: a

@@ -191,7 +191,9 @@ export function useAttention(): Attention {
     readyHosts,
     partial: errors.length > 0 && items.length > 0,
     refetch: () => {
-      for (const result of recovery) if (result.error) void result.refetch()
+      for (const result of recovery) {
+        if (result.error || result.data?.complete === false) void result.refetch()
+      }
     },
   }
 }

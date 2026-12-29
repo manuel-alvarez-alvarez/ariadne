@@ -71,6 +71,19 @@ it("shows a failed attention read with a Retry that reads it again", async () =>
   expect(await screen.findByText("Resource limit reached")).not.toBeNull()
   expect(screen.queryByText(/Could not load attention/)).toBeNull()
 })
+it("reads an incomplete attention list again on Retry", async () => {
+  complete = false
+  const { queryClient } = renderScreen(<AttentionPopover />, { route: "/profiles" })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  fireEvent.click(screen.getByRole("button", { name: /Needs attention/ }))
+  expect(await screen.findByText(/Could not load attention/)).not.toBeNull()
+
+  complete = true
+  recovery = [item()]
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  expect(await screen.findByText("Resource limit reached")).not.toBeNull()
+  expect(screen.queryByText(/Could not load attention/)).toBeNull()
+})
 it("opens the item target, closes on selection, and closes on Escape", async () => {
   recovery = [item()]
   renderScreen(<AttentionPopover />, { route: "/profiles" })
