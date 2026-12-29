@@ -3484,9 +3484,13 @@ content blocks that are not text.
        panel's Start review action beside it, and reads nothing for a request
        Ariadne holds no row of. Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
-       refresh the tree, the open file's diff and the files read, and a
-       pull request's reads follow its detail key, so a session that starts
-       ends the `409`. The keys are `tasks.tree`, `tasks.file`,
+       refresh the tree, the open file's diff and the files read of a task.
+     - A pull request reads its tree, stat, diff and files again when its tab
+       opens, and when the `head_sha` or the base branch of its details
+       changes. No event reads them again: `session_created`,
+       `session_updated` and `pull_requests_changed` read the details, the
+       lists and the explanation. A read that failed is read again on these
+       events, so a session that starts ends the `409`. The keys are `tasks.tree`, `tasks.file`,
        `tasks.diff`, and the same under `pullRequests`, each under the
        detail key.
 133. Explanations (044). The worktree browser of rule 132 explains its change.
@@ -4665,8 +4669,19 @@ content blocks that are not text.
   `::refetches an open unchanged file when the branch head moves`,
   `ui/src/events/dispatch.test.ts::refetches the diff of one file, the tree and each file read when the head moves`,
   `::refetches the diff when the task lands, because it then diffs the merge commit`,
-  `::reads every request again on pull_requests_changed, which carries none`,
-  `::refetches the request a session watches when that session starts or moves, for its session_id`).
+  `::reads every request again on pull_requests_changed, and no worktree`).
+- A session event of a pull request reads its details, the lists and the
+  explanation again, and `pull_requests_changed` reads every one; neither
+  reads a tree, stat, diff or file that has its answer, but each reads a
+  failed one again
+  (`ui/src/events/dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
+  `::reads every request again on pull_requests_changed, and no worktree`,
+  `::reads again a worktree read that failed`).
+- A pull request's Changes tab reads the tree, stat, diff and files again when
+  it opens and when the head or the base moves, and not while both stay
+  (`ui/src/features/pull-requests/pull-request-panel.test.tsx::reads the change once, and not again while its head and base stay`,
+  `::reads the tree, stat, diff and files again when the %s moves`,
+  `::reads the change again when its tab opens again`).
 - The expanded diff carries the tree beside the file, with the filter, each
   file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
   raw view, and one that becomes empty while expanded stays in the dialog

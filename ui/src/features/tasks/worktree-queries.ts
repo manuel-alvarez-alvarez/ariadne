@@ -5,7 +5,9 @@
  * which.
  *
  * Every key hangs off the subject's detail key (`qk.tasks.detail`,
- * `qk.pullRequests.detail`), so an invalidation of the detail reaches them.
+ * `qk.pullRequests.detail`), so an invalidation of the detail reaches them. The
+ * dispatcher leaves a pull request's answered reads out of its own: the
+ * Changes tab reads them again (`pull-request-panel.tsx`).
  * The daemon answers `409` while there is nothing to read yet: a task whose
  * branch does not exist, a request with no review or babysit session.
  */

@@ -36,6 +36,7 @@ import {
   type HostRow,
   LOCAL_HOST,
   type PullRequestDto,
+  qk,
   type Seat,
   type SessionDto,
 } from "@/api"
@@ -273,6 +274,7 @@ function PullRequestChanges({
   onSessionStarted: (seat: Seat, startedOn: Host, started: PullRequestDto) => void
 }) {
   const [starting, setStarting] = useState(false)
+  useReadChangeAgain(pull, host)
   const unavailable = (
     <>
       <EmptyState
@@ -305,6 +307,27 @@ function PullRequestChanges({
       unavailable={unavailable}
     />
   )
+}
+
+/**
+ * The tree, stat, diff and files of the request, read again when the tab
+ * opens and when the head or the base of the request moves. No event reads
+ * them (`dispatch.ts`). A read still under way answers for both.
+ */
+function useReadChangeAgain({ id, head_sha, base_branch }: PullRequestDto, host: Host) {
+  const client = useQueryClient()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a moved head or base is the trigger
+  useEffect(() => {
+    if (!id) return
+    for (const queryKey of [
+      qk.pullRequests.tree(host, id),
+      // The stat too: its key is below the diff's.
+      qk.pullRequests.diff(host, id),
+      qk.pullRequests.file(host, id),
+    ]) {
+      void client.invalidateQueries({ queryKey })
+    }
+  }, [client, host, id, head_sha, base_branch])
 }
 
 /**

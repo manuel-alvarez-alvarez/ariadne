@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-12-05
+updated: 2026-12-29
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -363,7 +363,7 @@ The panel reads the request off the forge by its repository and number. Its head
 Under it are the facts by name — a link to the request on the forge, the repository, the author, the branches, the head, the unanswered comments, the base, what Ariadne does with it, the task that keeps it and each failed check linked to its run — then two tabs: Description, the body rendered as Markdown, and Sessions, the request's review and keeper sessions and the task's keeping agent.
 Picking a session drills into it in the panel, as `?session=` beside `?pr=`, with a way back to the request.
 The panel offers Start review and Stop review on any open request (029), and, on any open request that no task keeps, Start babysit and Stop babysit (032), regardless of its author. Nothing on the screen adds or removes a request.
-`pull_requests_changed` invalidates every pull request key, and the list reads again from its first page; no screen polls.
+`pull_requests_changed` invalidates every pull request list and detail, and the list reads again from its first page; no screen polls. The tree, stat, diff and files of a request follow its head and base instead (015, rule 132).
 A `502` whose body names `forge_error` is not retried: the forge itself refused or rate-limited the daemon's own call, which a quick retry would only repeat, and a request a fetch rate-limits is still answered from its last fetch.
 A row and the panel link to the request's session. The panel shows the failed checks and `behind_base`.
 A session with a `pull_request_id` shows the request's title and a link to its URL in the sessions table Context column and the session panel.
@@ -701,11 +701,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `crates/ariadne-cli/tests/attention.rs::incomplete_json_contains_only_daemon_items_and_their_count`.
 - The Pull requests screen row opens its session and shows the unanswered count:
   `pull-requests-page.test.tsx::opens a request's session panel from its row and shows its unanswered comments`.
-- A session event of a request refetches that request:
-  `dispatch.test.ts::refetches the request a session watches when that session starts or moves, for its session_id`,
+- A session event of a request refetches that request, and not its worktree:
+  `dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
   `::leaves the pull requests alone for a session that watches none`.
-- `pull_requests_changed` reads every request key again:
-  `dispatch.test.ts::reads every request again on pull_requests_changed, which carries none`.
+- `pull_requests_changed` reads every request's lists and details again, and no worktree read that has its answer:
+  `dispatch.test.ts::reads every request again on pull_requests_changed, and no worktree`.
 - The session listing takes `pull_request` in OpenAPI:
   `session_list.rs::the_query_and_the_page_are_in_the_openapi_document`.
 - A `502 forge_error` is never retried, while another `502` still gets its retries:
