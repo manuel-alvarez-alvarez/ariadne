@@ -2,7 +2,8 @@
 
 An AI gateway is a server with an OpenAI-compatible API, such as oMLX on your
 own machine. Give Ariadne its address and a name, and the daemon lists the
-models it has. Ariadne marks the decision models.
+models it has. Ariadne marks the decision models, and runs Claude Code on the
+models that you select.
 
 ## Add a gateway
 
@@ -47,6 +48,44 @@ it a gateway and a model of its own.
 A refresh of the agents on `local` asks the default decision model to [rank
 each unranked model](configuration.md).
 
+## Run Claude Code on a model
+
+Select each model that you want to run as a coding model:
+
+```sh
+ariadne ai-gateway coding add omlx qwen3-coder
+ariadne ai-gateway coding ls omlx
+ariadne ai-gateway coding rm omlx qwen3-coder
+```
+
+Ariadne accepts a chat model: one that the gateway lists with the type `llm` or
+`vlm`, or with no type. The gateway must answer when you add a model. You can
+remove a model while the gateway is down.
+
+The model is then in the catalog of Claude Code as
+`claude-acp:<gateway>/<model>`:
+
+```sh
+ariadne models ls
+ariadne task update <task-id> --model claude-acp:omlx/qwen3-coder
+```
+
+`ariadne agent refresh` reads the gateways again. A gateway that does not
+answer, or that no longer lists the model, has no row in the catalog.
+
+A session on this model starts Claude Code with the settings that
+`omlx launch claude` uses. The gateway must therefore also serve the Anthropic
+API, `/v1/messages`, at the same address. Your Claude login is not used.
+
+- The model has no effort. Its rank is always `local`, and you cannot change it.
+- `ariadne models disable` and `enable` work on it as on any other model.
+- The session does not start when the gateway does not answer, or when the
+  context window is below 49,152 tokens. The error says why.
+- A [switch](resuming-sessions.md) to or from this model starts a new session
+  with a handoff.
+- The [automatic switch](cli.md#exhausted-models-and-automatic-switching) does
+  not choose it, and does not leave it.
+
 ## Change or remove a gateway
 
 ```sh
@@ -90,10 +129,15 @@ The daemon keeps the key in its database and sends it to the gateway as a
 bearer token. No command and no API answer shows it: `ls` prints `set`, or `—`
 for a gateway with no key.
 
+Claude Code has the key in its environment when it runs on a model of the
+gateway. If the agent prints the key, Ariadne shows `[key]` in its place in the
+console, the events and the log.
+
 ## Other hosts
 
-`local` pushes each gateway to every host, with its key. Then it pushes the
-default decision model. Older hosts that lack this route still take the other
+`local` pushes each gateway to every host, with its key and its coding models.
+A host lists a coding model only where the gateway answers from that host and
+has the model. Then `local` pushes the default decision model. Older hosts that lack this route still take the other
 settings. A host that supports the route but lacks the selected gateway
 reports a sync error for the default. Clear the default or select another
 model to let sync finish.

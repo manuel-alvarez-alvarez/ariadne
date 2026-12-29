@@ -12,6 +12,10 @@ pub struct AiGatewayDto {
     pub base_url: String,
     /// Whether the gateway has a key.
     pub api_key_set: bool,
+    /// The ids of the models selected as coding models, in stored order.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub coding_models: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -36,6 +40,17 @@ pub struct UpdateAiGatewayRequest {
     /// Absent keeps the stored key. An empty string clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+}
+
+/// Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetCodingModelsRequest {
+    pub models: Vec<String>,
+    /// Store the list without a read of the gateway. A daemon sets it on the
+    /// list that it pushes to its hosts, because it checked the list itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synced: bool,
 }
 
 /// One model a gateway lists.

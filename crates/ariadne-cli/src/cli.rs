@@ -38,7 +38,7 @@ Examples:
   ariadne attach <id>                      # a session, task or goal id
 ";
 const QUERY_EXAMPLES: &str = "Examples:\n  ariadne query 'sum by (seat) (ariadne_tokens_total)'\n  ariadne query 'rate(ariadne_tokens_total[5m])' --since 6h --step 1m\n  ariadne query up --at 2026-01-01T10:00:00Z --format json";
-const AI_GATEWAY_EXAMPLES: &str = "Examples:\n  ariadne ai-gateway ls\n  ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1\n  ariadne ai-gateway models omlx";
+const AI_GATEWAY_EXAMPLES: &str = "Examples:\n  ariadne ai-gateway ls\n  ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1\n  ariadne ai-gateway models omlx\n  ariadne ai-gateway coding add omlx qwen3-coder";
 const DASHBOARD_EXAMPLES: &str = "Examples:\n  ariadne dashboard ls\n  ariadne dashboard get default\n  ariadne dashboard set mine dashboard.json";
 
 /// What each group's help ends with: what that group is most often asked to
@@ -623,6 +623,9 @@ const LISTINGS: &[&str] = &[
     "pr search",
     "agent ls",
     "agent refresh",
+    "ai-gateway coding add",
+    "ai-gateway coding ls",
+    "ai-gateway coding rm",
     "ai-gateway ls",
     "ai-gateway models",
     "attention",
@@ -642,6 +645,9 @@ const QUIET_OUTPUT: &[&str] = &[
     "agent ls",
     "agent refresh",
     "agent update",
+    "ai-gateway coding add",
+    "ai-gateway coding ls",
+    "ai-gateway coding rm",
     "ai-gateway ls",
     "ai-gateway models",
     "attention",

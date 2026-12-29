@@ -2175,6 +2175,85 @@ async fn a_gateway_key_changed_on_the_host_is_repaired_from_the_digest() {
     local.state.hosts.shutdown().await;
 }
 
+/// The coding models of a gateway on `h`.
+async fn coding_models_on(h: &Harness, name: &str) -> Vec<String> {
+    let row = h.store.get_ai_gateway(name).await;
+    row.map(|row| row.coding_models).unwrap_or_default()
+}
+
+/// The host takes a selection that its own gateway cannot confirm: the address
+/// can mean another machine there. The digest repairs a list that differs.
+#[tokio::test]
+async fn the_coding_models_reach_the_host_and_the_digest_repairs_their_drift() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let mut stub = Listing::start().await;
+    gateway::register(&local, &stub.base_url).await;
+    let route = "/v1/ai-gateways/stub/coding-models";
+    let chosen = vec![gateway::CHAT_MODEL.to_string()];
+    let _: serde_json::Value = local
+        .json(put_json(route, json!({"models": chosen})), StatusCode::OK)
+        .await;
+    stub.stop().await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(coding_models_on(&far, "stub").await, chosen);
+
+    spy.forget();
+    far.store
+        .set_ai_gateway_coding_models("stub", &[])
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the coding models repaired", || async {
+        coding_models_on(&far, "stub").await == chosen
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(
+        spy.writes(),
+        ["PUT /v1/ai-gateways/stub", &format!("PUT {route}")]
+    );
+
+    let _: serde_json::Value = local
+        .json(put_json(route, json!({"models": []})), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the coding models cleared on the host", || async {
+        coding_models_on(&far, "stub").await.is_empty()
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_host_that_lacks_the_coding_models_route_takes_the_other_settings() {
+    let (far, spy, local, _dir) = spied(Digest::WithoutCodingModels, RUNS_OUT / 10).await;
+    local
+        .store
+        .create_ai_gateway("omlx", "http://127.0.0.1:8000/v1", Some("s3cret"))
+        .await
+        .unwrap();
+    local
+        .store
+        .set_ai_gateway_coding_models("omlx", &["chat".into()])
+        .await
+        .unwrap();
+    create_workflow(&local, "shared-flow", "mine").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(
+        gateway_on(&far, "omlx").await,
+        Some(("http://127.0.0.1:8000/v1".into(), Some("s3cret".into())))
+    );
+    assert!(workflow_on(&far, "shared-flow").await.is_some());
+    // The next digest finds no drift, so nothing is written again.
+    spy.forget();
+    eventually(TIMEOUT, "another digest read", || async {
+        spy.count("GET /v1/sync/digest") > 1
+    })
+    .await;
+    assert_eq!(spy.writes(), [] as [&str; 0]);
+    local.state.hosts.shutdown().await;
+}
+
 /// `ai_failure_diagnosis` is portable, and the host applies it live.
 #[tokio::test]
 async fn ai_failure_diagnosis_reaches_the_host_and_applies_there() {
@@ -3180,6 +3259,8 @@ enum Digest {
     Real,
     /// A host with the current digest format that predates the default decision model.
     WithoutDecisionModel,
+    /// A host that predates the coding models of a gateway.
+    WithoutCodingModels,
     /// A host that has no such route.
     Missing,
     /// A host whose digest has a format this daemon does not know.
@@ -3312,6 +3393,10 @@ async fn spied_retrying(
                 if path == "/v1/decision-model" && matches!(digest, Digest::WithoutDecisionModel) {
                     return StatusCode::NOT_FOUND.into_response();
                 }
+                if path.ends_with("/coding-models") && matches!(digest, Digest::WithoutCodingModels)
+                {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
                 if path == "/v1/sync/digest" {
                     match digest {
                         Digest::Real => {}
@@ -3322,7 +3407,7 @@ async fn spied_retrying(
                             )
                             .into_response();
                         }
-                        Digest::WithoutDecisionModel => {
+                        Digest::WithoutDecisionModel | Digest::WithoutCodingModels => {
                             let mut request = request;
                             request
                                 .headers_mut()
@@ -3334,7 +3419,11 @@ async fn spied_retrying(
                                 .unwrap();
                             let mut answer: ariadne_api::hosts::SyncDigestDto =
                                 serde_json::from_slice(&body).unwrap();
-                            assert!(answer.items.remove("decision_model").is_some());
+                            let gone = match digest {
+                                Digest::WithoutDecisionModel => "decision_model",
+                                _ => "coding_models:",
+                            };
+                            answer.items.retain(|key, _| !key.starts_with(gone));
                             return axum::Json(answer).into_response();
                         }
                     }
@@ -3958,6 +4047,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
         "model_disabled:other-model",
         "dashboard:",
         "ai_gateway:omlx",
+        "coding_models:omlx",
         "decision_model",
         "tunnel",
         "ai",
@@ -4715,6 +4805,13 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
 /// longer than any wait of a test: only a wake-up can reach the host in time.
 async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDir, tempfile::TempDir)
 {
+    far_agent_and_slow_local("remote-only").await
+}
+
+/// [`far_with_models_and_slow_local`], with the agent of the host named.
+async fn far_agent_and_slow_local(
+    agent: &str,
+) -> (Harness, Harness, tempfile::TempDir, tempfile::TempDir) {
     let stub_dir = tempfile::tempdir().unwrap();
     let mut offer = crate::common::acp::script();
     offer["config_options"] = json!([{
@@ -4727,10 +4824,10 @@ async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDi
     }]);
     let stub = crate::common::acp::stub_acp_agent(stub_dir.path(), offer);
     let far = harness()
-        .home(crate::common::acp::registry_home_as(&stub, "remote-only"))
+        .home(crate::common::acp::registry_home_as(&stub, agent))
         .discover_agents()
         .await;
-    crate::common::acp::discovery_accepted(&far, &stub, "remote-only").await;
+    crate::common::acp::discovery_accepted(&far, &stub, agent).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     serve(&far, listener);
@@ -4812,6 +4909,62 @@ async fn a_model_only_a_ready_host_carries_is_written_and_synced_at_once() {
             .any(|m| m.id == model && m.enabled && m.rank.is_some_and(|r| r.as_str() == "fast"))
     })
     .await;
+}
+
+/// A gateway that only the host has gives rows that only the host lists. Their
+/// rank is fixed here too, and the switch works.
+#[tokio::test]
+async fn a_gateway_row_that_only_a_ready_host_lists_takes_no_rank() {
+    let (far, local, _dir, _stub) = far_agent_and_slow_local("claude-acp").await;
+    let gateway = Listing::start().await;
+    gateway::register(&far, &gateway.base_url).await;
+    let _: serde_json::Value = far
+        .json(
+            put_json(
+                "/v1/ai-gateways/stub/coding-models",
+                json!({"models": [gateway::CHAT_MODEL]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    let row = "claude-acp:stub/chat-stub";
+    for request in [
+        put_json("/v1/models/rank", json!({"id": row, "rank": "fast"})),
+        put_json(
+            "/v1/models/batch",
+            json!({"models": [{"id": "claude-acp:remote-model", "rank": "fast"},
+                              {"id": row, "rank": "fast"}]}),
+        ),
+        put_json(
+            "/v1/models/batch",
+            json!({"models": [{"id": row, "rank": null}]}),
+        ),
+    ] {
+        let error = local.error(request, StatusCode::CONFLICT).await;
+        assert_eq!(error.error.code, "model_rank_fixed");
+    }
+    let ranks = local.store.model_ranks().await.unwrap();
+    assert!(!ranks.contains_key(row), "{ranks:?}");
+    assert!(!ranks.contains_key("claude-acp:remote-model"), "{ranks:?}");
+    let answer: serde_json::Value = local
+        .json(
+            put_json(
+                "/v1/models/batch",
+                json!({"models": [{"id": row, "enabled": false}]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        answer["models"],
+        json!([{"id": row, "enabled": false, "rank": "local"}])
+    );
 }
 
 /// Neither `local` nor a ready host carries the model or the agent: 404 and

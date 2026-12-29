@@ -304,6 +304,7 @@ mod tests {
 
     fn model(id: &str, agent_id: &str) -> ModelDto {
         ModelDto {
+            gateway: None,
             id: id.to_string(),
             agent_id: agent_id.to_string(),
             description: None,
@@ -392,6 +393,7 @@ mod tests {
     fn fixture() -> Vec<ModelDto> {
         vec![
             ModelDto {
+                gateway: None,
                 id: "codex-acp:gpt-5.6-luna".into(),
                 agent_id: "codex-acp".into(),
                 description: Some("balanced coding model".into()),
@@ -413,6 +415,7 @@ mod tests {
             // Turned off, which is the one thing a row says whatever the
             // terminal is wide enough for.
             ModelDto {
+                gateway: None,
                 enabled: false,
                 ..model("opencode-acp:llama3", "opencode-acp")
             },

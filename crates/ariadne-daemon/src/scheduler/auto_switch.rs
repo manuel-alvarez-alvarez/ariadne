@@ -317,9 +317,19 @@ async fn switch_target(
     session: &AgentSession,
     used: &HashSet<String>,
 ) -> Result<Option<String>> {
+    // A model of an AI gateway has the rank `local`, whatever is stored.
+    if launcher
+        .registry
+        .gateway_of(&session.model)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
     let ranks = store.model_ranks().await?;
     let disabled = store.disabled_models().await?;
-    let models = launcher.registry.models().await;
+    let mut models = launcher.registry.models().await;
+    models.retain(|model| model.gateway.is_none());
     Ok(ranked_target(
         &session.model,
         &ranks,
@@ -389,6 +399,7 @@ mod tests {
             efforts: Vec::new(),
             enabled: true,
             rank: None,
+            gateway: None,
         }
     }
 
