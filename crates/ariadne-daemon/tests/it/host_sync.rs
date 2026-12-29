@@ -18,7 +18,7 @@ use ariadne_api::hosts::{
     SyncState,
 };
 use ariadne_api::permissions::{
-    AiPermissionsState, AiPermissionsStatusDto, LearnedPermissionsResponse,
+    AiModelSource, AiPermissionsState, AiPermissionsStatusDto, LearnedPermissionsResponse,
 };
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillDto;
@@ -399,6 +399,102 @@ async fn the_whole_ai_choice_reaches_the_host_after_its_gateway() {
         !ai.enabled && ai.model.is_none() && ai.gateway.as_deref() == Some("stub")
     })
     .await;
+}
+
+/// The default reaches a host that uses it, and the host's status follows each
+/// change of it.
+#[tokio::test]
+async fn a_host_that_uses_the_default_follows_its_changes() {
+    let stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::register(&local, &stub.base_url).await;
+    gateway::set_default(&local, Some(gateway::MODEL)).await;
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json("/v1/permissions/ai", json!({"enabled": true})),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+    assert_eq!(ai.state, AiPermissionsState::Ready, "{ai:?}");
+    assert_eq!((ai.gateway, ai.model), (None, None));
+    assert_eq!(ai.in_use.unwrap().source, AiModelSource::Default);
+
+    let mut events = far.bus.subscribe();
+    gateway::set_default(&local, None).await;
+    let published = next_event(&mut events, |e| e.event.kind() == "ai_permissions_updated").await;
+    let DomainEvent::AiPermissionsUpdated(published) = published.event else {
+        unreachable!()
+    };
+    assert_eq!(published.in_use, None);
+    assert_eq!(published.state, AiPermissionsState::Unavailable);
+}
+
+/// A host that has the model on takes a selection cleared with no default,
+/// and is `unavailable` as `local` is.
+#[tokio::test]
+async fn a_host_that_is_on_takes_a_selection_cleared_with_no_default() {
+    let stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json(
+                "/v1/permissions/ai",
+                json!({"gateway": null, "model": null}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    eventually(TIMEOUT, "the cleared selection on the host", || async {
+        let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+        ai.enabled
+            && ai.model.is_none()
+            && ai.gateway.is_none()
+            && ai.state == AiPermissionsState::Unavailable
+    })
+    .await;
+    until_in_sync(&local).await;
+}
+
+/// A host that has the model on takes a cleared selection though the default
+/// cannot answer there, and is `unavailable`.
+#[tokio::test]
+async fn a_host_that_is_on_takes_a_clear_to_a_default_that_cannot_answer() {
+    let mut stub = Listing::start().await;
+    let (far, local, _dir) = far_and_local().await;
+    gateway::select(&local, &stub.base_url).await;
+    gateway::set_default(&local, Some(gateway::MODEL)).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    stub.stop().await;
+
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json(
+                "/v1/permissions/ai",
+                json!({"gateway": null, "model": null}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    eventually(TIMEOUT, "the cleared selection on the host", || async {
+        let ai: AiPermissionsStatusDto = far.get("/v1/permissions/ai").await;
+        ai.enabled
+            && ai.model.is_none()
+            && ai.gateway.is_none()
+            && ai.in_use.map(|used| used.source) == Some(AiModelSource::Default)
+            && ai.state == AiPermissionsState::Unavailable
+    })
+    .await;
+    until_in_sync(&local).await;
 }
 
 /// A host that cannot turn the model on says why in its sync, keeps its own

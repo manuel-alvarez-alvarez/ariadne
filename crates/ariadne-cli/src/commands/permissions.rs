@@ -56,7 +56,7 @@ pub(crate) enum AiPermissionsCommand {
     Disable,
     /// Choose the gateway and the model, or change the decision thresholds
     #[command(group = clap::ArgGroup::new("ai-set")
-        .args(["gateway", "model", "allow_threshold", "deny_threshold"])
+        .args(["gateway", "model", "use_default", "allow_threshold", "deny_threshold"])
         .required(true)
         .multiple(true))]
     Set {
@@ -66,6 +66,10 @@ pub(crate) enum AiPermissionsCommand {
         /// The decision model of that gateway (see `ariadne ai-gateway models`)
         #[arg(long, value_name = "ID")]
         model: Option<String>,
+        /// Clear the own gateway and model, and ask the default decision model
+        /// (see `ariadne ai-gateway default`)
+        #[arg(long, conflicts_with_all = ["gateway", "model"])]
+        use_default: bool,
         /// Allow danger at or below this value, 0 to 1
         #[arg(long, value_parser = parse_threshold)]
         allow_threshold: Option<f64>,
@@ -273,6 +277,7 @@ async fn run_ai(client: &Client, cmd: AiPermissionsCommand, format: Format) -> R
         AiPermissionsCommand::Set {
             gateway,
             model,
+            use_default,
             allow_threshold,
             deny_threshold,
         } => {
@@ -282,8 +287,14 @@ async fn run_ai(client: &Client, cmd: AiPermissionsCommand, format: Format) -> R
                     enabled: None,
                     allow_threshold,
                     deny_threshold,
-                    gateway: gateway.map(Some),
-                    model: model.map(Some),
+                    gateway: match use_default {
+                        true => Some(None),
+                        false => gateway.map(Some),
+                    },
+                    model: match use_default {
+                        true => Some(None),
+                        false => model.map(Some),
+                    },
                 },
                 format,
             )
@@ -363,10 +374,15 @@ fn one_line(status: &AiPermissionsStatusDto) -> String {
 
 /// `show`'s key/value block: every field of the status.
 fn fields(status: &AiPermissionsStatusDto) -> Vec<(&'static str, Kv)> {
+    // The model in use, or the part of an own selection where there is none.
+    let used = status.in_use.as_ref();
+    let gateway = used.map_or(status.gateway.as_deref(), |used| Some(&used.gateway));
+    let model = used.map_or(status.model.as_deref(), |used| Some(&used.model));
     vec![
         ("enabled", yes_no(status.enabled, "no").into()),
-        ("gateway", dash(status.gateway.as_deref()).into()),
-        ("model", dash(status.model.as_deref()).into()),
+        ("gateway", dash(gateway).into()),
+        ("model", dash(model).into()),
+        ("source", dash(used.map(|used| used.source.as_str())).into()),
         ("state", Kv::status(status.state.as_str())),
         ("reason", dash(status.unavailable_reason.as_deref()).into()),
         ("allow threshold", status.allow_threshold.to_string().into()),
@@ -398,7 +414,7 @@ mod tests {
     use serde_json::json;
 
     use ariadne_api::error::ErrorBody;
-    use ariadne_api::permissions::AiPermissionsState;
+    use ariadne_api::permissions::{AiModelInUseDto, AiModelSource, AiPermissionsState};
     use ariadne_client::ClientError;
 
     fn status(state: AiPermissionsState) -> AiPermissionsStatusDto {
@@ -408,6 +424,11 @@ mod tests {
             deny_threshold: 0.8,
             gateway: Some("omlx".into()),
             model: Some("d3-ultra".into()),
+            in_use: Some(AiModelInUseDto {
+                gateway: "omlx".into(),
+                model: "d3-ultra".into(),
+                source: AiModelSource::Own,
+            }),
             state,
             unavailable_reason: None,
         }
@@ -695,16 +716,34 @@ mod tests {
                 unavailable_reason: Some("AI gateway omlx does not exist".into()),
                 ..status(AiPermissionsState::Unavailable)
             }),
-            "enabled          yes\ngateway          omlx\nmodel            d3-ultra\nstate            ✗ unavailable\nreason           AI gateway omlx does not exist\nallow threshold  0.2\ndeny threshold   0.8"
+            "enabled          yes\ngateway          omlx\nmodel            d3-ultra\nsource           own\nstate            ✗ unavailable\nreason           AI gateway omlx does not exist\nallow threshold  0.2\ndeny threshold   0.8"
         );
         let unset = shown(&AiPermissionsStatusDto {
             enabled: false,
             gateway: None,
             model: None,
+            in_use: None,
             ..status(AiPermissionsState::Disabled)
         });
         assert!(unset.contains("gateway          -"), "{unset}");
         assert!(unset.contains("reason           -"), "{unset}");
+        assert!(unset.contains("source           -"), "{unset}");
+        let default = shown(&AiPermissionsStatusDto {
+            gateway: None,
+            model: None,
+            in_use: Some(AiModelInUseDto {
+                gateway: "lab".into(),
+                model: "d3-lab".into(),
+                source: AiModelSource::Default,
+            }),
+            ..status(AiPermissionsState::Ready)
+        });
+        assert!(
+            default.contains(
+                "gateway          lab\nmodel            d3-lab\nsource           default"
+            ),
+            "{default}"
+        );
     }
 
     /// The line a change ends on says why a model that is on cannot answer.
@@ -826,6 +865,7 @@ mod tests {
                 model: Some("d3-ultra".into()),
                 allow_threshold: None,
                 deny_threshold: None,
+                use_default: false,
             }),
             Format::Json,
         )
@@ -836,6 +876,32 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap()[0],
             json!({"gateway": "omlx", "model": "d3-ultra"})
+        );
+    }
+
+    /// `set --use-default` clears the own selection and nothing else.
+    #[tokio::test]
+    async fn set_use_default_clears_the_gateway_and_the_model() {
+        let (client, server, seen) = capturing_put().await;
+
+        run(
+            &client,
+            PermissionsCommand::Ai(AiPermissionsCommand::Set {
+                gateway: None,
+                model: None,
+                allow_threshold: None,
+                deny_threshold: None,
+                use_default: true,
+            }),
+            Format::Json,
+        )
+        .await
+        .unwrap();
+        server.abort();
+
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            json!({"gateway": null, "model": null})
         );
     }
 
@@ -851,6 +917,7 @@ mod tests {
                 deny_threshold: Some(0.8),
                 gateway: None,
                 model: None,
+                use_default: false,
             }),
             Format::Json,
         )
@@ -887,6 +954,7 @@ mod tests {
                 deny_threshold: Some(0.8),
                 gateway: None,
                 model: None,
+                use_default: false,
             }),
             Format::Table,
         )

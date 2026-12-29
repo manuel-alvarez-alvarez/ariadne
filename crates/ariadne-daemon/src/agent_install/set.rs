@@ -344,14 +344,20 @@ impl AgentRegistry {
         Ok(())
     }
 
+    /// Whether a source manages this host: it read the digest or pushed a
+    /// set within `Timeouts::agent_managed` (043, rule 60).
+    pub(crate) fn source_manages(&self) -> bool {
+        let managed = self.timeouts.agent_managed;
+        self.contact().is_some_and(|at| at.elapsed() < managed)
+    }
+
     /// The set, for a command of the user on `id`, or the refusal where a
     /// source manages this host. Held, no source can send another one.
     pub(super) async fn own_agents(&self, id: &str) -> Result<AsyncGuard<'_, Saved>, Refusal> {
         let saved = self.set.saved.lock().await;
-        let managed = self.timeouts.agent_managed;
-        match *self.contact() {
-            Some(at) if at.elapsed() < managed => Err(Refusal::Managed(id.to_string())),
-            _ => Ok(saved),
+        match self.source_manages() {
+            true => Err(Refusal::Managed(id.to_string())),
+            false => Ok(saved),
         }
     }
 

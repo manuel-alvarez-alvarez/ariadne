@@ -246,8 +246,9 @@ host's own API:
   whose repository has no checkout there is not pushed, and
   `sync.skipped_permissions` counts it.
 - the AI permission settings: on or off, the thresholds, the gateway and the
-  model. They go after the AI gateways. A host that cannot reach the model
-  refuses them and shows the reason, and the daemon tries again.
+  model. They go after the AI gateways. A host that is off and cannot reach the
+  model refuses them and shows the reason, and the daemon tries again. A host
+  that is on takes them, and shows `unavailable`.
 - the settings of each repository the host has a checkout of: the default
   workflow, the base branch, the description, the permission mode and
   whether the forge integration is on.
@@ -418,6 +419,19 @@ installed agent that the index has a newer version of gets an
 and its fetch time in one row. A failed download or refused document logs a
 warning and keeps that row. Refresh still probes the agents and returns the
 agent list.
+
+On `local`, with a [default decision
+model](ai-gateways.md#choose-the-default-decision-model), the refresh then
+ranks each model that has no rank:
+
+- It asks about the models of `local` and of each ready host.
+- The answer is `fast`, `balanced` or `frontier`. Only you can set `local`.
+- A model stays unranked when the call fails or the answer is invalid.
+- The ranking stops after 10 seconds, and the refresh still succeeds.
+
+The hosts receive the new ranks. A new rank replaces a host's own rank that
+`local` could not read. A refresh on another host and a daemon start rank
+nothing.
 
 Startup downloads nothing. It uses the kept index only when its fetch time
 is after the snapshot date at midnight UTC. Otherwise, it uses the shipped

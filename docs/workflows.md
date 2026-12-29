@@ -125,7 +125,9 @@ own can take either name.
 You pick the model and the skills beside the column's own skill when you
 ask. The ranks decide which models an ask accepts. A model you ranked outside
 the band, or never ranked, is refused with a 400 that names the band. Rank a
-model on the Agents screen or with `ariadne models rank` first. A task
+model on the Agents screen or with `ariadne models rank` first. With a
+[default decision model](ai-gateways.md#choose-the-default-decision-model), a
+refresh of the agents ranks each unranked model for you. A task
 already open keeps the band it started with.
 
 Asking again on a request that has an open task for that operation keeps the

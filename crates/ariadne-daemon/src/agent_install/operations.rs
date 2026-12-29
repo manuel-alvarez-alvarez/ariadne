@@ -41,6 +41,8 @@ struct State {
     claimed: HashMap<String, Option<Work>>,
     /// What each agent shows: the operation that runs or that failed last.
     shown: BTreeMap<String, AgentOperationDto>,
+    /// Counts each start and each end of an operation.
+    turns: u64,
 }
 
 /// The version that an operation installs, and what stops that operation
@@ -58,6 +60,11 @@ impl Operations {
     /// Ready once the daemon stops.
     pub(crate) async fn stopped(&self) {
         self.stop.cancelled().await;
+    }
+
+    /// The same value twice says that no operation started or ended between.
+    pub(crate) fn turns(&self) -> u64 {
+        self.state().turns
     }
 
     pub(crate) fn shown(&self) -> BTreeMap<String, AgentOperationDto> {
@@ -123,6 +130,7 @@ impl Claim {
         let id = std::mem::take(&mut self.id);
         let mut state = self.operations.state();
         state.claimed.remove(&id);
+        state.turns += 1;
         match failed {
             None => {
                 state.shown.remove(&id);
@@ -381,6 +389,7 @@ impl AgentRegistry {
                 stop: stop.clone(),
             };
             state.claimed.insert(agent.id.clone(), Some(work));
+            state.turns += 1;
             state.shown.insert(
                 agent.id.clone(),
                 AgentOperationDto {

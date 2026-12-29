@@ -18,7 +18,9 @@ use ariadne_store::{AgentPin, AgentSession, EventFilter, Store, Task};
 
 use crate::common::acp::{discovery_accepted, script, stub_acp_agent};
 use crate::common::gateway;
+use crate::common::put_json;
 use crate::common::{Harness, HarnessBuilder, QUIET, TIMEOUT, eventually, harness, test_pin};
+use axum::http::StatusCode;
 
 /// Start the agent of the task's first column and hand it a first prompt, the
 /// way the scheduler briefs a column's agent once it is up: the launch itself
@@ -211,9 +213,19 @@ async fn world(
         ai_failure_diagnosis,
         server,
         harness().timeouts(Timeouts::default()),
-        true,
+        Selection::Own,
     )
     .await
+}
+
+/// How [`world_with`] turns the AI permission model on.
+enum Selection {
+    /// Off, with no model.
+    Off,
+    /// On, with a selection of its own.
+    Own,
+    /// On, with no selection of its own and a default decision model.
+    Default,
 }
 
 /// [`world`], with a configurable harness and AI permission model. Without
@@ -223,7 +235,7 @@ async fn world_with(
     ai_failure_diagnosis: bool,
     server: &ModelServer,
     builder: HarnessBuilder,
-    ai_permissions_enabled: bool,
+    selection: Selection,
 ) -> (Harness, AgentSession) {
     let root = tempfile::tempdir().unwrap();
     let agent_dir = root.path().join("agent");
@@ -243,8 +255,19 @@ async fn world_with(
     let h = builder.home(home).discover_agents().await;
     discovery_accepted(&h, &agent, "stub").await;
 
-    if ai_permissions_enabled {
-        gateway::select(&h, &server.base_url).await;
+    match selection {
+        Selection::Off => {}
+        Selection::Own => gateway::select(&h, &server.base_url).await,
+        Selection::Default => {
+            gateway::register(&h, &server.base_url).await;
+            gateway::set_default(&h, Some(gateway::MODEL)).await;
+            let _: Value = h
+                .json(
+                    put_json("/v1/permissions/ai", json!({"enabled": true})),
+                    StatusCode::OK,
+                )
+                .await;
+        }
     }
 
     h.git_repo("repo");
@@ -436,7 +459,7 @@ async fn no_selected_model_produces_no_diagnosis() {
         true,
         &server,
         harness().timeouts(Timeouts::default()),
-        /* ai_permissions_enabled */ false,
+        Selection::Off,
     )
     .await;
 
@@ -450,6 +473,31 @@ async fn no_selected_model_produces_no_diagnosis() {
             .is_empty()
     );
     assert!(server.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_diagnosis_with_no_own_selection_asks_the_default_decision_model() {
+    let server = ModelServer::answer(
+        "exhausted",
+        json!({"exhausted": 1.0, "temporary": 0.0, "auth_config": 0.0, "task_error": 0.0, "insufficient": 0.0}),
+    )
+    .await;
+    let (h, agent) = world_with(
+        quota_error(),
+        true,
+        &server,
+        harness().timeouts(Timeouts::default()),
+        Selection::Default,
+    )
+    .await;
+
+    eventually(TIMEOUT, "the advisory diagnosis to arrive", || async {
+        !events_of(&h, &agent.id, "session.diagnosis")
+            .await
+            .is_empty()
+    })
+    .await;
+    assert_eq!(server.requests.lock().unwrap()[0]["model"], gateway::MODEL);
 }
 
 /// At most one diagnosis request runs at a time: a second failed session,
@@ -574,7 +622,7 @@ async fn a_diagnosis_that_runs_past_its_bound_times_out_and_produces_none() {
         harness()
             .timeouts(Timeouts::default())
             .failure_diagnosis_deadline(deadline.clone()),
-        true,
+        Selection::Own,
     )
     .await;
 
