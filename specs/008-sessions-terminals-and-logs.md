@@ -609,7 +609,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - A value shows as current when the agent confirms it.
 
 72. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
-    Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event of the session.
+    Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event since the last `session.login_resolved`.
     The console reads the reason from `GET /v1/events` (012) about each second while the view shows.
     Each terminal method shows its name, its description, the host of the session and its whole command. No key and no click runs it.
     The numbered options are the last rows: each agent method, then `Retry`. The first option is picked at the start.
@@ -617,7 +617,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     With text in the box, the keys keep their input meaning. A pending permission or a question takes its keys first.
     A key acts only while the picked option is in view. Else the key only returns the transcript to its end.
     An agent method sends `POST /v1/sessions/{id}/console/login` with its `method_id`. `Retry` sends a null `method_id`.
-    After a request, the view says `the login request is sent` until a newer report comes.
+    After the daemon accepts a request, the view says `the login request is sent` until a newer report comes.
+    A refused request keeps the notice of an earlier one.
     A failed login shows the new reason, and a refused request shows its error as a notice. The methods stay on the screen.
     The view closes when the session state has no login.
     The CLI console and the daemon terminal console both show it.
@@ -627,7 +628,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - A terminal method is no option: `::a_terminal_method_is_no_option_and_no_key_starts_it`.
     - The retry: `::retry_sends_the_login_request_with_no_method`.
     - Typed text: `::enter_with_typed_text_sends_the_prompt_and_starts_no_login`.
-    - A key out of view: `::a_key_acts_on_no_login_option_out_of_view`.
+    - A key out of view: `::a_key_acts_on_no_login_option_out_of_view`, `::the_new_lines_sign_over_the_picked_login_option_stops_its_key`.
+    - Fewer methods: `::enter_starts_the_shown_option_after_the_methods_shrink`.
+    - A question first: `::enter_on_a_question_still_read_starts_no_login`, `::an_open_question_takes_its_digits_during_a_login`.
+    - A resolved login: `::a_login_report_from_before_a_resolved_login_is_not_current`.
+    - The notice: `::a_login_before_the_first_report_keeps_the_sent_notice`, `::a_refused_second_login_keeps_the_sent_notice`.
     - A failure: `::a_failed_login_shows_the_reason_and_keeps_the_methods`, `::a_refused_login_shows_the_reason_and_keeps_the_methods`.
     - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
     - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.

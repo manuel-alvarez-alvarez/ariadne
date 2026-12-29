@@ -2279,12 +2279,12 @@ where
                         app.failed(&reason);
                     }
                 }
-                Action::Login(method_id) => {
-                    app.login_sent();
-                    if let Err(reason) = host.login(method_id).await {
-                        app.login_refused(&reason);
-                    }
-                }
+                // A refused request leaves an earlier one as it is, and
+                // the methods on the screen.
+                Action::Login(method_id) => match host.login(method_id).await {
+                    Ok(()) => app.login_sent(),
+                    Err(reason) => app.failed(&reason),
+                },
                 Action::Choose { option_id, value } => {
                     if let Err(reason) = host.choose(option_id, value).await {
                         app.failed(&reason);

@@ -238,6 +238,10 @@ struct Stub {
     logins: Arc<Mutex<Vec<Option<String>>>>,
     /// The reason that the next login attempt fails with.
     login_fails: Option<String>,
+    /// Where set, the first read of the login report ends only after a login.
+    report_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Whether each login after the first one is refused.
+    refuses_second_login: bool,
     refuses: bool,
     /// Whether a read that asks for raw fails.
     raw_fails: bool,
@@ -261,8 +265,15 @@ impl Host for Stub {
     }
 
     async fn login(&self, method_id: Option<String>) -> Result<(), String> {
-        self.logins.lock().unwrap().push(method_id);
-        match self.refuses {
+        let second = {
+            let mut logins = self.logins.lock().unwrap();
+            logins.push(method_id);
+            logins.len() > 1
+        };
+        if let Some(gate) = &self.report_gate {
+            gate.notify_one();
+        }
+        match self.refuses || (second && self.refuses_second_login) {
             true => Err("a login attempt is in progress".into()),
             false => Ok(()),
         }
@@ -270,6 +281,9 @@ impl Host for Stub {
 
     async fn login_report(&self) -> Result<Option<LoginReport>, String> {
         let attempted = !self.logins.lock().unwrap().is_empty();
+        if let Some(gate) = self.report_gate.as_ref().filter(|_| !attempted) {
+            gate.notified().await;
+        }
         Ok(match (&self.login_fails, attempted) {
             (Some(reason), true) => Some(LoginReport {
                 id: "e2".into(),
@@ -11114,4 +11128,140 @@ fn an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason() {
     );
     press(&mut app, KeyCode::Esc);
     assert_eq!(count(&draw(&app, 80, 20), "refused"), 0);
+}
+
+#[test]
+fn a_login_report_from_before_a_resolved_login_is_not_current() {
+    let event = |id: &str, kind: &str| {
+        serde_json::from_value(json!({
+            "id": id, "session_id": "s1", "task_id": null, "kind": kind,
+            "payload": {"reason": "old"}, "summary": "",
+            "created_at": "2026-11-27T10:00:00Z"
+        }))
+        .unwrap()
+    };
+    let events = [
+        event("e2", "session.login_resolved"),
+        event("e1", "session.login_required"),
+    ];
+    assert_eq!(login_report(&events), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_before_the_first_report_keeps_the_sent_notice() {
+    let mut stub = Stub {
+        report_gate: Some(Arc::default()),
+        ..Stub::default()
+    };
+    let screen = after_a_login(&mut stub).await;
+    assert_eq!(count(&screen, "Authentication required"), 1, "{screen:#?}");
+    assert_eq!(
+        count(&screen, "the login request is sent"),
+        1,
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_second_login_keeps_the_sent_notice() {
+    let mut stub = Stub {
+        refuses_second_login: true,
+        ..Stub::default()
+    };
+    let events = vec![key(KeyCode::Enter), key(KeyCode::Enter)];
+    let screen = login_screen(&mut stub, events).await;
+    assert_eq!(
+        count(&screen, "a login attempt is in progress"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(
+        count(&screen, "the login request is sent"),
+        1,
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn the_new_lines_sign_over_the_picked_login_option_stops_its_key() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    draw(&app, WIDTH, 10);
+    app.event(wheel(MouseEventKind::ScrollUp));
+    let before = draw(&app, WIDTH, 10);
+    assert_eq!(count(&before, "1. Browser"), 1, "{before:#?}");
+
+    let mut session = login_snapshot().session;
+    let methods = &mut session.login.as_mut().unwrap().methods;
+    let mut added = methods[0].clone();
+    added.id = "sso".into();
+    added.name = "SSO".into();
+    methods.push(added);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "session_patch", "session": session}]),
+    )));
+    let screen = draw(&app, WIDTH, 10);
+    assert_eq!(count(&screen, "new lines below"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "1. Browser"), 0, "{screen:#?}");
+
+    assert_eq!(app.event(key(KeyCode::Enter)), Action::None);
+}
+
+#[test]
+fn enter_starts_the_shown_option_after_the_methods_shrink() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    draw(&app, WIDTH, HEIGHT);
+    app.event(key(KeyCode::Char('3')));
+    let mut session = login_snapshot().session;
+    session.login.as_mut().unwrap().methods.truncate(1);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "session_patch", "session": session}]),
+    )));
+    draw(&app, WIDTH, HEIGHT);
+
+    assert_eq!(app.event(key(KeyCode::Enter)), Action::Login(None));
+}
+
+/// A session that waits for a login and asks one question for a number.
+fn login_and_number_question() -> (Frame, QuestionDto) {
+    let Frame::Snapshot(mut snapshot, history) = asking() else {
+        panic!("asking() is a snapshot");
+    };
+    snapshot.session.login = login_snapshot().session.login;
+    let mut question = form();
+    question.schema = json!({"type": "object", "required": ["port"], "properties": {
+        "port": {"type": "integer", "title": "Which port?"}
+    }});
+    (Frame::Snapshot(snapshot, history), question)
+}
+
+#[test]
+fn enter_on_a_question_still_read_starts_no_login() {
+    let mut app = App::new("s1");
+    app.frame(login_and_number_question().0);
+    draw(&app, WIDTH, HEIGHT);
+    assert_eq!(app.event(key(KeyCode::Enter)), Action::None);
+}
+
+#[tokio::test]
+async fn an_open_question_takes_its_digits_during_a_login() {
+    let (frame, question) = login_and_number_question();
+    let mut stub = Stub {
+        questions: vec![question],
+        ..Stub::default()
+    };
+    let mut app = App::new("s1");
+    let events = vec![
+        key(KeyCode::Char('8')),
+        key(KeyCode::Char('0')),
+        key(KeyCode::Enter),
+    ];
+    run(&mut app, &mut stub, vec![frame], events).await;
+    let answers = stub.answers.lock().unwrap();
+    let content = serde_json::to_value(&answers[0].1.content).unwrap();
+    assert_eq!(content, json!({"port": 80}));
+    assert!(stub.logins.lock().unwrap().is_empty());
 }
