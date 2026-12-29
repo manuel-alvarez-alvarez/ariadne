@@ -638,7 +638,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     - Fewer methods: `::enter_starts_the_shown_option_after_the_methods_shrink`.
     - A question first: `::enter_on_a_question_still_read_starts_no_login`, `::an_open_question_takes_its_digits_during_a_login`.
     - A resolved login: `::a_login_report_from_before_a_resolved_login_is_not_current`.
-    - The notice: `::a_login_before_the_first_report_keeps_the_sent_notice`, `::a_refused_second_login_keeps_the_sent_notice`.
+    - The notice: `::a_login_before_the_first_report_keeps_the_sent_notice`, `::a_refused_second_login_keeps_the_sent_notice`, `::a_failure_read_by_a_poll_under_way_ends_the_sent_notice`.
     - A failure: `::a_failed_login_shows_the_reason_and_keeps_the_methods`, `::a_refused_login_shows_the_reason_and_keeps_the_methods`.
     - The close: `::the_login_view_closes_when_the_session_state_has_no_login`.
     - The hosts: `ariadne-cli::commands::console::app::tests::the_host_posts_the_login_and_reads_its_newest_report`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_logs_the_agent_in_with_the_picked_method`.

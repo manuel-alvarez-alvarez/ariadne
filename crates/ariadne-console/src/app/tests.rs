@@ -238,8 +238,11 @@ struct Stub {
     logins: Arc<Mutex<Vec<Option<String>>>>,
     /// The reason that the next login attempt fails with.
     login_fails: Option<String>,
-    /// Where set, the first read of the login report ends only after a login.
+    /// Where set, one read of the login report ends only after a login: the
+    /// read at `gated_read`, counted from zero.
     report_gate: Option<Arc<tokio::sync::Notify>>,
+    gated_read: usize,
+    report_reads: Arc<Mutex<usize>>,
     /// Whether each login after the first one is refused.
     refuses_second_login: bool,
     refuses: bool,
@@ -280,10 +283,19 @@ impl Host for Stub {
     }
 
     async fn login_report(&self) -> Result<Option<LoginReport>, String> {
-        let attempted = !self.logins.lock().unwrap().is_empty();
-        if let Some(gate) = self.report_gate.as_ref().filter(|_| !attempted) {
+        let read = {
+            let mut reads = self.report_reads.lock().unwrap();
+            *reads += 1;
+            *reads - 1
+        };
+        if let Some(gate) = self
+            .report_gate
+            .as_ref()
+            .filter(|_| read == self.gated_read)
+        {
             gate.notified().await;
         }
+        let attempted = !self.logins.lock().unwrap().is_empty();
         Ok(match (&self.login_fails, attempted) {
             (Some(reason), true) => Some(LoginReport {
                 id: "e2".into(),
@@ -10923,14 +10935,14 @@ async fn enter_with_typed_text_sends_the_prompt_and_starts_no_login() {
     assert_eq!(*stub.sent.lock().unwrap(), ["h"]);
 }
 
-/// Drive the console until the stub has been asked for the report again
-/// after the login, and give back the screen.
-async fn after_a_login(stub: &mut Stub) -> Vec<String> {
+/// Press Enter after `ticks`, drive the console until the stub has been asked
+/// for the report again, and give back the screen.
+async fn after_a_login(stub: &mut Stub, ticks: u32) -> Vec<String> {
     let mut app = App::new("s1");
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     let (source, events) = after_frames(vec![waiting_for_login()], Vec::new());
     drop(events);
-    let events = stream::once(tokio::time::sleep(TICK * 2))
+    let events = stream::once(tokio::time::sleep(TICK * ticks))
         .map(|()| key(KeyCode::Enter))
         .chain(
             stream::once(tokio::time::sleep(TICK * 12))
@@ -10949,7 +10961,7 @@ async fn a_failed_login_shows_the_reason_and_keeps_the_methods() {
         login_fails: Some("Login was declined".into()),
         ..Stub::default()
     };
-    let screen = after_a_login(&mut stub).await;
+    let screen = after_a_login(&mut stub, 2).await;
     assert_eq!(count(&screen, "Login was declined"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "1. Browser"), 1, "{screen:#?}");
     assert_eq!(
@@ -11153,7 +11165,7 @@ async fn a_login_before_the_first_report_keeps_the_sent_notice() {
         report_gate: Some(Arc::default()),
         ..Stub::default()
     };
-    let screen = after_a_login(&mut stub).await;
+    let screen = after_a_login(&mut stub, 2).await;
     assert_eq!(count(&screen, "Authentication required"), 1, "{screen:#?}");
     assert_eq!(
         count(&screen, "the login request is sent"),
@@ -11264,4 +11276,22 @@ async fn an_open_question_takes_its_digits_during_a_login() {
     let content = serde_json::to_value(&answers[0].1.content).unwrap();
     assert_eq!(content, json!({"port": 80}));
     assert!(stub.logins.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_read_by_a_poll_under_way_ends_the_sent_notice() {
+    let mut stub = Stub {
+        login_fails: Some("Login was declined".into()),
+        report_gate: Some(Arc::default()),
+        gated_read: 1,
+        ..Stub::default()
+    };
+    // The second read is under way when Enter comes.
+    let screen = after_a_login(&mut stub, 12).await;
+    assert_eq!(count(&screen, "Login was declined"), 1, "{screen:#?}");
+    assert_eq!(
+        count(&screen, "the login request is sent"),
+        0,
+        "{screen:#?}"
+    );
 }

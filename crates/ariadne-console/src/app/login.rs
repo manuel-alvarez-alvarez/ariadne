@@ -100,8 +100,8 @@ impl App {
             return;
         }
         match &self.login.sent {
-            // It says what held before the request.
-            Some(_) if stale => self.login.sent = Some(Some(report.id.clone())),
+            // With no report held, it says what held before the request.
+            Some(None) if stale => self.login.sent = Some(Some(report.id.clone())),
             Some(before) if before.as_deref() != Some(report.id.as_str()) => {
                 self.login.sent = None;
             }
