@@ -8,6 +8,7 @@ import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
+import { userEvent as realInput } from "vitest/browser"
 
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -62,6 +63,9 @@ it.each([
   ).toEqual(["Open", "Copy session ID", "Open console", "Open web console", "Switch", "Kill"])
 })
 
+/** The menu moves focus in an animation frame, which a busy WebKit can delay past the default second. */
+const FOCUS = { timeout: 10_000 }
+
 const ENDED = { ...SESSION, status: "exited" as const }
 const SUCCESSOR = { ...SESSION, id: "01JSESSNEXT0000000000000S9" }
 
@@ -100,10 +104,10 @@ it.each([
     const trigger = await screen.findByRole("button", { name: `Actions for ${session.id}` })
     if (input === "keyboard") {
       trigger.focus()
-      await user.keyboard("{Enter}")
+      await realInput.keyboard("{Enter}")
       const open = await screen.findByRole("menuitem", { name: item })
-      await expect.poll(() => document.activeElement).toBe(open)
-      await user.keyboard("{Enter}")
+      await expect.poll(() => document.activeElement, FOCUS).toBe(open)
+      await realInput.keyboard("{Enter}")
     } else {
       await user.click(trigger)
       const menuItem = await screen.findByRole("menuitem", { name: item })
@@ -116,9 +120,9 @@ it.each([
     }
 
     const pane = () => document.querySelector('[data-slot="docked-pane"]')
-    await expect.poll(() => pane()?.contains(document.activeElement)).toBe(true)
+    await expect.poll(() => pane()?.contains(document.activeElement), FOCUS).toBe(true)
     await user.click(await screen.findByRole("button", { name: /^Close/ }))
-    await expect.poll(pane).toBeNull()
-    await expect.poll(() => document.activeElement).toBe(trigger)
+    await expect.poll(pane, FOCUS).toBeNull()
+    await expect.poll(() => document.activeElement, FOCUS).toBe(trigger)
   },
 )
