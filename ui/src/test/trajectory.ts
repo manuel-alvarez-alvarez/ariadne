@@ -189,6 +189,7 @@ export function aSnapshot(
       model: null,
       effort: null,
       send_now: "interrupt",
+      prompt_capabilities: { image: false, embedded_context: false },
     },
     turns,
     has_older: false,

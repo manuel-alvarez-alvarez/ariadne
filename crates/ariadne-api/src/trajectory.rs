@@ -130,6 +130,19 @@ pub struct SessionStateDto {
     #[serde(default)]
     #[schema(required = true)]
     pub send_now: SendNow,
+    /// What console input can attach for the agent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub prompt_capabilities: PromptCapabilitiesDto,
+}
+
+/// What an agent takes in a prompt beside text and links. Both are false
+/// until its launch reports them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PromptCapabilitiesDto {
+    pub image: bool,
+    /// The content of a file, rather than a link to it.
+    pub embedded_context: bool,
 }
 
 /// How a session takes a message that is sent now.

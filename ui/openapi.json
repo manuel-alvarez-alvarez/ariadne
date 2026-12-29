@@ -5694,13 +5694,57 @@
         }
       }
     },
+    "/v1/sessions/{id}/console/files": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "The paths in the working directory of a session that match a query, for\n`@` completion: the files that Git does not ignore, and their\ndirectories.",
+        "operationId": "console_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Text the path contains, case-insensitive. Empty matches every path.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleFilesDto"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {
+            "description": "No agent runs for the session"
+          }
+        }
+      }
+    },
     "/v1/sessions/{id}/console/input": {
       "post": {
         "tags": [
           "sessions"
         ],
         "summary": "Type into a session.",
-        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends. With `delivery: \"now\"`, a turn that\nruns takes the text at once where the agent steers; elsewhere the turn is\ncancelled and the text goes out before each queued prompt (021, rule 28).\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
+        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends. With `delivery: \"now\"`, a turn that\nruns takes the text at once where the agent steers; elsewhere the turn is\ncancelled and the text goes out before each queued prompt (021, rule 28).\n\n`attachments` go with the text, wherever it goes (021, rule 29). A\npending permission request takes none, so it refuses the input.\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
         "operationId": "console_input",
         "parameters": [
           {
@@ -5726,6 +5770,9 @@
         "responses": {
           "204": {
             "description": "Permission answer or prompt accepted"
+          },
+          "400": {
+            "description": "An attachment cannot be sent"
           },
           "404": {},
           "409": {}
@@ -9133,6 +9180,22 @@
         },
         "additionalProperties": false
       },
+      "ConsoleFilesDto": {
+        "type": "object",
+        "description": "What `GET /v1/sessions/{id}/console/files` answers.",
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Relative to the working directory of the session, the best match\nfirst: at most 50. A directory ends in `/`."
+          }
+        }
+      },
       "ConsoleInputRequest": {
         "type": "object",
         "description": "Body of `POST /v1/sessions/{id}/console/input`.\n\nWhile a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt`, sent at once or\nqueued behind the turn still running. `delivery` can ask for the running\nturn to take the text instead.",
@@ -9140,6 +9203,13 @@
           "text"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InputAttachment"
+            },
+            "description": "The images and files that go with the text, in order: at most 8."
+          },
           "delivery": {
             "$ref": "#/components/schemas/InputDelivery",
             "description": "What a turn that runs does with the text. A request without it queues."
@@ -12021,6 +12091,56 @@
           }
         }
       },
+      "InputAttachment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Refused where the `prompt_capabilities` of the session take no image.",
+            "required": [
+              "mime_type",
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "type": "string",
+                "description": "The bytes in base64, at most 1 MiB of it."
+              },
+              "mime_type": {
+                "type": "string",
+                "description": "An `image/*` type."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The agent gets the text of a file of up to 256 KiB where it takes\nembedded context. It gets a link to every other file or directory.",
+            "required": [
+              "path",
+              "type"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Relative to the working directory of the session, and inside it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "file"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "An image or a file that goes with console input."
+      },
       "InputDelivery": {
         "type": "string",
         "description": "When console input reaches an agent whose turn runs. Between turns both\nvalues send the text the same way.",
@@ -13523,6 +13643,23 @@
           "warn",
           "hold"
         ]
+      },
+      "PromptCapabilitiesDto": {
+        "type": "object",
+        "description": "What an agent takes in a prompt beside text and links. Both are false\nuntil its launch reports them.",
+        "required": [
+          "image",
+          "embedded_context"
+        ],
+        "properties": {
+          "embedded_context": {
+            "type": "boolean",
+            "description": "The content of a file, rather than a link to it."
+          },
+          "image": {
+            "type": "boolean"
+          }
+        }
       },
       "PromptDto": {
         "type": "object",
@@ -15064,7 +15201,8 @@
           "agent",
           "model",
           "effort",
-          "send_now"
+          "send_now",
+          "prompt_capabilities"
         ],
         "properties": {
           "agent": {
@@ -15159,6 +15297,10 @@
               "null"
             ],
             "description": "The current value of the model config option, else the stored model."
+          },
+          "prompt_capabilities": {
+            "$ref": "#/components/schemas/PromptCapabilitiesDto",
+            "description": "What console input can attach for the agent."
           },
           "queued": {
             "type": "array",

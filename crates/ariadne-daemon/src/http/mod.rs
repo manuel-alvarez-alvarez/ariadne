@@ -3,6 +3,7 @@
 pub use events::{ingest_event, ingest_relay_event};
 
 mod ai_gateways;
+mod attachments;
 mod attention;
 mod browse;
 mod caller;
@@ -51,7 +52,7 @@ mod workflows;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::{MatchedPath, Request, State};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -214,7 +215,7 @@ impl AppState {
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
         sessions::set_config,
-        console::input, console::cancel, console::login,
+        console::input, console::cancel, console::login, attachments::files,
         questions::list, questions::answer,
         trajectory::snapshot, trajectory::stream, trajectory::steps,
         trajectory::item, trajectory::blob,
@@ -566,7 +567,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sessions/{id}/resume", post(sessions::resume))
         .route("/v1/sessions/{id}/switch", post(sessions::switch))
         .route("/v1/sessions/{id}/config", post(sessions::set_config))
-        .route("/v1/sessions/{id}/console/input", post(console::input))
+        .route(
+            "/v1/sessions/{id}/console/input",
+            post(console::input).layer(DefaultBodyLimit::max(attachments::MAX_INPUT_BODY)),
+        )
+        .route("/v1/sessions/{id}/console/files", get(attachments::files))
         .route("/v1/sessions/{id}/console/login", post(console::login))
         .route("/v1/sessions/{id}/questions", get(questions::list))
         .route("/v1/sessions/{id}/trajectory", get(trajectory::snapshot))

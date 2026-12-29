@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-store/tests/session_place.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/send_now.rs
+  - crates/ariadne-daemon/tests/it/attachments.rs
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/acp_terminal.rs
   - crates/ariadne-daemon/tests/it/resume.rs
@@ -62,6 +63,23 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     The `send_now` of the trajectory's session (040 rule 33) says which: `steer` or `interrupt`.
     Between turns, `now` acts as `queue`.
     A pending permission request takes the text as its answer, whatever the `delivery`.
+12a. The optional `attachments` of console input is a list of at most 8.
+    An image is `{type: "image", mime_type, data}` with base64 `data`, and a file is `{type: "file", path}`.
+    The `path` is relative to the working directory of the session, and can name a directory.
+    021 rule 29 says what the agent gets.
+    `prompt_capabilities` of the trajectory's session, `{image, embedded_context}`, tells what the agent supports.
+    These inputs get `400`: more than 8 attachments, a `mime_type` that is not `image/*`, `data` that is empty, not base64 or over 1 MiB, a path that cannot be read, and a path outside the working directory.
+    The daemon follows symbolic links before it compares the path.
+    These inputs get `409`: an image for an agent that takes none, an attachment before the agent has told its capabilities, and an attachment while a permission request is pending.
+    A refused input sends nothing. An input without `attachments` acts as rule 12 says.
+    The body of the request can hold 10 MiB, also through the source of a far task (037).
+12b. `GET /v1/sessions/{id}/console/files?query=` answers `{paths}`, for `@` completion.
+    The paths are the files of the working directory that Git tracks or does not ignore, and their directories, each with a `/` at its end.
+    A path matches where it contains the query, without regard to case. An empty query matches every path.
+    A name that starts with the query comes first, then a name that contains it, then the rest. In each group a short path comes before a long one.
+    The answer holds at most 50 paths. It holds no path that is gone or that leads out of the working directory.
+    A session with no running agent gets `409`.
+    The worker answers for a session of a far task (037).
 13. A finished or unavailable session refuses console input with `409`.
 14. `POST /v1/sessions/{id}/console/cancel` cancels a running turn and refuses a session without a running turn with `409`.
 15. `GET /v1/sessions/{id}/console/terminal` upgrades a known session to the terminal WebSocket.
@@ -391,7 +409,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The terminal of rule 15 does the same.
     The slash commands are the commands of the session in the trajectory.
     A sent prompt shows `○ queued` under it until a new console turn holds its text, or a message of a turn that the user sent (rule 73).
-    A message of the daemon's queue shows the same way, also in a console that did not send it, and only once (021 rule 29).
+    A message of the daemon's queue shows the same way, also in a console that did not send it, and only once (021 rule 30).
     A transcript with no turn says what the box does and where the keys are, in two dim rows.
     The box that has the keys shows the accent colour on its top rule and its prompt `❯`. The box without them is dim.
     A refused prompt leaves the queue, and the console shows the refusal under the transcript.
@@ -653,6 +671,13 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 ## Acceptance criteria
 
+- Rule 12a: `crates/ariadne-daemon/tests/it/attachments.rs::a_malformed_or_too_large_attachment_is_refused`;
+  `::a_path_outside_the_working_directory_is_refused`;
+  `::an_image_is_refused_where_the_agent_takes_none`;
+  `::an_attachment_is_refused_while_a_permission_waits`.
+- Rule 12b: `crates/ariadne-daemon/tests/it/attachments.rs::the_files_route_gives_the_paths_that_match_a_query`.
+- Rules 12a and 12b, a far task:
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::source_console_attaches_the_files_of_the_worker`.
 - Rule 12, `delivery`: `crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`;
   `::an_agent_without_steering_is_interrupted`;
   `::a_message_sent_now_between_turns_is_a_normal_prompt`;

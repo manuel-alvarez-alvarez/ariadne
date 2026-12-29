@@ -301,6 +301,7 @@ where
                             Some(&ConsoleInputRequest {
                                 text,
                                 delivery: Default::default(),
+                                attachments: Vec::new(),
                             }),
                         )
                         .await?;

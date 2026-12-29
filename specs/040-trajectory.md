@@ -21,6 +21,7 @@ tests:
   - crates/ariadne-daemon/tests/it/seat_brief.rs
   - crates/ariadne-daemon/tests/it/docs.rs
   - crates/ariadne-daemon/tests/it/send_now.rs
+  - crates/ariadne-daemon/tests/it/attachments.rs
 ---
 
 # Trajectory
@@ -340,6 +341,9 @@ Out:
     - `send_now` is `steer` where the `steering` of the display state is
       true, and `interrupt` everywhere else (021, rule 28;
       `send_now.rs::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`).
+    - `prompt_capabilities` is that of the display state, and both of its
+      fields are false until the launch reports them (021, rule 29;
+      `attachments.rs::the_session_state_gives_the_prompt_capabilities_of_the_agent`).
     - A live `display_state_update` sets each field it carries, and a
       change is a `session_patch`.
     - `seat`, `step`, `agent`, `model` and `effort` start from the row, and a

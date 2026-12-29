@@ -747,6 +747,7 @@ fn row_state(session: &SessionDto) -> SessionStateDto {
         model: Some(stored_model(&session.model).into()),
         effort: session.effort.clone(),
         send_now: Default::default(),
+        prompt_capabilities: Default::default(),
     }
 }
 
@@ -778,6 +779,7 @@ pub(crate) fn blank_session(status: ariadne_core::SessionStatus) -> SessionState
         model: None,
         effort: None,
         send_now: Default::default(),
+        prompt_capabilities: Default::default(),
     }
 }
 

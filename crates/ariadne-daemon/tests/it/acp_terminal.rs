@@ -291,7 +291,7 @@ impl Client {
 }
 
 /// A message typed behind a running turn is the daemon's once the console
-/// sends it: closing the socket loses nothing (021 rule 29).
+/// sends it: closing the socket loses nothing (021 rule 30).
 #[tokio::test]
 async fn a_queued_message_outlives_its_terminal_and_shows_on_the_next() {
     let dir = tempfile::tempdir().unwrap();

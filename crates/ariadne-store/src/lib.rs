@@ -51,7 +51,8 @@ pub use auto_retries::{RetryNotice, ScheduledRetry};
 pub use change::Change;
 pub use dashboards::NewDashboard;
 pub use display_state::{
-    SessionChoice, SessionCost, SessionDisplayState, SessionModes, SessionQueuedMessage,
+    PromptCapabilities, SessionChoice, SessionCost, SessionDisplayState, SessionModes,
+    SessionQueuedMessage,
 };
 pub use entities::*;
 pub use events::{EventFilter, EventHead, EventOrder, NewAgentEvent};

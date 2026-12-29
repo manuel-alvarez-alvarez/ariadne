@@ -21,21 +21,21 @@ use crate::common::{
 };
 
 /// A session whose first turn the stub holds open until [`Held::finish`].
-struct Held {
+pub(crate) struct Held {
     _dir: tempfile::TempDir,
     _relay: Option<RelayCleanup>,
-    stub: StubAcpAgent,
-    h: Harness,
-    session: AgentSession,
+    pub(crate) stub: StubAcpAgent,
+    pub(crate) h: Harness,
+    pub(crate) session: AgentSession,
     finish: PathBuf,
 }
 
-fn chunk(kind: &str, text: &str) -> Value {
+pub(crate) fn chunk(kind: &str, text: &str) -> Value {
     json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}})
 }
 
 /// A script of a steering agent that gives each message `steers` in order.
-fn steering(steers: Value) -> Value {
+pub(crate) fn steering(steers: Value) -> Value {
     let mut scripted = script();
     scripted["initialize_meta"] = json!({"steering": {"supported": true}});
     scripted["steers"] = steers;
@@ -43,7 +43,7 @@ fn steering(steers: Value) -> Value {
 }
 
 impl Held {
-    async fn start(scripted: Value) -> Self {
+    pub(crate) async fn start(scripted: Value) -> Self {
         Self::start_on(scripted, Timeouts::default(), None).await
     }
 
@@ -111,7 +111,7 @@ impl Held {
         assert_eq!(status, StatusCode::NO_CONTENT, "{answer:?}");
     }
 
-    async fn queue(&self, text: &str) {
+    pub(crate) async fn queue(&self, text: &str) {
         self.input(json!({"text": text})).await;
     }
 
@@ -119,7 +119,7 @@ impl Held {
         self.input(json!({"text": text, "delivery": "now"})).await;
     }
 
-    async fn steers(&self, count: usize) {
+    pub(crate) async fn steers(&self, count: usize) {
         eventually(TIMEOUT, "the steering requests", || async {
             self.stub.calls_of("_session/steering").len() == count
         })
@@ -127,13 +127,13 @@ impl Held {
     }
 
     /// Start on a relay, which a daemon restart leaves up.
-    async fn start_on_relay(mut scripted: Value, timeouts: Timeouts) -> Self {
+    pub(crate) async fn start_on_relay(mut scripted: Value, timeouts: Timeouts) -> Self {
         scripted["relay_parent"] = json!(true);
         Self::start_on(scripted, timeouts, Some("tmux")).await
     }
 
     /// Restart the daemon's side of the relay, and give the new one.
-    async fn restart(&self) -> AcpRuntime {
+    pub(crate) async fn restart(&self) -> AcpRuntime {
         self.h.launcher.acp.detach_relays().await;
         let runtime = AcpRuntime::with_transcripts(
             self.h.store.clone(),
@@ -149,12 +149,12 @@ impl Held {
         runtime
     }
 
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         std::fs::write(&self.finish, "go").unwrap();
     }
 
     /// Every prompt after the first, once there are `count` and all ended.
-    async fn later_prompts(&self, count: usize) -> Vec<String> {
+    pub(crate) async fn later_prompts(&self, count: usize) -> Vec<String> {
         eventually(TIMEOUT, "the later prompts to end", || async {
             self.stub.prompts_for(&self.session.id).len() == count + 1
                 && self.h.session_status(&self.session).await == SessionStatus::Idle
@@ -163,7 +163,7 @@ impl Held {
         self.stub.prompts_for(&self.session.id)[1..].to_vec()
     }
 
-    async fn trajectory(&self) -> Value {
+    pub(crate) async fn trajectory(&self) -> Value {
         self.h
             .get(&format!("/v1/sessions/{}/trajectory", self.session.id))
             .await
@@ -174,7 +174,7 @@ impl Held {
     }
 
     /// The steps of the first turn, oldest first, whether it still runs.
-    async fn steps(&self) -> Vec<Value> {
+    pub(crate) async fn steps(&self) -> Vec<Value> {
         let trajectory = self.trajectory().await;
         let Some(turn) = trajectory["turns"][0]["id"].as_str() else {
             return Vec::new();
@@ -210,7 +210,7 @@ impl Held {
             .collect()
     }
 
-    async fn stored(&self, kind: &str) -> Vec<Value> {
+    pub(crate) async fn stored(&self, kind: &str) -> Vec<Value> {
         self.h
             .store
             .list_session_events(&self.session.id)

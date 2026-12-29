@@ -362,6 +362,9 @@ impl PromptSource {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Prompt {
     text: String,
+    /// The images and files of console input, after the text (021, rule 29).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<v1::ContentBlock>,
     source: PromptSource,
     /// What this prompt delivers: a step briefing, a post (039) or a pull
     /// request's news (026). The driver claims it right before the prompt
@@ -375,9 +378,28 @@ struct Prompt {
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
     /// The entry of the session state's queue that this message waits under
-    /// (021 rule 29). None where it did not wait.
+    /// (021 rule 30). None where it did not wait.
     #[serde(default)]
     queued: Option<String>,
+}
+
+/// The content blocks of a prompt that says `text`: the text, then each
+/// attachment. Attachments alone go without an empty text.
+fn prompt_content(text: &str, attachments: &[v1::ContentBlock]) -> Vec<v1::ContentBlock> {
+    let text = (!text.is_empty() || attachments.is_empty())
+        .then(|| v1::ContentBlock::Text(v1::TextContent::new(text)));
+    text.into_iter()
+        .chain(attachments.iter().cloned())
+        .collect()
+}
+
+/// The content blocks of a prompt as its event stores them.
+fn stored_prompt(content: &[v1::ContentBlock]) -> Vec<Value> {
+    let blocks: Vec<Value> = content
+        .iter()
+        .map(|block| serde_json::to_value(block).expect("an ACP content block is JSON"))
+        .collect();
+    stored_content(&blocks)
 }
 
 /// A prompt on its way to the driver, and the place it takes among the
@@ -560,7 +582,7 @@ impl Run {
 }
 
 /// The largest content block stored whole, in bytes (021).
-const MAX_STORED_BLOCK: usize = 1024 * 1024;
+pub(crate) const MAX_STORED_BLOCK: usize = 1024 * 1024;
 
 /// The size of a content block: the bytes of its data, text or embedded
 /// resource, or of the whole block as compact JSON where it holds none.
@@ -856,6 +878,8 @@ struct RunningAgent {
     turn: Arc<tokio::sync::Mutex<Turn>>,
     /// The task the session works on, copied onto every live event.
     task_id: Option<String>,
+    /// The working directory of the agent.
+    cwd: PathBuf,
     /// The notification path into the agent, for `session/cancel`.
     outbound: Outbound,
     /// The children this launch's agent has announced, for the console's
@@ -904,6 +928,8 @@ struct Outbound {
     /// ([`AcpRuntime::end_plan_mode`]). None where the launch set none.
     plan_mode: Arc<Mutex<Option<ModeOffer>>>,
     login: Arc<Mutex<Option<LoginWait>>>,
+    /// What the agent takes in a prompt, once `initialize` told it.
+    prompt_capabilities: Arc<OnceLock<ariadne_store::PromptCapabilities>>,
 }
 
 struct LoginWait {
@@ -1662,6 +1688,7 @@ impl AcpRuntime {
         let sent = agent.prompts.send(QueuedPrompt {
             prompt: Prompt {
                 text,
+                attachments: Vec::new(),
                 source: PromptSource::Daemon,
                 delivery,
                 kind,
@@ -1775,17 +1802,33 @@ impl AcpRuntime {
             .map_err(|_| anyhow!("the agent is no longer waiting for login"))
     }
 
+    /// The working directory of the session's running agent, and what it
+    /// takes in a prompt: none until its launch has told.
+    pub(crate) fn prompt_target(
+        &self,
+        session_id: &str,
+    ) -> Result<(PathBuf, Option<ariadne_store::PromptCapabilities>)> {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        let agent = running
+            .get(session_id)
+            .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
+        let capabilities = agent.outbound.prompt_capabilities.get().copied();
+        Ok((agent.cwd.clone(), capabilities))
+    }
+
     /// Hand the running agent console input. A pending permission consumes it
     /// as an option answer; otherwise it becomes a prompt. With
     /// [`InputDelivery::Now`], a turn that runs gets it at once (021, rule
     /// 28). Between turns it is a prompt like any other.
     ///
     /// Errs where there is nobody here to hear it: no agent runs for this
-    /// session.
+    /// session. A pending permission refuses input with `attachments`, which
+    /// an answer cannot carry.
     pub(crate) async fn send_input(
         &self,
         session_id: &str,
         text: String,
+        attachments: Vec<v1::ContentBlock>,
         delivery: InputDelivery,
     ) -> Result<()> {
         let (prompts, now, pending, turn, permission, launch_id, task_id) = {
@@ -1804,7 +1847,13 @@ impl AcpRuntime {
                 agent.task_id.clone(),
             )
         };
-        let reply = permission.lock().expect("ACP permission lock").take();
+        let reply = {
+            let mut waiting = permission.lock().expect("ACP permission lock");
+            if waiting.is_some() && !attachments.is_empty() {
+                bail!("the agent waits for a permission answer, which takes no attachments");
+            }
+            waiting.take()
+        };
         if let Some(reply) = reply {
             return reply.send(text).map_err(|_| {
                 anyhow!("the ACP agent for session {session_id} is no longer waiting")
@@ -1825,6 +1874,7 @@ impl AcpRuntime {
             .send(QueuedPrompt {
                 prompt: Prompt {
                     text,
+                    attachments,
                     source: PromptSource::Console,
                     delivery: None,
                     kind: None,
@@ -2213,6 +2263,7 @@ impl AcpRuntime {
                     questions: questions.clone(),
                     turn: turn.clone(),
                     task_id: task_id.clone(),
+                    cwd: launch.cwd.clone(),
                     outbound: outbound.clone(),
                     subagents: subagents.clone(),
                     reports: reports.clone(),
@@ -2732,7 +2783,7 @@ impl AcpRuntime {
                             .steered()
                             .iter()
                             .map(|request| {
-                                let text = steered_text(request);
+                                let (text, attachments) = steered_message(request);
                                 // A message the turn took left the list
                                 // then: an entry of its text is another one.
                                 let at = listed
@@ -2740,13 +2791,13 @@ impl AcpRuntime {
                                     .position(|message| message.text == text)
                                     .filter(|_| !was_taken(request));
                                 let id = at.map(|at| listed.remove(at).id);
-                                (text, id)
+                                (text, attachments, id)
                             })
                             .collect();
                         let kept: Vec<&str> = rpc
                             .recovered
                             .iter()
-                            .filter_map(|(_, id)| id.as_deref())
+                            .filter_map(|(_, _, id)| id.as_deref())
                             .collect();
                         rpc.sink.report_unsent(&session, &kept).await;
                         let pending = history.pending_prompt();
@@ -3366,7 +3417,7 @@ impl EventSink {
     }
 
     /// Say that each listed message but those of `kept` did not reach the
-    /// agent, and take it off the queue (021 rule 29).
+    /// agent, and take it off the queue (021 rule 30).
     async fn report_unsent(&self, session_id: &Value, kept: &[&str]) {
         let state = self
             .runtime
@@ -3480,8 +3531,9 @@ struct Rpc {
     first: VecDeque<QueuedPrompt>,
     /// The messages an earlier daemon sent into the turn this one reconnects
     /// to. Each is asked again, and `relay_bridge` gives it the answer to the
-    /// first request. Each comes with its entry in the queue, where one is.
-    recovered: Vec<(String, Option<String>)>,
+    /// first request. Each comes with its attachments, and with its entry in
+    /// the queue, where one is.
+    recovered: Vec<(String, Vec<v1::ContentBlock>, Option<String>)>,
     /// Whether the agent takes `_session/steering`.
     steering: bool,
     /// This launch's turn reports; nobody listening costs nothing.
@@ -3645,6 +3697,22 @@ impl Rpc {
         }
     }
 
+    /// Keep what `initialize` said the agent takes in a prompt (rule 29).
+    async fn learn_prompt_capabilities(&self, initialized: &v1::InitializeResponse) {
+        let told = &initialized.agent_capabilities.prompt_capabilities;
+        let capabilities = ariadne_store::PromptCapabilities {
+            image: told.image,
+            embedded_context: told.embedded_context,
+        };
+        let _ = self.outbound.prompt_capabilities.set(capabilities);
+        let session_id = self.sink.agent_session.get();
+        self.sink
+            .update_display(&json!(session_id), &["prompt_capabilities"], |state| {
+                state.prompt_capabilities = capabilities;
+            })
+            .await;
+    }
+
     async fn set_steering(&mut self, steering: bool) {
         self.steering = steering;
         let session_id = self.sink.agent_session.get().cloned();
@@ -3673,9 +3741,10 @@ impl Rpc {
 
     /// Send a message as `_session/steering`.
     fn steer(&self, session_id: &str, prompt: QueuedPrompt) -> Result<Steering> {
+        let content = prompt_content(&prompt.prompt.text, &prompt.prompt.attachments);
         let sent = self.connection.send_request(Steer(json!({
             "sessionId": session_id,
-            "prompt": [{"type": "text", "text": prompt.prompt.text}],
+            "prompt": content,
             "_meta": {"steering": {"idleBehavior": "promptRequired"}},
         })));
         let request_id = serde_json::to_value(sent.id())?;
@@ -3834,10 +3903,23 @@ impl SteerOutcome {
     }
 }
 
-/// The text of a `_session/steering` request that an earlier daemon sent.
-fn steered_text(request: &&crate::acp_recovery::RecoveredRequest) -> String {
-    let text = request.message.pointer("/params/prompt/0/text");
-    text.and_then(Value::as_str).unwrap_or_default().to_string()
+/// The text and the attachments of a `_session/steering` request that an
+/// earlier daemon sent: what [`prompt_content`] made of them.
+fn steered_message(
+    request: &&crate::acp_recovery::RecoveredRequest,
+) -> (String, Vec<v1::ContentBlock>) {
+    let prompt = &request.message["params"]["prompt"];
+    let mut blocks: VecDeque<v1::ContentBlock> =
+        serde_json::from_value(prompt.clone()).unwrap_or_default();
+    let text = match blocks.front() {
+        Some(v1::ContentBlock::Text(text)) => {
+            let text = text.text.clone();
+            blocks.pop_front();
+            text
+        }
+        _ => String::new(),
+    };
+    (text, blocks.into())
 }
 
 /// Whether the earlier daemon recorded that the turn took this message.
@@ -3880,7 +3962,7 @@ async fn record_steering(
             "user_message",
             json!({
                 "session_id": session_id,
-                "content": stored_content(&[json!({"type": "text", "text": prompt.text})]),
+                "content": stored_prompt(&prompt_content(&prompt.text, &prompt.attachments)),
                 "text": prompt.text,
                 "source": PromptSource::Console.as_str(),
             }),
@@ -4966,6 +5048,7 @@ async fn run_protocol(
     }
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
+    rpc.learn_prompt_capabilities(&initialized).await;
     rpc.learn_steering(&initialized).await;
     let (homes, internal, cwd_owned) = (
         rpc.sink.runtime.inner.transcripts.clone(),
@@ -5092,6 +5175,7 @@ async fn run_protocol(
             .map(|turn| turn.prompt.clone())
             .unwrap_or_else(|| Prompt {
                 text: prompt.to_string(),
+                attachments: Vec::new(),
                 source: PromptSource::Daemon,
                 delivery: None,
                 kind: None,
@@ -6239,6 +6323,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         // whose end the store refused then is tried again now.
         abandon_calls(&mut turn, &rpc.sink, "turn_ended").await;
     }
+    let content = prompt_content(&full, &prompt.attachments);
     {
         rpc.sink
             .emit(
@@ -6248,7 +6333,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                     "prompt": full,
                     // The turn's own id, which a relay reconnect keeps.
                     "item_id": turn_id,
-                    "content": stored_content(&[json!({"type": "text", "text": full})]),
+                    "content": stored_prompt(&content),
                     "text": prompt.text,
                     "source": prompt.source.as_str(),
                     "prompt_kind": prompt.kind.map(|kind| kind.as_str()),
@@ -6267,10 +6352,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response = loop {
         let response: Result<Value> = async {
-            let prompt = v1::PromptRequest::new(
-                session_id.to_string(),
-                vec![v1::ContentBlock::Text(v1::TextContent::new(full.clone()))],
-            );
+            let prompt = v1::PromptRequest::new(session_id.to_string(), content.clone());
             // The enqueue happens under the lock a cancel also takes, so a
             // `session/cancel` cannot be written between a turn being seen
             // running and this prompt starting one. The wait below does not hold
@@ -6287,10 +6369,11 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             // One message at a time goes into the turn, so they keep their order.
             // Only a reconnect starts with more, which were sent that way.
             let mut steering = VecDeque::new();
-            for (text, id) in std::mem::take(&mut rpc.recovered) {
+            for (text, attachments, id) in std::mem::take(&mut rpc.recovered) {
                 let prompt = QueuedPrompt {
                     prompt: Prompt {
                         text,
+                        attachments,
                         source: PromptSource::Console,
                         delivery: None,
                         kind: None,

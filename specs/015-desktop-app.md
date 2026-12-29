@@ -2347,7 +2347,7 @@ history and the `?` overlay (rules 120 to 124).
     only ends with the same text holds another text. Each turn takes one
     queued prompt, once. A message of the daemon's queue shows as `queued`
     in any console, and takes the place of the sent prompt of the same text
-    (021 rule 29). A refused prompt stays with Retry and Edit, and where the
+    (021 rule 30). A refused prompt stays with Retry and Edit, and where the
     echo of an identical send took its entry, the refusal clears the entry
     that echo left behind (rule 95). Stop and Escape post the cancel, and
     ⌘Escape moves the keyboard to the pane's Close button and closes

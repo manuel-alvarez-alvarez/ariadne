@@ -456,6 +456,32 @@ turn of any other agent is cancelled, and the text is its next prompt, before
 each queued message. `send_now` in the `session` of
 `GET /v1/sessions/{id}/trajectory` tells which: `steer` or `interrupt`.
 
+### Attach images and files over HTTP
+
+Add `attachments` to the body of `POST /v1/sessions/{id}/console/input`, at most
+8 of them:
+
+```json
+{
+  "text": "Match this layout",
+  "attachments": [
+    { "type": "image", "mime_type": "image/png", "data": "<base64>" },
+    { "type": "file", "path": "src/layout.css" }
+  ]
+}
+```
+
+An image takes at most 1 MiB of base64. `prompt_capabilities` in the `session`
+of `GET /v1/sessions/{id}/trajectory` tells whether the agent takes images. An
+agent that does not refuses the input with `409`.
+
+A file path is relative to the working directory of the session, and must stay
+inside it. The agent gets the text of a file of up to 256 KiB where it supports
+that. It gets a link to a larger file, a file that is not text, or a directory.
+
+`GET /v1/sessions/{id}/console/files?query=layout` lists up to 50 paths that
+match.
+
 ### Cancel a subagent over HTTP
 
 Over HTTP, `POST /v1/sessions/{id}/console/cancel` takes the same body either
