@@ -180,8 +180,10 @@ pub(super) async fn set_coding_models(
         .iter()
         .filter(|model| !gateway.coding_models.contains(model))
         .collect();
-    if !body.synced && !added.is_empty() {
-        let listed = listed_models(&s, &gateway).await?;
+    let adds = !added.is_empty();
+    let mut listed = None;
+    if !body.synced && adds {
+        let listed = listed.insert(listed_models(&s, &gateway).await?);
         for model in added {
             if !listed
                 .iter()
@@ -198,12 +200,14 @@ pub(super) async fn set_coding_models(
         .set_ai_gateway_coding_models(&name, &models)
         .await
         .map_err(gateway_error)?;
-    if body.synced {
+    if body.synced && adds {
         // The source does not wait for a gateway that this host cannot reach.
         let registry = s.agent_registry.clone();
         tokio::spawn(async move { registry.read_gateway(&name).await });
     } else {
-        s.agent_registry.read_gateway(&name).await;
+        s.agent_registry
+            .select_coding_models(&row, listed.as_deref())
+            .await;
     }
     let gateway = dto(row);
     s.events.ai_gateway_updated(gateway.clone());

@@ -610,22 +610,24 @@ pub(super) mod models {
                 "`models` must name at least one model",
             ));
         }
+        // A model of a gateway here keeps its rank while nothing lists it.
+        let mut fixed = std::collections::BTreeSet::new();
         for entry in &req.models {
             entry
                 .id
                 .parse::<ModelRef>()
                 .map_err(ApiError::bad_request)?;
-            if entry.rank.is_some() && on_gateway(&state, &entry.id).await? {
-                return Err(rank_fixed(&entry.id));
+            if on_gateway(&state, &entry.id).await? {
+                fixed.insert(entry.id.clone());
             }
         }
         // A host can have a gateway that this daemon does not have. The hosts
         // are read before the lock, so a slow one holds up no other write.
-        let remote = remote_gateway_rows(&state, &req.models).await;
+        fixed.extend(remote_gateway_rows(&state, &req.models).await);
         if let Some(entry) = req
             .models
             .iter()
-            .find(|entry| entry.rank.is_some() && remote.contains(&entry.id))
+            .find(|entry| entry.rank.is_some() && fixed.contains(&entry.id))
         {
             return Err(rank_fixed(&entry.id));
         }
@@ -669,10 +671,9 @@ pub(super) mod models {
                 .map(|entry| UpdatedModelDto {
                     id: entry.id.clone(),
                     enabled: !off.contains(&entry.id),
-                    rank: match catalog.iter().find(|held| held.id == entry.id) {
-                        Some(held) => rank_of(held, &ranks),
-                        None if remote.contains(&entry.id) => Some(ModelRank::Local),
-                        None => ranks.get(&entry.id).copied(),
+                    rank: match fixed.contains(&entry.id) {
+                        true => Some(ModelRank::Local),
+                        false => ranks.get(&entry.id).copied(),
                     },
                 })
                 .collect(),

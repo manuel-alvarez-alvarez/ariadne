@@ -1,6 +1,7 @@
 //! The coding models of an AI gateway: the selection, the catalog rows, and
 //! the sessions of Claude Code on them (042).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -31,6 +32,8 @@ const QWEN: &str = "org/qwen:4bit";
 struct Gateway {
     base_url: String,
     listed: Arc<Mutex<Option<Value>>>,
+    /// How many times the models were read.
+    reads: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -45,9 +48,12 @@ impl Gateway {
             {"id": "embed", "model_type": "embedding"},
         ]))));
         let held = listed.clone();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let count = reads.clone();
         let app = axum::Router::new().route(
             "/v1/models",
             axum::routing::get(move || {
+                count.fetch_add(1, Ordering::SeqCst);
                 let listed = held.lock().unwrap().clone();
                 async move {
                     match listed {
@@ -63,6 +69,7 @@ impl Gateway {
         Self {
             base_url,
             listed,
+            reads,
             task,
         }
     }
@@ -230,6 +237,55 @@ async fn a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists() {
     let (status, _) = h.send(delete("/v1/ai-gateways/omlx")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(row(&h, "claude-acp:omlx/plain").await.is_none());
+}
+
+/// A removal neither waits for the gateway nor loses the rows that stay.
+#[tokio::test]
+async fn a_write_reads_the_gateway_once_to_add_and_never_to_remove() {
+    let (h, gateway) = daemon().await;
+    refresh(&h).await;
+    let reads = || gateway.reads.swap(0, Ordering::SeqCst);
+    reads();
+    select(&h, &[QWEN, "plain", "sight"]).await;
+    assert_eq!(reads(), 1);
+    assert!(row(&h, ROW).await.is_some());
+
+    gateway.lists(None);
+    select(&h, &["sight", QWEN]).await;
+    assert_eq!(reads(), 0);
+    let models: Vec<ModelDto> = h.get("/v1/models").await;
+    let rows: Vec<&str> = models
+        .iter()
+        .filter(|model| model.gateway.is_some())
+        .map(|model| model.id.as_str())
+        .collect();
+    assert_eq!(rows, ["claude-acp:omlx/sight", ROW]);
+}
+
+#[tokio::test]
+async fn a_batch_gives_the_rank_local_for_a_gateway_model_that_is_not_listed() {
+    let (h, gateway) = daemon().await;
+    select(&h, &[QWEN]).await;
+    h.store
+        .set_model_rank(ROW, Some(ModelRank::Frontier))
+        .await
+        .unwrap();
+    gateway.lists(None);
+    refresh(&h).await;
+    assert!(row(&h, ROW).await.is_none());
+    let batch: Value = h
+        .json(
+            put_json(
+                "/v1/models/batch",
+                json!({"models": [{"id": ROW, "enabled": false}]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        batch["models"],
+        json!([{"id": ROW, "enabled": false, "rank": "local"}])
+    );
 }
 
 #[tokio::test]

@@ -133,6 +133,36 @@ impl CodingModels {
         };
         self.listed.write().unwrap().insert(name.to_owned(), models);
     }
+
+    /// Take the new selection of `gateway` with no read of it. `listed` is
+    /// what the gateway lists now, where the caller read it. With none, a
+    /// model has a row only where it had one.
+    pub(crate) async fn select(
+        &self,
+        gateway: &StoredAiGateway,
+        listed: Option<&[AiGatewayModelDto]>,
+    ) {
+        // A read under way started from the old selection: this goes after it.
+        let _turn = self.reads.lock().await;
+        let mut held = self.listed.write().unwrap();
+        let before = held.remove(&gateway.name).unwrap_or_default();
+        let models = match listed {
+            Some(listed) => selected(gateway, listed),
+            None => {
+                let mut models = gateway.coding_models.clone();
+                models.retain(|id| before.contains(id));
+                models
+            }
+        };
+        held.insert(gateway.name.clone(), models);
+    }
+}
+
+/// The coding models of `gateway` that `listed` has as chat models.
+fn selected(gateway: &StoredAiGateway, listed: &[AiGatewayModelDto]) -> Vec<String> {
+    let mut models = gateway.coding_models.clone();
+    models.retain(|id| listed.iter().any(|model| model.id == *id && is_chat(model)));
+    models
 }
 
 /// The coding models of `gateway` that it lists as chat models now.
@@ -141,16 +171,7 @@ async fn offered(gateway: &StoredAiGateway, limit: Duration) -> Vec<String> {
         return Vec::new();
     }
     match models(gateway, limit).await {
-        Ok(listed) => gateway
-            .coding_models
-            .iter()
-            .filter(|id| {
-                listed
-                    .iter()
-                    .any(|model| model.id == **id && is_chat(model))
-            })
-            .cloned()
-            .collect(),
+        Ok(listed) => selected(gateway, &listed),
         Err(error) => {
             tracing::warn!(gateway = %gateway.name, %error, "the AI gateway offers no coding model");
             Vec::new()

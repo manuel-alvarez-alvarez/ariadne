@@ -219,6 +219,7 @@ orchestrator decides (003).
   (`coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`),
   the fixed rank and the switch
   (`coding_models.rs::a_gateway_row_keeps_the_rank_local_and_takes_the_switch`,
+  `::a_batch_gives_the_rank_local_for_a_gateway_model_that_is_not_listed`,
   `host_sync.rs::a_gateway_row_that_only_a_ready_host_lists_takes_no_rank`),
   the effort (`coding_models.rs::a_gateway_model_takes_no_effort`), the
   ranking (`model_ranking.rs::the_decision_model_is_never_asked_about_a_model_of_a_gateway`)

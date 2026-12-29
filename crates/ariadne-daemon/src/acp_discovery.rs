@@ -21,6 +21,7 @@ use ariadne_api::agents::{
     AcpAgentDto, AcpAgentSource, AcpAgentStatus, AcpCapabilitiesDto, AcpDegradation,
     AgentInstallDto, AgentInstallKind, AgentOperationDto,
 };
+use ariadne_api::ai_gateways::AiGatewayModelDto;
 use ariadne_api::models::{EffortDto, ModelDto};
 use ariadne_api::stream::DomainEvent;
 use ariadne_client::endpoint::AcpAgentConfig;
@@ -893,6 +894,15 @@ impl AgentRegistry {
     pub(crate) async fn read_gateway(&self, name: &str) {
         let limit = self.timeouts.ai_gateway_models;
         self.coding.read_one(&self.store, name, limit).await;
+    }
+
+    /// Take the new coding models of an AI gateway with no read of it.
+    pub(crate) async fn select_coding_models(
+        &self,
+        gateway: &StoredAiGateway,
+        listed: Option<&[AiGatewayModelDto]>,
+    ) {
+        self.coding.select(gateway, listed).await;
     }
 
     /// The AI gateway and its model that `pin` runs on, or `None` for a pin on

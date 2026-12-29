@@ -163,7 +163,7 @@ pushes, which is spec 037's (rules 23, 145 and 146).
 35. The gateway must list each model that is new to the list as a chat model:
     a `model_type` of `llm` or `vlm`, or none. Another model is a `400` that
     names it, and a gateway that does not answer is the `502` of rule 15. A
-    write that only takes models away does not read the gateway.
+    write that only takes models away or moves them does not read the gateway.
 36. `synced: true` in the body stores the list with no read of the gateway.
     Only a daemon that pushes its list to a host sends it (037, rule 145a).
 37. `ariadne ai-gateway coding` has `ls NAME`, `add NAME MODEL...` and
@@ -171,9 +171,12 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     refuses a model that is not in the list. All three run on `local` only.
 38. The catalog of `claude-acp` has the row `claude-acp:<gateway>/<model>` for
     each coding model that the gateway of this daemon lists as a chat model
-    (011, rule 16a). The daemon reads the gateways when it starts, on each
-    refresh of the agents and after each write of rule 34. A gateway that
-    does not answer gives no row, and the refresh succeeds.
+    (011, rule 16a). The daemon reads the gateways when it starts and on
+    each refresh of the agents. A write of rule 34 that adds a model uses the
+    list that rule 35 read. Another write keeps the rows of the models that
+    stay. A host that takes a push with a new model reads its gateway after
+    the answer. A gateway that does not answer gives no row, and the refresh
+    succeeds.
 
 ### Sessions on a gateway model
 
@@ -223,11 +226,13 @@ not replaced in those chunks. The stored message has `[key]`.
   `store.rs::the_coding_models_of_a_gateway_are_an_ordered_list_an_update_keeps`,
   `coding_models.rs::the_selection_is_empty_by_default_and_an_update_keeps_it`
   and `::openapi_carries_the_selection_and_the_fixed_rank`.
-- Rule 35: `coding_models.rs::only_a_chat_model_of_the_gateway_is_accepted`.
+- Rule 35: `coding_models.rs::only_a_chat_model_of_the_gateway_is_accepted`
+  and `::a_write_reads_the_gateway_once_to_add_and_never_to_remove`.
 - Rule 36: `host_sync.rs::the_coding_models_reach_the_host_and_the_digest_repairs_their_drift`.
 - Rule 37: `tests/ai_gateways.rs::coding_shows_adds_and_removes_the_coding_models`
   and `::coding_writes_nothing_for_a_model_that_is_not_selected_or_another_host`.
-- Rule 38: `coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`.
+- Rule 38: `coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`
+  and `::a_write_reads_the_gateway_once_to_add_and_never_to_remove`.
 - Rules 39 and 40:
   `coding_models.rs::a_session_on_a_gateway_row_starts_claude_code_against_the_gateway`,
   `::a_gateway_with_no_key_and_no_context_window_sends_a_token_and_no_window`
