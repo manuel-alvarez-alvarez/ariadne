@@ -319,9 +319,9 @@ webview ignores it.
 ```ts
 import { api, qk, unwrap } from "@/api"
 
-const tasks = useQuery({
-  queryKey: qk.tasks.list(host, { goal: goalId }),
-  queryFn: () => unwrap(api(host).GET("/v1/tasks", { params: { query: { goal: goalId } } })),
+const task = useQuery({
+  queryKey: qk.tasks.detail(host, taskId),
+  queryFn: () => unwrap(api(host).GET("/v1/tasks/{id}", { params: { path: { id: taskId } } })),
 })
 ```
 
@@ -437,8 +437,16 @@ Several keys have no `detail` beside their list: `agents`,
 `models`, `acpAgents`, `agentEvents` and `issues` are each read whole or
 filtered, with nothing the app opens on one id alone.
 
-The pull-requests list is a key the daemon pages: the cursor stays out of the
-key, because the pages of one filter are the pages of one infinite query.
+The pull-requests list and the task list are keys the daemon pages: the cursor
+stays out of the key, because the pages of one filter are the pages of one
+infinite query.
+
+A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
+it with `useTaskLists` (`features/tasks/queries.ts`), and read a field that the
+row does not have from `taskQueryOptions`. Its `partial` names the hosts with
+pages left: do not count their tasks or call their list empty. Put `MoreTasks`
+at the end of a list, and call `useEveryTaskPage` only in a view that needs
+every task (spec 015, rule 57b).
 
 Sub-resources hang off their detail key: `["tasks", "detail", id, "transitions"]`,
 `… "diff"`, `… "tree"`, `… "file"`; a read narrowed to one `path` adds `{ path }`
@@ -452,7 +460,8 @@ that entity's sub-resources.
 `useRowAction` (a confirmed action, optimistic where the landing status is
 knowable), each with the host it writes under, and `useHostLists` (one list
 query per host, its rows tagged with `host`, one error per host that failed).
-A screen that reads the header's pick runs `useHostLists` over
+`useHostPages` is the same for a list the daemon pages: one infinite query per
+host. A screen that reads the header's pick runs `useHostLists` over
 `useHostFilter()` (`src/hooks/use-host-filter.ts`).
 
 Which host a screen reads follows who owns what it shows:
@@ -522,8 +531,12 @@ which its row in the header's host picker and the Hosts screen's table read.
 The sessions lists and `task_updated` are the exceptions. Their lists are
 large, and their rows move often while agents work. Their filters are fields
 on the row itself, so `patchSessionLists` (newest activity first) and
-`patchTaskLists` (by id) write the event's row into each cached list it belongs
-in, and take it out of each list whose filter it left.
+`patchTaskLists` (newest task first) write the event's row into each cached
+list it belongs in, and take it out of each list whose filter it left.
+`patchTaskLists` writes the short row (`taskRow`) on the loaded page that the
+task's id belongs to (`patchTaskPages` in `src/api/task-rows.ts`), and leaves a
+task of a page that is not loaded to that page. `patchSessionLists` keeps the
+`title` of a row, which the event does not carry.
 
 | event | effect |
 |---|---|
@@ -531,7 +544,7 @@ in, and take it out of each list whose filter it left.
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, patch the row into every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
@@ -916,8 +929,8 @@ writes `?host=` for a named host only: a link without `?host=` resolves to
 inside the task panel reads it with `usePanelHost()`; the session detail view,
 console and actions take a `host` prop. A console opens its stream at
 `hostBaseUrl(host)` and posts input, cancel and answers with `api(host)`. The
-sessions screen and the palette read the selected hosts with `useHostLists`;
-the palette's skills, workflows and repositories stay `local`.
+sessions screen and the palette read the selected hosts with `useHostLists`, and
+their tasks with `useTaskLists`; the palette's skills, workflows and repositories stay `local`.
 
 A **hash router** is used on purpose: in a packaged build the frontend is served
 straight off Tauri's asset protocol with no history fallback, so a reload on a
@@ -951,7 +964,8 @@ wherever it is otherwise read — and then the actions, including the ones that 
 exist for what the screen underneath has open: a new task in the goal whose
 panel is up, `ariadne attach <id>` for the task or session that is. It searches
 the goal, task, session and skill lists that are **already in the query
-cache** — the same keys their own screens read, fetched only while it is open —
+cache** — the same keys their own screens read, fetched only while it is open,
+and every page of the task lists once a search is typed —
 and its rows navigate through `src/routes/paths.ts`, so a task opens on
 whatever screen it was opened over, replacing a goal already open there. Two
 notes on the matching, both in `score.ts`:

@@ -6751,7 +6751,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "List tasks.",
+        "summary": "List tasks as short rows, one page at a time, newest first.",
         "operationId": "list",
         "parameters": [
           {
@@ -6802,6 +6802,31 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Max tasks in the page (default 50, cap 200).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before this one; opaque.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -6809,14 +6834,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TaskDto"
-                  }
+                  "$ref": "#/components/schemas/TaskPageDto"
                 }
               }
             }
-          }
+          },
+          "400": {}
         }
       },
       "post": {
@@ -15415,6 +15438,13 @@
               }
             ]
           },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow column that agent works (`SessionDto.step`)."
+          },
           "task_agent_id": {
             "type": [
               "string",
@@ -17001,6 +17031,238 @@
           },
           "workflow": {
             "$ref": "#/components/schemas/TaskWorkflowContext"
+          }
+        }
+      },
+      "TaskPageDto": {
+        "type": "object",
+        "description": "One page of `GET /v1/tasks`, newest task first.",
+        "required": [
+          "tasks",
+          "daemon_id",
+          "total"
+        ],
+        "properties": {
+          "daemon_id": {
+            "type": "string",
+            "description": "The durable id of the daemon that answers: the `host_daemon_id` of\neach row that names none."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `cursor` that continues after this page; null on the last one."
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many tasks the filters leave, over every page.",
+            "minimum": 0
+          }
+        }
+      },
+      "TaskRowContext": {
+        "type": "object",
+        "description": "The part of [`TaskExecutionContext`] that a list reads.",
+        "required": [
+          "execution_owner"
+        ],
+        "properties": {
+          "execution_owner": {
+            "type": "string",
+            "description": "Persistent daemon ID of the worker that owns execution."
+          },
+          "source_daemon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source of a task that has no goal."
+          },
+          "source_goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskRowGoal",
+                "description": "Absent for a task that has no goal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TaskRowDto": {
+        "type": "object",
+        "description": "One row of `GET /v1/tasks`: what a list, the board and the CLI table show\nof a task. `GET /v1/tasks/{id}` gives the rest: the description, the\nagents and what each one spent. A row leaves out each field that is null,\nfalse or empty.",
+        "required": [
+          "id",
+          "title",
+          "status",
+          "branch",
+          "usage",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of tasks that must finish before this one starts."
+          },
+          "execution_context": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskRowContext",
+                "description": "Whose task this is, for a task that a worker runs for another daemon."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent for a task with no goal."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host the task runs on; absent for `local`.",
+            "example": "worker"
+          },
+          "host_daemon_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The durable id of the daemon that runs the task; absent for the daemon\nthat answers the page, whose id is `TaskPageDto.daemon_id`."
+          },
+          "host_pending": {
+            "type": "boolean",
+            "description": "The daemon has still to choose the host."
+          },
+          "host_unreachable": {
+            "type": "boolean",
+            "description": "The source progress is stale after a loss of the host."
+          },
+          "id": {
+            "type": "string"
+          },
+          "pr_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pull or merge request of the task (`TaskDto.pr_url`)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the task ended, or why it waits (`TaskDto.reason`)."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "An agent of the task has a live session."
+          },
+          "stacked_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the unfinished dependencies the task started on."
+          },
+          "stalled": {
+            "type": "boolean",
+            "description": "The agent went idle without advancing the task."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column the task is in while it is `in_progress`."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowStepDto"
+            },
+            "description": "The columns of a task that has no goal here to read them from."
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TokenUsageDto",
+            "description": "What the agents of this task have spent between them."
+          }
+        }
+      },
+      "TaskRowGoal": {
+        "type": "object",
+        "description": "The goal of a worker's task, on the daemon that owns the goal.",
+        "required": [
+          "daemon_id",
+          "goal_id",
+          "title"
+        ],
+        "properties": {
+          "daemon_id": {
+            "type": "string"
+          },
+          "goal_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskRowStepDto": {
+        "type": "object",
+        "description": "One column of a [`TaskRowDto`].",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column whose session this one shares."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

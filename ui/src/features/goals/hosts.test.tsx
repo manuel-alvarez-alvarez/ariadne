@@ -14,7 +14,7 @@ import { DetailPanels } from "@/components/detail-panels"
 import { EventStreamProvider } from "@/events/provider"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent, contentOf } from "@/test/text-content"
@@ -66,7 +66,7 @@ vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: opened }))
 
 /** What every list the board and its strip read answers when it has nothing. */
 const EMPTY = {
-  "/v1/tasks": [],
+  "/v1/tasks": aTaskPage([]),
   "/v1/sessions": aSessionPage([]),
   "/v1/attention": { items: [], complete: true },
 }
@@ -83,8 +83,8 @@ afterEach(() => {
 
 it("merges the goals of every host under All, each task row naming its host and no goal line", async () => {
   stubDaemons({
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK]) },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -106,8 +106,8 @@ it("reads each goal from its own daemon, and shows under a pick the tasks that r
     host_daemon_id: BOX_ID,
   })
   const seen = stubDaemons({
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK, FAR_TASK]) },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -133,8 +133,8 @@ it("shows under the local pick only the tasks that run on this machine", async (
     host_daemon_id: BOX_ID,
   })
   stubDaemons({
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK, FAR_TASK]) },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -158,8 +158,12 @@ it("shows work of an unknown host only under All, with the label unknown host", 
     host_daemon_id: undefined,
   })
   const answers = {
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, STRANGER, UNSTAMPED] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: {
+      ...EMPTY,
+      "/v1/goals": [MINE],
+      "/v1/tasks": aTaskPage([MY_TASK, STRANGER, UNSTAMPED]),
+    },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   }
   for (const pick of ["local", "box"]) {
     useSettingsStore.setState({ hostFilter: pick })
@@ -202,9 +206,9 @@ it("shows a far task once under every pick, with no worker copy beside its sourc
   for (const pick of ["", "box", "local"]) {
     useSettingsStore.setState({ hostFilter: pick })
     stubDaemons({
-      local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [far] },
+      local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": aTaskPage([far]) },
       // The worker lists its own copy of the task, under the same id.
-      box: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [far] },
+      box: { ...EMPTY, "/v1/goals": [], "/v1/tasks": aTaskPage([far]) },
     })
     renderScreen(<GoalsListPage />, { route: "/goals" })
     if (pick === "local") {
@@ -226,8 +230,8 @@ it("shows a far task once under every pick, with no worker copy beside its sourc
 it("shows only the picked host's goals and tasks, and names no host on them", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   stubDaemons({
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK]) },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -242,8 +246,8 @@ it("shows only the picked host's goals and tasks, and names no host on them", as
 it("names each task's host under a saved pick the daemon no longer lists", async () => {
   useSettingsStore.setState({ hostFilter: "gone" })
   stubDaemons({
-    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK]) },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": aTaskPage([THEIR_TASK]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -253,7 +257,7 @@ it("names each task's host under a saved pick the daemon no longer lists", async
 })
 
 it("keeps the host of the tasks that stay when a named host goes down", async () => {
-  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK]) } }, [
     LOCAL,
     { ...BOX, status: "down", error: "connection refused" },
   ])
@@ -264,7 +268,9 @@ it("keeps the host of the tasks that stay when a named host goes down", async ()
 })
 
 it("names no host on the goals or tasks with only local listed", async () => {
-  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [LOCAL])
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": aTaskPage([MY_TASK]) } }, [
+    LOCAL,
+  ])
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   await screen.findByText(MY_TASK.title)
@@ -471,7 +477,7 @@ it("says which listed host is not shown and why", async () => {
 it("names the host that still loads while another has answered", async () => {
   stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE] },
-    box: { "/v1/tasks": [], "/v1/sessions": aSessionPage([]) },
+    box: { "/v1/tasks": aTaskPage([]), "/v1/sessions": aSessionPage([]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
@@ -582,7 +588,7 @@ it("names the host in the toast of a goal action on a named host", async () => {
 it("keeps skeleton rows below answered goals until every host answers", async () => {
   stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE] },
-    box: { "/v1/tasks": [], "/v1/sessions": aSessionPage([]) },
+    box: { "/v1/tasks": aTaskPage([]), "/v1/sessions": aSessionPage([]) },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
   await screen.findByRole("link", { name: MINE.title })

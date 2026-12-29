@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { AttentionItemDto, HostDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { useSettingsStore } from "@/stores/settings"
-import { aSessionPage } from "@/test/fixtures"
+import { aSessionPage, aTaskPage } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
@@ -44,7 +44,7 @@ let local: AttentionItemDto[]
 let box: AttentionItemDto[] | "fail"
 let hosts: HostDto[]
 
-const EMPTY = { "/v1/goals": [], "/v1/tasks": [], "/v1/sessions": aSessionPage([]) }
+const EMPTY = { "/v1/goals": [], "/v1/tasks": aTaskPage([]), "/v1/sessions": aSessionPage([]) }
 
 function stub() {
   stubHosts(

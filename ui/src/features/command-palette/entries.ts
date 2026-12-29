@@ -18,9 +18,9 @@ import {
   type HostRow,
   LOCAL_HOST,
   type RepositoryDto,
-  type SessionDto,
+  type SessionRowDto,
   type SkillDto,
-  type TaskDto,
+  type TaskRowDto,
   type WorkflowDto,
 } from "@/api"
 import {
@@ -83,8 +83,8 @@ export interface PaletteEntry {
 
 interface PaletteSource {
   goals: HostRow<GoalDto>[] | undefined
-  tasks: HostRow<TaskDto>[] | undefined
-  sessions: HostRow<SessionDto>[] | undefined
+  tasks: HostRow<TaskRowDto>[] | undefined
+  sessions: HostRow<SessionRowDto>[] | undefined
   skills: SkillDto[] | undefined
   repositories: RepositoryDto[] | undefined
   workflows: WorkflowDto[] | undefined
@@ -158,8 +158,9 @@ export function buildPaletteEntries({
     // that is also how somebody looking for one describes it.
     sessions: (sessions ?? []).map((session) => {
       const of =
-        (session.task_id ? taskTitles.get(`${session.host}:${session.task_id}`) : undefined) ??
-        goalTitles.get(`${session.host}:${session.goal_id ?? ""}`)
+        (session.task_id
+          ? (taskTitles.get(`${session.host}:${session.task_id}`) ?? session.title)
+          : undefined) ?? goalTitles.get(`${session.host}:${session.goal_id ?? ""}`)
       // A step agent is named by the workflow column it staffs.
       const seat =
         sessionColumn(

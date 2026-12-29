@@ -5,7 +5,7 @@ import { beforeEach, expect, it } from "vitest"
 import { qk } from "@/api"
 import { GoalBoard } from "@/features/goals/goal-board"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { DetailPanels } from "./detail-panels"
 
@@ -26,7 +26,7 @@ beforeEach(() => {
     }
     if (path === "/v1/goals/g1") return Promise.resolve(jsonResponse(goal))
     if (path === "/v1/tasks/t1") return Promise.resolve(jsonResponse(task))
-    if (path === "/v1/tasks") return Promise.resolve(jsonResponse([task]))
+    if (path === "/v1/tasks") return Promise.resolve(jsonResponse(aTaskPage([task])))
     return new Promise(() => {})
   })
 })
@@ -42,8 +42,8 @@ function mount(route: string, status = task.status) {
       seed: (client) => {
         client.setQueryData(qk.goals.detail("local", goal.id), goal)
         client.setQueryData(qk.tasks.detail("local", task.id), { ...task, status })
-        client.setQueryData(qk.tasks.list("local", {}), [task])
-        client.setQueryData(qk.tasks.list("local", { goal: goal.id }), [task])
+        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([task])))
+        client.setQueryData(qk.tasks.list("local", { goal: goal.id }), aTaskList(aTaskPage([task])))
         client.setQueryData(qk.sessions.detail("local", session.id), session)
         client.setQueryData(qk.tasks.tree("local", task.id), {
           base_sha: "b".repeat(40),

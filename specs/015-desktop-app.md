@@ -1151,7 +1151,8 @@ Out: the daemon endpoints themselves (012).
     draws no frame around the list. The board is one
     list, and each shown task is one full-width row. Active hides finished
     and cancelled tasks; All, Finished and custom filters show every task in
-    each matching goal. Progress counts use all tasks.
+    each matching goal. Progress counts use all tasks, and show only where all
+    tasks are loaded (rule 57b).
     A task row shows on one line the facts of the task card: the title, the
     session attention badge, the state icon, the host label, the step track,
     the token figure, the PR link and the last activity. The board is one
@@ -1269,7 +1270,11 @@ Out: the daemon endpoints themselves (012).
     workflow of more than five steps also folds the steps more than one from
     the current one behind an ellipsis. Each circle's tooltip names the step,
     its description, and its agent's model, effort and skills, with a link to
-    the agent's session, or says "none staffed". Row 3 is anchored at the card bottom and is one line: the
+    the agent's session, or says "none staffed". The agents are not on the
+    short row (012): the card and the board row read the whole task from
+    `GET /v1/tasks/{id}` when the pointer or the focus first comes to them. A
+    tooltip shows a Skeleton for the agent until that read answers, and
+    "agent not loaded" when it fails. Row 3 is anchored at the card bottom and is one line: the
     task's token figure (`↑input share ↓output`, including zero, rendered by
     the goal line's own `TokenFigure` at every width; its hover names
     Input and Output and lists one row per workflow step, and it is not a tab
@@ -1288,6 +1293,8 @@ Out: the daemon endpoints themselves (012).
     `?task=` with one tab stop, and keeps its border order: finished, cancelled or failed status, attention,
     stalled. The goal panel's task list shows
     the same card (`ui/src/features/tasks/task-card.test.tsx`).
+    The edit dialog reads the whole task before it shows its form, with a
+    Skeleton first, and an error with Retry where the read fails.
 40. The task panel of a stepped task draws one workflow section under its
     facts, in place of a separate Agents fact and step strip: a track of
     nodes, one per column in order, and under each node the column's title,
@@ -1348,8 +1355,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     goal's own `steps` rather than a daemon call: the staffed agent of
     `task_agent_id`, its `step`, and that step's `title` — the id itself
     where the workflow no longer names one. A row with no staffed agent
-    shows no step. The goal panel's sessions table and the Sessions screen
-    are unchanged.
+    shows no step. The Sessions screen takes the column from the `step` of the
+    session row (012), and its title from the goal, else from the loaded row
+    of the task. The id of the column stands where neither is loaded. The
+    title of a task is on its loaded row, else on the session row. A session
+    that an event added has no title, so its task is read from
+    `GET /v1/tasks/{id}`, and the task chip of the filters is read there too.
 45. The task panel's History tab renders each transition's reason as
     Markdown, through the same renderer as descriptions, so a
     reason an agent wrote with lists, code or links reads as it does
@@ -1604,9 +1615,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     stale. `session_created` and `session_updated` patch the row into every
     cached sessions list it belongs in, newest activity first, and refetch
     none of them. A list whose read is still under way is refetched instead.
-    `task_updated` writes the task into each cached task list whose `goal`
-    and `status` filters hold it, in id order, and takes it out of each one
-    whose filter it left. It reads no task list for that. A list in a read, or
+    `task_updated` writes the short row of the task into each cached task list
+    whose `goal` and `status` filters hold it, newest first, on the loaded page
+    its id belongs to, and takes it out of each one whose filter it left. The
+    `total` of the list moves with it. A task older than the last loaded page
+    is not added while a page is left: its page brings it. The event reads no
+    task list for that. A list in a read, or
     marked stale, is read again instead. A read that a screen waits for is not
     cancelled: it lands, and one more read follows it for all the events that
     arrived in it. The
@@ -1715,6 +1729,24 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::names the host a far session runs on, and opens it on the goal's daemon`,
     `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon`,
     `::opens an ended session of a far task on the goal's daemon`.
+57b. The app reads each task list in pages of 200 short rows (012), newest
+    task first. A screen starts with one page of each list it shows. The goals
+    board and the task list of a goal panel load the next page when the reader
+    scrolls to the end, or presses "Load more tasks" there. One scroll or one
+    press loads one page of each host that has more, and a list that opens
+    with its end in view loads none on its own.
+    - While a host has more pages, the board says only what it knows. The
+      badge of the heading reads "N loaded". A goal of that host shows no
+      finished count: its folded line and its tooltip read "N tasks loaded".
+      A goal with no loaded task says "Tasks are not loaded", and one whose
+      loaded tasks Active hides says "No active tasks loaded". The board shows
+      its empty state only with no page left.
+    - The Tasks tab of a goal panel shows the `total` of the page.
+    - A view that needs every task reads every page: the palette once a search
+      is typed, which says "Searching…" until then, and the dependencies of
+      the task form. A host that fails does not stop the pages of the others.
+    - A host with an older Ariadne answers one bare list of whole tasks. The
+      app reads it as one page with nothing after it.
 58. The goals board merges the goals and tasks of the selected hosts by rule
     57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
@@ -1803,7 +1835,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     of a named host opens `/agents?host=<name>`; when that host is outside the
     pick, following the link also sets the pick to All hosts.
 64. The command palette searches the goal, task and session lists of every
-    reachable host for each host pick, and the skill list of `local`. Each row
+    reachable host for each host pick, and the skill list of `local`. It reads
+    the pages of the task lists by rule 57b. Each row
     carries its host, names it whenever a named host is listed, under any pick
     (not rule 74's no-host row under one pick), and opens on it. "Open console" and "Open web console"
     act on the open goal, task or session. "Open console" calls the desktop app's `open_console`
@@ -3444,7 +3477,7 @@ content blocks that are not text.
      Move to host is always listed. On the card and the row the
      button is outside the link and takes no tab stop; the panel is the
      keyboard route. Move to host is enabled only for a task that is pending,
-     ready or failed and has no agent with a live session (`session_id`).
+     ready or failed and has no agent with a live session (`running` of its row).
      It opens a dialog with the host picker of rule 87, with its pressure dots
      and load lines. "Automatic" is the first choice and the one the dialog
      opens on. The `ready` hosts follow it, from `GET /v1/hosts` of the daemon
@@ -3859,6 +3892,32 @@ content blocks that are not text.
   (`ui/src/features/goals/goals-list-page.test.tsx::shows the rows of goal-less tasks on a board with no goals at all`; `::keeps the rows of goal-less tasks when the goals request fails`; `::shows only the empty state on a board with no goals and no tasks`; `ui/src/features/goals/goal-board.test.tsx::shows only the empty state when the board has no goal and no task`).
 - The header has one New menu: Goal opens the goal dialog and shows the `N` hint, and Task opens the goal-less task dialog
   (`ui/src/features/goals/goals-list-page.test.tsx::offers one New menu: Goal opens the goal dialog with its N hint, Task the goal-less task dialog`; `::opens the goal-less task dialog from the Task item of the New menu`).
+- The task lists come in pages of short rows (rule 57b): the first screen with
+  1,200 tasks on each host reads one page of each list
+  (`ui/src/features/tasks/task-pages.test.tsx::reads one page of each host's tasks for the first screen, with 1,200 tasks on each`),
+  a page has 200 rows and a scroll to the end loads the next one
+  (`::asks for 200 rows and loads the next page when the reader scrolls to the end`,
+  `ui/src/features/goals/goal-board.browser.test.tsx::reads the next page of tasks when the reader scrolls to the end`,
+  `::reads no page on its own when the end is in view, and one for each press of the button`),
+  the board counts nothing it has not read
+  (`ui/src/features/tasks/task-pages.test.tsx::gives no finished count and calls no goal empty while pages are left`),
+  the goal panel counts every task
+  (`::counts every task of a goal on its panel tab, and loads more on its list`),
+  the task form and a typed search read every page
+  (`::offers the tasks of every page as dependencies of a new task`,
+  `::reads one page for the palette, and every page once a search is typed, past a host that fails`),
+  a cancel shows on its loaded row
+  (`::shows a confirmed cancel on its row at once, and puts the row back on a refusal`),
+  and an older host still shows its tasks
+  (`::reads a host with an older Ariadne, which answers every whole task at once`).
+- A view that needs the whole task reads it alone (rules 39 and 44)
+  (`ui/src/features/tasks/task-pages.test.tsx::reads the whole task of a %s once it is looked at, for its agents`,
+  `::shows a skeleton for a step's agent until the whole task answers, and says when it does not`,
+  `::opens the edit form over the whole task, which the row does not hold`,
+  `::says that the task of the edit form could not be read, with a retry`,
+  `::names a session of a task that no loaded page has by the title of its own row`,
+  `::keeps the title of a session row through an event, which has none`,
+  `::names the task of a sessions filter from the single task route`).
 - The palette offers New task for a task with no goal, and a distinct entry beside a goal's own
   (`ui/src/features/command-palette/command-palette.test.tsx::offers a task with no goal over a screen with no goal open, and opens its dialog`; `::offers the goal-less task beside the goal's own when a goal is open`).
 - The dialog offers "No workflow" first with one row and no column, one row per column with a workflow, no dependency field, and the ready hosts starting on this machine
@@ -5068,6 +5127,10 @@ content blocks that are not text.
   a task event patches the task lists without reading them
   (`ui/src/events/dispatch.test.ts::starts no read of /v1/tasks for a task_updated when the lists are in the cache`,
   `::takes a task out of the lists whose filter it left, and adds it to the others by id`,
+  `::puts task %s on its loaded page, in the daemon's order`,
+  `::leaves the pages alone for a task on a page that is not loaded`,
+  `::adds the oldest task to the last page when no page is left`,
+  `::writes the short row of the task, with no part of the whole one`,
   `::reads again a task list in its %s`,
   `::leaves a read that no screen waits for marked, so the older row does not stay`,
   `::leaves a stale list that no screen shows marked for its next read`);

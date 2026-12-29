@@ -114,7 +114,7 @@ async fn deleting_a_finished_goal_takes_its_children_and_reaches_the_stream() {
         StatusCode::NOT_FOUND,
     )
     .await;
-    let tasks: Vec<TaskDto> = h.get("/v1/tasks").await;
+    let tasks = h.tasks("/v1/tasks").await;
     assert!(tasks.is_empty(), "no task outlives its goal");
 
     // The repository the goal referenced is untouched, and free again.

@@ -8,7 +8,7 @@ use serde_json::json;
 use ariadne_api::goals::{CreateGoalRequest, GoalDto};
 use ariadne_api::issues::IssueDto;
 use ariadne_api::repositories::RepositoryDto;
-use ariadne_api::tasks::{TaskDto, TaskListQuery};
+use ariadne_api::tasks::{TaskListQuery, TaskRowDto};
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_client::{Client, SseEvent};
 use ariadne_core::GoalStatus;
@@ -256,16 +256,11 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
         GoalCommand::Inspect { id } => {
             let id = resolve::id(client, Kind::Goal, &id).await?;
             let g: GoalDto = client.get_json(&goal_path(&id)).await?;
-            let tasks: Vec<TaskDto> = client
-                .get_json(&query_path(
-                    "/v1/tasks",
-                    &TaskListQuery {
-                        no_goal: false,
-                        goal: Some(id.clone()),
-                        status: None,
-                        origin_task_id: None,
-                    },
-                )?)
+            let tasks: Vec<TaskRowDto> = client
+                .all_tasks(&TaskListQuery {
+                    goal: Some(id.clone()),
+                    ..TaskListQuery::default()
+                })
                 .await?;
             print(format, &g, || print_kv(&inspect_pairs(&g, &tasks)))?;
         }
@@ -443,7 +438,7 @@ async fn render(client: &Client, statuses: &[GoalStatus], all: bool, format: For
 pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) -> Result<Listing> {
     let goals: Vec<GoalDto> = client.get_json(&goals_path(statuses)?).await?;
     let goals = visible(goals, all, statuses);
-    let tasks: Vec<TaskDto> = client.get_json("/v1/tasks?all=true").await?;
+    let tasks: Vec<TaskRowDto> = client.all_tasks(&TaskListQuery::default()).await?;
     let now = chrono::Utc::now();
     Listing::of(
         &goals,
@@ -538,17 +533,12 @@ async fn rm_question(client: &Client, goal: &GoalDto, subject: &Subject) -> Stri
 
 /// The goal's tasks, as context for a question rather than as its answer: a
 /// daemon that will not list them still gets asked about the goal.
-async fn goal_tasks(client: &Client, goal_id: &str) -> Vec<TaskDto> {
+async fn goal_tasks(client: &Client, goal_id: &str) -> Vec<TaskRowDto> {
     let query = TaskListQuery {
-        no_goal: false,
         goal: Some(goal_id.to_string()),
-        status: None,
-        origin_task_id: None,
+        ..TaskListQuery::default()
     };
-    match query_path("/v1/tasks", &query) {
-        Ok(path) => client.get_json(&path).await.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    client.all_tasks(&query).await.unwrap_or_default()
 }
 
 /// The ids the `--repo` arguments name, among the registered repositories:
@@ -660,7 +650,7 @@ struct TaskCounts {
 }
 
 /// Count tasks with the same rules as the goals lane.
-fn task_counts<'a>(tasks: impl IntoIterator<Item = &'a TaskDto>) -> TaskCounts {
+fn task_counts<'a>(tasks: impl IntoIterator<Item = &'a TaskRowDto>) -> TaskCounts {
     tasks
         .into_iter()
         .fold(TaskCounts::default(), |mut counts, task| {
@@ -745,7 +735,7 @@ impl InspectField {
     }
 
     /// The inspect block value for this field.
-    fn value(self, g: &GoalDto, tasks: &[TaskDto], indent: &str) -> Kv {
+    fn value(self, g: &GoalDto, tasks: &[TaskRowDto], indent: &str) -> Kv {
         match self {
             Self::Id => Kv::id(g.id.clone()),
             Self::Title => Kv::title(g.title.clone()),
@@ -780,7 +770,7 @@ fn inspect_indent() -> String {
 }
 
 /// Build the fields `goal inspect` prints from its goal and task snapshot.
-fn inspect_pairs(g: &GoalDto, tasks: &[TaskDto]) -> Vec<(&'static str, Kv)> {
+fn inspect_pairs(g: &GoalDto, tasks: &[TaskRowDto]) -> Vec<(&'static str, Kv)> {
     let indent = inspect_indent();
     INSPECT_FIELDS
         .iter()
@@ -796,7 +786,7 @@ mod tests {
     use ariadne_api::tasks::AgentUsageDto;
     use ariadne_core::TaskStatus;
 
-    use crate::commands::fixtures::{goal, repository, task};
+    use crate::commands::fixtures::{goal, repository, task_row};
     use crate::output::{View, kv_block};
 
     #[tokio::test]
@@ -1011,33 +1001,33 @@ mod tests {
     #[test]
     fn a_mixed_goals_task_counts_match_its_lane() {
         let tasks = [
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Finished,
-                ..task("01DONE", "01GOAL")
+                ..task_row("01DONE", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Failed,
-                ..task("01FAILED", "01GOAL")
+                ..task_row("01FAILED", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 stalled: true,
-                ..task("01STALLED", "01GOAL")
+                ..task_row("01STALLED", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Pending,
-                ..task("01PENDING", "01GOAL")
+                ..task_row("01PENDING", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Ready,
-                ..task("01READY", "01GOAL")
+                ..task_row("01READY", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Cancelled,
-                ..task("01CANCELLED", "01GOAL")
+                ..task_row("01CANCELLED", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Finished,
-                ..task("01OTHER", "01OTHER")
+                ..task_row("01OTHER", "01OTHER")
             },
         ];
 
@@ -1065,17 +1055,17 @@ mod tests {
     #[test]
     fn a_task_cell_marks_failed_and_stalled_tasks() {
         let tasks = [
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Finished,
-                ..task("01DONE", "01GOAL")
+                ..task_row("01DONE", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 status: TaskStatus::Failed,
-                ..task("01FAILED", "01GOAL")
+                ..task_row("01FAILED", "01GOAL")
             },
-            TaskDto {
+            TaskRowDto {
                 stalled: true,
-                ..task("01STALLED", "01GOAL")
+                ..task_row("01STALLED", "01GOAL")
             },
         ];
 

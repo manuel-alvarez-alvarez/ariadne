@@ -1,5 +1,5 @@
 //! `task ls` shows the host of each task of a goal (spec 014, rules 58 to 61).
-use ariadne_api::tasks::{TaskDto, TaskUsageDto};
+use ariadne_api::tasks::{TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};
 use ariadne_core::TaskStatus;
 use axum::http::StatusCode;
 use axum::{Json, Router, routing::get, routing::post};
@@ -42,13 +42,27 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
     .unwrap()
 }
 
+/// The one page of `GET /v1/tasks` that lists `tasks`.
+fn page(tasks: Value) -> TaskPageDto {
+    let tasks: Vec<TaskDto> = serde_json::from_value(tasks).unwrap();
+    TaskPageDto {
+        total: tasks.len(),
+        tasks: tasks
+            .into_iter()
+            .map(|task| TaskRowDto::of(task, ""))
+            .collect(),
+        daemon_id: String::new(),
+        next_cursor: None,
+    }
+}
+
 /// Serve `GET /v1/tasks` as `tasks`, and `GET /v1/hosts` as `hosts`, on a
 /// free port. Returns the endpoint and the server task.
 async fn daemon(tasks: Value, hosts: Value) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let app = Router::new()
-        .route("/v1/tasks", get(move || async move { Json(tasks) }))
+        .route("/v1/tasks", get(move || async move { Json(page(tasks)) }))
         .route("/v1/hosts", get(move || async move { Json(hosts) }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (endpoint, server)
@@ -235,7 +249,7 @@ async fn inspect_remote_task_without_a_worker_goal() {
             "/v1/tasks",
             get({
                 let remote = remote.clone();
-                move || async move { Json(json!([remote])) }
+                move || async move { Json(page(json!([remote]))) }
             }),
         )
         .route("/v1/tasks/{id}", get(move || async move { Json(remote) }));
@@ -259,7 +273,7 @@ async fn all_hosts_show_a_projected_task_once() {
     let app = Router::new()
         .route(
             "/v1/tasks",
-            get(move || async move { Json(json!([worker_task])) }),
+            get(move || async move { Json(page(json!([worker_task]))) }),
         )
         .route(
             "/v1/remote-tasks/protocol",
@@ -273,7 +287,7 @@ async fn all_hosts_show_a_projected_task_once() {
     let app = Router::new()
         .route(
             "/v1/tasks",
-            get(move || async move { Json(json!([remote])) }),
+            get(move || async move { Json(page(json!([remote]))) }),
         )
         .route("/v1/hosts", get(move || async move { Json(hosts) }))
         .route(
@@ -302,7 +316,7 @@ async fn worker_task_list_resolves_a_saved_source_goal_prefix() {
     let app = Router::new()
         .route(
             "/v1/tasks",
-            get(move || async move { Json(json!([remote])) }),
+            get(move || async move { Json(page(json!([remote]))) }),
         )
         .route("/v1/goals", get(|| async { Json(json!([])) }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

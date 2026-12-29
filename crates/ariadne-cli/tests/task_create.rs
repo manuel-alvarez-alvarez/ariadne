@@ -41,7 +41,7 @@ async fn daemon() -> (String, Seen, tokio::task::JoinHandle<()>) {
             .get(
                 |State(seen): State<Seen>, Query(query): Query<Value>| async move {
                     seen.lock().unwrap().push(("GET /v1/tasks".into(), query));
-                    Json(json!([]))
+                    Json(json!({"tasks": [], "next_cursor": null, "total": 0}))
                 },
             ),
         )

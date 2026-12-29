@@ -71,7 +71,7 @@ import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { CreateStandaloneTaskDialog } from "@/features/tasks/create-standalone-task-dialog"
-import { taskListQueryOptions } from "@/features/tasks/queries"
+import { useEveryTaskPage, useTaskLists } from "@/features/tasks/queries"
 import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
 import { CreateTaskDialog } from "@/features/tasks/task-form-dialog"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
@@ -132,7 +132,7 @@ export function CommandPalette({
   const { resolvedTheme, setTheme } = useTheme()
   const { status, retry } = useConnection()
 
-  const entries = usePaletteEntries(open)
+  const { entries, tasks } = usePaletteEntries(open)
   const follow = useFollowAttention()
   const panelHost = hostOf(search)
   // What the screen underneath is showing, which is what the actions below act
@@ -200,7 +200,7 @@ export function CommandPalette({
         <Command loop filter={PALETTE_FILTER}>
           <CommandInput autoFocus placeholder="Search goals, tasks, sessions, skills, workflows…" />
           <CommandList>
-            <CommandEmpty>No matches.</CommandEmpty>
+            <CommandEmpty>{tasks.isComplete ? "No matches." : "Searching…"}</CommandEmpty>
 
             <PaletteAttention onPick={go} />
 
@@ -344,7 +344,7 @@ export function CommandPalette({
               })}
             </CommandGroup>
 
-            <PaletteEntities entries={entries} onPick={go} />
+            <PaletteEntities entries={entries} tasks={tasks} onPick={go} />
           </CommandList>
           <PaletteHints />
         </Command>
@@ -475,12 +475,16 @@ const GROUPS = [
  */
 function PaletteEntities({
   entries,
+  tasks,
   onPick,
 }: {
   entries: PaletteEntries
+  tasks: ReturnType<typeof useTaskLists>
   onPick: (entry: PaletteEntry) => void
 }) {
   const query = useCommandState((state) => state.search).trim()
+  // A search is over every task, so it reads the pages that are not loaded.
+  useEveryTaskPage(tasks, query !== "")
 
   // Stable sort: groups that match equally well keep the order declared above.
   const ordered = useMemo(
@@ -593,14 +597,17 @@ function useOpenGoal(open: boolean, goalId: string | null, host: Host): HostRow<
  * The four lists, read through the same query options their own screens use so
  * the palette shares their cache entries rather than making four of its own.
  */
-function usePaletteEntries(open: boolean): PaletteEntries {
+function usePaletteEntries(open: boolean): {
+  entries: PaletteEntries
+  tasks: ReturnType<typeof useTaskLists>
+} {
   // The goals, tasks and sessions of every reachable host, whatever the
   // header's picker selected, read only while the palette is open. The skills, workflows and
   // repositories are `local`'s.
   const reachable = useReachableHosts()
   const hosts = open ? reachable : NO_HOSTS
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
-  const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
+  const tasks = useTaskLists(hosts)
   const sessions = useHostLists(hosts, (host) => sessionsQueryOptions(host))
   const daemonIds = useDaemonIdentities(open)
   const visibleTasks = withoutWorkerCopies(tasks.rows, daemonIds)
@@ -621,5 +628,5 @@ function usePaletteEntries(open: boolean): PaletteEntries {
     [goals.rows, visibleTasks, sessions.rows, skills.data, repositories.data, workflows.data],
   )
 
-  return entries
+  return { entries, tasks }
 }

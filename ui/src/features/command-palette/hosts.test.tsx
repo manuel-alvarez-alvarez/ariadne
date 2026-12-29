@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { useSettingsStore } from "@/stores/settings"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { CommandPalette } from "./command-palette"
@@ -40,11 +40,16 @@ beforeEach(() => {
   useSettingsStore.setState({ hostFilter: "" })
   opened.mockClear()
   stubHosts({
-    local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [MINE], "/v1/sessions": aSessionPage([]) },
+    local: {
+      ...EMPTY,
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([MINE]),
+      "/v1/sessions": aSessionPage([]),
+    },
     box: {
       ...EMPTY,
       "/v1/goals": [GOAL],
-      "/v1/tasks": [TASK],
+      "/v1/tasks": aTaskPage([TASK]),
       "/v1/sessions": aSessionPage([SESSION]),
     },
   })
@@ -91,7 +96,12 @@ it("names the host of every row under one picked host", async () => {
 it("offers New task for the open goal on its own host under another pick", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
   stubHosts({
-    local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [MINE], "/v1/sessions": aSessionPage([]) },
+    local: {
+      ...EMPTY,
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([MINE]),
+      "/v1/sessions": aSessionPage([]),
+    },
     box: { ...EMPTY, [`/v1/goals/${GOAL.id}`]: GOAL },
   })
   renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?goal=${GOAL.id}&host=box` })
@@ -115,10 +125,15 @@ it("searches the hosts outside the pick too", async () => {
 it("opens the agents of a named host from Needs attention with the pick set to All hosts", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
   stubHosts({
-    local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [], "/v1/sessions": aSessionPage([]) },
+    local: {
+      ...EMPTY,
+      "/v1/goals": [],
+      "/v1/tasks": aTaskPage([]),
+      "/v1/sessions": aSessionPage([]),
+    },
     box: {
       "/v1/goals": [],
-      "/v1/tasks": [],
+      "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
       "/v1/repositories": [],
       "/v1/attention": {
@@ -202,14 +217,14 @@ it("shows a source projection and worker response as one task", async () => {
     local: {
       ...EMPTY,
       "/v1/goals": [GOAL],
-      "/v1/tasks": [task],
+      "/v1/tasks": aTaskPage([task]),
       "/v1/sessions": aSessionPage([]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source" },
     },
     box: {
       ...EMPTY,
       "/v1/goals": [],
-      "/v1/tasks": [task],
+      "/v1/tasks": aTaskPage([task]),
       "/v1/sessions": aSessionPage([]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "worker" },
     },

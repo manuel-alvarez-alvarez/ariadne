@@ -104,7 +104,7 @@ async fn a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependen
     assert_eq!(copy.title, "Mover");
     assert_eq!(staffing(&copy), staffing(&mover));
     assert!(!copy.execution_context.unwrap().authorized);
-    let listed: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
     let listed = listed.iter().find(|t| t.id == mover.id).unwrap();
     assert_eq!(listed.host, "far");
     let published = loop {
@@ -1269,7 +1269,7 @@ async fn a_refused_create_that_arrives_after_a_move_keeps_the_moved_task() {
     let create = create(&p, &goal, "Slow create", json!({"host": "far"}));
     let moving = async {
         let id = eventually_some(TIMEOUT, "the reservation is listed", async || {
-            let listed: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+            let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
             listed.into_iter().next().map(|task| task.id)
         })
         .await;

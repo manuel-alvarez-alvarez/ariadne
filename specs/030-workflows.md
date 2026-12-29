@@ -259,10 +259,8 @@ every other kebab-case word in it; the wire spells the same gate
    only while nothing names it, and is refused by name otherwise. A session
    on a staffed agent reports that agent's column as its own `step`
    (`SessionDto.step`); an orchestrator or PR session,
-   carrying no staffed agent, reports none. `GET /v1/sessions`'s listing DTO
-   carries no `step` of its own, so its JSON stays what it was; a reader of
-   the listing finds a row's column on the task behind it instead (014
-   rule 26).
+   carrying no staffed agent, reports none. An entry of `GET /v1/sessions`
+   carries the same `step`.
 3. All columns share the task's branch and worktree (002). The task starts
    in the first column and stays `in_progress` between columns: the column
    it is on is `TaskDto.step`. Only the current column's agent receives work

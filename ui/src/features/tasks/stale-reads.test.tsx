@@ -13,7 +13,7 @@ import { qk } from "@/api"
 import { DataTable } from "@/components/data-table"
 import { GoalTasks } from "@/features/goals/goal-tasks"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aTask, GOAL_ID } from "@/test/fixtures"
+import { aGoal, aTask, aTaskList, aTaskPage, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 
 import { taskListQueryOptions } from "./queries"
@@ -39,7 +39,10 @@ it("keeps an empty goal task list under the warning, and clears it on a successf
   const user = userEvent.setup({ delay: null })
   const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
     seed: (client) =>
-      client.setQueryData(taskListQueryOptions("local", { goal: GOAL_ID }).queryKey, []),
+      client.setQueryData(
+        taskListQueryOptions("local", { goal: GOAL_ID }).queryKey,
+        aTaskList(aTaskPage([])),
+      ),
   })
   await screen.findByText("No tasks yet")
 
@@ -48,7 +51,7 @@ it("keeps an empty goal task list under the warning, and clears it on a successf
   await screen.findByText("Could not refresh tasks")
   expect(screen.getByText("No tasks yet")).toBeTruthy()
 
-  answerEveryRead([])
+  answerEveryRead(aTaskPage([]))
   await user.click(screen.getByRole("button", { name: "Retry" }))
   await waitFor(() => expect(screen.queryByText("Could not refresh tasks")).toBeNull())
   expect(screen.getByText("No tasks yet")).toBeTruthy()

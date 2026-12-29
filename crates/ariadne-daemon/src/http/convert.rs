@@ -455,6 +455,7 @@ pub(crate) async fn session_entry_of(
         task_id: session.task_id,
         seat: session.seat,
         task_agent_id: session.task_agent_id,
+        step: session.step,
         model: Some(session.model),
         effort: session.effort,
         internal_session_id: session.internal_session_id,

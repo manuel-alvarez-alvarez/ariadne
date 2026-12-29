@@ -10,10 +10,10 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 
-import { qk, rememberHosts, type TaskDto } from "@/api"
+import { qk, rememberHosts, type TaskDto, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, GOAL_ID } from "@/test/fixtures"
+import { aTask, aTaskList, aTaskPage, GOAL_ID } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
@@ -33,8 +33,8 @@ function user() {
 }
 
 function surface(name: string, task: TaskDto) {
-  if (name === "card") return <TaskCard host="local" task={task} steps={[]} />
-  if (name === "row") return <TaskRow host="local" task={task} steps={[]} />
+  if (name === "card") return <TaskCard host="local" task={taskRow(task)} steps={[]} />
+  if (name === "row") return <TaskRow host="local" task={taskRow(task)} steps={[]} />
   return <TaskPanel host="local" taskId={task.id} onClose={() => {}} />
 }
 
@@ -185,11 +185,14 @@ it.each([
 
 it("shows the new host from the event stream after a move", async () => {
   let task: TaskDto = PENDING
-  stubHosts({ local: { [MOVE]: PENDING, "/v1/tasks": () => jsonResponse([task]) } }, HOSTS)
+  stubHosts(
+    { local: { [MOVE]: PENDING, "/v1/tasks": () => jsonResponse(aTaskPage([task])) } },
+    HOSTS,
+  )
   const options = taskListQueryOptions("local", { goal: GOAL_ID })
   const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
     seed: (client) => {
-      client.setQueryData(options.queryKey, [PENDING])
+      client.setQueryData(options.queryKey, aTaskList(aTaskPage([PENDING])))
       client.setQueryData(qk.hosts.list(), HOSTS)
     },
   })
@@ -215,7 +218,7 @@ const BOX_HOSTS = [LOCAL, GPU, DOWN]
 
 function showOnBox() {
   rememberHosts(HOSTS)
-  return renderScreen(<TaskCard host="box" task={PENDING} steps={[]} />, {
+  return renderScreen(<TaskCard host="box" task={taskRow(PENDING)} steps={[]} />, {
     seed: (client) => client.setQueryData(qk.hosts.list(), HOSTS),
   })
 }
@@ -258,7 +261,7 @@ it.each([
   const route = `/v1/tasks/${task.id}/retry`
   const seen = stubHosts({ box: { [route]: { ...task, status: "ready" } } }, HOSTS)
   rememberHosts(HOSTS)
-  const { location } = renderScreen(<Surface host="box" task={task} steps={[]} />, {
+  const { location } = renderScreen(<Surface host="box" task={taskRow(task)} steps={[]} />, {
     route: "/goals",
   })
 

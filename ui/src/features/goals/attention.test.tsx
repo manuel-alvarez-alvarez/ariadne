@@ -17,7 +17,7 @@ import { waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionItemDto, SessionDto } from "@/api"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { type AttentionItem, attentionAffectedLinks } from "./attention"
 import { AttentionAlerts } from "./attention-alerts"
@@ -40,7 +40,7 @@ function stubDaemon() {
       pathname === "/v1/goals"
         ? [GOAL]
         : pathname === "/v1/tasks"
-          ? [TASK]
+          ? aTaskPage([TASK])
           : pathname === "/v1/attention"
             ? { items: recoveryItems, complete: recoveryComplete }
             : aSessionPage(sessions)
@@ -148,7 +148,7 @@ it("does not also count a task's own row once a recovery item already names it",
       pathname === "/v1/goals"
         ? [GOAL]
         : pathname === "/v1/tasks"
-          ? [failed]
+          ? aTaskPage([failed])
           : pathname === "/v1/attention"
             ? { items: recoveryItems, complete: true }
             : aSessionPage([])
@@ -179,7 +179,7 @@ it("raises no row for a failed task once a complete recovery read has nothing to
       pathname === "/v1/goals"
         ? [GOAL]
         : pathname === "/v1/tasks"
-          ? [failed]
+          ? aTaskPage([failed])
           : pathname === "/v1/attention"
             ? { items: [], complete: true }
             : aSessionPage([])

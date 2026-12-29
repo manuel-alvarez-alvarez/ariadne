@@ -64,7 +64,7 @@ export type AttentionReason = "failed" | "stalled"
  * contract asks never to raise. If the relaunch also fails, the task
  * fails, and `failed` covers it the same as any other failure.
  */
-export function taskAttentionReason(task: TaskDto): AttentionReason | null {
+export function taskAttentionReason(task: Pick<TaskDto, "status">): AttentionReason | null {
   return task.status === "failed" ? "failed" : null
 }
 

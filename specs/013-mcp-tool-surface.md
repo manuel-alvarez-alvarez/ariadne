@@ -433,8 +433,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   with no rank has no `rank` field
   (`::the_rank_of_each_model_reaches_the_orchestrator`).
 
-- `list_tasks` asks `GET /v1/tasks?goal=<goal id>` and returns `goal_steps`,
-  the goal columns once, and `tasks`. Each task holds `id`, `title`,
+- `list_tasks` reads every page of `GET /v1/tasks?goal=<goal id>`, then each
+  task on `GET /v1/tasks/{id}`. It returns `goal_steps`, the goal columns
+  once, and `tasks`, oldest first. Each task holds `id`, `title`,
   `status`, `step`, `depends_on`, `branch`, `pr_url`, `reason`, `stalled`
   and `agents`, with each agent as `get_task` gives it. It holds no
   `description`, `usage`, timestamps or goal columns

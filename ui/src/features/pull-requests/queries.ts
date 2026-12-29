@@ -1,12 +1,11 @@
 import {
-  InfiniteQueryObserver,
   infiniteQueryOptions,
   queryOptions,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query"
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
-import { api, type Host, type HostRow, type PullRequestDto, qk, unwrap } from "@/api"
+import { useMemo, useRef } from "react"
+import { api, type Host, type HostRow, type PullRequestDto, qk, unwrap, useHostPages } from "@/api"
 
 /**
  * What identifies a request on the screen: its repository and its number.
@@ -209,48 +208,11 @@ type PullRequestFilters = Parameters<typeof pullRequestsQueryOptions>[1]
  * until its own answer is in.
  */
 export function usePullRequestLists(hosts: readonly { host: Host; filters: PullRequestFilters }[]) {
-  const client = useQueryClient()
-  const key = JSON.stringify(hosts)
-  // One observer per host, made again only when the hosts or a filter change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `hosts`, spelled stably
-  const { observers, names } = useMemo(
-    () => ({
-      names: hosts.map(({ host }) => host),
-      observers: hosts.map(
-        ({ host, filters }) =>
-          new InfiniteQueryObserver(client, pullRequestsQueryOptions(host, filters)),
-      ),
-    }),
-    [client, key],
+  const { names, results, ...pages } = useHostPages(
+    hosts.map(({ host }) => host),
+    JSON.stringify(hosts),
+    (host, index) => pullRequestsQueryOptions(host, hosts[index]?.filters ?? {}),
   )
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      const stops = observers.map((observer) => observer.subscribe(notify))
-      return () => {
-        for (const stop of stops) stop()
-      }
-    },
-    [observers],
-  )
-  const last = useRef<{
-    observers: typeof observers
-    results: ReturnType<(typeof observers)[number]["getCurrentResult"]>[]
-  } | null>(null)
-  // The same object until a result changes, as `useSyncExternalStore` needs.
-  const snapshot = () => {
-    const results = observers.map((observer) => observer.getCurrentResult())
-    const before = last.current
-    if (
-      before &&
-      before.observers === observers &&
-      before.results.every((result, index) => result === results[index])
-    ) {
-      return before
-    }
-    last.current = { observers, results }
-    return last.current
-  }
-  const { results } = useSyncExternalStore(subscribe, snapshot)
 
   const rows = useMemo(
     () =>
@@ -280,16 +242,10 @@ export function usePullRequestLists(hosts: readonly { host: Host; filters: PullR
     isComplete: results.every(
       (result) => result.data !== undefined && !result.hasNextPage && !result.isError,
     ),
-    hasNextPage: results.some((result) => result.hasNextPage),
-    isFetchingNextPage: results.some((result) => result.isFetchingNextPage),
-    pages: results.reduce((count, result) => count + (result.data?.pages.length ?? 0), 0),
-    fetchNextPage: () => {
-      for (const result of results) {
-        if (result.hasNextPage && !result.isFetchingNextPage) void result.fetchNextPage()
-      }
-    },
-    refetch: () => {
-      for (const result of results) if (result.error) void result.refetch()
-    },
+    hasNextPage: pages.hasNextPage,
+    isFetchingNextPage: pages.isFetchingNextPage,
+    pages: pages.pages,
+    fetchNextPage: pages.fetchNextPage,
+    refetch: pages.refetch,
   }
 }

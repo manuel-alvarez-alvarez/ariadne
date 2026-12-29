@@ -52,7 +52,8 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
     assert_eq!(ordinary["goal_id"], goal.id);
     assert!(ordinary["workflow"].is_null());
     assert_eq!(ordinary["steps"], json!([]));
-    let listed: Vec<Value> = h.get("/v1/tasks?no_goal=true").await;
+    let page: Value = h.get("/v1/tasks?no_goal=true").await;
+    let listed = page["tasks"].as_array().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["id"], task["id"]);
 }

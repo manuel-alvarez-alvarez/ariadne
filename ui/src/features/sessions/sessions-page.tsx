@@ -13,6 +13,7 @@
  * (see {@link matchesBrowse}).
  */
 
+import { useQueries, useQuery } from "@tanstack/react-query"
 import { ListChecksIcon, type LucideIcon, SearchIcon, TargetIcon, XIcon } from "lucide-react"
 import { useMemo } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
@@ -22,7 +23,8 @@ import {
   type Host,
   type HostRow,
   type SessionDto,
-  type TaskDto,
+  type SessionRowDto,
+  type TaskRowDto,
   UNKNOWN_HOST,
   useHostLists,
 } from "@/api"
@@ -40,7 +42,7 @@ import { When } from "@/components/when"
 import { goalsQueryOptions } from "@/features/goals/queries"
 import { parseModelRef, pinLabel } from "@/features/models/model-ref"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
-import { taskListQueryOptions } from "@/features/tasks/queries"
+import { taskQueryOptions, useTaskLists } from "@/features/tasks/queries"
 import { useRunHostResolver } from "@/features/tasks/source-host"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useHostSelection } from "@/hooks/use-host-filter"
@@ -83,7 +85,7 @@ const SESSION_COLUMNS = [
   { key: "activity", header: "Last activity", className: "text-right" },
 ]
 /** A session row: the host that listed it, and the host it runs on. */
-type SessionRow = HostRow<SessionDto & { runHost: Host }>
+type SessionRow = HostRow<SessionRowDto & { runHost: Host }>
 
 function movedAt(session: SessionDto): string {
   return session.last_activity_at ?? session.created_at
@@ -99,20 +101,69 @@ function byHostId<T extends { id: string }>(rows: HostRow<T>[]): Map<string, T> 
   return new Map(rows.map((row) => [hostKey(row.host, row.id), row]))
 }
 
-function ariadneTitle(
-  session: HostRow<SessionDto>,
-  goalsById: Map<string, GoalDto>,
-  tasksById: Map<string, TaskDto>,
-): string {
-  if (session.task_id) {
-    return tasksById.get(hostKey(session.host, session.task_id))?.title ?? shortId(session.task_id)
-  }
-  if (session.goal_id) {
-    return goalsById.get(hostKey(session.host, session.goal_id))?.title ?? shortId(session.goal_id)
-  }
+/** The goals and the loaded task rows that name what a session works on. */
+interface Work {
+  goals: Map<string, GoalDto>
+  tasks: Map<string, TaskRowDto>
+}
+
+/**
+ * The goal of a session. A far task's worker lists sessions of a goal that
+ * another daemon has, so the goal is looked up there too.
+ */
+function goalOf(session: HostRow<SessionRowDto>, { goals }: Work): GoalDto | undefined {
+  const id = session.goal_id
+  return id ? (goals.get(hostKey(session.host, id)) ?? goals.get(id)) : undefined
+}
+
+function taskOf(session: HostRow<SessionRowDto>, { tasks }: Work): TaskRowDto | undefined {
+  return tasks.get(hostKey(session.host, session.task_id ?? ""))
+}
+
+/** A task's title: from its loaded row, or from the session's own row for an older task. */
+function taskTitleOf(session: HostRow<SessionRowDto>, work: Work): string | undefined {
+  return session.task_id ? (taskOf(session, work)?.title ?? session.title ?? undefined) : undefined
+}
+
+function ariadneTitle(session: HostRow<SessionRowDto>, work: Work): string {
+  if (session.task_id) return taskTitleOf(session, work) ?? shortId(session.task_id)
+  if (session.goal_id) return goalOf(session, work)?.title ?? shortId(session.goal_id)
   return session.pull_request_id
     ? `Pull request ${shortId(session.pull_request_id)}`
     : shortId(session.id)
+}
+
+/**
+ * The titles that no list gave: an event adds a session with no title, and its
+ * task can be on a page that is not loaded. Each such task is read on its own.
+ */
+function useMissingTitles(
+  sessions: HostRow<SessionRowDto>[],
+  work: Work,
+  enabled: boolean,
+): { rows: HostRow<SessionRowDto>[]; loading: ReadonlySet<string> } {
+  const missing = enabled
+    ? sessions.filter((session) => session.task_id && taskTitleOf(session, work) === undefined)
+    : []
+  const keys = [...new Set(missing.map((one) => hostKey(one.host, one.task_id ?? "")))]
+  const reads = useQueries({
+    queries: keys.map((key) => {
+      const at = key.indexOf(":")
+      return taskQueryOptions(key.slice(0, at), key.slice(at + 1))
+    }),
+    combine: (results) => ({
+      titles: results.map((result) => result.data?.title),
+      pending: results.map((result) => result.isPending),
+    }),
+  })
+  const titles = new Map(keys.map((key, index) => [key, reads.titles[index]]))
+  return {
+    rows: sessions.map((session) => {
+      const title = titles.get(hostKey(session.host, session.task_id ?? ""))
+      return title ? { ...session, title } : session
+    }),
+    loading: new Set(keys.filter((_, index) => reads.pending[index])),
+  }
 }
 
 /** Whether a session matches the agent, directory, activity and search filters. */
@@ -169,17 +220,23 @@ export function SessionsPage() {
     }),
   )
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
-  const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
+  const tasks = useTaskLists(hosts)
   const pending = selection.isPending || read.pending.length > 0
   const titlesPending = goals.pending.length > 0 || tasks.pending.length > 0
   const showHost = useRowsShowHost()
-  const goalsById = byHostId(goals.rows)
-  const tasksById = byHostId(tasks.rows)
+  const work: Work = useMemo(
+    () => ({
+      goals: new Map([...goals.rows.map((row) => [row.id, row] as const), ...byHostId(goals.rows)]),
+      tasks: byHostId(tasks.rows),
+    }),
+    [goals.rows, tasks.rows],
+  )
+  const titled = useMissingTitles(read.rows, work, !titlesPending)
   // The sessions that run on a selected host, by `host_daemon_id`.
   const runHostOf = useRunHostResolver()
   const sessions = {
     ...read,
-    rows: read.rows.flatMap((row): SessionRow[] => {
+    rows: titled.rows.flatMap((row): SessionRow[] => {
       const runHost = runHostOf(row.host_daemon_id)
       if (goalScope !== null && row.host !== goalHost) return []
       if (taskScope !== null && row.host !== taskHost) return []
@@ -190,11 +247,9 @@ export function SessionsPage() {
   const rows = useMemo(
     () =>
       sessions.rows
-        .filter((session) =>
-          matchesBrowse(session, ariadneTitle(session, goalsById, tasksById), browse.filters),
-        )
+        .filter((session) => matchesBrowse(session, ariadneTitle(session, work), browse.filters))
         .sort((a, b) => movedAt(b).localeCompare(movedAt(a))),
-    [sessions.rows, browse.filters, goalsById, tasksById],
+    [sessions.rows, browse.filters, work],
   )
 
   const filtered =
@@ -319,10 +374,13 @@ export function SessionsPage() {
       <SessionsTable
         rows={rows}
         pending={pending}
-        titlesPending={titlesPending}
+        titlePending={(session) =>
+          titlesPending
+            ? taskTitleOf(session, work) === undefined
+            : titled.loading.has(hostKey(session.host, session.task_id ?? ""))
+        }
         showHost={showHost}
-        goalsById={goalsById}
-        tasksById={tasksById}
+        work={work}
         onSelect={handleSelect}
         onScope={filterBy}
       />
@@ -333,19 +391,18 @@ export function SessionsPage() {
 function SessionsTable({
   rows,
   pending,
-  titlesPending,
+  titlePending,
   showHost,
-  goalsById,
-  tasksById,
+  work,
   onSelect,
   onScope,
 }: {
   rows: SessionRow[]
   pending: boolean
-  titlesPending: boolean
+  /** The title of a row is still being read. */
+  titlePending: (session: SessionRow) => boolean
   showHost: boolean
-  goalsById: Map<string, GoalDto>
-  tasksById: Map<string, TaskDto>
+  work: Work
   onSelect: (session: SessionRow) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
@@ -367,24 +424,13 @@ function SessionsTable({
               key={`${session.host}:${session.id}`}
               session={session}
               showHost={showHost}
-              title={titlesPending ? "" : ariadneTitle(session, goalsById, tasksById)}
+              title={titlePending(session) ? "" : ariadneTitle(session, work)}
               goalTitle={
-                session.goal_id
-                  ? (goalsById.get(hostKey(session.host, session.goal_id))?.title ??
-                    tasksById.get(hostKey(session.host, session.task_id ?? ""))?.execution_context
-                      ?.source_goal?.title)
-                  : undefined
+                goalOf(session, work)?.title ??
+                taskOf(session, work)?.execution_context?.source_goal?.title
               }
-              taskTitle={
-                session.task_id
-                  ? tasksById.get(hostKey(session.host, session.task_id))?.title
-                  : undefined
-              }
-              column={sessionColumn(
-                session,
-                tasksById.get(hostKey(session.host, session.task_id ?? "")),
-                goalsById.get(hostKey(session.host, session.goal_id ?? "")),
-              )}
+              taskTitle={taskTitleOf(session, work)}
+              column={sessionColumn(session, taskOf(session, work), goalOf(session, work))}
               onSelect={() => onSelect(session)}
               onScope={onScope}
             />
@@ -629,7 +675,7 @@ function ScopeChips({
   onClear: (param: FilterParam, value: string) => void
 }) {
   const goals = useHostLists(goal === null ? [] : [goalHost], (host) => goalsQueryOptions(host))
-  const tasks = useHostLists(task === null ? [] : [taskHost], (host) => taskListQueryOptions(host))
+  const scoped = useQuery({ ...taskQueryOptions(taskHost, task ?? ""), enabled: task !== null })
 
   if (!goal && !task) return null
   return (
@@ -644,7 +690,7 @@ function ScopeChips({
       {task ? (
         <ScopeChip
           what="Task"
-          name={tasks.rows.find((one) => one.id === task)?.title ?? shortId(task)}
+          name={scoped.data?.title ?? shortId(task)}
           onClear={() => onClear(TASK_PARAM, ALL)}
         />
       ) : null}

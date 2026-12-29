@@ -802,8 +802,10 @@ picker, the Hosts screen and one stream per host — is spec
     daemon sends it to its host. A send whose answer was lost makes no second goal or task
     when it is sent again (001 rules 14 and 15):
     - `GET /v1/tasks?origin_task_id=<id>` asks first what the host made of the far task, in
-      whatever goal and status. A task found is recorded, with the goal it is in, and the
-      send ends.
+      whatever goal and status. The answer is a page of short rows (012), so
+      `GET /v1/tasks/{id}` then reads the whole task. A host with an older Ariadne answers a
+      bare list, which is read the same way. A task found is recorded, with the goal it is
+      in, and the send ends.
     - `POST /v1/goals` with `linked: { origin_goal_id }`, the goal's workflow, title,
       description and issue URL, and the host's id of each goal repository that the host has,
       the task's own first. The model is the one of the task's first agent. The host has one
@@ -876,7 +878,8 @@ picker, the Hosts screen and one stream per host — is spec
      Each far row has the `far~` session ID, the source goal and task, and the host of the task.
      `SessionDto` and the session list entry carry `host`. A session of this daemon has `local`.
      `TaskDto`, `SessionDto` and the session list entry also carry `host_daemon_id`, the durable
-     ID of the daemon that runs the work. A row of this daemon has its own ID. A far task row and
+     ID of the daemon that runs the work. A row of this daemon has its own ID, which a
+     `TaskRowDto` leaves out (012). A far task row and
      a far session row have the worker's ID, the `execution_owner` and protocol `daemon_id` of the worker.
      A far session read, resume, kill, switch or event names the host of its task.
      A worker that does not answer does not fail the list. The source keeps its own rows.

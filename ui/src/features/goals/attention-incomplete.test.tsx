@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 import type { AttentionItemDto, AttentionListDto, SessionDto, TaskDto } from "@/api"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { AttentionAlerts, AttentionBadge } from "./attention-alerts"
 import { AttentionPopover } from "./attention-strip"
@@ -54,7 +54,7 @@ beforeEach(() => {
         url.pathname === "/v1/goals"
           ? [goal]
           : url.pathname === "/v1/tasks"
-            ? tasks
+            ? aTaskPage(tasks)
             : aSessionPage(sessions),
       ),
     )

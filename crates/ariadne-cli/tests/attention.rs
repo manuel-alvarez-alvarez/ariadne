@@ -91,7 +91,10 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
     );
     let app = Router::new()
         .route("/v1/goals", get(async || Json(json!([]))))
-        .route("/v1/tasks", get(async move || Json(vec![failed])))
+        .route(
+            "/v1/tasks",
+            get(async move || Json(json!({"tasks": [failed], "next_cursor": null, "total": 1}))),
+        )
         .route(
             "/v1/sessions",
             get(async move || {

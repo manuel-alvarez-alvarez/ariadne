@@ -13,7 +13,7 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::skills::{SkillDto, SkillSeat};
-use ariadne_api::tasks::{TaskAgentDto, TaskDto};
+use ariadne_api::tasks::{TaskAgentDto, TaskDto, TaskRowDto};
 use ariadne_api::workflows::WorkflowDto;
 use ariadne_core::{GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus};
 
@@ -45,6 +45,11 @@ pub(crate) fn goal(id: &str, title: &str) -> GoalDto {
         created_at: NOW.into(),
         updated_at: NOW.into(),
     }
+}
+
+/// [`task`] as `GET /v1/tasks` lists it.
+pub(crate) fn task_row(id: &str, goal_id: &str) -> TaskRowDto {
+    TaskRowDto::of(task(id, goal_id), "")
 }
 
 /// A task in progress, titled after its own id, with one agent staffed on
