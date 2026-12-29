@@ -396,8 +396,8 @@ struct Posts {
 }
 
 impl Host for Posts {
-    async fn send(&self, text: String) -> Result<(), String> {
-        console::take_input(&self.state, &self.id, text, InputDelivery::Queue)
+    async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
+        console::take_input(&self.state, &self.id, text, delivery)
             .await
             .map_err(|error| error.body.error.message)
     }

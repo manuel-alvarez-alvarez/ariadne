@@ -14,7 +14,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
-use ariadne_api::sessions::{AnswerQuestionRequest, QuestionAction, QuestionDto};
+use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionAction, QuestionDto};
 use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TrajectorySnapshotDto};
 
 use super::*;
@@ -246,12 +246,17 @@ struct Stub {
     /// Whether each login after the first one is refused.
     refuses_second_login: bool,
     refuses: bool,
+    /// The texts sent with `delivery: "now"`.
+    sent_now: Arc<Mutex<Vec<String>>>,
     /// Whether a read that asks for raw fails.
     raw_fails: bool,
 }
 
 impl Host for Stub {
-    async fn send(&self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
+        if delivery == InputDelivery::Now {
+            self.sent_now.lock().unwrap().push(text.clone());
+        }
         self.sent.lock().unwrap().push(text);
         match self.refuses {
             true => Err("the session takes no more input".into()),
@@ -672,6 +677,219 @@ fn a_sent_prompt_that_the_daemon_queues_shows_once() {
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+}
+
+/// A session with a running turn `t1`, which takes a message sent now as
+/// `send_now` says.
+fn busy(send_now: &str) -> App {
+    let turns = vec![running("t1", "Work", vec![])];
+    let mut snapshot = snapshot(1, turns);
+    snapshot.session.running_turn_id = Some("t1".into());
+    snapshot.session.send_now = serde_json::from_value(json!(send_now)).unwrap();
+    let mut app = App::new("s1");
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app
+}
+
+#[test]
+fn ctrl_s_sends_the_draft_now_and_enter_queues_it() {
+    let mut app = busy("steer");
+    typed(&mut app, "Later");
+    let queued = app.event(key(KeyCode::Enter));
+    typed(&mut app, "Now");
+    let now = app.event(ctrl('s'));
+    let empty = app.event(ctrl('s'));
+
+    assert_eq!(queued, Action::Send("Later".into()));
+    assert_eq!(now, Action::SendNow("Now".into()));
+    assert!(app.input.is_empty());
+    assert_ne!(empty, Action::SendNow(String::new()));
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
+    for send_now in ["steer", "interrupt"] {
+        let mut app = busy(send_now);
+        typed(&mut app, "one");
+        app.event(key(KeyCode::Enter));
+
+        let sent = app.event(ctrl('s'));
+        let screen = draw(&app, WIDTH, HEIGHT);
+
+        assert_eq!(sent, Action::None, "{send_now}");
+        assert_eq!(count(&screen, "○ queued"), 1, "{send_now}: {screen:#?}");
+    }
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_starts_no_login() {
+    let mut app = App::new("s1");
+    app.frame(waiting_for_login());
+    draw(&app, 90, 40);
+
+    let sent = app.event(ctrl('s'));
+    let entered = app.event(key(KeyCode::Enter));
+
+    assert_eq!(sent, Action::None);
+    assert_ne!(entered, Action::None, "Enter still starts the picked login");
+}
+
+#[test]
+fn ctrl_s_sends_the_draft_from_the_transcript_zone_too() {
+    let mut app = busy("steer");
+    typed(&mut app, "Now");
+    app.event(key(KeyCode::Tab));
+
+    assert_eq!(app.event(ctrl('s')), Action::SendNow("Now".into()));
+}
+
+#[test]
+fn ctrl_s_between_turns_sends_as_enter_does() {
+    let mut app = app_with(vec![done("t1", "First", "a")]);
+    typed(&mut app, "Second");
+
+    let action = app.event(ctrl('s'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+
+    assert_eq!(action, Action::SendNow("Second".into()));
+    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
+}
+
+/// The row of the screen that closes the input box.
+fn footer(screen: &[String]) -> &str {
+    &screen[lower_rule(screen)]
+}
+
+#[test]
+fn ctrl_s_between_turns_adds_a_prompt_of_a_queued_text_as_enter_does() {
+    let queued_after = |press: TermEvent| {
+        let mut app = app_with(vec![done("t1", "First", "a")]);
+        typed(&mut app, "Again");
+        app.event(key(KeyCode::Enter));
+        typed(&mut app, "Again");
+        app.event(press);
+        count(&draw(&app, WIDTH, HEIGHT), "○ queued")
+    };
+
+    assert_eq!(queued_after(key(KeyCode::Enter)), 2);
+    assert_eq!(queued_after(ctrl('s')), 2);
+}
+
+#[test]
+fn the_footer_names_what_ctrl_s_does_while_a_turn_runs() {
+    let steer = draw(&busy("steer"), WIDTH, HEIGHT);
+    let interrupt = draw(&busy("interrupt"), WIDTH, HEIGHT);
+
+    assert!(footer(&steer).ends_with(" ctrl-s steer ─"), "{steer:#?}");
+    assert!(
+        footer(&interrupt).ends_with(" ctrl-s interrupt and send ─"),
+        "{interrupt:#?}"
+    );
+}
+
+#[test]
+fn a_footer_with_no_room_for_the_whole_hint_shows_no_part_of_it() {
+    let screen = draw(&busy("interrupt"), 24, HEIGHT);
+
+    assert!(!footer(&screen).contains("ctrl"), "{screen:#?}");
+}
+
+#[test]
+fn ctrl_s_answers_a_pending_permission_as_enter_does_and_shows_no_hint() {
+    let mut app = busy("steer");
+    let permission = step("permission", "p1", "t1", json!({}));
+    let mut turn = running("t1", "Work", vec![permission.clone()]);
+    turn["attention"] = json!([permission]);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "turn_upsert", "turn": turn}]),
+    )));
+    app.event(ctrl('o'));
+    let screen = draw(&app, WIDTH, 40);
+
+    let action = app.event(ctrl('s'));
+
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
+    assert_eq!(action, Action::Send("yes".into()));
+}
+
+#[test]
+fn ctrl_s_answers_an_open_question_as_enter_does_and_shows_no_hint() {
+    let answered = |press: TermEvent| {
+        let mut app = App::new("s1");
+        app.frame(asking());
+        app.questions_read(vec![form()]);
+        let screen = draw(&app, WIDTH, HEIGHT);
+        (app.event(press), screen)
+    };
+
+    let (enter, _) = answered(key(KeyCode::Enter));
+    let (sent, screen) = answered(ctrl('s'));
+
+    assert!(matches!(enter, Action::Answer { .. }), "{enter:?}");
+    assert_eq!(sent, enter);
+    assert_eq!(count(&screen, "ctrl-s"), 0, "{screen:#?}");
+}
+
+#[test]
+fn a_steered_message_shows_where_the_agent_took_it_and_is_no_longer_queued() {
+    let mut app = busy("steer");
+    typed(&mut app, "Use tabs");
+    app.event(ctrl('s'));
+    let said = |id: &str, text: &str, source: Value| {
+        step(
+            "message",
+            id,
+            "t1",
+            json!({"content": [{"type": "text", "text": text}], "source": source}),
+        )
+    };
+    let mut turn = running("t1", "Work", vec![]);
+    turn["segments"] = json!([
+        {"type": "message", "id": "m1"},
+        {"type": "message", "id": "m2"},
+        {"type": "message", "id": "m3"}
+    ]);
+    app.frame(Frame::Update(update(
+        2,
+        json!([
+            {"op": "turn_upsert", "turn": turn},
+            {"op": "item_upsert", "step": said("m1", "I write spaces.", Value::Null)},
+            {"op": "item_upsert", "step": said("m2", "Use tabs", json!("console"))},
+            {"op": "item_upsert", "step": said("m3", "I write tabs.", Value::Null)},
+        ]),
+    )));
+
+    let screen = draw(&app, WIDTH, 40);
+
+    let at = |text: &str| {
+        screen
+            .iter()
+            .position(|row| row.contains(text))
+            .unwrap_or_else(|| panic!("{text}: {screen:#?}"))
+    };
+    assert!(
+        at("I write spaces.") < at("▎ Use tabs") && at("▎ Use tabs") < at("I write tabs."),
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "Use tabs"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "queued"), 0, "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_message_sent_now_reaches_the_host_as_now_and_enter_as_queue() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let mut events: Vec<TermEvent> = "a".chars().map(|c| key(KeyCode::Char(c))).collect();
+    events.push(key(KeyCode::Enter));
+    events.push(key(KeyCode::Char('b')));
+    events.push(ctrl('s'));
+
+    run(&mut app, &mut stub, vec![snap(1, vec![])], events).await;
+
+    assert_eq!(*stub.sent.lock().unwrap(), ["a", "b"]);
+    assert_eq!(*stub.sent_now.lock().unwrap(), ["b"]);
 }
 
 #[tokio::test]
@@ -3540,11 +3758,11 @@ fn in_state(status: &str, running_turn_id: Option<&str>, turns: Vec<Value>) -> A
 
 /// The bottom row: the row under the input box's lower rule.
 fn bottom_row(screen: &[String]) -> String {
-    let rule = screen
-        .iter()
-        .rposition(|row| row.starts_with("───"))
-        .unwrap();
-    screen[rule + 1].clone()
+    screen[lower_rule(screen) + 1].clone()
+}
+
+fn is_rule(row: &str) -> bool {
+    row.starts_with('─') && row.ends_with('─')
 }
 
 /// The strip of subagent links: the row above the upper rule of the input.
@@ -3629,6 +3847,7 @@ fn a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone() {
         ("pgup pgdn", everywhere),
         ("ctrl-o", everywhere),
         ("ctrl-t", everywhere),
+        ("ctrl-s", everywhere),
         ("ctrl-c ctrl-c", everywhere),
     ] {
         let row = screen
@@ -3687,6 +3906,7 @@ fn every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal() {
         "pgdn",
         "ctrl-o",
         "ctrl-t",
+        "ctrl-s",
         "ctrl-c",
         "ctrl-d",
         "tab",
@@ -4313,7 +4533,7 @@ fn the_wheel_reaches_every_entry_of_a_plan_on_a_short_terminal() {
 struct Bare(Vec<StepDto>);
 
 impl Host for Bare {
-    async fn send(&self, _: String) -> Result<(), String> {
+    async fn send(&self, _: String, _: InputDelivery) -> Result<(), String> {
         Ok(())
     }
 
@@ -7072,7 +7292,7 @@ struct Held {
 }
 
 impl Host for Held {
-    async fn send(&self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String, _: InputDelivery) -> Result<(), String> {
         self.sent.lock().unwrap().push(text);
         Ok(())
     }
@@ -7286,7 +7506,7 @@ struct Late {
 }
 
 impl Host for Late {
-    async fn send(&self, _: String) -> Result<(), String> {
+    async fn send(&self, _: String, _: InputDelivery) -> Result<(), String> {
         Ok(())
     }
 
@@ -7373,7 +7593,7 @@ struct Racing {
 }
 
 impl Host for Racing {
-    async fn send(&self, _: String) -> Result<(), String> {
+    async fn send(&self, _: String, _: InputDelivery) -> Result<(), String> {
         Ok(())
     }
 
@@ -9899,11 +10119,11 @@ fn a_long_url_writes_its_target_once_per_row_on_both_backends() {
 const ALONE: u16 = 10;
 
 /// The lower rule of the input box: the last row of the screen that is
-/// a rule and nothing else, at any width.
+/// a rule, with or without its footer hint, at any width.
 fn lower_rule(screen: &[String]) -> usize {
     screen
         .iter()
-        .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))
+        .rposition(|row| is_rule(row))
         .unwrap_or_else(|| panic!("no input box: {screen:#?}"))
 }
 
