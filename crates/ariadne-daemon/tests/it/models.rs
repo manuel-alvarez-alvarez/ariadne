@@ -132,10 +132,10 @@ async fn the_catalog_lists_user_ranks_and_null_for_unranked_models() {
 }
 
 #[tokio::test]
-async fn each_of_the_four_ranks_can_be_set() {
+async fn each_of_the_ranks_can_be_set() {
     let dir = tempfile::tempdir().unwrap();
     let h = two_model_harness(dir.path()).await;
-    for rank in ["frontier", "balanced", "fast", "local"] {
+    for rank in ["flagship", "frontier", "balanced", "fast", "local"] {
         let got: serde_json::Value = h
             .json(
                 put_json(
@@ -198,7 +198,7 @@ async fn a_model_outside_the_catalog_cannot_be_ranked() {
 }
 
 #[tokio::test]
-async fn an_unknown_rank_is_refused_with_the_four_allowed_words() {
+async fn an_unknown_rank_is_refused_with_the_allowed_words() {
     let dir = tempfile::tempdir().unwrap();
     let h = two_model_harness(dir.path()).await;
     let err: ErrorBody = h
@@ -210,7 +210,7 @@ async fn an_unknown_rank_is_refused_with_the_four_allowed_words() {
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
-    for word in ["frontier", "balanced", "fast", "local"] {
+    for word in ["flagship", "frontier", "balanced", "fast", "local"] {
         assert!(err.error.message.contains(word), "{err:?}");
     }
 }
@@ -304,7 +304,7 @@ async fn the_rank_contract_is_in_the_openapi_document() {
     let schemas = &doc["components"]["schemas"];
     assert_eq!(
         schemas["ModelRank"]["enum"],
-        serde_json::json!(["frontier", "balanced", "fast", "local"])
+        serde_json::json!(["flagship", "frontier", "balanced", "fast", "local"])
     );
     for name in ["ModelDto", "SetModelRankRequest"] {
         let rank = &schemas[name]["properties"]["rank"];

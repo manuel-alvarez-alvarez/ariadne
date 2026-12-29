@@ -7086,7 +7086,7 @@ async fn a_review_start_makes_one_goal_less_task_in_its_column() {
     assert_eq!(skills, ["pr-reviewer", "research"]);
     let steps = store.task_steps(&owner.task).await.unwrap();
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].ranks, r#"["balanced","frontier"]"#);
+    assert_eq!(steps[0].ranks, r#"["balanced","frontier","flagship"]"#);
 }
 
 /// Starting again keeps the open task and moves the pin and skills onto the
@@ -7328,7 +7328,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         assert_eq!(steps[0].id, id);
         assert_eq!(steps[0].title, title);
         assert_eq!(steps[0].skills, format!(r#"["{skill}"]"#));
-        assert_eq!(steps[0].ranks, r#"["balanced","frontier"]"#);
+        assert_eq!(steps[0].ranks, r#"["balanced","frontier","flagship"]"#);
         assert_eq!(steps[0].gate.as_deref(), Some("request_merged"));
     }
 }

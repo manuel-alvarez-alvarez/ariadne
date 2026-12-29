@@ -435,6 +435,19 @@ fn of_agent(models: Vec<serde_json::Value>, agent_id: Option<String>) -> Vec<ser
         .collect()
 }
 
+/// A catalog entry with what its rank means beside the rank, so the reader
+/// need not know the ladder to choose by it. An entry with no rank, or with
+/// a rank this build does not know, stays as it is.
+fn with_rank_meaning(mut model: serde_json::Value) -> serde_json::Value {
+    let rank = model["rank"]
+        .as_str()
+        .and_then(|rank| rank.parse::<ariadne_core::models::ModelRank>().ok());
+    if let (Some(rank), Some(entry)) = (rank, model.as_object_mut()) {
+        entry.insert("rank_meaning".into(), rank.meaning().into());
+    }
+    model
+}
+
 /// The acknowledgement of a write on a task: where the task now stands.
 fn task_ack(task: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": task["id"], "status": task["status"], "step": task["step"]})
@@ -579,7 +592,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "List the agents and models an agent can run on. Each entry gives:\n- its `id`, `<agent>:<model>`, and its agent's description\n- `efforts`, each an id and what it buys, one `default`\n- `rank`, the user's standing: `frontier`, `balanced`, `fast` or `local`, a ladder from `fast` up; no rank, no field"
+        description = "List the agents and models an agent can run on. Each entry gives:\n- its `id`, `<agent>:<model>`, and its agent's description\n- `efforts`, each an id and what it buys, one `default`\n- `rank`, from `fast` up to `flagship`, or `local`; no rank, no field\n- `rank_meaning`, the work that rank is for"
     )]
     async fn list_models(
         &self,
@@ -592,7 +605,11 @@ impl AriadneMcp {
             None => "/v1/models".to_string(),
         };
         let models: Vec<serde_json::Value> = self.get(&path).await?;
-        json_result(serde_json::Value::Array(of_agent(models, req.agent_id)))
+        let models = of_agent(models, req.agent_id)
+            .into_iter()
+            .map(with_rank_meaning)
+            .collect();
+        json_result(serde_json::Value::Array(models))
     }
 
     #[tool(
@@ -2773,14 +2790,19 @@ mod tests {
     ///
     /// The rank is the only thing in the catalog about cost, so a staffing
     /// rule that reads it needs both halves: the value on every entry, and a
-    /// description that names the four ranks and the direction of the ladder.
+    /// description that names the two ends of the ladder. The description is
+    /// short, so each ranked entry carries `rank_meaning`, the sentence of
+    /// its rank, which says the rest.
     /// An unranked entry has no `rank` field, which is the orchestrator's
     /// cue to size that model from its description instead.
     #[tokio::test]
     async fn the_rank_of_each_model_reaches_the_orchestrator() {
+        use ariadne_core::models::ModelRank;
         const CATALOG: &str = r#"[
             {"id": "codex-acp:gpt-5.6-sol", "agent_id": "codex-acp",
              "rank": "frontier", "efforts": []},
+            {"id": "codex-acp:gpt-5.6-astra", "agent_id": "codex-acp",
+             "rank": "flagship", "efforts": []},
             {"id": "codex-acp:gpt-5.6-mini", "agent_id": "codex-acp",
              "rank": "fast", "efforts": []},
             {"id": "opencode-acp:ollama/llama3", "agent_id": "opencode-acp",
@@ -2809,11 +2831,28 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 Some(serde_json::json!("frontier")),
+                Some(serde_json::json!("flagship")),
                 Some(serde_json::json!("fast")),
                 Some(serde_json::json!("local")),
                 None,
             ]
         );
+        // Each ranked entry says what its rank means, in the words of the
+        // rank itself; an unranked one has neither field.
+        assert_eq!(
+            models
+                .iter()
+                .map(|m| m.get("rank_meaning").and_then(|meaning| meaning.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                Some(ModelRank::Frontier.meaning()),
+                Some(ModelRank::Flagship.meaning()),
+                Some(ModelRank::Fast.meaning()),
+                Some(ModelRank::Local.meaning()),
+                None,
+            ]
+        );
+        assert!(ModelRank::Flagship.meaning().contains("hardest work only"));
 
         let tool = AriadneMcp::tool_router()
             .list_all()
@@ -2822,10 +2861,9 @@ mod tests {
             .expect("the tool");
         let description = tool.description.expect("the description").to_string();
         for part in [
-            "`rank`, the user's standing",
-            "`frontier`, `balanced`, `fast` or `local`",
+            "`rank`, from `fast` up to `flagship`, or `local`",
             "no rank, no field",
-            "a ladder from `fast` up",
+            "`rank_meaning`, the work that rank is for",
         ] {
             assert!(
                 description.contains(part),

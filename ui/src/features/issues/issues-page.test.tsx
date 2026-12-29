@@ -60,7 +60,9 @@ it("lists forge issues with their facts and fills the goal dialog from a chosen 
   expect(labels?.textContent).toBe("bug")
   expect(assignees?.textContent).toBe("Assigned to octocat")
   expect(updated?.querySelector("time")?.getAttribute("datetime")).toBe("2026-10-01T00:00:00Z")
-  await user.click(screen.getByRole("button", { name: "Create goal" }))
+  const trigger = screen.getByRole("button", { name: "Actions for #12 Fix the widget" })
+  await user.click(trigger)
+  await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
   const dialog = await screen.findByRole("dialog", { name: "New goal" })
   expect(within(dialog).getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",

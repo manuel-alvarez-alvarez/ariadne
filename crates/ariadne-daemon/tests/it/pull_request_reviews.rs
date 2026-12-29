@@ -2443,7 +2443,7 @@ async fn a_review_refuses_a_model_outside_the_workflow_band() {
             )
             .await;
         assert!(
-            error.error.message.contains("balanced and frontier"),
+            error.error.message.contains("balanced, frontier, flagship"),
             "{}",
             error.error.message
         );

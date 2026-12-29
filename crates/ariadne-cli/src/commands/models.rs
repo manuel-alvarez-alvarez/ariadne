@@ -75,16 +75,17 @@ pub(crate) enum ModelsCommand {
     /// Set or clear the user's rank of a model
     ///
     /// The rank is independent of discovery: it is what the orchestrator
-    /// staffs the smallest of, not what a model can do. `frontier` is the
-    /// agent's most capable model, `balanced` its everyday one, `fast` its
-    /// quick and cheap one, and `local` runs on the user's own machine.
+    /// staffs the smallest of, not what a model can do. `fast` is quick and
+    /// cheap, `balanced` is the everyday one, `frontier` is for hard work,
+    /// and `flagship` is the vendor's most capable and most costly model, for
+    /// the hardest work only. `local` runs on the user's own machine.
     #[command(group = clap::ArgGroup::new("rank-value").args(["rank", "clear"]).required(true))]
     Rank {
         /// Model id, as `models ls` spells it
         #[arg(value_parser = parse_model,
               add = clap_complete::engine::ArgValueCandidates::new(crate::complete::models))]
         model: String,
-        /// The new rank: frontier, balanced, fast or local
+        /// The new rank: flagship, frontier, balanced, fast or local
         #[arg(value_parser = Spelling::<ModelRank>::new())]
         rank: Option<ModelRank>,
         /// Clear the rank, leaving the model unranked

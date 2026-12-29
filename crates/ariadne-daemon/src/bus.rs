@@ -198,6 +198,12 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::AcpAgentUpdated(Box::new(agent))));
     }
 
+    /// Publish how far the ranking of the unranked models is (011). It is no
+    /// store row: only the daemon can build it.
+    pub fn model_ranking_updated(&self, ranking: ariadne_api::models::ModelRankingDto) {
+        self.publish(unscoped(DomainEvent::ModelRankingUpdated(ranking)));
+    }
+
     pub fn host_updated(&self, host: ariadne_api::hosts::HostDto) {
         self.publish(unscoped(DomainEvent::HostUpdated(host)));
     }

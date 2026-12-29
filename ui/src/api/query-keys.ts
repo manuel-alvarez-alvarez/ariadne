@@ -243,6 +243,8 @@ export const qk = {
     all: (host: Host) => [host, "models"] as const,
     lists: (host: Host) => [host, "models", "list"] as const,
     list: (host: Host) => [host, "models", "list", {}] as const,
+    /** How far the ranking of the unranked models is (`GET /v1/models/ranking`). */
+    ranking: (host: Host) => [host, "models", "ranking"] as const,
   },
   /**
    * The ACP agent registry and its cached discovery result

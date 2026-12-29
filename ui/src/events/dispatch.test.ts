@@ -304,33 +304,45 @@ describe("invalidateEverything", () => {
 })
 
 describe("pull request session events", () => {
-  /** A client holding a pull request list and its detail, as its screen and panel do. */
+  /** A client holding a pull request list, its detail and the reads below it, as its panel does. */
   function withPullRequest(): QueryClient {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(qk.pullRequests.list("local"), [])
     queryClient.setQueryData(qk.pullRequests.detail("local", "pull-42"), {})
-    queryClient.setQueryData(qk.pullRequests.tree("local", "pull-42"), { entries: [] })
-    queryClient.setQueryData(qk.pullRequests.file("local", "pull-42", "a.ts"), { text: "a" })
-    queryClient.setQueryData(qk.pullRequests.diff("local", "pull-42", "a.ts"), "")
+    queryClient.setQueryData(qk.pullRequests.explanation("local", "pull-42"), null)
+    for (const key of worktreeReads()) queryClient.setQueryData(key, "")
     return queryClient
   }
 
-  it("refetches the request a session watches when that session starts or moves, for its session_id", () => {
-    for (const event of ["session_created", "session_updated"] as const) {
+  /** The reads of the request's worktree, which only its head and base move. */
+  function worktreeReads() {
+    return [
+      qk.pullRequests.tree("local", "pull-42"),
+      qk.pullRequests.stat("local", "pull-42"),
+      qk.pullRequests.diff("local", "pull-42"),
+      qk.pullRequests.diff("local", "pull-42", "a.ts"),
+      qk.pullRequests.file("local", "pull-42", "a.ts"),
+    ]
+  }
+
+  const invalidated = (queryClient: QueryClient) =>
+    worktreeReads().filter((key) => stale(queryClient, key))
+
+  it.each(["session_created", "session_updated"] as const)(
+    "reads the request and the lists again on %s, and not its worktree",
+    (event) => {
       const queryClient = withPullRequest()
 
       dispatch(queryClient, { event, data: aSession({ pull_request_id: "pull-42" }) })
 
       expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
       expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
-      // The change it browses is read again: a session that starts is what ends its 409.
-      expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
-      expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
-      expect(stale(queryClient, qk.pullRequests.diff("local", "pull-42", "a.ts"))).toBe(true)
-    }
-  })
+      expect(stale(queryClient, qk.pullRequests.explanation("local", "pull-42"))).toBe(true)
+      expect(invalidated(queryClient)).toEqual([])
+    },
+  )
 
-  it("reads every request again on pull_requests_changed, which carries none", () => {
+  it("reads every request again on pull_requests_changed, and no worktree", () => {
     const queryClient = withPullRequest()
     queryClient.setQueryData(qk.pullRequests.detail("local", "repo:42"), {})
 
@@ -339,8 +351,34 @@ describe("pull request session events", () => {
     expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "repo:42"))).toBe(true)
-    expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
-    expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
+    expect(stale(queryClient, qk.pullRequests.explanation("local", "pull-42"))).toBe(true)
+    expect(invalidated(queryClient)).toEqual([])
+  })
+
+  // The daemon answers `409` while no session holds a worktree: a session that starts ends it.
+  it("reads again a worktree read that failed", async () => {
+    const watched = aSession({ pull_request_id: "pull-42" })
+    const events: DomainEvent[] = [
+      { event: "session_created", data: watched },
+      { event: "session_updated", data: watched },
+      { event: "pull_requests_changed", data: { repository_id: "repo" } },
+    ]
+    for (const event of events) {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const read = vi.fn(() => Promise.reject(new Error("no worktree")))
+      // As the Changes tab holds it: only an active read is fetched again.
+      const observer = new QueryObserver(queryClient, {
+        queryKey: qk.pullRequests.tree("local", "pull-42"),
+        queryFn: read,
+      })
+      const unsubscribe = observer.subscribe(() => {})
+      await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true))
+
+      dispatch(queryClient, event)
+
+      expect(read, event.event).toHaveBeenCalledTimes(2)
+      unsubscribe()
+    }
   })
 
   it("reads the forge comments again on pull_requests_changed, and not for each move of a session", () => {
@@ -734,6 +772,35 @@ describe("hosts", () => {
     expect(queryClient.getQueryData(qk.hosts.list())).toEqual([LOCAL, BOX])
     expect(stale(queryClient, qk.goals.list("box"))).toBe(true)
     forgetHosts()
+  })
+
+  it("reads a host's models again when host_updated says its sync ended", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const synced = (at: string) => ({ ...BOX, sync: { ...BOX.sync, last_in_sync_at: at } })
+    queryClient.setQueryData(qk.hosts.list(), [LOCAL, synced("2026-12-29T14:00:00Z")])
+    rememberHosts([LOCAL, synced("2026-12-29T14:00:00Z")])
+    queryClient.setQueryData(qk.models.list("box"), [])
+    queryClient.setQueryData(qk.models.list("local"), [])
+
+    // The same sync, with other load figures: nothing was pushed.
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:00:00Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(false)
+
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:40:50Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(true)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(false)
+    forgetHosts()
+  })
+
+  it("keeps the ranking and reads the models again on model_ranking_updated", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(qk.models.list("local"), [])
+    const ranking = { running: true, total: 3, ranked: 1, failed: [] }
+
+    dispatch(queryClient, { event: "model_ranking_updated", data: ranking })
+
+    expect(queryClient.getQueryData(qk.models.ranking("local"))).toEqual(ranking)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
   })
 
   it("ignores host_updated from a named host's own stream", () => {

@@ -6,10 +6,11 @@
  * `local` whichever host a row came from.
  */
 
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { afterEach, expect, it, vi } from "vitest"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { aModel, anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
@@ -543,4 +544,37 @@ it("refreshes local after the hosts, and shows its ranks where a host's refresh 
     expect(screen.getByRole("combobox", { name: `${MODEL} rank` }).textContent).toContain("Fast"),
   )
   expect(failed).toHaveBeenCalled()
+})
+
+it("shows how far the ranking is, then how many models it left unranked", async () => {
+  // What the daemon answers, and what its event then carries.
+  let ranking = { running: true, total: 3, ranked: 1, failed: [] as string[] }
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models/ranking": () => jsonResponse(ranking),
+    },
+    box: answers("--on-box", true),
+  })
+  const { queryClient } = renderScreen(<AgentsPage />)
+  const moveTo = (next: typeof ranking) => {
+    ranking = next
+    act(() => {
+      dispatchDomainEvent(queryClient, "local", { event: "model_ranking_updated", data: next })
+    })
+  }
+
+  expect((await screen.findByRole("status")).textContent).toBe("Ranking models: 1 of 3")
+
+  moveTo({ running: false, total: 3, ranked: 2, failed: [MODEL] })
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("1 of 3 models got no rank"),
+  )
+  await user().hover(screen.getByRole("status"))
+  expect(
+    await screen.findAllByText(byContent(new RegExp(`took too long for: ${MODEL}\\.`))),
+  ).not.toHaveLength(0)
+
+  moveTo({ running: false, total: 1, ranked: 1, failed: [] })
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
 })

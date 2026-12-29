@@ -127,6 +127,21 @@ pub struct UpdatedModelDto {
     pub rank: Option<ModelRank>,
 }
 
+/// The ranking of the unranked models by the default decision model: how far
+/// it is, or how the last one ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ModelRankingDto {
+    /// Whether questions are still open.
+    pub running: bool,
+    /// How many models had no rank when it started.
+    pub total: usize,
+    /// How many of them have a rank now.
+    pub ranked: usize,
+    /// The ids of the models that got no rank: the decision model failed, did
+    /// not answer in time or gave an invalid answer.
+    pub failed: Vec<String>,
+}
+
 fn present_rank<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Option<ModelRank>>, D::Error> {
