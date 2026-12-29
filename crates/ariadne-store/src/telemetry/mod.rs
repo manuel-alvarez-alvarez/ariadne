@@ -1,6 +1,6 @@
 //! Telemetry persistence: a second SQLite file, `telemetry.db`, holding
-//! every log record and metric sample the daemon's OpenTelemetry pipeline
-//! produces. Kept apart from `ariadne.db` ([`crate::Store`]) so that the
+//! every log record and each change of a metric value that the daemon's
+//! OpenTelemetry pipeline produces. Kept apart from `ariadne.db` ([`crate::Store`]) so that the
 //! volume a running daemon logs and measures never grows the file every
 //! other repository query reads.
 //!
@@ -9,11 +9,13 @@
 //! small read pool — under the same WAL pragmas, and folds its own
 //! write-ahead log back in the same way (`checkpoint`).
 
+mod exports;
 mod labels;
 mod logs;
 mod metrics;
 mod retention;
 
+pub use exports::{RESOURCE_SERVICE_LABEL, SampleReader};
 pub use labels::{LabelMatcher, MatchOp, NAME_LABEL};
 pub use logs::{LogFilter, LogRecord, NewLogRecord, severity_number_for_level};
 pub use metrics::{

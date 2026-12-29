@@ -20,7 +20,7 @@ use promql_parser::parser::{
     VectorMatchCardinality, VectorSelector,
 };
 
-use ariadne_store::telemetry::{MetricKind, SeriesMeta, TelemetryStore, TimeRange};
+use ariadne_store::telemetry::{MetricKind, SampleReader, SeriesMeta, TelemetryStore, TimeRange};
 
 use crate::telemetry::{RESOURCE_SERVICE_LABEL, exported_key};
 
@@ -532,6 +532,8 @@ pub(super) async fn load(
         since: rfc3339(from),
         until: rfc3339(to),
     };
+    let read_error = |error: ariadne_store::StoreError| EvalError(error.to_string());
+    let mut samples = store.sample_reader(span.clone()).map_err(read_error)?;
     let mut out = Vec::new();
     for entry in catalog(store).await? {
         if !wanted
@@ -540,9 +542,8 @@ pub(super) async fn load(
         {
             continue;
         }
-        let read_error = |error: ariadne_store::StoreError| EvalError(error.to_string());
-        let points = store
-            .read_samples(&entry.id, span.clone())
+        let points = samples
+            .read(&entry.id)
             .await
             .map_err(read_error)?
             .into_iter()
@@ -575,10 +576,19 @@ pub(super) async fn load(
 pub(super) const MIN_TIME_MS: i64 = 0;
 pub(super) const MAX_TIME_MS: i64 = 253_402_300_799_999;
 
+/// The span a discovery bound reads, inside RFC 3339.
+pub(super) fn discovery_span(start: i64, end: i64) -> TimeRange {
+    TimeRange {
+        since: rfc3339(start.clamp(MIN_TIME_MS, MAX_TIME_MS)),
+        until: rfc3339(end.clamp(MIN_TIME_MS, MAX_TIME_MS)),
+    }
+}
+
 /// Whether a series has a raw sample in `[start, end]`, or a rollup of an
-/// hour that overlaps it.
+/// hour that overlaps it. `samples` reads the [`discovery_span`] of the two.
 pub(super) async fn has_points(
     store: &TelemetryStore,
+    samples: &mut SampleReader<'_>,
     id: &str,
     start: i64,
     end: i64,
@@ -588,16 +598,7 @@ pub(super) async fn has_points(
         return Ok(false);
     }
     let read_error = |error: ariadne_store::StoreError| EvalError(error.to_string());
-    let raw = store
-        .read_samples(
-            id,
-            TimeRange {
-                since: rfc3339(start),
-                until: rfc3339(end),
-            },
-        )
-        .await
-        .map_err(read_error)?;
+    let raw = samples.read(id).await.map_err(read_error)?;
     if !raw.is_empty() {
         return Ok(true);
     }

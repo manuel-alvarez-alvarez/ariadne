@@ -1,7 +1,7 @@
 ---
 id: metrics
 status: current
-updated: 2026-11-25
+updated: 2026-12-29
 areas: [daemon, store, docs]
 commits: []
 tests:
@@ -128,7 +128,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
     flush may be blocking. A read that fails, or takes longer than 2 s,
     observes nothing for that gauge and forgets nothing it saw. An attribute
     set the gauge reported before reports zero only where a successful read
-    no longer holds it.
+    no longer holds it. A gauge that observes nothing is not "no change": the
+    store ends its series at that export (033, rule 3c).
 
 ### Group 3: daemon health
 

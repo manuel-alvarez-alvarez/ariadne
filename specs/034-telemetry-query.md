@@ -1,7 +1,7 @@
 ---
 id: telemetry-query
 status: current
-updated: 2026-10-21
+updated: 2026-12-29
 areas: [daemon, cli, docs, specs]
 commits: []
 tests:
@@ -122,9 +122,11 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
     `clamp`, `clamp_min` and `clamp_max` keep a `NaN` value or bound as
     `NaN`, as Go's `math.Min` and `math.Max` do.
 12. The evaluator reads through the telemetry store's read API only:
-    `list_series` once, then `read_samples` and `read_rollups` of each
-    series a selector names, over the whole span the query needs. Each step
-    is evaluated over that one read.
+    `list_series` once, then the samples (`sample_reader`) and
+    `read_rollups` of each series a selector names, over the whole span the
+    query needs. Each step is evaluated over that one read. The read gives
+    one sample for each export, also where the store wrote none (033, rule
+    3d). So a missing sample means "no change" to each query and dashboard.
 13. Beyond the raw retention a series has only hourly rollups. An hour
     with no raw sample reads its rollup: an instant selector sees the
     rollup's `last` through the hour and the lookback after it, and
@@ -220,6 +222,9 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
   (`promql.rs::tests::selectors_apply_all_four_matchers_and_the_lookback`);
   `offset` reads an earlier sample
   (`promql.rs::tests::offset_reads_an_earlier_sample`).
+- A query counts each export of an unchanged series, and reads no point
+  after the series ends
+  (`telemetry_query.rs::an_unchanged_series_answers_as_if_each_export_was_stored`).
 - `rate`, `increase`, `irate`, `idelta` and `changes` follow Prometheus
   (`promql.rs::tests::rate_and_increase_extrapolate_like_prometheus`); the
   `_over_time` functions reduce a window
