@@ -1,21 +1,39 @@
-import { FileIcon, ImageIcon, PaperclipIcon, SendIcon, SquareIcon, XIcon } from "lucide-react"
+import {
+  CornerDownRightIcon,
+  FileIcon,
+  ImageIcon,
+  ListEndIcon,
+  SendIcon,
+  SquareIcon,
+  XIcon,
+  ZapIcon,
+} from "lucide-react"
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from "react"
-import { useId, useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 
 import type { TrajectorySnapshotDto } from "@/api"
 import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/format"
 import { shortcutLabel } from "@/lib/shortcuts"
 
-import { attachmentName, type DraftAttachment, imagesOf, NO_IMAGES } from "./attachments"
+import { attachmentName, type DraftAttachment, imagesOf } from "./attachments"
 import type { AgentCommand } from "./transcript"
 
 /** The most commands the suggestion list shows. */
 const SUGGESTIONS = 8
 
-/** What the send-now control says, by what the daemon does to the running turn. */
-const SEND_NOW_LABELS = { steer: "steer", interrupt: "interrupt and send" } as const
+type SendNow = TrajectorySnapshotDto["session"]["send_now"]
+
+/** What the send-now option says, by what the daemon does to the running turn. */
+const SEND_NOW_LABELS = { steer: "Steer", interrupt: "Interrupt and send" } as const
 
 /** The lines the composer grows to before it scrolls inside. */
 const COMPOSER_LINES = 6
@@ -125,56 +143,120 @@ function Attachments({
   )
 }
 
-/** The button that opens the file dialog for images. */
-function AttachImage({
-  disabled,
-  reason,
-  onFiles,
+/**
+ * The one button at the row's right edge. Between turns it sends. While a turn
+ * runs it opens the ways to send, and Stop. A menu that is open when the turn
+ * ends stays, with Send alone, so the keyboard keeps its place.
+ */
+function SendButton({
+  fieldRef,
+  running,
+  sendNow,
+  live,
+  empty,
+  onSend,
+  onSendNow,
+  onStop,
 }: {
-  disabled: boolean
-  reason: string | undefined
-  onFiles: (files: File[]) => void
+  fieldRef: RefObject<HTMLTextAreaElement | null>
+  running: boolean
+  sendNow: SendNow | undefined
+  live: boolean
+  empty: boolean
+  onSend: () => void
+  onSendNow: () => void
+  onStop: () => void
 }) {
-  const input = useRef<HTMLInputElement>(null)
-  const describedBy = useId()
-  return (
-    // A disabled button takes no pointer, so the reason is on what holds it.
-    <span title={reason} className="absolute right-1 bottom-1">
+  const [open, setOpen] = useState(false)
+  const picked = useRef(false)
+
+  if (!live || !(running || open)) {
+    return (
       <IconButton
-        size="icon-sm"
-        variant="ghost"
-        icon={<PaperclipIcon />}
-        label="Attach image"
-        disabled={disabled}
-        aria-describedby={reason ? describedBy : undefined}
-        onClick={() => input.current?.click()}
+        size="icon"
+        variant="default"
+        icon={<SendIcon />}
+        label="Send"
+        onClick={onSend}
+        disabled={!live || empty}
+        className="shrink-0"
       />
-      {reason ? (
-        <span id={describedBy} className="sr-only">
-          {reason}
-        </span>
-      ) : null}
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        multiple
-        hidden
-        aria-label="Image files"
-        onChange={(event) => {
-          onFiles(Array.from(event.target.files ?? []))
-          // The same file can be chosen again.
-          event.target.value = ""
-        }}
-      />
-    </span>
+    )
+  }
+
+  const item = (
+    label: string,
+    keys: string,
+    icon: ReactNode,
+    run: () => void,
+    disabled = false,
+  ) => (
+    <DropdownMenuItem
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => {
+        picked.current = true
+        run()
+      }}
+    >
+      {icon}
+      <span>{label}</span>
+      <span className="ml-auto pl-4 text-xs text-muted-foreground">{keys}</span>
+    </DropdownMenuItem>
+  )
+
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        if (next) picked.current = false
+        setOpen(next)
+      }}
+    >
+      <DropdownMenuTrigger
+        render={
+          <Button size="icon" aria-label="Send options" title="Send options" className="shrink-0" />
+        }
+      >
+        <SendIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side="top"
+        align="end"
+        className="w-max max-w-(--available-width)"
+        finalFocus={() => (picked.current ? fieldRef.current : true)}
+      >
+        {item(
+          running ? "Queue" : "Send",
+          "Enter",
+          running ? <ListEndIcon /> : <SendIcon />,
+          onSend,
+          empty,
+        )}
+        {sendNow
+          ? item(
+              SEND_NOW_LABELS[sendNow],
+              shortcutLabel({ key: "Enter" }),
+              sendNow === "steer" ? <CornerDownRightIcon /> : <ZapIcon />,
+              onSendNow,
+              empty,
+            )
+          : null}
+        {running ? (
+          <>
+            <DropdownMenuSeparator />
+            {item("Stop the turn", "Esc", <SquareIcon />, onStop)}
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
 /**
- * The composer row: the menu, the message box with its image button,
- * attachments and suggestions, the Stop, send-now and Send controls. A child's view has no input, so
- * there it is a line that says so.
+ * The composer row: the plus menu, the message box with its attachments and
+ * suggestions, and the send button. It has no other button. A child's view has
+ * no input, so there it is a line that says so.
  */
 export function Composer({
   fieldRef,
@@ -187,9 +269,7 @@ export function Composer({
   picked,
   attachments,
   refusal,
-  takesImages,
   onImages,
-  onFiles,
   onRemoveAttachment,
   onChange,
   onSelect,
@@ -212,19 +292,15 @@ export function Composer({
   attachments: readonly DraftAttachment[]
   /** Why the last input was refused. */
   refusal: string | null
-  /** The agent's `prompt_capabilities.image`. */
-  takesImages: boolean
   /** Images that were pasted. */
   onImages: (files: File[]) => void
-  /** The files of the file dialog. */
-  onFiles: (files: File[]) => void
   onRemoveAttachment: (id: string) => void
   onChange: (text: string, at: number) => void
   onSelect: (at: number) => void
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   onSend: () => void
   /** What a send now does to the running turn; none between turns. */
-  sendNow: TrajectorySnapshotDto["session"]["send_now"] | undefined
+  sendNow: SendNow | undefined
   onSendNow: () => void
   onStop: () => void
 }) {
@@ -280,29 +356,21 @@ export function Composer({
             {refusal}
           </p>
         ) : null}
-        {/* The image button is inside the box, so a narrow row keeps its controls. */}
-        <div className="relative">
-          <textarea
-            ref={fieldRef}
-            aria-label="Message the agent"
-            value={draft}
-            disabled={!live}
-            rows={1}
-            placeholder={
-              !live ? undefined : "Message the agent. Enter sends, Shift+Enter adds a line."
-            }
-            onChange={(event) => onChange(event.target.value, event.target.selectionStart)}
-            onSelect={(event) => onSelect(event.currentTarget.selectionStart)}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            className="block w-full resize-none rounded-md border border-transparent bg-transparent py-2 pr-9 pl-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-          />
-          <AttachImage
-            disabled={!live || !takesImages}
-            reason={takesImages ? undefined : NO_IMAGES}
-            onFiles={onFiles}
-          />
-        </div>
+        <textarea
+          ref={fieldRef}
+          aria-label="Message the agent"
+          value={draft}
+          disabled={!live}
+          rows={1}
+          placeholder={
+            !live ? undefined : "Message the agent. Enter sends, Shift+Enter adds a line."
+          }
+          onChange={(event) => onChange(event.target.value, event.target.selectionStart)}
+          onSelect={(event) => onSelect(event.currentTarget.selectionStart)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          className="block w-full resize-none rounded-md border border-transparent bg-transparent p-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+        />
         {live ? null : (
           <p className="pt-1 text-xs text-muted-foreground">
             This session has ended. Resume it to talk to it.
@@ -310,35 +378,15 @@ export function Composer({
         )}
         {suggestions ? <SuggestionList list={suggestions} picked={picked} /> : null}
       </div>
-      {running ? (
-        <IconButton
-          size="icon"
-          icon={<SquareIcon />}
-          label="Stop the turn"
-          onClick={onStop}
-          className="shrink-0"
-        />
-      ) : null}
-      {sendNow ? (
-        <Button
-          variant="outline"
-          title={`${SEND_NOW_LABELS[sendNow]}: send now (${shortcutLabel({ key: "Enter" })})`}
-          onClick={onSendNow}
-          disabled={!live || empty}
-          // In a narrow console it gives up its words, never Send its place.
-          className="min-w-0 shrink px-2"
-        >
-          <span className="truncate">{SEND_NOW_LABELS[sendNow]}</span>
-        </Button>
-      ) : null}
-      <IconButton
-        size="icon"
-        variant="default"
-        icon={<SendIcon />}
-        label="Send"
-        onClick={onSend}
-        disabled={!live || empty}
-        className="shrink-0"
+      <SendButton
+        fieldRef={fieldRef}
+        running={running}
+        sendNow={sendNow}
+        live={live}
+        empty={empty}
+        onSend={onSend}
+        onSendNow={onSendNow}
+        onStop={onStop}
       />
     </div>
   )

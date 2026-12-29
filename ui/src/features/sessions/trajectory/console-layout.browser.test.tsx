@@ -217,7 +217,7 @@ it("keeps the composer's controls inside the console during a turn, at every wid
     await frames(2)
     const at = `at ${width} px`
     const right = consoleRoot().getBoundingClientRect().right
-    for (const name of ["Stop the turn", "interrupt and send", "Send"]) {
+    for (const name of ["Commands and session actions", "Send options"]) {
       const box = screen.getByRole("button", { name }).getBoundingClientRect()
       expect(box.right, `${name} ${at}`).toBeLessThanOrEqual(right)
       expect(box.width, `${name} ${at}`).toBeGreaterThanOrEqual(24)
@@ -225,6 +225,27 @@ it("keeps the composer's controls inside the console during a turn, at every wid
     const field = screen.getByRole("textbox", { name: "Message the agent" })
     expect(field.getBoundingClientRect().width, `input ${at}`).toBeGreaterThanOrEqual(40)
   }
+})
+
+it("gives the input the keyboard after a pick in the send options, and the button on Escape", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+  const field = screen.getByRole("textbox", { name: "Message the agent" })
+  const send = screen.getByRole("button", { name: "Send options" })
+  await userEvent.type(field, "after this")
+
+  await userEvent.click(send)
+  const menu = await screen.findByRole("menu")
+  await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
+  await userEvent.keyboard("{Escape}")
+  await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+  await expect.poll(() => document.activeElement).toBe(send)
+
+  await userEvent.click(send)
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Queue" }))
+  await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+  await expect.poll(() => document.activeElement).toBe(field)
+  expect(field).toHaveProperty("value", "")
 })
 
 it("scrolls a long list of paths inside itself, and keeps the console in place", async () => {

@@ -601,6 +601,12 @@ function renderRunning(sendNow: "steer" | "interrupt", turn = aTurn({ state: "ru
   return { ...renderConsole(snapshot, "running"), turn }
 }
 
+/** The menu that the send button opens while a turn runs. */
+async function openSendOptions() {
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Send options" }))
+  return screen.findByRole("menu")
+}
+
 function sentBodies() {
   return posts("/console/input").map((one) => JSON.parse(one.body))
 }
@@ -623,27 +629,53 @@ it.each([
 })
 
 it.each([
-  ["steer", "steer"],
-  ["interrupt", "interrupt and send"],
+  ["steer", "Steer"],
+  ["interrupt", "Interrupt and send"],
 ] as const)(
-  "names the send-now button after %s during a turn, and sends now on a click",
+  "opens the send options during a turn, names send now after %s, and sends now on a click",
   async (sendNow, label) => {
     renderRunning(sendNow)
 
     fireEvent.change(input(), { target: { value: "use tabs" } })
-    const button = screen.getByRole("button", { name: label })
-    expect(button.title).toContain(shortcutLabel({ key: "Enter" }))
-    fireEvent.click(button)
+    const menu = await openSendOptions()
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((one) => one.textContent),
+    ).toEqual(["QueueEnter", `${label}${shortcutLabel({ key: "Enter" })}`, "Stop the turnEsc"])
+    expect(sentBodies()).toEqual([])
+    fireEvent.click(within(menu).getByRole("menuitem", { name: label }))
 
     await waitFor(() => expect(sentBodies()).toEqual([{ text: "use tabs", delivery: "now" }]))
   },
 )
 
-it("shows no send-now button between turns, and Control+Enter then sends as Enter does", async () => {
+it("queues the draft from the send options", async () => {
+  renderRunning("steer")
+
+  fireEvent.change(input(), { target: { value: "after this" } })
+  fireEvent.click(within(await openSendOptions()).getByRole("menuitem", { name: "Queue" }))
+
+  await waitFor(() => expect(sentBodies()).toEqual([{ text: "after this" }]))
+})
+
+it("offers only Send in open send options once the turn ends", async () => {
+  const { source } = renderRunning("steer")
+  fireEvent.change(input(), { target: { value: "next" } })
+  const menu = await openSendOptions()
+
+  act(() => source.emit("snapshot", aSnapshot([aTurn()], { rev: 2 })))
+
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(1)
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Send" }))
+  await waitFor(() => expect(sentBodies()).toEqual([{ text: "next" }]))
+})
+
+it("shows no send options between turns, and Control+Enter then sends as Enter does", async () => {
   renderConsole(aSnapshot([aTurn()]))
 
-  expect(screen.queryByRole("button", { name: "steer" })).toBeNull()
-  expect(screen.queryByRole("button", { name: "interrupt and send" })).toBeNull()
+  screen.getByRole("button", { name: "Send" })
+  expect(screen.queryByRole("button", { name: "Send options" })).toBeNull()
   fireEvent.change(input(), { target: { value: "next" } })
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
 
@@ -656,7 +688,10 @@ it("sends nothing now from an empty draft, and never a queued message again", as
 
   await user.type(input(), "after this{Enter}")
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
-  fireEvent.click(screen.getByRole("button", { name: "steer" }))
+  const menu = await openSendOptions()
+  for (const name of ["Queue", "Steer"])
+    expect(within(menu).getByRole("menuitem", { name }).ariaDisabled).toBe("true")
+  await user.keyboard("{Escape}")
   // Posts arrive in order: once this one is in, an earlier one would be too.
   await user.type(input(), "last{Enter}")
 
@@ -847,11 +882,22 @@ it("cancels a running turn with Stop and with Escape", async () => {
   const user = userEvent.setup({ delay: null })
   renderConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
 
-  await user.click(screen.getByRole("button", { name: "Stop the turn" }))
+  await user.click(within(await openSendOptions()).getByRole("menuitem", { name: "Stop the turn" }))
   await user.click(input())
   await user.keyboard("{Escape}")
 
   await waitFor(() => expect(posts("/console/cancel")).toHaveLength(2))
+})
+
+it("cancels no turn on Escape while the send options are open", async () => {
+  renderRunning("steer")
+  await openSendOptions()
+
+  // The keyboard can be in the box for a frame after the menu opens.
+  fireEvent.keyDown(input(), { key: "Escape" })
+
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  expect(posts("/console/cancel")).toHaveLength(0)
 })
 
 it("lists the agent's slash commands from the session state", async () => {
@@ -975,16 +1021,16 @@ it("takes the state word and the busy state from the trajectory once its snapsho
   const row = screen.getByRole("region", { name: "Session status" })
   expect((row.querySelector("[data-row=state]") as HTMLElement).textContent).toBe("idle")
   expect(within(row).queryByText("thinking")).toBeNull()
-  expect(screen.queryByRole("button", { name: "Stop the turn" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Send options" })).toBeNull()
 })
 
-it("shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says", () => {
+it("shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says", async () => {
   const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
   snapshot.session.status = "running"
   renderConsole(snapshot, "idle")
 
   within(screen.getByRole("region", { name: "Session status" })).getByText("thinking")
-  screen.getByRole("button", { name: "Stop the turn" })
+  within(await openSendOptions()).getByRole("menuitem", { name: "Stop the turn" })
 })
 
 it("moves the keyboard to the pane's Close button on ⌘Escape, and closes nothing", async () => {
