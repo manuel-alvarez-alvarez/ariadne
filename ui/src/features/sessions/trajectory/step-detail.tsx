@@ -51,6 +51,7 @@ import { contentText } from "./store"
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 type ToolDetail = NonNullable<Awaited<ReturnType<typeof readDetail>>>["detail"]
+type CommandDetail = Omit<Extract<ToolDetail, { type: "command" }>, "type">
 type DiffFileDetail = Extract<ToolDetail, { type: "diff" }>["files"][number]
 
 export function StepDetail({
@@ -154,7 +155,16 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
     <div className="space-y-1.5">
       <Controls raw={raw} onRaw={() => setRaw((was) => !was)} />
       {detail.data ? (
-        <DetailView host={host} detail={detail.data.detail} input={input} fold />
+        <>
+          <DetailView
+            host={host}
+            detail={detail.data.detail}
+            input={input}
+            terminal={detail.data.terminal}
+            fold
+          />
+          {detail.data.terminal ? <CommandView command={detail.data.terminal} fold /> : null}
+        </>
       ) : detail.isError ? (
         <ReadError what="the detail" error={detail.error} />
       ) : (
@@ -191,29 +201,19 @@ function DetailView({
   host,
   detail,
   input,
+  terminal,
   fold,
 }: {
   host: Host
   detail: ToolDetail
   input?: unknown
+  /** The terminal of the call, which draws under this view. */
+  terminal?: CommandDetail | null
   fold: boolean
 }) {
   switch (detail.type) {
     case "command":
-      return (
-        <>
-          <Section name="command" code={detail.command} language="shell" fold={fold} />
-          <CommandFacts cwd={detail.cwd} exitCode={detail.exit_code} signal={detail.signal} />
-          {detail.output ? (
-            <Section
-              name={detail.truncated ? "output (its end)" : "output"}
-              code={detail.output}
-              fold={fold}
-              keep="end"
-            />
-          ) : null}
-        </>
-      )
+      return <CommandView command={detail} fold={fold} />
     case "diff":
       return (
         <>
@@ -231,7 +231,7 @@ function DetailView({
           firstLine={detail.line ?? 1}
           fold={fold}
         />
-      ) : (
+      ) : terminal ? null : (
         <Empty />
       )
     case "search":
@@ -250,7 +250,7 @@ function DetailView({
       )
     case "generic": {
       const text = contentText(detail.content)
-      if (!text && detail.content.length === 0 && input == null) return <Empty />
+      if (!text && detail.content.length === 0 && input == null) return terminal ? null : <Empty />
       return (
         <>
           {input != null ? (
@@ -262,6 +262,24 @@ function DetailView({
       )
     }
   }
+}
+
+/** A command and what it gave back. */
+function CommandView({ command, fold }: { command: CommandDetail; fold: boolean }) {
+  return (
+    <>
+      <Section name="command" code={command.command} language="shell" fold={fold} />
+      <CommandFacts cwd={command.cwd} exitCode={command.exit_code} signal={command.signal} />
+      {command.output ? (
+        <Section
+          name={command.truncated ? "output (its end)" : "output"}
+          code={command.output}
+          fold={fold}
+          keep="end"
+        />
+      ) : null}
+    </>
+  )
 }
 
 /** Where a command ran and how it ended, in one line. */

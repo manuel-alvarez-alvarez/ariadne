@@ -36,7 +36,10 @@ type ToolStep = Extract<StepDto, { type: "tool_call" }>
 /** Each request the console made, with its path, query and body. */
 const requests: { method: string; path: string; query: URLSearchParams; body: string }[] = []
 /** The typed detail of each tool call step, by step id. */
-let details: Record<string, { detail: unknown; raw?: { input: unknown; output: unknown } }> = {}
+let details: Record<
+  string,
+  { detail: unknown; terminal?: unknown; raw?: { input: unknown; output: unknown } }
+> = {}
 /** The steps of each subagent, by subagent id. */
 let subagentSteps: Record<string, StepDto[]> = {}
 /** How many steps of a subagent one page of the steps route holds. */
@@ -83,6 +86,7 @@ beforeEach(() => {
         status: "completed",
         detail_rev: 1,
         detail: held.detail,
+        terminal: held.terminal,
         ...(url.searchParams.get("raw") === "true" ? { raw: held.raw } : {}),
       })
     }
@@ -279,6 +283,24 @@ it("names the signal that ended a command and says that its output was cut", asy
   const detail = detailOf(tool) as HTMLElement
   await waitFor(() => within(detail).getByText("signal SIGKILL"))
   within(section(detail, "output (its end)")).getByText("the end")
+})
+
+it("draws the terminal of a call under its own detail", async () => {
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "read" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "file", text: "the file" },
+    terminal: { command: "cat a.txt", output: "printed", exit_code: 2, truncated: false },
+  }
+
+  fireEvent.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  await waitFor(() => within(detail).getByText("exit code 2"))
+  within(section(detail, "file")).getByText("the file")
+  within(section(detail, "output")).getByText("printed")
 })
 
 it("draws an edit as a diff with line numbers and language colours", async () => {

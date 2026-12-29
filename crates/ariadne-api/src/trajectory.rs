@@ -784,6 +784,10 @@ pub struct ToolCallDetailDto {
     /// The `detail_rev` of the step this detail stands at.
     pub detail_rev: u64,
     pub detail: ToolDetailDto,
+    /// The terminal of a call that runs in one and whose `detail` is no
+    /// `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<CommandDetailDto>,
     /// The raw input and the raw output, only with `raw=true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<RawToolDto>,

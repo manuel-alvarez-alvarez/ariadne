@@ -3503,7 +3503,11 @@ impl RuntimeIncoming {
             // its progress twice.
             Some("tool_call") => {
                 self.end_text().await;
-                let (id, call) = tool_call_of(&update);
+                let (id, mut call) = tool_call_of(&update);
+                // A call can open with its whole output: that is cut too.
+                if let Some(meta) = call.get_mut("_meta") {
+                    *meta = merge_meta(Value::Null, meta.take());
+                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink

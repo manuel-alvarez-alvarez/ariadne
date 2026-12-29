@@ -2814,7 +2814,9 @@ content blocks that are not text.
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working
      directory, the exit code and the signal that ended it. Where the output
-     was cut, its section reads `output (its end)`. A `diff` shows each file in the task diff
+     was cut, its section reads `output (its end)`. A call of another kind
+     that ran in a terminal shows its detail, then its `terminal` as a
+     command shows. A `diff` shows each file in the task diff
      viewer (`features/tasks/diff-editor.tsx`), with its line numbers and the
      colours of its language. A `file` shows the text read with its language
      and its line numbers from `line`. A `search` and a `fetch` show the query
@@ -2822,6 +2824,7 @@ content blocks that are not text.
      drawn by rule 118
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a command as its command and its output`,
      `::names the signal that ended a command and says that its output was cut`,
+     `::draws the terminal of a call under its own detail`,
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).

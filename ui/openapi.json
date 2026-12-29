@@ -16792,6 +16792,17 @@
           "detail": {
             "$ref": "#/components/schemas/ToolDetailDto"
           },
+          "terminal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommandDetailDto",
+                "description": "The terminal of a call that runs in one and whose `detail` is no\n`command`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail_rev": {
             "type": "integer",
             "format": "int64",

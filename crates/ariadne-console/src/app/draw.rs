@@ -13,7 +13,7 @@ use serde_json::Value;
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
     PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
-    ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
+    ToolCallStatus, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -888,12 +888,11 @@ impl App {
                     let gap = BODY_INDENT.len() - 4;
                     // The command shows in its detail only where its row
                     // cut it.
-                    let cut = match &read.detail {
-                        ToolDetailDto::Command(command) => !self
+                    let cut = detail::command_of(read).is_some_and(|command| {
+                        !self
                             .row_text(item.turn(), step, depth, width)
-                            .contains(command.command.as_str()),
-                        _ => false,
-                    };
+                            .contains(command.command.as_str())
+                    });
                     let mut lines: Vec<Line<'static>> = detail::lines(
                         &self.markdown,
                         read,

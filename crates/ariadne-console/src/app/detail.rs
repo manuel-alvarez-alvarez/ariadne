@@ -13,7 +13,9 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use ariadne_api::trajectory::{ContentBlockDto, ToolCallDetailDto, ToolDetailDto};
+use ariadne_api::trajectory::{
+    CommandDetailDto, ContentBlockDto, ToolCallDetailDto, ToolDetailDto,
+};
 
 use crate::diff::{folded, folded_diff, folded_top};
 use crate::markdown;
@@ -87,8 +89,73 @@ pub(super) fn is_empty(memo: &markdown::Memo, detail: &ToolCallDetailDto) -> boo
     typed(memo, detail, false, 80, false).is_empty()
 }
 
-/// The lines of the typed or generic detail of a call.
+/// The command of the call's detail: the detail itself, or its terminal.
+pub(super) fn command_of(detail: &ToolCallDetailDto) -> Option<&CommandDetailDto> {
+    match &detail.detail {
+        ToolDetailDto::Command(command) => Some(command),
+        _ => detail.terminal.as_ref(),
+    }
+}
+
+/// The lines of a command and of what it gave back.
+fn command_lines(
+    command: &CommandDetailDto,
+    whole: bool,
+    width: usize,
+    cut: bool,
+) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(INDENT.len()).max(1);
+    let mut input: Vec<Line<'static>> = match cut {
+        true => markdown::plain(&format!("$ {}", command.command), room, FILE)
+            .into_iter()
+            .map(indent)
+            .collect(),
+        false => Vec::new(),
+    };
+    if let Some(cwd) = &command.cwd {
+        input.push(said(&wrap::clip(&format!("in {cwd}"), room), DIM));
+    }
+    let mut output = Vec::new();
+    if command.truncated {
+        output.push(said("… the start of the output was cut", DIM));
+    }
+    if let Some(text) = command
+        .output
+        .as_deref()
+        .filter(|out| !out.trim().is_empty())
+    {
+        let fold = (!whole).then_some(OUTPUT_FOLD);
+        output.extend(folded(text, width, OUTPUT, fold));
+    }
+    let mut lines = labelled(input, output);
+    match command.exit_code {
+        Some(0) => lines.push(said("exit 0", DIM)),
+        Some(code) => lines.push(said(&format!("exit {code}"), FAIL)),
+        None => {}
+    }
+    if let Some(signal) = &command.signal {
+        lines.push(said(&wrap::clip(&format!("signal {signal}"), room), FAIL));
+    }
+    lines
+}
+
+/// The lines of the typed or generic detail of a call, then of its terminal.
 fn typed(
+    memo: &markdown::Memo,
+    detail: &ToolCallDetailDto,
+    whole: bool,
+    width: usize,
+    cut: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = by_kind(memo, detail, whole, width, cut);
+    if let Some(terminal) = &detail.terminal {
+        lines.extend(command_lines(terminal, whole, width, cut));
+    }
+    lines
+}
+
+/// The lines of a detail by its `type`.
+fn by_kind(
     memo: &markdown::Memo,
     detail: &ToolCallDetailDto,
     whole: bool,
@@ -98,40 +165,7 @@ fn typed(
     let top = if whole { usize::MAX } else { TOP_FOLD };
     let room = width.saturating_sub(INDENT.len()).max(1);
     match &detail.detail {
-        ToolDetailDto::Command(command) => {
-            let mut input: Vec<Line<'static>> = match cut {
-                true => markdown::plain(&format!("$ {}", command.command), room, FILE)
-                    .into_iter()
-                    .map(indent)
-                    .collect(),
-                false => Vec::new(),
-            };
-            if let Some(cwd) = &command.cwd {
-                input.push(said(&wrap::clip(&format!("in {cwd}"), room), DIM));
-            }
-            let mut output = Vec::new();
-            if command.truncated {
-                output.push(said("… the start of the output was cut", DIM));
-            }
-            if let Some(text) = command
-                .output
-                .as_deref()
-                .filter(|out| !out.trim().is_empty())
-            {
-                let fold = (!whole).then_some(OUTPUT_FOLD);
-                output.extend(folded(text, width, OUTPUT, fold));
-            }
-            let mut lines = labelled(input, output);
-            match command.exit_code {
-                Some(0) => lines.push(said("exit 0", DIM)),
-                Some(code) => lines.push(said(&format!("exit {code}"), FAIL)),
-                None => {}
-            }
-            if let Some(signal) = &command.signal {
-                lines.push(said(&wrap::clip(&format!("signal {signal}"), room), FAIL));
-            }
-            lines
-        }
+        ToolDetailDto::Command(command) => command_lines(command, whole, width, cut),
         ToolDetailDto::Diff(diff) => {
             let mut lines = Vec::new();
             for file in &diff.files {
@@ -140,7 +174,7 @@ fn typed(
                     false => lines.extend(folded_diff(&file.unified, width, top)),
                 }
             }
-            if lines.is_empty() {
+            if lines.is_empty() && detail.terminal.is_none() {
                 lines.push(said("no change", DIM));
             }
             lines
@@ -203,6 +237,7 @@ fn typed(
             // An MCP call keeps its output only in the raw output, which
             // keeps its own label where no input stands above it.
             if output.is_empty()
+                && detail.terminal.is_none()
                 && let Some(raw) = detail.raw.as_ref().and_then(|raw| raw.output.as_ref())
             {
                 return match input.is_empty() {

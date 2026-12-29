@@ -125,7 +125,7 @@ impl Turned {
                 step["id"].as_str().unwrap()
             ))
             .await;
-        detail["detail"].clone()
+        detail
     }
 
     /// The newest turn of the session's trajectory, as a client reads it.
@@ -321,11 +321,114 @@ async fn a_calls_terminal_output_is_kept_across_its_updates() {
     )
     .await;
 
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"], json!({"type": "generic", "content": []}));
     assert_eq!(
-        t.detail_of_the_call().await,
-        json!({"type": "command", "command": "make", "cwd": "/repo", "output": "one\ntwo\n",
+        detail["terminal"],
+        json!({"command": "make", "cwd": "/repo", "output": "one\ntwo\n",
                "exit_code": null, "signal": "SIGKILL", "truncated": false})
     );
+}
+
+/// A command keeps what its terminal printed beside the text of its content
+/// (040, rule 50).
+#[tokio::test]
+async fn a_command_with_a_text_block_keeps_its_terminal_output() {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "execute", "status": "completed",
+             "content": [{"type": "terminal", "terminalId": "t-1"},
+                         {"type": "content", "content": text("a note")}],
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": "built\n"}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"]["output"], "built\na note");
+}
+
+/// An edit or a read that runs in a terminal gives its own detail, and its
+/// terminal beside it (040, rule 50).
+async fn a_call_gives_its_detail_and_its_terminal(kind: &str, content: Value, own: Value) {
+    let mut entries = vec![json!({"type": "terminal", "terminalId": "t-1"})];
+    entries.push(content);
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": kind, "status": "completed", "content": entries,
+             "rawInput": {"path": "a.txt"},
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": "built\n"},
+                       "terminal_exit": {"terminal_id": "t-1", "exit_code": 2}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"]["type"], own["type"]);
+    assert_eq!(detail["detail"].get("text"), own.get("text"));
+    assert_eq!(
+        detail["terminal"],
+        json!({"command": "make", "cwd": null, "output": "built\n", "exit_code": 2,
+               "truncated": false})
+    );
+}
+
+#[tokio::test]
+async fn an_edit_in_a_terminal_gives_its_diff_and_its_terminal() {
+    a_call_gives_its_detail_and_its_terminal(
+        "edit",
+        json!({"type": "diff", "path": "a.txt", "oldText": "a\n", "newText": "b\n"}),
+        json!({"type": "diff"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_read_in_a_terminal_gives_its_file_and_its_terminal() {
+    a_call_gives_its_detail_and_its_terminal(
+        "read",
+        json!({"type": "content", "content": text("the file")}),
+        json!({"type": "file", "text": "the file"}),
+    )
+    .await;
+}
+
+/// A call that opens with more output than the block limit is stored cut
+/// (021, rule 7).
+#[tokio::test]
+async fn a_call_that_opens_with_output_over_one_megabyte_is_stored_cut() {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "execute", "status": "completed",
+             "content": [{"type": "terminal", "terminalId": "t-1"}],
+             "_meta": {"terminal_output": {"terminal_id": "t-1",
+                                           "data": format!("{}end", "a".repeat(1100 * 1024))}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    t.begin().await;
+    t.ended().await;
+
+    let events = t.stored().await;
+    let output = &of_kind(&events, "pre_tool_use")
+        .into_iter()
+        .find(|event| event["payload"]["acp"]["toolCallId"] == "call-9")
+        .expect("the opener")["payload"]["acp"]["_meta"]["terminal_output"];
+    assert_eq!(output["data"].as_str().unwrap().len(), 1024 * 1024);
+    assert_eq!(output["truncated"], true);
 }
 
 /// Output over the block limit keeps its end, and says that it was cut
@@ -350,7 +453,7 @@ async fn terminal_output_over_one_megabyte_keeps_its_end() {
     )
     .await;
 
-    let detail = t.detail_of_the_call().await;
+    let detail = t.detail_of_the_call().await["detail"].clone();
     let output = detail["output"].as_str().unwrap();
 
     assert_eq!(detail["truncated"], true);

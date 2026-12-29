@@ -7339,6 +7339,7 @@ export interface components {
          */
         ToolCallDetailDto: {
             detail: components["schemas"]["ToolDetailDto"];
+            terminal?: components["schemas"]["CommandDetailDto"] | null;
             /**
              * Format: int64
              * @description The `detail_rev` of the step this detail stands at.
