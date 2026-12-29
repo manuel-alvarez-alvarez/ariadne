@@ -64,6 +64,7 @@ mod plan_finalize;
 mod plan_mode;
 mod portable_config;
 mod posts;
+mod prices;
 mod prompts;
 mod relay;
 mod remote_tasks;

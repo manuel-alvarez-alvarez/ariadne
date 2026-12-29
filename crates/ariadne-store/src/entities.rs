@@ -264,6 +264,15 @@ pub struct AcpRegistryIndex {
     pub fetched_at: String,
 }
 
+/// The fetches of the model prices (045). The document and its time are
+/// absent before the first good fetch.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct KeptModelPrices {
+    pub attempted_at: String,
+    pub document: Option<String>,
+    pub fetched_at: Option<String>,
+}
+
 /// One registry agent that Ariadne installed (043).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct InstalledAgent {

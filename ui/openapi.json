@@ -3965,6 +3965,26 @@
         }
       }
     },
+    "/v1/prices": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "The price of each model, in USD for each million tokens.",
+        "operationId": "price_table",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceTableDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pull-requests": {
       "get": {
         "tags": [
@@ -13133,6 +13153,50 @@
           }
         }
       },
+      "ModelPriceDto": {
+        "type": "object",
+        "description": "The price of one model, in USD for each million tokens.",
+        "required": [
+          "provider",
+          "model",
+          "input",
+          "cache_read",
+          "cache_write",
+          "output",
+          "source"
+        ],
+        "properties": {
+          "cache_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens that the cache served."
+          },
+          "cache_write": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens written to the cache."
+          },
+          "input": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens that no cache served."
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "number",
+            "format": "double"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider on models.dev: `anthropic`, `openai` or `google`."
+          },
+          "source": {
+            "$ref": "#/components/schemas/PriceSource"
+          }
+        }
+      },
       "ModelRank": {
         "type": "string",
         "description": "A user-set rank, independent of discovery and model availability.\n\n`fast`, `balanced`, `frontier` and `flagship` are a ladder of capability\nand cost, from `fast` up. `local` is off the ladder: it says where a model\nruns.",
@@ -13972,6 +14036,37 @@
           "warn",
           "hold"
         ]
+      },
+      "PriceSource": {
+        "type": "string",
+        "description": "Where the row of a price comes from.",
+        "enum": [
+          "snapshot",
+          "fetch"
+        ]
+      },
+      "PriceTableDto": {
+        "type": "object",
+        "description": "Response of `GET /v1/prices`.",
+        "required": [
+          "prices"
+        ],
+        "properties": {
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When models.dev was last fetched with success. Null where it never\nwas."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPriceDto"
+            },
+            "description": "One row for each model, sorted by provider and then by model."
+          }
+        }
       },
       "PromptCapabilitiesDto": {
         "type": "object",

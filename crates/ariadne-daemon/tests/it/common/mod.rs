@@ -275,6 +275,8 @@ pub(crate) fn harness() -> HarnessBuilder {
             cancel_grace: RUNS_OUT,
             turn_end_grace: RUNS_OUT,
             forge_wake_debounce: Duration::from_millis(1),
+            // Only a test about the price fetch starts its loop.
+            price_check: Duration::from_millis(10),
             ..Timeouts::default()
         },
         failure_diagnosis_deadline: None,
@@ -668,6 +670,7 @@ impl HarnessBuilder {
             events: bus.clone(),
             telemetry_store: telemetry_store.clone(),
             log_stream: log_stream.clone(),
+            prices: ariadne_daemon::prices::Prices::load(&store, agent_registry.clone()).await,
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
