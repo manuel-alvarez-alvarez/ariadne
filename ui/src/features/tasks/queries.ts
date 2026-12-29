@@ -34,10 +34,11 @@ interface TaskListFilters {
 export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) {
   return queryOptions({
     queryKey: qk.tasks.list(host, filters),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       unwrap(
         api(host).GET("/v1/tasks", {
           params: { query: { goal: filters.goal, status: filters.status } },
+          signal,
         }),
       ),
   })
