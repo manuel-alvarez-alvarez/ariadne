@@ -279,10 +279,14 @@ Out:
     download, and `total_bytes` is null where the server gives no length. A
     success clears `operation`. A failure stays until the next operation of
     the agent or the next daemon start.
+41a. An answer with a null `operation` never shows the record from before an
+    operation that ended while the daemon made the answer. Where an operation
+    starts or ends during a read, the daemon reads again.
 42. A version is newer when its three numbers, compared in order as numbers,
     are higher. A refresh downloads the index (007 rule 3), sets
     `upgrade_version`, and probes the installed agents and the custom entries.
-    It installs nothing.
+    It installs nothing. On `local`, it then ranks the unranked models (011,
+    rule 17a).
 43. The event `acp_agent_updated` carries the full `AcpAgentDto` after each
     change of an operation, a record or `upgrade_version`. Download progress
     sends at most one event each second. Reason: each open client gets every
@@ -498,6 +502,8 @@ In `crates/ariadne-daemon/tests/it/agent_install.rs`:
 - Rule 37: `each_refusal_has_its_status_and_code`.
 - Rules 38 to 40: `the_list_holds_installed_custom_and_available_agents`.
 - Rule 41: `an_operation_reports_its_phase_its_bytes_and_its_error`.
+- Rule 41a:
+  `a_list_read_that_an_upgrade_ends_inside_answers_the_new_version`.
 - Rule 43: `each_change_publishes_the_agent_and_progress_is_limited`.
 - Rule 44: `an_available_agent_has_no_flags_no_models_and_no_pin`.
 - Rule 45: `openapi_carries_the_install_routes_fields_and_event`.

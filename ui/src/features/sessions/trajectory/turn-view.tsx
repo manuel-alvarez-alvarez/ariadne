@@ -39,6 +39,7 @@ import { type PermissionStep, useRequests } from "./live-request"
 import {
   type PermissionStep as AnsweredStep,
   answeredPermissions,
+  hasSummary,
   isNotice,
   NoticeLine,
   permissionOf,
@@ -56,7 +57,7 @@ import {
 } from "./row-folds"
 import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { runDiff, runLabel, segmentsOf } from "./run-summary"
-import { StepDetail } from "./step-detail"
+import { StepDetail, SummaryLine } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { GroupRow } from "./step-row"
 import { contentText, promptText, type StepPage } from "./store"
@@ -335,7 +336,11 @@ export const TurnView = memo(function TurnView({
         ))}
       {turn.notices.filter(isNotice).map((step) => (
         <div key={step.id} data-item={`notice:${step.id}`}>
-          <NoticeLine step={step} />
+          {step.type === "compaction" && hasSummary(step) ? (
+            <SummaryLine host={host} step={step} />
+          ) : (
+            <NoticeLine step={step} />
+          )}
         </div>
       ))}
       {turn.attention_more > 0 ? (
@@ -684,7 +689,11 @@ function RunView({
         .map((step) => (
           <div key={step.id} data-item={`notice:${step.id}`}>
             {isNotice(step) ? (
-              <NoticeLine step={step} />
+              step.type === "compaction" && hasSummary(step) ? (
+                <SummaryLine host={host} step={step} />
+              ) : (
+                <NoticeLine step={step} />
+              )
             ) : (
               <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
             )}

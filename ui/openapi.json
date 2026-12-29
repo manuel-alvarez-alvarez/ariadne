@@ -92,6 +92,7 @@
           "acp-agents"
         ],
         "summary": "Download the index, and probe every installed and configured agent\nagain. It installs nothing: an agent with a newer version in the index\ngets an `upgrade_version`.",
+        "description": "With a default decision model, `local` then gives each unranked model\nof its own and of its ready hosts a rank (011).",
         "operationId": "refresh",
         "responses": {
           "200": {

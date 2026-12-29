@@ -67,11 +67,11 @@ import { AddAgentDialog, InstallControls, MissingAgents, OperationNote } from ".
 import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } from "./queries"
 
 /**
- * What refreshing does, in the one sentence it takes to say it — on the
+ * What refreshing does, in the few sentences it takes to say it — on the
  * button's tooltip and nowhere else, since there is no dialog to put it in.
  */
 const REFRESH_HINT =
-  "The daemon downloads the registry index and reprobes every agent. It installs nothing."
+  "The daemon downloads the registry index and reprobes every agent. It installs nothing. With a default decision model, it ranks each unranked model."
 
 /** A host's read, from the hosts the reader selected only. */
 function selectedOf<T extends { host: Host }>(rows: readonly T[], hosts: readonly Host[]): T[] {
