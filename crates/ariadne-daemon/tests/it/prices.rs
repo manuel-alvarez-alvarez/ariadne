@@ -13,7 +13,13 @@ use ariadne_daemon::acp_discovery::{HttpsFetch, IndexFetch};
 use ariadne_daemon::prices::{Price, Prices, snapshot_of, start};
 use ariadne_daemon::timeouts::Timeouts;
 
-use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness};
+use crate::common::acp::{
+    StubAcpAgent, discovery_accepted, registry_home_as, script, stub_acp_agent,
+};
+use crate::common::daemon::Daemon;
+use crate::common::{
+    Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, eventually_some, harness, store_copy,
+};
 
 /// models.dev as a test writes it: each answer stands until the next one.
 #[derive(Clone)]
@@ -73,6 +79,11 @@ fn document(anthropic: Value) -> String {
     .to_string()
 }
 
+/// A second [`Prices`] over the same store, as a restarted daemon loads it.
+async fn loaded(h: &Harness) -> Prices {
+    Prices::load(&h.store, h.launcher.registry.clone()).await
+}
+
 async fn fetched(h: &Harness, document: String) {
     let models_dev = ModelsDev::new(Ok(document));
     h.state
@@ -94,29 +105,33 @@ fn row<'a>(table: &'a Value, provider: &str, model: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no row of {provider} {model}"))
 }
 
-/// What the three agents offered on the ready hosts on 2026-12-29, the
-/// models of AI gateways left out.
-const OFFERED: [(&str, &[&str]); 3] = [
+/// What claude-acp 0.120.1 offered on the ready hosts on 2026-12-29: the
+/// value, the name and the description of each model option.
+const CLAUDE_OFFERED: [(&str, &str, &str); 15] = [
+    ("default", "Default (recommended)", "Opus 5.6"),
+    ("opus", "Opus 5.6", "For complex work and everyday tasks"),
+    ("fable", "Fable 5.2", "For your toughest challenges"),
+    ("sonnet", "Sonnet 5.6", "Most efficient for simpler tasks"),
+    ("haiku", "Haiku 5.5", "Fastest for quick answers"),
+    ("claude-opus-5-5", "Opus 5.5", "For complex work"),
+    ("claude-sonnet-5-5", "Sonnet 5.5", "Most efficient"),
     (
-        "claude-acp",
-        &[
-            "default",
-            "opus",
-            "fable",
-            "sonnet",
-            "haiku",
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "claude-fable-5-1",
-            "claude-haiku-4-5-20251001",
-            "claude-sonnet-5",
-            "claude-opus-5",
-            "claude-fable-5",
-            "claude-opus-4-8",
-            "claude-opus-4-7",
-            "claude-opus-4-6",
-        ],
+        "claude-fable-5-1",
+        "Fable 5.1",
+        "For your toughest challenges",
     ),
+    ("claude-haiku-4-5-20251001", "Haiku 4.5", "Fastest"),
+    ("claude-sonnet-5", "Sonnet 5", "Most efficient"),
+    ("claude-opus-5", "Opus 5", "For complex work"),
+    ("claude-fable-5", "Fable 5", "For your toughest challenges"),
+    ("claude-opus-4-8", "Opus 4.8", "For complex work"),
+    ("claude-opus-4-7", "Opus 4.7", "For complex work"),
+    ("claude-opus-4-6", "Opus 4.6", "For complex work"),
+];
+
+/// What codex-acp and antigravity-acp offered there, the models of AI
+/// gateways left out.
+const OFFERED: [(&str, &[&str]); 2] = [
     (
         "codex-acp",
         &[
@@ -146,21 +161,72 @@ const OFFERED: [(&str, &[&str]); 3] = [
     ),
 ];
 
-#[test]
-fn each_model_that_the_three_agents_offer_has_a_price_in_the_snapshot() {
-    let prices = Prices::default();
-    let without: Vec<String> = OFFERED
+/// A daemon whose claude-acp is a stub that offers `models`, each one a
+/// value, a name and a description.
+struct Claude {
+    h: Harness,
+    _stub: StubAcpAgent,
+    _dir: tempfile::TempDir,
+}
+
+async fn claude(models: &[(&str, &str, &str)]) -> Claude {
+    let dir = tempfile::tempdir().unwrap();
+    let options: Vec<Value> = models
         .iter()
-        .flat_map(|(agent, models)| models.iter().map(move |model| (agent, model)))
-        .filter(|(agent, model)| prices.price(agent, &format!("{agent}:{model}")).is_none())
-        .map(|(agent, model)| format!("{agent}:{model}"))
+        .map(|(value, name, description)| {
+            json!({"value": value, "name": name, "description": description})
+        })
         .collect();
+    let mut script = script();
+    // A version, so discovery keeps the catalog in the store.
+    script["agent_info"] = json!({"name": "claude", "version": "1.0"});
+    script["config_options"] = json!([{"id": "model", "name": "Model", "category": "model",
+        "type": "select", "currentValue": models[0].0, "options": options}]);
+    let stub = stub_acp_agent(dir.path(), script);
+    let h = harness()
+        .home(registry_home_as(&stub, "claude-acp"))
+        .discover_agents()
+        .await;
+    discovery_accepted(&h, &stub, "claude-acp").await;
+    Claude {
+        h,
+        _stub: stub,
+        _dir: dir,
+    }
+}
+
+impl Claude {
+    async fn price(&self, model: &str) -> Option<Price> {
+        self.h.state.prices.price("claude-acp", model).await
+    }
+}
+
+#[tokio::test]
+async fn each_model_that_the_three_agents_offer_has_a_price_in_the_snapshot() {
+    let claude = claude(&CLAUDE_OFFERED).await;
+    let offered = CLAUDE_OFFERED
+        .iter()
+        .map(|(value, ..)| ("claude-acp", *value))
+        .chain(
+            OFFERED
+                .iter()
+                .flat_map(|(agent, models)| models.iter().map(move |model| (*agent, *model))),
+        );
+
+    let mut without = Vec::new();
+    for (agent, model) in offered {
+        let id = format!("{agent}:{model}");
+        if claude.h.state.prices.price(agent, &id).await.is_none() {
+            without.push(id);
+        }
+    }
+
     assert_eq!(without, Vec::<String>::new());
 }
 
-#[test]
-fn a_gateway_model_and_a_local_model_have_no_price() {
-    let prices = Prices::default();
+#[tokio::test]
+async fn a_gateway_model_and_a_local_model_have_no_price() {
+    let claude = claude(&CLAUDE_OFFERED).await;
     for (agent, model) in [
         ("claude-acp", "claude-acp:OMLX/Qwen4-35B-A3B-oQ6h-ngram-mtp"),
         ("claude-acp", "claude-acp:OMLX/claude-opus-5-5"),
@@ -171,61 +237,126 @@ fn a_gateway_model_and_a_local_model_have_no_price() {
         ("codex-acp", "sonnet"),
         ("antigravity-acp", "default"),
     ] {
-        assert_eq!(prices.price(agent, model), None, "{agent} {model}");
+        let price = claude.h.state.prices.price(agent, model).await;
+        assert_eq!(price, None, "{agent} {model}");
     }
 }
 
+/// The table has a newer version of each family than the agent names: the
+/// alias keeps the price of the model that the agent runs.
 #[tokio::test]
-async fn a_claude_alias_takes_the_price_of_the_highest_version_of_its_family() {
-    let h = harness().await;
+async fn a_claude_alias_takes_the_price_of_the_model_that_the_agent_names() {
+    let claude = claude(&[
+        ("default", "Default (recommended)", "Opus 98"),
+        ("opus", "Opus 98", "For complex work"),
+        ("sonnet", "Sonnet 98.1", "Most efficient"),
+        ("haiku", "Haiku 98", "Fastest"),
+        ("fable", "Fable 98.2", "For your toughest challenges"),
+    ])
+    .await;
     fetched(
-        &h,
+        &claude.h,
         document(json!({
-            "claude-sonnet-98-9": cost(1.0),
-            "claude-sonnet-99": cost(2.0),
-            "claude-sonnet-99-2": cost(3.0),
-            "claude-sonnet-99-20990101": cost(4.0),
-            "claude-sonnet-99-3-fast": cost(5.0),
-            "claude-opus-99-10": cost(6.0),
-            "claude-opus-99-9": cost(7.0),
-            "claude-haiku-99": cost(8.0),
-            "claude-fable-99-1-20990101": cost(9.0),
+            "claude-opus-98": cost(1.0),
+            "claude-opus-99": cost(2.0),
+            "claude-sonnet-98-1": cost(3.0),
+            "claude-sonnet-99": cost(4.0),
+            "claude-haiku-98": cost(5.0),
+            "claude-haiku-99": cost(6.0),
+            "claude-fable-98-2": cost(7.0),
+            "claude-fable-99": cost(8.0),
         })),
     )
     .await;
-    let price = |model: &str| h.state.prices.price("claude-acp", model);
 
-    assert_eq!(price("claude-acp:sonnet"), priced(3.0));
-    assert_eq!(price("opus"), priced(6.0));
-    assert_eq!(price("haiku"), priced(8.0));
-    assert_eq!(price("fable"), priced(9.0));
-    assert_eq!(price("claude-acp:default"), priced(6.0), "default is opus");
-    assert_eq!(price("claude-acp:opus[1m]"), priced(6.0));
+    assert_eq!(claude.price("claude-acp:opus").await, priced(1.0));
+    assert_eq!(claude.price("default").await, priced(1.0));
+    assert_eq!(claude.price("sonnet").await, priced(3.0));
+    assert_eq!(claude.price("sonnet[1m]").await, priced(3.0));
+    assert_eq!(claude.price("haiku").await, priced(5.0));
+    assert_eq!(claude.price("fable").await, priced(7.0));
+}
+
+#[tokio::test]
+async fn a_claude_alias_that_names_no_model_of_the_table_has_no_price() {
+    let claude = claude(&[
+        ("default", "Default (recommended)", "Our best model"),
+        // A version that the table lacks.
+        ("opus", "Opus 97", "For complex work"),
+        // Another family.
+        ("sonnet", "Opus 5.6", "Most efficient"),
+        // No version.
+        ("haiku", "Haiku", "Fastest"),
+        // More than a version.
+        ("fable", "Fable 5.2 Fast", "For your toughest challenges"),
+    ])
+    .await;
+
+    for alias in ["default", "opus", "sonnet", "haiku", "fable"] {
+        assert_eq!(claude.price(alias).await, None, "{alias}");
+    }
+}
+
+/// A catalog that an earlier daemon kept has no names: the agent is asked
+/// again rather than left with aliases that name no model.
+#[tokio::test]
+async fn a_catalog_kept_without_names_is_read_again() {
+    let claude = claude(&[("opus", "Opus 5.6", "For complex work")]).await;
+    let store = &claude.h.store;
+    let kept = store.list_acp_catalogs().await.unwrap().remove(0);
+    let mut catalog: Value = serde_json::from_str(&kept.catalog).unwrap();
+    for model in catalog["models"].as_array_mut().unwrap() {
+        model.as_object_mut().unwrap().remove("name").unwrap();
+    }
+    store
+        .put_acp_catalog(
+            &kept.agent_id,
+            &kept.command(),
+            &kept.version,
+            &catalog.to_string(),
+        )
+        .await
+        .unwrap();
+
+    claude.h.launcher.registry.discover().await;
+
+    assert!(claude.price("opus").await.is_some());
+}
+
+#[tokio::test]
+async fn a_claude_alias_has_no_price_without_a_claude_agent() {
+    let h = harness().await;
+    for alias in ["default", "opus", "sonnet", "haiku", "fable"] {
+        assert_eq!(h.state.prices.price("claude-acp", alias).await, None);
+    }
 }
 
 #[tokio::test]
 async fn a_real_model_id_takes_its_own_price_and_a_suffix_does_not_count() {
     let h = harness().await;
     fetched(&h, document(json!({"claude-opus-99": cost(2.0)}))).await;
-    let price = |agent: &str, model: &str| h.state.prices.price(agent, model);
+    let price = async |agent: &str, model: &str| h.state.prices.price(agent, model).await;
 
-    assert_eq!(price("claude-acp", "claude-opus-99"), priced(2.0));
-    assert_eq!(price("claude-acp", "claude-opus-99[1m]"), priced(2.0));
-    assert_eq!(price("codex-acp", "codex-acp:gpt-new"), priced(3.0));
-    assert_eq!(price("antigravity-acp", "claude-opus-99"), priced(2.0));
-    assert_eq!(price("antigravity-acp", "gemini-4-neon"), priced(4.0));
-    assert_eq!(price("codex-acp", "codex-auto-review"), None);
-    assert_eq!(price("claude-acp", "<synthetic>"), None);
+    assert_eq!(price("claude-acp", "claude-opus-99").await, priced(2.0));
+    assert_eq!(price("claude-acp", "claude-opus-99[1m]").await, priced(2.0));
+    assert_eq!(price("codex-acp", "codex-acp:gpt-new").await, priced(3.0));
+    assert_eq!(
+        price("antigravity-acp", "claude-opus-99").await,
+        priced(2.0)
+    );
+    assert_eq!(price("antigravity-acp", "gemini-4-neon").await, priced(4.0));
+    assert_eq!(price("codex-acp", "codex-auto-review").await, None);
+    assert_eq!(price("claude-acp", "<synthetic>").await, None);
 }
 
 #[tokio::test]
 async fn an_antigravity_orchestrator_takes_the_price_of_the_model_it_names() {
     let h = harness().await;
     fetched(&h, document(json!({"claude-opus-99": cost(2.0)}))).await;
-    let price = |model: &str| h.state.prices.price("antigravity-acp", model);
+    let price = async |model: &str| h.state.prices.price("antigravity-acp", model).await;
 
-    assert_eq!(price("gemini-pro-orchestrator-neon"), priced(4.0));
-    assert_eq!(price("gemini-pro-orchestrator"), priced(6.0));
+    assert_eq!(price("gemini-pro-orchestrator-neon").await, priced(4.0));
+    assert_eq!(price("gemini-pro-orchestrator").await, priced(6.0));
 }
 
 #[tokio::test]
@@ -238,7 +369,7 @@ async fn a_cache_price_that_models_dev_leaves_out_is_the_input_price() {
     .await;
 
     assert_eq!(
-        h.state.prices.price("claude-acp", "claude-opus-99"),
+        h.state.prices.price("claude-acp", "claude-opus-99").await,
         Some(Price {
             input: 2.0,
             cache_read: 2.0,
@@ -285,8 +416,11 @@ async fn a_fetch_is_kept_in_the_store_and_each_row_names_its_source() {
         "snapshot"
     );
 
-    let restarted = Prices::load(&h.store).await;
-    assert_eq!(restarted.price("claude-acp", "opus"), priced(2.0));
+    let restarted = loaded(&h).await;
+    assert_eq!(
+        restarted.price("claude-acp", "claude-opus-99").await,
+        priced(2.0)
+    );
     assert_eq!(restarted.table().fetched_at.as_deref(), Some(fetched_at));
 }
 
@@ -309,11 +443,15 @@ async fn a_snapshot_newer_than_the_kept_fetch_wins() {
         .await
         .unwrap();
 
-    let restarted = Prices::load(&h.store).await;
+    let restarted = loaded(&h).await;
 
-    let shipped = Prices::default().price("claude-acp", "claude-opus-5-5");
-    assert_eq!(restarted.price("claude-acp", "claude-opus-5-5"), shipped);
-    assert_eq!(restarted.price("claude-acp", "claude-opus-99"), priced(2.0));
+    // Anthropic's list price in the shipped snapshot.
+    let shipped = restarted.price("claude-acp", "claude-opus-5-5").await;
+    assert_eq!(shipped.unwrap().input, 4.0);
+    assert_eq!(
+        restarted.price("claude-acp", "claude-opus-99").await,
+        priced(2.0)
+    );
 }
 
 /// The warnings that are logged on this thread while the guard lives.
@@ -338,12 +476,18 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
     }
 }
 
+/// A good document with one more model of `anthropic`, written as `model`.
+fn with_one(model: Value) -> String {
+    document(json!({"claude-opus-100": cost(1.0), "claude-bad": model}))
+}
+
 #[tokio::test]
 async fn a_failed_or_malformed_fetch_keeps_the_last_table_and_warns() {
     let h = harness().await;
     let good = document(json!({"claude-opus-99": cost(2.0)}));
     fetched(&h, good).await;
     let before = table(&h).await;
+    let stored = h.store.model_prices().await.unwrap().unwrap();
 
     let warnings = Warnings::default();
     let _guard =
@@ -355,10 +499,20 @@ async fn a_failed_or_malformed_fetch_keeps_the_last_table_and_warns() {
         // One provider gives no price.
         Ok(json!({
             "anthropic": {"models": {"claude-opus-100": cost(1.0)}},
-            "openai": {"models": {"gpt-new": {"cost": {"input": "free", "output": 1}}}},
+            "openai": {"models": {"gpt-image": {}}},
             "google": {"models": {"gemini-4-neon": cost(4.0)}},
         })
         .to_string()),
+        // One malformed model beside a good one of its provider.
+        Ok(with_one(json!("free"))),
+        Ok(with_one(json!({"cost": "free"}))),
+        Ok(with_one(json!({"cost": [1, 2]}))),
+        Ok(with_one(json!({"cost": {"input": "free", "output": 1}}))),
+        Ok(with_one(json!({"cost": {"input": 1}}))),
+        Ok(with_one(json!({"cost": {"input": 1, "output": -1}}))),
+        Ok(with_one(
+            json!({"cost": {"input": 1, "output": 1, "cache_read": "0.1"}}),
+        )),
     ];
     let attempts = bad.len();
     let models_dev = ModelsDev::new(Err("no answer".into()));
@@ -371,9 +525,12 @@ async fn a_failed_or_malformed_fetch_keeps_the_last_table_and_warns() {
     }
 
     assert_eq!(table(&h).await, before);
+    let kept = h.store.model_prices().await.unwrap().unwrap();
+    assert_eq!(kept.document, stored.document);
+    assert_eq!(kept.fetched_at, stored.fetched_at);
     assert_eq!(
-        Prices::load(&h.store).await.table().prices.len(),
-        before["prices"].as_array().unwrap().len()
+        serde_json::to_value(loaded(&h).await.table()).unwrap(),
+        before
     );
     let warnings = warnings.0.lock().unwrap();
     assert_eq!(
@@ -388,7 +545,6 @@ async fn the_daemon_fetches_again_after_each_interval() {
     let models_dev = ModelsDev::new(Err("no network".into()));
     let timeouts = Timeouts {
         price_interval: RUNS_OUT,
-        price_check: Duration::from_millis(10),
         ..h.timeouts
     };
 
@@ -406,35 +562,122 @@ async fn the_daemon_fetches_again_after_each_interval() {
     task.abort();
 }
 
-#[tokio::test]
-async fn the_daemon_fetches_once_in_an_interval_and_not_again_after_a_restart() {
-    let h = harness().await;
-    let models_dev = ModelsDev::new(Ok(document(json!({"claude-opus-99": cost(2.0)}))));
-    let timeouts = Timeouts {
-        price_check: Duration::from_millis(10),
-        ..h.timeouts
-    };
+/// Run the daily loop, then run it again as a restarted daemon does, and
+/// answer how often models.dev was asked.
+async fn requests_over_a_restart(h: &Harness, answer: Result<String, String>) -> usize {
+    let models_dev = ModelsDev::new(answer);
     let run = |prices: Prices| {
         start(
             prices,
             h.store.clone(),
             Arc::new(models_dev.clone()),
-            timeouts,
+            h.timeouts,
         )
     };
 
     let first = run(h.state.prices.clone());
-    eventually(TIMEOUT, "the first fetch is kept", async || {
-        h.state.prices.table().fetched_at.is_some()
+    eventually(TIMEOUT, "the first fetch", async || {
+        models_dev.requests() == 1
     })
     .await;
+    // Long enough for many checks of the clock, and for the answer to be kept.
     tokio::time::sleep(QUIET).await;
     first.abort();
-    let restarted = run(Prices::load(&h.store).await);
+    let restarted = run(loaded(h).await);
     tokio::time::sleep(QUIET).await;
     restarted.abort();
 
-    assert_eq!(models_dev.requests(), 1);
+    models_dev.requests()
+}
+
+#[tokio::test]
+async fn the_daemon_fetches_once_in_an_interval_and_not_again_after_a_restart() {
+    let h = harness().await;
+    let good = document(json!({"claude-opus-99": cost(2.0)}));
+
+    assert_eq!(requests_over_a_restart(&h, Ok(good)).await, 1);
+    assert!(table(&h).await["fetched_at"].is_string());
+}
+
+#[tokio::test]
+async fn a_restart_after_a_failed_fetch_does_not_fetch_within_the_interval() {
+    let h = harness().await;
+
+    let requests = requests_over_a_restart(&h, Err("no network".into())).await;
+
+    assert_eq!(requests, 1);
+    let kept = h.store.model_prices().await.unwrap().unwrap();
+    chrono::DateTime::parse_from_rfc3339(&kept.attempted_at).unwrap();
+    assert_eq!(kept.fetched_at, None);
+}
+
+/// The requests that a real `ariadned` sends over HTTPS, read off the proxy
+/// it is given: no byte leaves the machine.
+struct Proxied {
+    proxy: std::net::TcpListener,
+    _daemon: Daemon,
+    _dir: tempfile::TempDir,
+}
+
+impl Proxied {
+    async fn start(env: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        store_copy(&home.join("ariadne.db")).await;
+        std::fs::write(home.join("config.toml"), "prevent_sleep = false\n").unwrap();
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", proxy.local_addr().unwrap());
+        let user_home = dir.path().display().to_string();
+        let mut all = vec![
+            ("HOME", user_home.as_str()),
+            ("HTTPS_PROXY", url.as_str()),
+            ("NO_PROXY", ""),
+        ];
+        all.extend_from_slice(env);
+        let daemon = Daemon::spawn(&home, &all);
+        let client = ariadne_client::Client::for_home(Some(home));
+        eventually(TIMEOUT, "the daemon to answer", async || {
+            client.health().await.is_ok()
+        })
+        .await;
+        Self {
+            proxy,
+            _daemon: daemon,
+            _dir: dir,
+        }
+    }
+
+    /// The first line of the next request, if one is waiting.
+    fn request(&self) -> Option<String> {
+        let (stream, _) = self.proxy.accept().ok()?;
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut line).unwrap();
+        Some(line.trim_end().to_string())
+    }
+}
+
+#[tokio::test]
+async fn the_daemon_binary_fetches_models_dev_when_it_starts() {
+    let daemon = Proxied::start(&[("ARIADNE_PRICE_FETCH", "on")]).await;
+
+    let asked = eventually_some(TIMEOUT, "a request", async || daemon.request()).await;
+
+    assert_eq!(asked, "CONNECT models.dev:443 HTTP/1.1");
+}
+
+/// `.cargo/config.toml` turns the fetch off, so no test that runs the binary
+/// reaches models.dev.
+#[tokio::test]
+async fn a_daemon_binary_that_a_test_starts_fetches_nothing() {
+    let daemon = Proxied::start(&[]).await;
+
+    tokio::time::sleep(QUIET).await;
+
+    assert_eq!(daemon.request(), None);
 }
 
 #[tokio::test]

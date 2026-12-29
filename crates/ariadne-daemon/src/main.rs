@@ -28,6 +28,8 @@ Environment:
                 (default: ~/.ariadne; --home wins over it)
   RUST_LOG      tracing filter for this run; wins over the log_filter below
                 (e.g. info,ariadne_daemon=debug)
+  ARIADNE_PRICE_FETCH
+                `off` stops the daily fetch of the model prices
 
 Configuration — <home>/config.toml, every key optional, read strictly (an
 unknown key stops the daemon rather than being ignored):
@@ -182,7 +184,7 @@ async fn main() -> Result<()> {
     // Fed from the first event on, so a link stream resumes across them (041).
     let link = ariadne_daemon::link::Ring::start(store.clone(), &events);
 
-    let prices = ariadne_daemon::prices::Prices::load(&store).await;
+    let prices = ariadne_daemon::prices::Prices::load(&store, agent_registry.clone()).await;
 
     let unix_listener = bind_unix_socket(&config).await?;
     let socket_file = file_identity(&config.socket_path);
@@ -250,12 +252,15 @@ async fn main() -> Result<()> {
         }
     });
 
-    ariadne_daemon::prices::start(
-        prices.clone(),
-        store.clone(),
-        std::sync::Arc::new(ariadne_daemon::acp_discovery::HttpsFetch),
-        ariadne_daemon::timeouts::Timeouts::default(),
-    );
+    // `.cargo/config.toml` turns it off for every test that runs this binary.
+    if std::env::var_os("ARIADNE_PRICE_FETCH").is_none_or(|value| value != "off") {
+        ariadne_daemon::prices::start(
+            prices.clone(),
+            store.clone(),
+            std::sync::Arc::new(ariadne_daemon::acp_discovery::HttpsFetch),
+            ariadne_daemon::timeouts::Timeouts::default(),
+        );
+    }
     ariadne_daemon::checkpoint::start(
         store.clone(),
         ariadne_daemon::timeouts::Timeouts::default().checkpoint,

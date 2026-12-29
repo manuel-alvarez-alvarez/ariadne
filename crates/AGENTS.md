@@ -27,7 +27,9 @@ runs every test, the daemon integration tests included, on one thread per
 core, and writes JUnit output.
 Install it with `cargo install cargo-nextest --locked` or
 `cargo binstall cargo-nextest`. [`../.cargo/config.toml`](../.cargo/config.toml)
-sets the Git environment for every Cargo process.
+sets the Git environment for every Cargo process. It also sets
+`ARIADNE_PRICE_FETCH=off`, so no test and no `cargo run` fetches models.dev
+([spec 045](../specs/045-model-prices.md)).
 
 `cargo audit` ([cargo-audit](https://github.com/rustsec/rustsec)) scans
 `Cargo.lock` against the RustSec advisory database; install it with `cargo

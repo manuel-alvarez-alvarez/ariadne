@@ -15,7 +15,7 @@ use serde_json::Value;
 use ariadne_api::prices::{ModelPriceDto, PriceSource, PriceTableDto};
 use ariadne_store::Store;
 
-use crate::acp_discovery::IndexFetch;
+use crate::acp_discovery::{AgentRegistry, IndexFetch};
 use crate::timeouts::Timeouts;
 
 /// The one source of the prices. The request names it and nothing else.
@@ -23,6 +23,9 @@ pub const SOURCE_URL: &str = "https://models.dev/api.json";
 
 /// The providers of models.dev whose models the three agents run.
 const PROVIDERS: [&str; 3] = ["anthropic", "openai", "google"];
+
+/// The families that claude-acp has an alias for.
+const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 
 /// The snapshot the daemon ships, which `examples/price-snapshot.rs` writes.
 const SNAPSHOT: &str = include_str!("../models-dev/prices.json");
@@ -83,22 +86,31 @@ struct Snapshot {
 
 /// Keep of a models.dev document only what a price needs: the base cost of
 /// each model of the three providers, with no context tier. A model with no
-/// readable cost is left out. A document where a provider has no price at all
-/// is refused.
+/// cost is left out. A document with a malformed model or cost, or where a
+/// provider has no price at all, is refused whole.
 fn reduce(document: &str) -> Result<Providers> {
     let document: Value = serde_json::from_str(document).context("the document is not JSON")?;
     PROVIDERS
         .iter()
         .map(|&provider| {
-            let models: BTreeMap<String, Cost> = document[provider]["models"]
+            let mut models = BTreeMap::new();
+            for (id, model) in document[provider]["models"]
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter_map(|(id, model)| {
-                    let cost = Cost::deserialize(&model["cost"]).ok()?;
-                    cost.is_usable().then(|| (id.clone(), cost))
-                })
-                .collect();
+            {
+                let malformed = || format!("the price of {provider} {id} is malformed");
+                anyhow::ensure!(model.is_object(), "{}", malformed());
+                let cost = &model["cost"];
+                if cost.is_null() {
+                    continue;
+                }
+                // A list would read as the fields of a cost in their order.
+                anyhow::ensure!(cost.is_object(), "{}", malformed());
+                let cost = Cost::deserialize(cost).with_context(malformed)?;
+                anyhow::ensure!(cost.is_usable(), "{}", malformed());
+                models.insert(id.clone(), cost);
+            }
             anyhow::ensure!(
                 !models.is_empty(),
                 "the document has no price of {provider}"
@@ -153,37 +165,23 @@ impl Table {
             .get(&(provider.to_string(), model.to_string()))
             .map(|(cost, _)| cost.price())
     }
-
-    /// The model of the highest version that a Claude family name stands for,
-    /// e.g. `claude-opus-5-6` for `opus`. An id with a date stands after the
-    /// same version without one.
-    fn latest_claude(&self, family: &str) -> Option<&str> {
-        let prefix = format!("claude-{family}-");
-        self.rows
-            .keys()
-            .filter(|(provider, _)| provider == "anthropic")
-            .filter_map(|(_, model)| {
-                let version = claude_version(model.strip_prefix(&prefix)?)?;
-                Some((version, model.as_str()))
-            })
-            .max_by_key(|(version, _)| *version)
-            .map(|(_, model)| model)
-    }
 }
 
-/// `5`, `5-6` or either with an eight-digit date, as (major, minor, undated).
-/// Anything else, such as a `-fast` variant, is no version.
-fn claude_version(text: &str) -> Option<(u32, u32, bool)> {
-    let mut parts: Vec<&str> = text.split('-').collect();
-    let undated = !parts.last().is_some_and(|part| part.len() == 8);
-    if !undated {
-        parts.pop();
-    }
-    match parts[..] {
-        [major] => Some((major.parse().ok()?, 0, undated)),
-        [major, minor] => Some((major.parse().ok()?, minor.parse().ok()?, undated)),
-        _ => None,
-    }
+/// The model id that claude-acp names with `text`: `Opus 5.6` is
+/// `claude-opus-5-6`. Anything else names no model for certain.
+fn claude_model(alias: &str, text: &str) -> Option<String> {
+    let (family, version) = text.split_once(' ')?;
+    let family = family.to_ascii_lowercase();
+    let known = match alias {
+        "default" => CLAUDE_FAMILIES.contains(&family.as_str()),
+        _ => family == alias,
+    };
+    let numbers: Vec<&str> = version.split('.').collect();
+    let plain = numbers.len() <= 2
+        && numbers
+            .iter()
+            .all(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+    (known && plain).then(|| format!("claude-{family}-{}", numbers.join("-")))
 }
 
 fn time(text: &str) -> Option<DateTime<Utc>> {
@@ -192,29 +190,25 @@ fn time(text: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.to_utc())
 }
 
-/// The price table in use. A clone shares it.
+/// The price table in use, and the agents that say what their aliases run. A
+/// clone shares both.
 #[derive(Clone)]
 pub struct Prices {
     table: Arc<RwLock<Table>>,
-}
-
-/// The table of the snapshot alone.
-impl Default for Prices {
-    fn default() -> Self {
-        Self {
-            table: Arc::new(RwLock::new(Table::new(None))),
-        }
-    }
+    agents: AgentRegistry,
 }
 
 impl Prices {
     /// The snapshot with the fetch that `store` keeps.
-    pub async fn load(store: &Store) -> Self {
+    pub async fn load(store: &Store, agents: AgentRegistry) -> Self {
         let kept = match store.model_prices().await {
-            Ok(Some((document, fetched_at))) => serde_json::from_str(&document)
-                .map(|providers| Some((providers, fetched_at)))
+            Ok(kept) => kept
+                .and_then(|kept| kept.document.zip(kept.fetched_at))
+                .map(|(document, fetched_at)| {
+                    serde_json::from_str(&document).map(|providers| (providers, fetched_at))
+                })
+                .transpose()
                 .map_err(anyhow::Error::from),
-            Ok(None) => Ok(None),
             Err(error) => Err(error.into()),
         };
         let kept = kept.unwrap_or_else(|error| {
@@ -223,6 +217,7 @@ impl Prices {
         });
         Self {
             table: Arc::new(RwLock::new(Table::new(kept))),
+            agents,
         }
     }
 
@@ -240,6 +235,7 @@ impl Prices {
         fetch: &dyn IndexFetch,
         timeouts: Timeouts,
     ) -> Result<()> {
+        store.mark_model_prices_attempt().await?;
         let document = fetch.fetch(SOURCE_URL, timeouts.price_download).await?;
         let providers = reduce(&document)?;
         let fetched_at = store
@@ -255,8 +251,9 @@ impl Prices {
     /// `model` is a session's model, such as `claude-acp:sonnet`, or a real
     /// model id of a transcript. A suffix in brackets, such as `[1m]`, does
     /// not count. Only the three agents have prices; a model of an AI gateway
-    /// and a local model match no row.
-    pub fn price(&self, agent_id: &str, model: &str) -> Option<Price> {
+    /// and a local model match no row. A claude alias is the model that this
+    /// daemon's claude-acp says it runs.
+    pub async fn price(&self, agent_id: &str, model: &str) -> Option<Price> {
         let providers: &[&str] = match agent_id {
             "claude-acp" => &["anthropic"],
             "codex-acp" => &["openai"],
@@ -271,17 +268,27 @@ impl Prices {
             .strip_suffix(']')
             .and_then(|rest| rest.rsplit_once('['))
             .map_or(model, |(name, _)| name);
-        let table = self.table.read().unwrap();
+        let named;
         let model = match (agent_id, model) {
-            // claude-acp describes `default` as the current Opus.
-            ("claude-acp", "default") => table.latest_claude("opus")?,
-            ("claude-acp", "opus" | "sonnet" | "haiku" | "fable") => table.latest_claude(model)?,
+            ("claude-acp", alias) if alias == "default" || CLAUDE_FAMILIES.contains(&alias) => {
+                let (name, description) = self.agents.model_option(agent_id, alias).await?;
+                // `default` is named "Default (recommended)": its description
+                // names the model.
+                let text = if alias == "default" {
+                    description?
+                } else {
+                    name
+                };
+                named = claude_model(alias, &text)?;
+                named.as_str()
+            }
             // Antigravity's orchestrator presets, which models.dev does not
             // list: each one names the model it runs on.
             ("antigravity-acp", "gemini-pro-orchestrator") => "gemini-4-carbon",
             ("antigravity-acp", "gemini-pro-orchestrator-neon") => "gemini-4-neon",
             _ => model,
         };
+        let table = self.table.read().unwrap();
         providers
             .iter()
             .find_map(|provider| table.get(provider, model))
@@ -313,7 +320,7 @@ impl Prices {
 }
 
 /// Fetch the prices once in each `price_interval`, counted on the clock from
-/// the last kept fetch or the last attempt.
+/// the last attempt, which the store keeps across restarts.
 pub fn start(
     prices: Prices,
     store: Store,
@@ -321,7 +328,13 @@ pub fn start(
     timeouts: Timeouts,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut last = prices.table().fetched_at.as_deref().and_then(time);
+        let mut last = match store.model_prices().await {
+            Ok(kept) => kept.and_then(|kept| time(&kept.attempted_at)),
+            Err(error) => {
+                tracing::warn!(error = %error, "reading the last price fetch failed");
+                None
+            }
+        };
         loop {
             // A time in the future, after a clock that moved back, is due.
             let due = last.is_none_or(|last| {
