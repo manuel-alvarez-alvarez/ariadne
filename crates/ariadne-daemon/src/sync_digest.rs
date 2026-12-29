@@ -217,6 +217,12 @@ pub(crate) fn ai_gateway(gateway: &ariadne_store::StoredAiGateway) -> String {
     of(&json!({"base_url": gateway.base_url, "api_key": gateway.api_key}))
 }
 
+/// The coding models of a gateway, in order (042). Its own item, so a host
+/// that lacks the route still agrees on the gateway.
+pub(crate) fn coding_models(gateway: &ariadne_store::StoredAiGateway) -> String {
+    of(&json!({"models": gateway.coding_models}))
+}
+
 pub(crate) fn decision_model(selection: &DecisionModelDto) -> String {
     of(&to_value(selection))
 }
@@ -304,6 +310,7 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
     items.insert("tunnel".into(), tunnel(tunnel_enabled));
     for row in store.list_ai_gateways().await.map_err(local)? {
         items.insert(format!("ai_gateway:{}", row.name), ai_gateway(&row));
+        items.insert(format!("coding_models:{}", row.name), coding_models(&row));
     }
     let selection = store.default_decision_model().await.map_err(local)?.into();
     items.insert("decision_model".into(), decision_model(&selection));

@@ -7,8 +7,11 @@
 //! over those rows, grouped by whatever the reader groups by, and a session
 //! nothing has reported for sums to zero rather than to nothing.
 
+use std::collections::HashMap;
+
 use ariadne_core::{Seat, TokenUsage};
 
+use crate::task_parts::IDS;
 use crate::{Change, Result, Store, now};
 
 /// The usage of one staffed agent — the agent of one column of a task, with
@@ -213,6 +216,36 @@ impl Store {
                 usage: usage_of((input, cached, output)),
             })
             .collect())
+    }
+}
+
+impl Store {
+    /// [`Store::task_usage`] of each task in `task_ids`, a JSON array, by task
+    /// id, in one query.
+    pub(crate) async fn usage_of_tasks(
+        &self,
+        task_ids: &str,
+    ) -> Result<HashMap<String, Vec<AgentUsage>>> {
+        let rows: Vec<(String, String, i64, i64, i64)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT s.task_id, s.task_agent_id, {SUMS}
+                   FROM agent_sessions s
+              LEFT JOIN session_usage u ON u.session_id = s.id
+                  WHERE s.task_id IN ({IDS}) AND s.task_agent_id IS NOT NULL
+               GROUP BY s.task_id, s.task_agent_id
+               ORDER BY s.task_id, s.task_agent_id"
+            )))
+            .bind(task_ids)
+            .fetch_all(self.r())
+            .await?;
+        let mut spent: HashMap<String, Vec<AgentUsage>> = HashMap::new();
+        for (task_id, agent_id, input, cached, output) in rows {
+            spent.entry(task_id).or_default().push(AgentUsage {
+                agent_id,
+                usage: usage_of((input, cached, output)),
+            });
+        }
+        Ok(spent)
     }
 }
 

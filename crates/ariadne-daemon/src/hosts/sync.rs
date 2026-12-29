@@ -19,7 +19,9 @@ use ariadne_api::agents::{
     AcpAgentDto, AgentOperationPhase, AgentOperationState, AgentSetDto, AgentSetRowDto,
     AgentSetState, AgentSetStatusDto,
 };
-use ariadne_api::ai_gateways::{AiGatewayDto, DecisionModelDto, UpdateAiGatewayRequest};
+use ariadne_api::ai_gateways::{
+    AiGatewayDto, DecisionModelDto, SetCodingModelsRequest, UpdateAiGatewayRequest,
+};
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
     ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto,
@@ -1561,10 +1563,14 @@ impl Pusher<'_> {
             pushes.push(Push::Tunnel(tunnel));
         }
         for gateway in store.list_ai_gateways().await.map_err(local)? {
+            // A host with the route digests an empty list too. A missing key
+            // is a host that predates the route, or that lacks the gateway.
+            let models = host.get(&format!("coding_models:{}", gateway.name));
             if differs(
                 &format!("ai_gateway:{}", gateway.name),
                 &digest::ai_gateway(&gateway),
-            ) {
+            ) || models.is_some_and(|theirs| *theirs != digest::coding_models(&gateway))
+            {
                 pushes.push(Push::AiGateway(gateway.name));
             }
         }
@@ -2359,7 +2365,8 @@ impl Pusher<'_> {
     }
 
     /// Write the gateway with its key over the host's, or add it there. A
-    /// gateway with no key sends an empty one, which clears the host's.
+    /// gateway with no key sends an empty one, which clears the host's. Its
+    /// coding models follow where the host has others.
     async fn ai_gateway(&self, name: &str) -> Result<(), String> {
         let failed = |error: String| format!("AI gateway {name}: {error}");
         let gateway = match self.inner.store.get_ai_gateway(name).await {
@@ -2372,20 +2379,37 @@ impl Pusher<'_> {
             base_url: gateway.base_url,
             api_key: Some(gateway.api_key.unwrap_or_default()),
         };
+        let path = format!("/v1/ai-gateways/{}", path_segment(name));
+        let held = match self
+            .client
+            .put_json::<AiGatewayDto, _>(&path, &request)
+            .await
+        {
+            Ok(held) => held,
+            // The route adds what is absent, so only its own absence is a 404.
+            Err(error) if not_found(&error) => {
+                return Err(failed(
+                    "the host has no AI gateways; update the host".into(),
+                ));
+            }
+            Err(error) => return Err(failed(error.to_string())),
+        };
+        if held.coding_models == gateway.coding_models {
+            return Ok(());
+        }
+        let request = SetCodingModelsRequest {
+            models: gateway.coding_models,
+            synced: true,
+        };
         match self
             .client
-            .put_json::<AiGatewayDto, _>(
-                &format!("/v1/ai-gateways/{}", path_segment(name)),
-                &request,
-            )
+            .put_json::<AiGatewayDto, _>(&format!("{path}/coding-models"), &request)
             .await
         {
             Ok(_) => Ok(()),
-            // The route adds what is absent, so only its own absence is a 404.
-            Err(error) if not_found(&error) => Err(failed(
-                "the host has no AI gateways; update the host".into(),
-            )),
-            Err(error) => Err(failed(error.to_string())),
+            // The gateway is there, so a 404 is a host that lacks the route.
+            Err(error) if not_found(&error) => Ok(()),
+            Err(error) => Err(failed(format!("coding models: {error}"))),
         }
     }
 

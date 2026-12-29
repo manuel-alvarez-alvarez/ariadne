@@ -9,6 +9,8 @@ tests:
   - crates/ariadne-core/src/models.rs
   - crates/ariadne-daemon/tests/it/models.rs
   - crates/ariadne-daemon/tests/it/model_ranking.rs
+  - crates/ariadne-daemon/tests/it/coding_models.rs
+  - crates/ariadne-daemon/tests/it/auto_switch.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
   - crates/ariadne-daemon/tests/it/pins.rs
   - crates/ariadne-daemon/tests/it/resume.rs
@@ -71,7 +73,8 @@ orchestrator decides (003).
     pin an edit moved gets a session of its own at its next entry — the
     retry of a failed task — on the new pin, and the session that ran on
     the old pin stays as history (030). A switch moves the
-    seat's pin. A same-agent switch moves the pin of the running session and
+    seat's pin. A switch to or from a gateway model is a cross-agent switch
+    here (042, rule 42). A same-agent switch moves the pin of the running session and
     keeps its conversation. A session there with no turn running or owed
     gets its seat's resume, so it goes on with its work (021 rule 4). A
     cross-agent switch starts a new session (008).
@@ -104,6 +107,17 @@ orchestrator decides (003).
     option become each model's efforts, in the order offered, with the one it
     runs at flagged as the default. An option whose id or name says model or
     effort counts as one when its category does not.
+16a. The catalog also has a row for each coding model of an AI gateway (042,
+    rule 38). Its id is `<agent>:<gateway>/<model>`, and its `gateway` field
+    names the gateway. No other row has that field. The row has no efforts, so
+    its pin takes none. It replaces a row of the agent with the same id.
+    Its rank is always `local`: a stored rank has no effect, and a rank write
+    for it is `409` with the code `model_rank_fixed`. A batch (rule 24) that
+    ranks one is refused whole. Both hold for a row that only a `ready` host
+    lists, because the gateway is only there. `PUT /v1/models/sync` (rule 23) still stores
+    the rank it is given. The ranking of rule 17a never asks about the row, and
+    no automatic switch moves a session to it or from it. Its enabled switch
+    works as on any row.
 17. Discovery supplies a model's description and efforts. The user can set
     its rank to `flagship`, `frontier`, `balanced`, `fast` or `local`.
     `fast`, `balanced`, `frontier` and `flagship` are a ladder of capability
@@ -201,6 +215,16 @@ orchestrator decides (003).
 
 ## Acceptance criteria
 
+- Rule 16a: the row, its fields and its absence where the gateway does not list the model
+  (`coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`),
+  the fixed rank and the switch
+  (`coding_models.rs::a_gateway_row_keeps_the_rank_local_and_takes_the_switch`,
+  `::a_batch_gives_the_rank_local_for_a_gateway_model_that_is_not_listed`,
+  `host_sync.rs::a_gateway_row_that_only_a_ready_host_lists_takes_no_rank`),
+  the effort (`coding_models.rs::a_gateway_model_takes_no_effort`), the
+  ranking (`model_ranking.rs::the_decision_model_is_never_asked_about_a_model_of_a_gateway`)
+  and the automatic switch
+  (`auto_switch.rs::an_exhausted_model_never_switches_to_a_model_of_a_gateway`).
 - Rule 23: a pushed rank or disabled entry for an unlisted model is stored and leaves the list as it was
   (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`).
 

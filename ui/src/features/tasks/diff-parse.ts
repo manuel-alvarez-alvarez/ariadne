@@ -47,6 +47,8 @@ export interface DiffFile {
   hunks: DiffHunk[]
   /** Header lines worth showing verbatim (mode changes, binary notices, …). */
   notes: string[]
+  /** The text of the slice that is no part of a file diff; empty where all of it was read. */
+  unread: string
   /** This file's slice of the diff, unmodified. */
   raw: string
 }
@@ -73,6 +75,9 @@ const NOTABLE_HEADERS = [
   "copy to ",
   "GIT binary patch",
 ]
+
+/** Header lines that the parser reads, or that say nothing a reader needs. */
+const READ_HEADERS = [...NOTABLE_HEADERS, "index ", "\\"]
 
 export function parseUnifiedDiff(text: string): ParsedDiff {
   const files: DiffFile[] = []
@@ -110,6 +115,7 @@ function parseFile(lines: string[], index: number): DiffFile {
   let addedFile = false
   let binary = false
   const notes: string[] = []
+  const unread: string[] = []
   const hunks: DiffHunk[] = []
   let hunk: DiffHunk | null = null
 
@@ -155,6 +161,10 @@ function parseFile(lines: string[], index: number): DiffFile {
         continue
       }
       if (NOTABLE_HEADERS.some((prefix) => line.startsWith(prefix))) notes.push(line)
+      // What follows `GIT binary patch` is the patch, which is not for a reader.
+      else if (!binary && line.trim() && !READ_HEADERS.some((prefix) => line.startsWith(prefix))) {
+        unread.push(line)
+      }
       continue
     }
 
@@ -183,9 +193,12 @@ function parseFile(lines: string[], index: number): DiffFile {
       if (line.startsWith("Binary files ")) {
         binary = true
         notes.push(line)
-      }
+      } else unread.push(line)
     }
   }
+  // With no path or no hunk, the header is as unreadable as what is below it.
+  const nameless = oldGuess === null && newGuess === null && oldPath === null && newPath === null
+  const lost = nameless || (unread.length > 0 && hunks.length === 0)
 
   const additions = countLines(hunks, "add")
   const deletions = countLines(hunks, "del")
@@ -208,6 +221,7 @@ function parseFile(lines: string[], index: number): DiffFile {
     deletions,
     hunks,
     notes,
+    unread: lost ? lines.join("\n") : unread.join("\n"),
     raw: lines.join("\n"),
   }
 }
@@ -256,18 +270,31 @@ function unquote(path: string): string {
   }
 }
 
+/** What stands between two lines of the document: a hunk's header, or a change with the lines git deleted. */
+export type DiffInsert =
+  | { kind: "hunk"; line: number; header: string; heading: string }
+  | {
+      kind: "change"
+      /** The `doc` line it sits above; one past the last where it ends the document. */
+      line: number
+      deleted: { number: number; text: string }[]
+      /** How many lines of `doc`, from `line`, the change added. */
+      added: number
+    }
+
 /**
- * The two documents a unified merge view compares, built from a file's hunks.
+ * The document the editor shows, built from a file's hunks, and what stands
+ * between its lines.
  *
- * Only hunk content is in the diff, so the documents are the hunks stitched
+ * Only hunk content is in the diff, so the document is the hunks stitched
  * together rather than the whole file — which is why the line numbers cannot
- * be inferred from the document and are carried alongside it.
+ * be inferred from it and are carried alongside. Every row is a row of a hunk:
+ * nothing compares the two sides again, which could pair repeated lines in
+ * another way than git did.
  */
 export interface DiffDocuments {
   /** New-side content: what the editor shows. */
   doc: string
-  /** Old-side content: what the merge view diffs against. */
-  original: string
   /** For each line of `doc`, its line number in the new file. */
   lineNumbers: number[]
   /**
@@ -277,56 +304,78 @@ export interface DiffDocuments {
    * the old numbers as much as the new ones.
    */
   oldLineNumbers: (number | null)[]
-  /**
-   * For each line of `original`, its line number in the old file.
-   *
-   * The deleted lines are not in `doc` at all — the merge view draws them as
-   * widgets over the old side — so the gutter numbers them from here, by the
-   * `original` range the chunk it is drawing covers.
-   */
-  originalLineNumbers: number[]
-  /** Where each hunk's header goes: the `doc` line index it sits above. */
-  hunkStarts: { line: number; header: string; heading: string }[]
+  /** The hunk headers and the deleted lines, in the order of the diff. */
+  inserts: DiffInsert[]
+  /** The largest line number of the old side; 0 where there is none. */
+  lastOldLine: number
   /** Total lines of `doc`, so callers can bail out on very large files. */
   lineCount: number
 }
 
 export function buildDiffDocuments(file: DiffFile): DiffDocuments {
-  const newLines: string[] = []
-  const oldLines: string[] = []
+  const lines: string[] = []
   const lineNumbers: number[] = []
   const oldLineNumbers: (number | null)[] = []
-  const originalLineNumbers: number[] = []
-  const hunkStarts: DiffDocuments["hunkStarts"] = []
+  const inserts: DiffInsert[] = []
+  let lastOldLine = 0
 
   for (const hunk of file.hunks) {
-    hunkStarts.push({ line: newLines.length, header: hunk.header, heading: hunk.heading })
+    inserts.push({
+      kind: "hunk",
+      line: lines.length,
+      header: hunk.header,
+      heading: hunk.heading,
+    })
     let newLine = hunk.newStart
     let oldLine = hunk.oldStart
+    // The change under way: deleted lines, then the lines that replace them.
+    let change: Extract<DiffInsert, { kind: "change" }> | null = null
     for (const line of hunk.lines) {
-      if (line.kind !== "add") {
-        oldLines.push(line.text)
-        originalLineNumbers.push(oldLine)
-      }
-      if (line.kind !== "del") {
-        newLines.push(line.text)
+      // The editor breaks a line at a carriage return, and one row is one line of the diff.
+      const text = line.text.replaceAll("\r", "")
+      if (line.kind === "context") change = null
+      if (line.kind === "del") {
+        if (!change || change.added > 0) {
+          change = { kind: "change", line: lines.length, deleted: [], added: 0 }
+          inserts.push(change)
+        }
+        change.deleted.push({ number: oldLine, text })
+      } else {
+        if (line.kind === "add" && !change) {
+          change = { kind: "change", line: lines.length, deleted: [], added: 0 }
+          inserts.push(change)
+        }
+        if (change) change.added += 1
+        lines.push(text)
         lineNumbers.push(newLine)
         // A context line is the same line on both sides; an added one is on
         // neither, so its old column stays empty.
         oldLineNumbers.push(line.kind === "context" ? oldLine : null)
       }
-      if (line.kind !== "add") oldLine += 1
+      if (line.kind !== "add") {
+        lastOldLine = Math.max(lastOldLine, oldLine)
+        oldLine += 1
+      }
       if (line.kind !== "del") newLine += 1
     }
   }
 
   return {
-    doc: newLines.join("\n"),
-    original: oldLines.join("\n"),
+    doc: lines.join("\n"),
     lineNumbers,
     oldLineNumbers,
-    originalLineNumbers,
-    hunkStarts,
-    lineCount: newLines.length,
+    inserts,
+    lastOldLine,
+    lineCount: lines.length,
   }
+}
+
+/** Whether a hunk of the file holds line `line` of its old or its new side: the editor draws each. */
+export function showsLine(file: DiffFile, side: "old" | "new", line: number): boolean {
+  const other: DiffLineKind = side === "old" ? "add" : "del"
+  return file.hunks.some((hunk) => {
+    const start = side === "old" ? hunk.oldStart : hunk.newStart
+    const count = hunk.lines.filter((each) => each.kind !== other).length
+    return line >= start && line < start + count
+  })
 }

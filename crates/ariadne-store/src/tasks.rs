@@ -8,6 +8,7 @@ use ariadne_core::id::new_id;
 use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transition};
 
 use crate::query::Filtered;
+use crate::task_parts::{IDS, ids_json};
 use crate::{
     Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
     TaskTransition, not_found, now,
@@ -785,6 +786,17 @@ impl Store {
         self.fetch_by("task", "task_index", "id", id).await
     }
 
+    /// The rows of the tasks in `ids`, in one query. A task that is gone has
+    /// none.
+    pub async fn tasks_by_id(&self, ids: &[&str]) -> Result<Vec<Task>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT * FROM task_index WHERE id IN ({IDS})"
+        )))
+        .bind(ids_json(ids.iter().copied()))
+        .fetch_all(self.r())
+        .await?)
+    }
+
     pub async fn list_tasks(&self, filter: TaskFilter) -> Result<Vec<Task>> {
         Filtered::new("task_index")
             .maybe(" AND goal_id = ?", filter.goal_id)
@@ -1112,6 +1124,39 @@ impl Store {
         .fetch_optional(self.r())
         .await?
         .flatten())
+    }
+
+    /// [`Store::ended_reason`] of each task in `tasks` that has one, by task
+    /// id, in one query.
+    pub async fn ended_reasons(&self, tasks: &[Task]) -> Result<HashMap<String, String>> {
+        let ended: HashMap<&str, TaskStatus> = tasks
+            .iter()
+            .filter(|task| matches!(task.status(), TaskStatus::Failed | TaskStatus::Cancelled))
+            .map(|task| (task.id.as_str(), task.status()))
+            .collect();
+        let rows: Vec<(String, String, Option<String>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT task_id, to_status, reason FROM task_transitions
+                  WHERE task_id IN ({IDS}) AND to_status IN ('failed', 'cancelled')
+                  ORDER BY task_id, id"
+            )))
+            .bind(ids_json(ended.keys().copied()))
+            .fetch_all(self.r())
+            .await?;
+        // The last move into the status the task has now decides.
+        let mut reasons = HashMap::new();
+        for (task_id, to_status, reason) in rows {
+            if ended
+                .get(task_id.as_str())
+                .is_some_and(|status| status.as_str() == to_status)
+            {
+                match reason {
+                    Some(reason) => reasons.insert(task_id, reason),
+                    None => reasons.remove(&task_id),
+                };
+            }
+        }
+        Ok(reasons)
     }
 
     /// Keep why the scheduler holds `task_id` back, or clear it with `None`,

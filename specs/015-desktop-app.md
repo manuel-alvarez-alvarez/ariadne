@@ -894,6 +894,11 @@ Out: the daemon endpoints themselves (012).
     page over a batch in `ui/src/features/agents/agents-page.test.tsx`:
     “turns the selected models off through one batch write, and shows the answer in the rows” and
     “says the daemon's refusal of a batch, and leaves the rows selected”.
+30f. A gateway row is a model with a `gateway`. Its rank is fixed. A bulk
+     rank leaves gateway rows out of its batch, and the Rank control of the bulk
+     bar is disabled where only gateway rows are selected. The bar then says
+     that the rank of a gateway model stays local. Turn on and Turn off still
+     write every selected row.
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
@@ -917,6 +922,8 @@ Out: the daemon endpoints themselves (012).
     row from the daemon's answer through the same `models` query key a switch
     write uses, and a refusal is toasted rather than swallowed, springing the
     picker back to what the daemon still says.
+33a. The picker of a gateway row shows `local` and is locked. The reason,
+     "A gateway model is always local", stands under it and describes it.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -3473,26 +3480,49 @@ content blocks that are not text.
        editor. A deleted file opens its diff. An unchanged file opens its
        contents from `GET …/files?path=`, highlighted by its extension with
        `CodeBlock` and `languageForPath`. A binary or a truncated file says
-       so and shows no text. Wrap, Raw and Expand stay: Raw shows the whole
-       diff exactly as the daemon sent it, with no tree, and Expand lifts the
+       so and shows no text. The toolbar has Wrap and Expand, and no Raw
+       toggle: the browser never reads the whole diff. Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
        picked. The dialog has the size of the expanded console, whatever the
        length of the file, so a move between files does not resize it. A
        request with no changed file shows the empty state and cannot be
        expanded.
+     - A changed file of more than 3000 lines says so, and shows its diff as
+       plain text behind its "Show anyway" button. Text that the parser
+       cannot read as a file diff shows as plain text above the file. A
+       response with such text and no hunk shows whole.
+     - The diff editor draws the rows of the hunks as git wrote them, also
+       among repeated lines, and compares the two sides no second time. So
+       each line that a hunk holds has one row, on its side, with its number.
+       The deleted lines at the end of a hunk stand above the next header.
+     - A card of the app can stand between two lines of a diff, above or below
+       its line. It stays in view under a sideways scroll, as wide as the part
+       of the diff that shows. A card of a deleted line stands between that
+       line and the one beside it, also inside a run of deleted lines, and
+       each number stays beside its line. A side of one blank line is a side.
+       A card that arrives late does not move the lines that the reader
+       reads. The cards of a file whose diff
+       does not show their line, or that has no diff, stand above the file.
+       Rules 133 and 139 draw such cards.
      - The file on show stays on show when the toggle changes, and a change
-       that empties leaves Raw and keeps the expanded dialog open with its
+       that empties keeps the expanded dialog open with its
        Collapse button. Another task or request opens in its own default view.
      - The browser opens a path at a line range on a side when a caller asks,
        marks the range and scrolls it into view: the diff editor marks the
        lines of the new or the old side, and a file's contents tint the
        lines. A new ask opens the file again, the same range of it included.
-       The walkthrough of rule 133 uses this hook.
+       The steps of rule 133 use this hook, with a card to scroll to.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
-       that the change shows while a review or babysit session runs, with the
-       panel's Start review action beside it, and reads nothing for a request
-       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+       "The repository holds no commit of this request", with the panel's
+       Start review action beside it:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       Any other refusal, as the range error of 029 rule 12, shows the daemon's reason with a retry:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::shows the daemon's reason for a range it cannot tell, not that no commit is held`.
+       The browser reads nothing for a request Ariadne holds no row of, and
+       says that the change shows after a review or babysit session starts:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.
+       Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
        refresh the tree, the open file's diff and the files read of a task.
      - A pull request reads its tree, stat, diff and files again when its tab
@@ -3509,27 +3539,30 @@ content blocks that are not text.
        `POST /v1/pull-requests/{id}/explanations` on the panel's host. A
        Skeleton stands in for it until the explanation is read. A refused start
        shows the daemon's sentence.
-     - While an explanation runs, the action is disabled. The walkthrough pane
-       says that the change is being explained, and links the panel of the
-       explainer's session.
+     - While an explanation runs, the action is disabled. A notice under the
+       toolbar says that the change is being explained, and links the panel of
+       the explainer's session.
      - The browser reads `GET …/explanation` under `tasks.explanation` or
        `pullRequests.explanation`, under the subject's detail key. A `404`
-       means no explanation, and no pane shows. `explanation_updated` writes
+       means no explanation, and no notice shows. `explanation_updated` writes
        the event's explanation into that key with no refetch. A read under way
        is started again instead. A failed read shows its error with a retry.
-     - The pane stands beside the browser where the panel is at least 48rem
-       wide, and in the expanded view. It stands above the browser otherwise.
-     - For a `done` explanation, the pane lists its steps in order: the title,
-       the body through `Markdown`, and the anchors. A step opens the file of
-       its first anchor at its lines, on its side, through the open-at-range
-       hook of rule 132. An anchor opens its own file and lines. Previous and
-       Next move from step to step, and stop at each end.
+     - No pane holds the steps. Each step of a `done` explanation is a card
+       above the first line of each of its anchors, in the diff of that file.
+       The card has the title, and the body through `Markdown`. An anchor on a
+       line that the diff does not show, or in a file with no diff, shows its
+       card above the file, one for each step. A step with no anchor in the
+       tree shows above the file on show while the step bar is on it.
+     - A step bar in the toolbar shows the position, as "Step 2 of 7", or the
+       count of the steps before the first. Previous and Next open the file of
+       the first anchor of the step, mark its lines and scroll to its card.
+       They stop at each end.
      - An anchor or a reference that names the old path of a renamed file opens
        the renamed file.
      - An inline `path:line` or `path:first-last` in a body opens that file at
        those lines, where the path is in the tree. Other text stays text.
      - A `failed` explanation shows its reason and offers Explain again.
-     - Where `head_sha` is not the head that the tree answers, the pane says
+     - Where `head_sha` is not the head that the tree answers, the notice says
        that the change moved, and offers Explain again. A running explanation
        offers no second start.
 
@@ -3541,6 +3574,8 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+134a. The same table selects the coding models of a gateway (042, rules 25a
+      and 25b).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
     summary under it. The line is a row that opens a block, as rule 112a
@@ -3574,7 +3609,6 @@ content blocks that are not text.
       that it asked a question. It does so on each tab of the session.
     - The attention list shows the console item of 031 rule 11b, with a link to
       the console.
-
 138. Application tables use the shared `DataTable` for the rounded border,
     small muted column headings, base text size, cell spacing, top alignment,
     row hover, and loading, empty and error states. Screens supply the columns
@@ -3595,8 +3629,42 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
+139. Review comments. The worktree browser of rule 132 shows the forge comments
+    of its change, the same for a task and for a pull request.
+    - A request shows the comments of `GET /v1/pull-requests/{id}/comments`. A
+      task shows those of the request it opened, which
+      `GET /v1/pull-requests?task=` names. A task with no request shows none.
+    - The key is `pullRequests.comments`, which is not under the detail key:
+      each read asks the forge, and each move of a session refreshes the
+      detail. `pull_requests_changed` reads the comments again.
+    - Each thread is a card below its line. Each comment has its author, its
+      time and its body through `Markdown`, the oldest first. The line is of
+      the `side` of the comment (026 rule 10). With no side, it is of the new
+      one, and of the old one in a deleted file.
+    - A resolved thread shows collapsed, and opens on a click.
+    - A thread with a path and no shown line stands above its file. An
+      `outdated` thread stands there too, and names the line it was written
+      on. A comment with no path, or on a path that the tree does not have,
+      does not show.
+    - A comment has no reply action and no resolve action.
+    - A Skeleton shows in the toolbar until the comments are read. A failed
+      read shows its error with a retry.
 
 ## Acceptance criteria
+
+- Rule 139, the threads:
+  `ui/src/features/tasks/review-threads.test.tsx::shows a thread of $of below its line, with each comment in order`,
+  `::shows none for a task with no request, and asks the forge nothing`,
+  `::shows a resolved thread collapsed, and opens it on a click`,
+  `::lists a comment with no shown line above its file, and none that is on no file`,
+  `::shows a thread of a deleted file below its line`,
+  `::shows a thread of line 11 of the $side side below that line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
+  `ui/src/features/tasks/review-threads.test.tsx::lists an outdated thread above its file, though the diff shows a line of its number`,
+  `::keeps a resolved thread open when a newer comment arrives`.
+- Rule 139, the read:
+  `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
+  `ui/src/events/dispatch.test.ts::reads the forge comments again on pull_requests_changed, and not for each move of a session`.
 
 - Rule 138:
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
@@ -3621,6 +3689,15 @@ content blocks that are not text.
   `::draws the picture in the summary of a compaction, with no text section`,
   and `::shows no summary for a compaction that has none, as before`.
 
+- Rules 30f and 33a, in `ui/src/features/models/model-table.test.tsx`:
+  `shows the rank local on a locked control, with the reason`,
+  `leaves gateway rows out of a bulk rank edit` and
+  `offers no bulk rank for gateway rows alone, and keeps their switch`. In
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx`:
+  `keeps the reason of a locked rank inside its cell, under the control`.
+
+- Rule 134a: the criteria of 042, rules 25a and 25b.
+
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
   and `::updates the matching gateway row when decision_model_updated arrives`.
@@ -3632,20 +3709,26 @@ content blocks that are not text.
   `::shows a skeleton in place of the action until the explanation is read`.
 - Rule 133, the read and the event:
   `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
-  `::shows no pane for a change with no explanation`,
+  `::shows neither a notice nor a step bar for a change with no explanation`,
   `ui/src/events/dispatch.test.ts::patches the explanation of a %s with no refetch`,
   `::reads again an explanation whose read is under way, which would undo the patch`.
-- Rule 133, the pane and its place:
-  `ui/src/features/tasks/walkthrough.test.tsx::lists each step with its title, its Markdown body and its anchors`,
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::stands the walkthrough $place the browser at $width px`.
+- Rule 133, the cards and their place:
+  `ui/src/features/tasks/walkthrough.test.tsx::shows a step of $of as a card above its first line, with no pane of steps`,
+  `::shows the card of a step at each of its anchors`,
+  `::shows the card above the file for a line the diff leaves out and a file with no diff`,
+  `::shows a step of no file above the file on show while the bar is on it`,
+  `::moves to a step on the one blank line that replaced the text of a file`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::shows no walkthrough around the browser, in the panel and in the expanded view`,
+  `::puts the card of a line that no hunk holds above the file, and brings it into view`,
+  `::puts a card between two deleted lines, each beside its number, with wrap $wrap`.
 - Rule 133, the navigation:
-  `ui/src/features/tasks/walkthrough.test.tsx::opens the first anchor of a step at its lines, and a renamed file by its old path`,
-  `::moves from step to step with Previous and Next, stopping at each end`,
-  `::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
+  `ui/src/features/tasks/walkthrough.test.tsx::moves from step to step with Previous and Next, stopping at each end`,
+  `::counts one step in the singular`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the card of each step to the top of the box that scrolls`,
+  `ui/src/features/tasks/walkthrough.test.tsx::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
 - Rule 133, the failed and the stale states:
   `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and explains again`,
-  `::says the change moved where the head is not the one explained, and explains again`,
-  `::shows neither a notice nor a pane it has no reason for`.
+  `::says the change moved where the head is not the one explained, and explains again`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
@@ -4690,12 +4773,36 @@ content blocks that are not text.
   `::says a truncated file is too large and shows no text`,
   `ui/src/lib/highlight.test.ts::names the language of a file by its path`).
 - It shows the changed files by default and the whole tree on a toggle, and
-  Raw shows the whole diff with no tree
+  has no Raw toggle
   (`ui/src/features/tasks/worktree-browser.test.tsx::shows the changed files by default and the whole tree on a toggle`,
-  `::shows the whole diff exactly as sent behind Raw, with no tree`,
+  `::has no Raw toggle, and never reads the whole diff`,
   `::keeps an open unchanged file on show when the toggle goes back to Changed only`,
-  `::leaves Raw when the change empties, and shows its empty state`,
+  `::shows its empty state when the change empties`,
   `::opens another task in its own default view`).
+- A file of more than 3000 lines and text that is no file diff show as plain
+  text
+  (`ui/src/features/tasks/worktree-browser.test.tsx::holds back a file of more than 3000 lines, and shows it as plain text on Show anyway`,
+  `::shows text that is no file diff as plain text, above the file where there is one`,
+  `::shows a response of $what as plain text, whole`,
+  `::shows the text after a hunk that is no part of it, above the lines of the file`).
+- The diff editor draws the rows that git wrote, each with its number
+  (`ui/src/features/tasks/diff-editor.test.tsx::draws the rows of the hunks among repeated lines, with each block at its own`,
+  `::draws the deleted lines at the end of a hunk above the header of the next one`,
+  `::draws each hunk of deleted lines alone under its own header`,
+  `::keeps one row for each line that ends in a carriage return`,
+  `::marks what changed within the lines of one change`,
+  `::numbers both sides, and leaves the added lines out of the old one`).
+- A card stands at its line of the diff, as wide as the part that shows, and a
+  new one leaves the editor and the reader's place as they are
+  (`ui/src/features/tasks/diff-editor.test.tsx::draws a block above or below its line, on either side, and under the header of its hunk`,
+  `::draws a block between two lines of a deleted file`,
+  `::takes new blocks in the editor it has`,
+  `::moves and removes the blocks among deleted lines, and leaves the lines`,
+  `::draws a block at a deleted line with nothing after it`,
+  `::keeps both sides of a change to or from one blank line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the reader's place when a comment arrives late $where`,
+  `::keeps a card as wide as the diff that shows, at $width px with wrap $wrap`).
 - It opens a path at a line range on a side, marks it and scrolls it into
   view in the box that scrolls, and opens again for a new ask
   (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,
@@ -4737,24 +4844,23 @@ content blocks that are not text.
   `::reads the tree, stat, diff and files again when the %s moves`,
   `::reads the change again when its tab opens again`).
 - The expanded diff carries the tree beside the file, with the filter, each
-  file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
-  raw view, and one that becomes empty while expanded stays in the dialog
+  file's counts and the Previous and Next buttons, keeps the file picked, and one that becomes empty while expanded stays in the dialog
   with its empty state and no tree; nothing is marked as viewed
   (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's tree by name and shows each file's counts`,
   `::keeps the picked file when the diff moves into the expanded view`,
   `::steps to the next file, wrapping to the first from the last`,
   `::steps to the previous file, wrapping to the last from the start`,
-  `::offers no tree in the raw view`,
   `::shows the empty state without a tree when the open expanded diff becomes empty`,
   `::shows the tree beside the file in the compact view too`).
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request,
-  says the change shows while a session runs with Start review beside it,
-  and reads nothing for a request Ariadne holds no row of
+- The pull request panel's Changes tab mounts the browser on the request. On
+  a `409` it says that the repository holds no commit of the request, with Start
+  review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
-  `::says the change shows while a session runs, with Start review beside it`,
+  `::says that the repository holds no commit of the request, with Start review beside it`,
+  `::shows the daemon's reason for a range it cannot tell, not that no commit is held`,
   `::reads no change of a request Ariadne does not work on, and says why`).
 - The Terminal setting starts what the user picked and nothing else, with each
   argument whole

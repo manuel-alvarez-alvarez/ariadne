@@ -7,7 +7,7 @@ use crate::query::Filtered;
 use crate::{AgentPin, AgentSession, Change, Result, Store, StoreError, not_found, now};
 
 /// [`SessionStatus::is_live`] in SQL, in the one place SQL has to know it.
-const LIVE_STATUSES: &str = " AND status IN ('starting', 'running', 'idle')";
+pub(crate) const LIVE_STATUSES: &str = " AND status IN ('starting', 'running', 'idle')";
 
 /// The clause naming the reasons a retired session can no longer be waiting
 /// on ([`AttentionReason::is_prompt`]).

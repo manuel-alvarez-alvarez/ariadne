@@ -5,12 +5,13 @@
  * for and what it left alone.
  */
 
-import type { components, TreeEntryDto } from "@/api"
+import type { components, PullRequestCommentDto, TreeEntryDto } from "@/api"
 
 type FileContentsDto = components["schemas"]["FileContentsDto"]
 type ExplanationDto = components["schemas"]["ExplanationDto"]
 
 import { errorResponse, jsonResponse } from "./harness"
+import { pull } from "./pull-request"
 import { daemonFetch } from "./setup"
 
 export interface WorktreeStub {
@@ -32,10 +33,35 @@ export interface WorktreeStub {
   start?: ExplanationDto | string
   /** The path of each `POST …/explanations`. */
   posted: string[]
+  /** The id of the request the task opened; none where it opened none. */
+  request?: string
+  /** The forge comments of the request, or the status its read answers with. */
+  comments?: PullRequestCommentDto[] | number
+  /** The path of each read of the comments. */
+  commentReads: string[]
+}
+
+/** A review comment on line 11 of `src/a.ts`, in a thread of its own. */
+export function aComment(overrides: Partial<PullRequestCommentDto> = {}): PullRequestCommentDto {
+  return {
+    id: "rc-1",
+    pull_request_id: "pull-42",
+    thread_id: "thread-1",
+    kind: "review_comment",
+    author_login: "ana",
+    author_is_bot: false,
+    body: "Why this line?",
+    path: "src/a.ts",
+    line: 11,
+    created_at: "2026-12-28T10:00:00Z",
+    answered: false,
+    resolved: false,
+    ...overrides,
+  }
 }
 
 export function aWorktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
-  return { entries: [], diffs: {}, files: {}, seen: [], posted: [], ...overrides }
+  return { entries: [], diffs: {}, files: {}, seen: [], posted: [], commentReads: [], ...overrides }
 }
 
 /** The path of each request that ended in `route`, with its `path=` where it has one. */
@@ -60,6 +86,19 @@ export function stubWorktree(
 ): void {
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL((input as Request).url)
+    if (/^\/v1\/pull-requests\/[^/]+\/comments$/.test(url.pathname)) {
+      stub.commentReads.push(url.pathname)
+      return typeof stub.comments === "number"
+        ? errorResponse(stub.comments, "forge_error", "the forge did not answer")
+        : jsonResponse(stub.comments ?? [])
+    }
+    if (url.pathname === "/v1/pull-requests" && url.searchParams.has("task") && !otherwise) {
+      const opened = prefix.endsWith(`/${url.searchParams.get("task")}`) && stub.request
+      return jsonResponse({
+        pull_requests: opened ? [{ ...pull, id: opened }] : [],
+        next_cursor: null,
+      })
+    }
     if (!url.pathname.startsWith(`${prefix}/`)) {
       return otherwise ? otherwise(input as Request) : new Promise(() => {})
     }
