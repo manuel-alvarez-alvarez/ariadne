@@ -1,10 +1,11 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-12-05
+updated: 2026-12-29
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/src/base_fetch.rs
   - crates/ariadne-daemon/src/forge/mod.rs
   - crates/ariadne-daemon/src/forge/news.rs
   - crates/ariadne-daemon/src/forge/live.rs
@@ -17,6 +18,8 @@ tests:
   - crates/ariadne-daemon/src/launcher.rs
   - crates/ariadne-daemon/src/scheduler/tasks.rs
   - crates/ariadne-daemon/tests/it/pull_requests.rs
+  - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
+  - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
   - crates/ariadne-daemon/tests/it/pull_request_detail_skip.rs
   - crates/ariadne-daemon/tests/it/pull_request_lists.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
@@ -295,6 +298,21 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     argument, and the keeper's own push command (032 rule 4) quotes it
     into one.
 
+## The fetch of the base branch
+
+27. Four reads compare a request's change with its base branch.
+    They are the diff read and the tree read (029 rules 12 and 12a), the line check of a review (029 rule 13) and the start of an explanation (044 rule 6).
+    029 rule 12 names the base and what stands where the remote gives none.
+    The four reads share one fetch for each repository, remote and base branch.
+    The answer of a fetch stands for `Timeouts::base_fetch_reuse` (30 seconds) from its end.
+    A failed fetch and a checkout with no such remote stand for the same time.
+    A read in that time runs no fetch.
+    Reads at the same time wait for one fetch, and each gets its answer.
+    A read that goes away does not stop that fetch.
+    Each read takes the head from the worktree, so a new commit shows in the next read.
+    A diff or a tree read with no live session needs a fetch only where the repository has no copy of the base (029 rule 12).
+    That fetch, and the one for an explanation in a cut worktree (044 rule 4), are shared too.
+
 ## HTTP
 
 All routes appear in OpenAPI, under the rules of [012](012-http-api-events-and-usage.md).
@@ -352,18 +370,18 @@ Ariadne comes right after Status. It shows one line for each piece of Ariadne wo
 - Task, when `session_id` names the session of the task that opened the request. Its pill is Open. A review or keeper session gets no Task row.
 With no line, the Ariadne column is empty. With many hosts, each line names its host (015 rule 74). A host label wraps under its pill, and a long host name wraps inside the label.
 Activity shows the unanswered comment count and the update age, right-aligned. A count above zero is drawn in the text colour, and zero is muted.
-The actions are one icon button named "Actions for #N". It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
+The actions are in the shared row menu (015 rule 138), named "Actions for #N" followed by the title. It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title and a line of facts, pills, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
 A long author login, branch name or host name breaks inside its cell, never past it. From 60rem of table up, the wide columns fit with no sideways scroll.
 Below 60rem of table, a row folds into lines: the request across the row, then the Status pills, then the Ariadne lines with the activity and the actions at the end of the last line. A row with no Ariadne work puts the activity and the actions on the Status line. The column headings are then for screen readers alone. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
-A click on a row, or Enter on it, opens the request's panel. That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
+A click on a row, Enter on it, or **Open** in its row menu opens the request's panel (015 rule 138). That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request off the forge by its repository and number. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
 Under it are the facts by name — a link to the request on the forge, the repository, the author, the branches, the head, the unanswered comments, the base, what Ariadne does with it, the task that keeps it and each failed check linked to its run — then two tabs: Description, the body rendered as Markdown, and Sessions, the request's review and keeper sessions and the task's keeping agent.
 Picking a session drills into it in the panel, as `?session=` beside `?pr=`, with a way back to the request.
 The panel offers Start review and Stop review on any open request (029), and, on any open request that no task keeps, Start babysit and Stop babysit (032), regardless of its author. Nothing on the screen adds or removes a request.
-`pull_requests_changed` invalidates every pull request key, and the list reads again from its first page; no screen polls.
+`pull_requests_changed` invalidates every pull request list and detail, and the list reads again from its first page; no screen polls. The tree, stat, diff and files of a request follow its head and base instead (015, rule 132).
 A `502` whose body names `forge_error` is not retried: the forge itself refused or rate-limited the daemon's own call, which a quick retry would only repeat, and a request a fetch rate-limits is still answered from its last fetch.
 A row and the panel link to the request's session. The panel shows the failed checks and `behind_base`.
 A session with a `pull_request_id` shows the request's title and a link to its URL in the sessions table Context column and the session panel.
@@ -701,11 +719,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `crates/ariadne-cli/tests/attention.rs::incomplete_json_contains_only_daemon_items_and_their_count`.
 - The Pull requests screen row opens its session and shows the unanswered count:
   `pull-requests-page.test.tsx::opens a request's session panel from its row and shows its unanswered comments`.
-- A session event of a request refetches that request:
-  `dispatch.test.ts::refetches the request a session watches when that session starts or moves, for its session_id`,
+- A session event of a request refetches that request, and not its worktree:
+  `dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
   `::leaves the pull requests alone for a session that watches none`.
-- `pull_requests_changed` reads every request key again:
-  `dispatch.test.ts::reads every request again on pull_requests_changed, which carries none`.
+- `pull_requests_changed` reads every request's lists and details again, and no worktree read that has its answer:
+  `dispatch.test.ts::reads every request again on pull_requests_changed, and no worktree`.
 - The session listing takes `pull_request` in OpenAPI:
   `session_list.rs::the_query_and_the_page_are_in_the_openapi_document`.
 - A `502 forge_error` is never retried, while another `502` still gets its retries:
@@ -726,6 +744,24 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   (`::a_keeper_that_reports_after_giving_up_clears_its_recovery`). A
   keeper recovery leaves a reviewer recovery item on the same row alone
   (`::a_keeper_recovery_keeps_a_reviewers_give_up_mark`).
+
+- Rule 27, a fetch stands for 30 seconds, for its own repository, remote and base branch:
+  `base_fetch.rs::tests::a_fetch_stands_for_30_seconds`,
+  `::each_repository_remote_and_base_has_a_fetch_of_its_own`.
+- Rule 27, the reads of one request share one fetch, and a new commit shows in the next read:
+  `pull_request_base_fetch.rs::the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base`.
+- Rule 27, reads at the same time run one fetch, though the first of them goes away:
+  `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_run_one_fetch_of_its_base`,
+  `base_fetch.rs::tests::a_read_that_goes_away_leaves_its_fetch_to_the_reads_that_wait`.
+- Rule 27, reads at the same time share a failed fetch:
+  `pull_request_base_fetch.rs::simultaneous_reads_of_a_request_share_a_failed_fetch_of_its_base`.
+- Rule 27, a failed fetch stands too, and the read takes the refs on disk:
+  `pull_request_base_fetch.rs::a_failed_base_fetch_is_reused_and_reads_the_refs_on_disk`,
+  `base_fetch.rs::tests::a_failed_fetch_answers_every_read_that_waits_and_each_later_one_of_its_time`.
+- Rule 27, reads and starts with no worktree:
+  `pull_request_reviews.rs::reads_with_no_worktree_share_one_fetch_of_the_base`.
+- A checkout with no such remote reads the refs on disk:
+  `pull_request_base_fetch.rs::a_checkout_with_no_such_remote_reads_the_refs_on_disk`.
 
 ## Known gap
 
@@ -751,7 +787,7 @@ raises no row and starts no session (029).
 `crates/ariadne-daemon/src/launcher.rs`, `crates/ariadne-daemon/src/scheduler/pull_requests.rs`,
 `crates/ariadne-cli/src/commands/mcp.rs`, `crates/ariadne-cli/src/commands/mcp/tools.rs`,
 `crates/ariadne-daemon/src/forge/`, `crates/ariadne-daemon/src/forge/live.rs`,
-`crates/ariadne-daemon/src/http/pull_requests.rs`,
+`crates/ariadne-daemon/src/http/pull_requests.rs`, `crates/ariadne-daemon/src/base_fetch.rs`,
 `crates/ariadne-daemon/src/http/channel.rs`, `crates/ariadne-daemon/src/bus.rs`,
 `crates/ariadne-cli/src/commands/pr.rs`, `ui/src/features/pull-requests/`,
 `ui/src/api/queries.ts`, `.github/pull_request_template.md`.

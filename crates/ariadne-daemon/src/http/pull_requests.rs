@@ -9,6 +9,7 @@ use super::{
     error::{ApiError, ApiResult, Json},
     explanations::pinned_diff,
 };
+use crate::base_fetch::BaseBranch;
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
@@ -1312,9 +1313,29 @@ async fn change_diff(
         .map_err(failed)
 }
 
+/// Fetch `base` from `remote` in the checkout at `dir`, or take the answer of
+/// a recent read that did (026).
+async fn shared_base_fetch(
+    state: &AppState,
+    dir: &std::path::Path,
+    repository_id: &str,
+    remote: &str,
+    base: &str,
+) -> anyhow::Result<Option<String>> {
+    let branch = BaseBranch {
+        repository_id: repository_id.into(),
+        remote: remote.into(),
+        base: base.into(),
+    };
+    let (git, dir) = (state.launcher.git.clone(), dir.to_path_buf());
+    let (remote, base) = (remote.to_string(), base.to_string());
+    let fetch = async move { git.fetch_remote_base(&dir, &remote, &base).await };
+    state.base_fetches.get(branch, fetch).await
+}
+
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
-/// branch.
+/// branch. The remote is fetched first, unless a recent read did (026).
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
@@ -1329,22 +1350,18 @@ pub(super) async fn change_base(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    Ok(
-        match git
-            .fetch_remote_base(worktree, &remote, &pull.base_branch)
-            .await
-        {
-            Ok(Some(_)) => tracking,
-            Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => pull.base_branch.clone(),
-            },
-            Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
-                true => tracking,
-                false => return Err(failed(e)),
-            },
+    let fetched = shared_base_fetch(state, worktree, &repo.id, &remote, &pull.base_branch).await;
+    Ok(match fetched {
+        Ok(Some(_)) => tracking,
+        Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => pull.base_branch.clone(),
         },
-    )
+        Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
+            true => tracking,
+            false => return Err(failed(e)),
+        },
+    })
 }
 
 /// The base of the request as the repository at `dir` holds it. A base branch
@@ -1391,7 +1408,7 @@ pub(super) async fn held_base(
             return Ok(base);
         }
     }
-    let why = match git.fetch_remote_base(dir, &remote, &branch).await {
+    let why = match shared_base_fetch(state, dir, &repo.id, &remote, &branch).await {
         Ok(Some(base)) => return Ok(base),
         Ok(None) => format!("it has no remote {remote}"),
         Err(error) => format!("{error:#}"),
@@ -1891,7 +1908,7 @@ async fn check_operation_band(
         "model {model} is {}: the {} column allows {} for {verb}",
         rank.map_or("unranked", |rank| rank.as_str()),
         fixed.id,
-        allowed.join(" and ")
+        allowed.join(", ")
     )))
 }
 

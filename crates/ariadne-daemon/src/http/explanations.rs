@@ -100,9 +100,12 @@ pub(super) async fn start_of_pull_request(
         None => {
             state
                 .launcher
-                .fetch_request(&pull, &repo)
+                .fetch_request_head(&pull, &repo)
                 .await
                 .map_err(no_cut)?;
+            // Bring the base current, and with it the merge of a merged
+            // request. A failed fetch leaves what the repository holds.
+            change_base(&state, &dir, &pull).await.ok();
             let base = held_base(&state, &dir, &row, Some(&pull)).await;
             (None, base.map_err(refused)?, pull.head_sha.clone())
         }

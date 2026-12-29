@@ -263,7 +263,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     where rule 12a reads the change, or `git diff <since>..<head>` only where `since`
     is an ancestor of that head. For a live session, the base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
-    base. A checkout with no such remote uses the tracking ref it holds, else
+    base. A recent fetch stands for a new one (026 rule 27). A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
     existing tracking ref stands. Where there is none, the call of a session answers the range error below:
     `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
@@ -369,7 +369,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines. A comment on a line the change does not show answers 400 too,
     naming the path and the line, before anything reaches the forge: the
     lines are those `get_diff` shows on its new side, read from the same
-    diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
+    diff (`ShownLines`) against the same base (026 rule 27), since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
     half held. `ShownLines` reads a path that `git diff` quotes in C style
     (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.

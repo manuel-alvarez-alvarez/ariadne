@@ -3,6 +3,7 @@
 //! one review through the daemon, and taken down once the request ends or no
 //! longer asks for my review.
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -2448,7 +2449,7 @@ async fn a_review_refuses_a_model_outside_the_workflow_band() {
             )
             .await;
         assert!(
-            error.error.message.contains("balanced and frontier"),
+            error.error.message.contains("balanced, frontier, flagship"),
             "{}",
             error.error.message
         );
@@ -3017,9 +3018,18 @@ struct Unkept {
 }
 
 impl Unkept {
+    /// Every read that needs a fetch runs it.
     async fn new() -> Self {
+        Self::reusing(Duration::ZERO).await
+    }
+
+    /// The reads share a fetch of the base for `reuse`.
+    async fn reusing(reuse: Duration) -> Self {
         let stub = stub_forge_cli(json!([]));
-        let h = harness().forge_cli(&stub).await;
+        let builder = harness();
+        let mut timeouts = builder.timeouts;
+        timeouts.base_fetch_reuse = reuse;
+        let h = builder.timeouts(timeouts).forge_cli(&stub).await;
         let (path, first) = checkout(&h);
         let second = push(&path);
         stub.reprogram(script(&Shown::open(&second)));
@@ -3424,6 +3434,40 @@ async fn a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it() {
         let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
         assert_eq!(file["head_sha"], u.second);
     }
+}
+
+/// The reads with no live session, and the start of an explanation in a cut,
+/// share one fetch of a base the repository lacks (026).
+#[tokio::test]
+async fn reads_with_no_worktree_share_one_fetch_of_the_base() {
+    let u = Unkept::reusing(TIMEOUT * 10).await;
+    // The pin of the explanation is that of the last review.
+    let reviewer = u.session(Seat::Reviewer, &u.second).await;
+    u.h.store
+        .set_session_status(&reviewer.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(reviewer.worktree_path.unwrap()).unwrap();
+    u.reads(|pull| pull.base_branch = "release".into());
+    let log = u.h.at("fetches");
+    sh(
+        &u.path,
+        &format!(
+            "git config remote.origin.uploadpack \"echo >> '{}' && false\"",
+            log.display()
+        ),
+    );
+
+    u.refused().await;
+    let refusal =
+        u.h.error(
+            crate::common::post(&u.uri("explanations")),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    let why = refusal.error.message;
+    assert!(why.contains("does not hold its base release"), "{why}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
 }
 
 /// A session reads its own request alone, whatever worktrees there are.

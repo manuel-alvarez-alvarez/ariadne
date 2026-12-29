@@ -36,7 +36,6 @@ import {
   CircleHelpIcon,
   CircleMinusIcon,
   CircleXIcon,
-  EllipsisIcon,
   EyeIcon,
   FileDiffIcon,
   GitMergeIcon,
@@ -53,8 +52,7 @@ import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
-import { DataTable } from "@/components/data-table"
-import { EmptyState } from "@/components/empty-state"
+import { DataTable, TableEmpty } from "@/components/data-table"
 import { ErrorState } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { PageHeader } from "@/components/page-header"
@@ -74,20 +72,14 @@ import {
   useHostRepositories,
 } from "@/features/forge/forge-hosts"
 import {
-  ACTIVITY_CELL,
   Activity,
-  CELL,
-  CONTROL_CELL,
   FactGap,
-  FORGE_TABLE,
-  HEAD,
   ITEM_CELL,
   Item,
   ItemTitle,
   LINE,
   NO_LINE,
   Pills,
-  ROW,
   ROW_HOST,
 } from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
@@ -269,12 +261,12 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 }
 
 const COLUMNS = [
-  { header: "Request", className: HEAD },
-  { header: "Status", className: HEAD },
-  { header: "Ariadne", className: HEAD },
-  { header: "Activity", className: `${HEAD} text-right` },
+  { header: "Request" },
+  { header: "Status" },
+  { header: "Ariadne" },
+  { header: "Activity", alignRight: true },
   // The actions column: named for screen readers alone.
-  { className: HEAD },
+  {},
 ]
 
 export function PullRequestsPage() {
@@ -385,68 +377,65 @@ export function PullRequestsPage() {
         </ButtonGroup>
       </ForgeFilters>
       {refresh.error ? <ErrorState title="Could not refresh" error={refresh.error} /> : null}
-      <div className={FORGE_TABLE}>
-        <DataTable
-          query={query}
-          errorTitle="Could not load pull requests"
-          columns={COLUMNS}
-          empty={
-            <EmptyState
-              emphasis="quiet"
-              icon={<GitPullRequestIcon className="size-5" />}
-              className="border-0 py-10"
-              title={
-                whose.value === "author"
-                  ? "You have no open pull requests"
-                  : whose.value === "reviewer"
-                    ? "No pull requests ask for your review"
-                    : "No open pull requests"
-              }
-              description="The open requests of the repositories with their forge enabled show up here."
-            />
-          }
-          rowKey={(listing) => {
-            const row = listing[0] as HostRow<PullRequestDto>
-            return forgeItemKey(repositories.known, row.host, row.repository_id, row.number)
-          }}
-          renderRow={(listing) => {
-            const row = listing[0] as HostRow<PullRequestDto>
-            const opens = panelRow(listing)
-            const label = repositoryLabel(row)
-            const index = listed?.indexOf(listing) ?? 0
-            const previous = listed?.[index - 1]?.[0]
-            const groupStart = !previous || repositoryLabel(previous) !== label
-            const count =
-              listed?.filter((each) => each[0] && repositoryLabel(each[0]) === label).length ?? 0
-            return (
-              <>
-                {groupStart ? (
-                  <RepositoryGroup
-                    forge={
-                      repositories.known.find(
-                        (r) => r.host === row.host && r.id === row.repository_id,
-                      )?.forge ?? null
-                    }
-                    label={label}
-                    pending={hostsPending || !repositories.isSettled}
-                    count={`${count}${rows.isComplete ? "" : " loaded"}`}
-                  />
-                ) : null}
-                <PullRequestRow
-                  row={row}
-                  showHost={showHost}
-                  sessions={sessionLines(listing, showHost, (id, host) =>
-                    sessionPanelFrom(pathname, search, id, host),
-                  )}
-                  onInspect={() =>
-                    navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
+      <DataTable
+        fold
+        query={query}
+        errorTitle="Could not load pull requests"
+        columns={COLUMNS}
+        empty={
+          <TableEmpty
+            icon={<GitPullRequestIcon className="size-5" />}
+            title={
+              whose.value === "author"
+                ? "You have no open pull requests"
+                : whose.value === "reviewer"
+                  ? "No pull requests ask for your review"
+                  : "No open pull requests"
+            }
+            description="The open requests of the repositories with their forge enabled show up here."
+          />
+        }
+        rowKey={(listing) => {
+          const row = listing[0] as HostRow<PullRequestDto>
+          return forgeItemKey(repositories.known, row.host, row.repository_id, row.number)
+        }}
+        renderRow={(listing) => {
+          const row = listing[0] as HostRow<PullRequestDto>
+          const opens = panelRow(listing)
+          const label = repositoryLabel(row)
+          const index = listed?.indexOf(listing) ?? 0
+          const previous = listed?.[index - 1]?.[0]
+          const groupStart = !previous || repositoryLabel(previous) !== label
+          const count =
+            listed?.filter((each) => each[0] && repositoryLabel(each[0]) === label).length ?? 0
+          return (
+            <>
+              {groupStart ? (
+                <RepositoryGroup
+                  forge={
+                    repositories.known.find(
+                      (r) => r.host === row.host && r.id === row.repository_id,
+                    )?.forge ?? null
                   }
+                  label={label}
+                  pending={hostsPending || !repositories.isSettled}
+                  count={`${count}${rows.isComplete ? "" : " loaded"}`}
                 />
-              </>
-            )
-          }}
-        />
-      </div>
+              ) : null}
+              <PullRequestRow
+                row={row}
+                showHost={showHost}
+                sessions={sessionLines(listing, showHost, (id, host) =>
+                  sessionPanelFrom(pathname, search, id, host),
+                )}
+                onInspect={() =>
+                  navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
+                }
+              />
+            </>
+          )
+        }}
+      />
       <NearEnd
         armed={rows.hasNextPage && !rows.isFetchingNextPage && rows.errors.length === 0}
         pages={rows.pages}
@@ -563,7 +552,7 @@ function RepositoryGroup({
 }) {
   return (
     <TableRow data-forge-group className="bg-muted/40 hover:bg-muted/40">
-      <TableCell colSpan={COLUMNS.length} className="px-3 py-1.5">
+      <TableCell colSpan={COLUMNS.length} data-table-group>
         <span className="flex min-w-0 items-center gap-2 text-xs">
           <BookMarkedIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           {pending ? (
@@ -611,16 +600,18 @@ function PullRequestRow({
   const working = sessions.length > 0
   return (
     <TableRow
-      data-forge-row
+      data-table-row
       onClick={(event) => {
-        if (!(event.target as Element).closest("a")) onInspect()
+        // React also bubbles clicks from the action dialogs' portals.
+        const target = event.target as Element
+        if (event.currentTarget.contains(target) && !target.closest("a")) onInspect()
       }}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.target === event.currentTarget) onInspect()
       }}
       tabIndex={0}
       aria-label={`Open #${row.number} ${row.title}`}
-      className={cn(ROW, "cursor-pointer")}
+      className="cursor-pointer"
     >
       <TableCell className={ITEM_CELL}>
         <Item
@@ -644,7 +635,7 @@ function PullRequestRow({
       </TableCell>
       {/* With Ariadne at work the pills take a line of their own when the
           table is narrow; without, they share the activity's line. */}
-      <TableCell className={cn(CELL, "whitespace-normal", working && LINE)}>
+      <TableCell className={cn("whitespace-normal", working && LINE)}>
         <Pills inline>
           {statusPills(row).map((pill) => (
             <StatusPillView key={pill.block} pill={pill} />
@@ -656,7 +647,7 @@ function PullRequestRow({
           a link, so the space around the pills opens the request's panel. */}
       {/* Its minimum width lets a long host name wrap onto a second line,
           not a column of short ones. */}
-      <TableCell className={cn(CELL, "min-w-48", !working && NO_LINE)}>
+      <TableCell className={cn("min-w-48", !working && NO_LINE)}>
         {working ? (
           <div className="flex min-w-0 flex-col items-start gap-1">
             {sessions.map((session) => {
@@ -699,7 +690,7 @@ function PullRequestRow({
           </div>
         ) : null}
       </TableCell>
-      <TableCell className={ACTIVITY_CELL}>
+      <TableCell className="text-right">
         <Activity>
           <span
             data-unanswered
@@ -716,52 +707,24 @@ function PullRequestRow({
           <When at={row.updated_at} format="age" label="updated" />
         </Activity>
       </TableCell>
-      {/* The menu and its dialogs render in portals, and React still
-          bubbles their clicks through this cell: only a click on the cell
-          itself, beside the button, reaches the row. */}
-      <TableCell
-        className={CONTROL_CELL}
-        onClick={(event) => {
-          if (event.target !== event.currentTarget) event.stopPropagation()
-        }}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <RowActions row={row} />
+      <TableCell className="text-right">
+        <RowActions row={row} onInspect={onInspect} />
       </TableCell>
     </TableRow>
   )
 }
 
-/**
- * The Actions trigger, before it loads its menu. It looks as the menu's own
- * trigger does (`PullRequestHeader`), so the load moves nothing.
- */
-function RowActions({ row }: { row: HostRow<PullRequestDto> }) {
-  const [opened, setOpened] = useState(false)
-  return opened ? (
-    <LoadedRowActions row={row} />
-  ) : (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={`Actions for #${row.number}`}
-      title="Actions"
-      onClick={() => setOpened(true)}
-    >
-      <EllipsisIcon />
-    </Button>
-  )
-}
-
-function LoadedRowActions({ row }: { row: HostRow<PullRequestDto> }) {
-  const { copies, settled } = useRequestCopies(row, row.host)
+/** Read the other hosts' copies on first open, keeping the trigger mounted. */
+function RowActions({ row, onInspect }: { row: HostRow<PullRequestDto>; onInspect: () => void }) {
+  const [loaded, setLoaded] = useState(false)
+  const { copies, settled } = useRequestCopies(row, row.host, loaded)
   return (
     <PullRequestHeader
       pull={row}
       host={row.host}
       copies={copies}
-      settled={settled}
-      menu
+      settled={loaded && settled}
+      rowMenu={{ onInspect, onOpen: () => setLoaded(true), loaded }}
       onSessionStarted={() => {}}
     />
   )

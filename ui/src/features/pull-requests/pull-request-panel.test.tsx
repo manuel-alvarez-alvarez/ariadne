@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
 import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
 import { aModel, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
@@ -607,4 +608,88 @@ it("reads no change of a request Ariadne does not work on, and says why", async 
     await within(changes).findByText("The change shows after a review or babysit session starts"),
   ).toBeTruthy()
   expect(asks.filter((path) => path.endsWith("/tree"))).toEqual([])
+})
+
+/**
+ * The Changes tab of a request, with the app's own cache: a read stays fresh
+ * until something invalidates it.
+ */
+async function openChanges() {
+  let row: PullRequestDto = pull
+  const stub = aWorktree({
+    entries: [
+      { path: "src/a.ts", kind: "file", change: "modified" },
+      { path: "src/b.ts", kind: "file" },
+    ],
+    diffs: { "src/a.ts": CHANGE },
+    files: { "src/b.ts": { text: "export const b = 2\n" } },
+  })
+  daemon(() => row)
+  const answer = daemonFetch.getMockImplementation()
+  stubWorktree("/v1/pull-requests/pull-42", stub, async (request) => answer?.(request))
+  const { queryClient } = renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=pull-42&tab=changes",
+    seed: (client) =>
+      client.setDefaultOptions({
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+      }),
+  })
+  await screen.findByText("after the review began")
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  return {
+    stub,
+    /** The daemon answers the request as changed by `next`, and says it moved. */
+    async move(next: Partial<PullRequestDto>) {
+      row = { ...row, ...next }
+      dispatchDomainEvent(queryClient, "local", {
+        event: "pull_requests_changed",
+        data: { repository_id: "repo" },
+      })
+      // The new title is on screen only once the new row is: its effects ran.
+      await screen.findByText(`#42 ${row.title}`)
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    },
+    reads: () => ({
+      tree: asked(stub, "tree").length,
+      stat: asked(stub, "stat").length,
+      diff: asked(stub, "diff").length,
+      files: asked(stub, "files").length,
+    }),
+  }
+}
+
+it("reads the change once, and not again while its head and base stay", async () => {
+  const changes = await openChanges()
+  expect(changes.reads()).toEqual({ tree: 1, stat: 1, diff: 1, files: 0 })
+
+  await changes.move({ title: "Fix widgets again" })
+
+  expect(changes.reads()).toEqual({ tree: 1, stat: 1, diff: 1, files: 0 })
+})
+
+it.each([
+  ["head", { head_sha: "c".repeat(40) }],
+  ["base", { base_branch: "release" }],
+])("reads the tree, stat, diff and files again when the %s moves", async (_, moved) => {
+  const changes = await openChanges()
+  fireEvent.click(screen.getByRole("button", { name: "All files" }))
+  fireEvent.click(await screen.findByRole("button", { name: "b.ts" }))
+  await waitFor(() => expect(changes.reads().files).toBe(1))
+
+  await changes.move({ title: "Moved", ...moved })
+
+  expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 1, files: 2 })
+  // The diff off screen is read again when it is next shown.
+  fireEvent.click(screen.getByRole("button", { name: /^a\.ts/ }))
+  await waitFor(() => expect(changes.reads().diff).toBe(2))
+})
+
+it("reads the change again when its tab opens again", async () => {
+  const user = userEvent.setup({ delay: null })
+  const changes = await openChanges()
+
+  await user.click(screen.getByRole("tab", { name: "Description" }))
+  await user.click(screen.getByRole("tab", { name: "Changes" }))
+
+  await waitFor(() => expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 2, files: 0 }))
 })

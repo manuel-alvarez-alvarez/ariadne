@@ -351,7 +351,9 @@ fn ranked_target(
             rank_order.push(ModelRank::Frontier);
             rank_order.push(ModelRank::Fast);
         }
+        // Never up into `flagship`: its cost is the user's to choose.
         ModelRank::Frontier => rank_order.push(ModelRank::Balanced),
+        ModelRank::Flagship => rank_order.push(ModelRank::Frontier),
         ModelRank::Local => return None,
     }
     for wanted_rank in rank_order {
@@ -430,6 +432,31 @@ mod tests {
                     ("other:fast", ModelRank::Fast),
                 ],
                 Some("other:fast"),
+            ),
+            // A flagship model steps down to frontier.
+            (
+                vec![
+                    ("codex:old", ModelRank::Flagship),
+                    ("other:frontier", ModelRank::Frontier),
+                    ("other:balanced", ModelRank::Balanced),
+                ],
+                Some("other:frontier"),
+            ),
+            // Nothing steps up into flagship: frontier goes down instead.
+            (
+                vec![
+                    ("codex:old", ModelRank::Frontier),
+                    ("other:flagship", ModelRank::Flagship),
+                    ("other:balanced", ModelRank::Balanced),
+                ],
+                Some("other:balanced"),
+            ),
+            (
+                vec![
+                    ("codex:old", ModelRank::Frontier),
+                    ("other:flagship", ModelRank::Flagship),
+                ],
+                None,
             ),
         ] {
             let ranks: BTreeMap<_, _> = ranks
