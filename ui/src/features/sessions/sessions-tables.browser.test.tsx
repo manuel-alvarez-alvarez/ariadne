@@ -9,9 +9,11 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
 
+import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
 import { aSession, aSessionPage } from "@/test/fixtures"
+import { aSnapshot } from "@/test/trajectory"
 import { SessionsList } from "./sessions-list"
 import { SessionsPage } from "./sessions-page"
 
@@ -59,3 +61,64 @@ it.each([
       .map((item) => item.getAttribute("aria-label")),
   ).toEqual(["Open", "Copy session ID", "Open console", "Open web console", "Switch", "Kill"])
 })
+
+const ENDED = { ...SESSION, status: "exited" as const }
+const SUCCESSOR = { ...SESSION, id: "01JSESSNEXT0000000000000S9" }
+
+it.each([
+  ["Open", "pointer", SESSION],
+  ["Open", "keyboard", SESSION],
+  ["Open web console", "pointer", SESSION],
+  ["Resume", "pointer", ENDED],
+  ["Switch", "pointer", SESSION],
+] as const)(
+  "returns focus to the row menu from a session panel opened by %s with the %s",
+  async (item, input, session) => {
+    daemonFetch.mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const { pathname } = new URL(request.url)
+      if (pathname === "/v1/sessions") return Response.json(aSessionPage([session]))
+      if (pathname.endsWith("/trajectory")) return Response.json(aSnapshot([]))
+      if (pathname.endsWith("/switch") || pathname.endsWith(SUCCESSOR.id))
+        return Response.json(SUCCESSOR)
+      if (pathname.endsWith("/resume") || pathname.endsWith(SESSION.id))
+        return Response.json(SESSION)
+      return Response.json([])
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider delay={0}>
+          <MemoryRouter initialEntries={["/sessions"]}>
+            <SessionsPage />
+            <DetailPanels />
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup({ delay: null })
+    const trigger = await screen.findByRole("button", { name: `Actions for ${session.id}` })
+    if (input === "keyboard") {
+      trigger.focus()
+      await user.keyboard("{Enter}")
+      const open = await screen.findByRole("menuitem", { name: item })
+      await expect.poll(() => document.activeElement).toBe(open)
+      await user.keyboard("{Enter}")
+    } else {
+      await user.click(trigger)
+      const menuItem = await screen.findByRole("menuitem", { name: item })
+      await expect.poll(() => menuItem.getAttribute("aria-disabled")).not.toBe("true")
+      await user.click(menuItem)
+    }
+    if (item === "Switch") {
+      const dialog = within(await screen.findByRole("dialog", { name: "Switch session" }))
+      await user.click(dialog.getByRole("button", { name: "Switch" }))
+    }
+
+    const pane = () => document.querySelector('[data-slot="docked-pane"]')
+    await expect.poll(() => pane()?.contains(document.activeElement)).toBe(true)
+    await user.click(await screen.findByRole("button", { name: /^Close/ }))
+    await expect.poll(pane).toBeNull()
+    await expect.poll(() => document.activeElement).toBe(trigger)
+  },
+)

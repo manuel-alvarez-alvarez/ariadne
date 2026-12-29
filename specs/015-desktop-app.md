@@ -3650,7 +3650,8 @@ content blocks that are not text.
       first menu opening loads. Kill asks for confirmation. Its dialog stays
       open with its progress or its error when a filter hides the row. The
       session id is plain text, whole in its title. A click, Enter or Space on
-      a row opens the session.
+      a row opens the session. Closing a panel opened from the menu returns
+      focus to the trigger.
 
 139. Review comments. The worktree browser of rule 132 shows the forge comments
     of its change, the same for a task and for a pull request.
@@ -3699,6 +3700,7 @@ content blocks that are not text.
   `::keeps the confirmed Kill and its error visible when the live row disappears`,
   `::resumes an ended session on the host of the panel list and offers no Switch for a cancelled goal`,
   `ui/src/features/sessions/sessions-tables.browser.test.tsx::pins the row menu of %s while it scrolls sideways`,
+  `::returns focus to the row menu from a session panel opened by %s with the %s`,
   `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,

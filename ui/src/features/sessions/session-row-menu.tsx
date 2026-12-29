@@ -37,10 +37,27 @@ export function SessionRowMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const [readActions, setReadActions] = useState(false)
   const { cancelled, checking } = useSessionGoalCancelled(host, session, readActions)
-  const resume = useResumeAction(host, onSelect)
+  const menuOpen = useRef(false)
+  const afterClose = useRef<(() => void) | null>(null)
+  const [openingPanel, setOpeningPanel] = useState(false)
+  const resume = useResumeAction(host, (revived) => openPanel(() => onSelect(revived)))
   const live = isLiveStatus(session.status)
   const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
-  const entries = sessionMenuEntries(session.id, host, webConsole)
+  const entries = sessionMenuEntries(
+    session.id,
+    host,
+    webConsole && { open: () => openPanel(webConsole.open) },
+  )
+
+  /**
+   * Open a panel once the menu has closed. `PanelSheet` records the active
+   * element as its opener, and a menu item is gone when the panel closes.
+   */
+  function openPanel(open: () => void) {
+    if (!menuOpen.current) return open()
+    afterClose.current = open
+    setOpeningPanel(true)
+  }
 
   function openDialog(kind: SessionRowDialog["kind"]) {
     onDialog({ kind, host, session, trigger: trigger.current, onSelect })
@@ -51,17 +68,25 @@ export function SessionRowMenu({
       name={session.id}
       triggerRef={trigger}
       busy={resume.pending}
+      restoreFocus={!openingPanel}
       onOpenChange={(open) => {
-        if (open) setReadActions(true)
+        if (!open) return
+        menuOpen.current = true
+        afterClose.current = null
+        setOpeningPanel(false)
+        setReadActions(true)
+      }}
+      onOpenChangeComplete={(open) => {
+        if (open) return
+        menuOpen.current = false
+        const openNow = afterClose.current
+        afterClose.current = null
+        if (!openNow) return
+        trigger.current?.focus({ preventScroll: true })
+        openNow()
       }}
     >
-      <RowMenuItem
-        label="Open"
-        onClick={() => {
-          trigger.current?.focus({ preventScroll: true })
-          onSelect(session)
-        }}
-      />
+      <RowMenuItem label="Open" onClick={() => openPanel(() => onSelect(session))} />
       {entries.map((entry) => (
         <RowMenuItem
           key={entry.label}
