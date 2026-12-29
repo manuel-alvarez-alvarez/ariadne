@@ -10,8 +10,9 @@
 
 import { useQueries } from "@tanstack/react-query"
 
-import { type Host, type HostRow, type PullRequestDto, useHosts } from "@/api"
-import { forgeKey, useHostRepositories } from "@/features/forge/forge-hosts"
+import { type Host, type HostRow, type PullRequestDto, useHostLists, useHosts } from "@/api"
+import { forgeKey } from "@/features/forge/forge-hosts"
+import { repositoriesQueryOptions } from "@/features/repositories/queries"
 
 import { pullRequestByKeyQueryOptions, pullRequestKey } from "./queries"
 
@@ -26,11 +27,11 @@ export function useReviewTargets(pull: PullRequestDto, host: Host, enabled = tru
 }
 
 function useTargets(pull: PullRequestDto, host: Host, enabled: boolean) {
-  const { hosts, isPending } = useHosts()
+  const { hosts, isPending } = useHosts(enabled)
   const reachable = enabled
     ? hosts.filter((each) => each.url !== null).map((each) => each.name)
     : []
-  const repositories = useHostRepositories(reachable)
+  const repositories = useHostLists(reachable, repositoriesQueryOptions)
   // With no other host to read, there is nothing to wait for.
   const alone = reachable.every((each) => each === host)
   const own = repositories.rows.find((row) => row.host === host && row.id === pull.repository_id)
@@ -68,8 +69,8 @@ function useTargets(pull: PullRequestDto, host: Host, enabled: boolean) {
  * own, and the copies of the other hosts stay. `settled` says when no host is
  * left to answer.
  */
-export function useRequestCopies(pull: PullRequestDto, host: Host) {
-  const { targets, errors, settled, refetch } = useTargets(pull, host, true)
+export function useRequestCopies(pull: PullRequestDto, host: Host, enabled = true) {
+  const { targets, errors, settled, refetch } = useTargets(pull, host, enabled)
   const others = targets.filter((target) => target.host !== host)
   const reads = useQueries({
     queries: others.map((target) =>

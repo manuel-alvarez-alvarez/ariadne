@@ -30,7 +30,7 @@
  * reconnect and on every `resync`, for that stream's host.
  */
 
-import type { QueryClient } from "@tanstack/react-query"
+import type { Query, QueryClient } from "@tanstack/react-query"
 
 import {
   type AcpAgentDto,
@@ -70,7 +70,10 @@ export function dispatchDomainEvent(
     case "pull_requests_changed": {
       // The event carries no request, so every list and detail reads the
       // daemon's newest held fetch or row read again.
-      void queryClient.invalidateQueries({ queryKey: qk.pullRequests.all(host) })
+      void queryClient.invalidateQueries({
+        queryKey: qk.pullRequests.all(host),
+        predicate: (query) => !holdsWorktreeRead(query),
+      })
       // A reviewer session's own give-up, set or cleared, is a recovery
       // item's own evidence (`PullRequestRow::reviewer_given_up_at`).
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
@@ -396,6 +399,20 @@ function invalidateTaskChange(queryClient: QueryClient, host: Host, taskId: stri
 }
 
 /**
+ * A tree, stat, diff or file of a pull request that has its answer. No event
+ * reads it again: the Changes tab does, when the head or the base moves. A
+ * read that failed is not one, so a session that starts ends its `409`.
+ */
+function holdsWorktreeRead({ queryKey, state }: Query): boolean {
+  const [, , scope, , part] = queryKey
+  return (
+    scope === "detail" &&
+    (part === "tree" || part === "diff" || part === "file") &&
+    state.status === "success"
+  )
+}
+
+/**
  * A pull request session that starts or moves: the request names its newest
  * session (`PullRequestDto.session_id`), so its detail and every list holding
  * it are read again. Nothing for any other session.
@@ -406,7 +423,10 @@ function invalidateWatchedPullRequest(
   pullRequestId: string | null | undefined,
 ): void {
   if (!pullRequestId) return
-  void queryClient.invalidateQueries({ queryKey: qk.pullRequests.detail(host, pullRequestId) })
+  void queryClient.invalidateQueries({
+    queryKey: qk.pullRequests.detail(host, pullRequestId),
+    predicate: (query) => !holdsWorktreeRead(query),
+  })
   void queryClient.invalidateQueries({ queryKey: qk.pullRequests.lists(host) })
 }
 

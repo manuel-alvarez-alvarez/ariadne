@@ -11,7 +11,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { BotIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { type RefObject, useEffect, useState } from "react"
 
 import type { Host, PullRequestDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
@@ -45,6 +45,7 @@ export function StartBabysitDialog({
   host,
   open,
   canStart = true,
+  finalFocus,
   onOpenChange,
   onStarted,
 }: {
@@ -54,6 +55,7 @@ export function StartBabysitDialog({
   open: boolean
   /** No host holds the work yet, so a start adds no second session. */
   canStart?: boolean
+  finalFocus?: RefObject<HTMLButtonElement | null>
   onOpenChange: (open: boolean) => void
   /** Babysitting was asked for on `host`, which answered with the request: the dialog has closed itself. */
   onStarted?: (host: Host, started: PullRequestDto) => void
@@ -112,7 +114,7 @@ export function StartBabysitDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Start Ariadne babysitting</DialogTitle>
           <DialogDescription>
