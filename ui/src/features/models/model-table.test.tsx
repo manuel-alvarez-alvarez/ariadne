@@ -152,7 +152,7 @@ it("shows Rank and Available as values and marks the current rank in the submenu
   expect(rank.textContent).toContain("a highly capable model, for hard work")
   expect(
     screen.getAllByRole("menuitemradio").map((item) => item.getAttribute("aria-label")),
-  ).toEqual(["Unranked", "Frontier", "Balanced", "Fast", "Local"])
+  ).toEqual(["Unranked", "Flagship", "Frontier", "Balanced", "Fast", "Local"])
   await user().click(screen.getByRole("menuitemradio", { name: "Unranked" }))
   await waitFor(() =>
     expect(writes).toEqual([
