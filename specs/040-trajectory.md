@@ -519,7 +519,8 @@ Out:
       text. `fetch` is `fetch`: the input's `url`, and the output text.
     - A call of another kind that runs in a terminal keeps its `detail` by
       its kind, and adds `terminal`: the fields of `command` without `type`.
-      Its `output` is the `_meta.terminal_output` data. For `edit` and
+      Its `output` is the `_meta.terminal_output` data; empty data is no
+      terminal output. For `edit` and
       `generic`, it is else the `rawOutput` text. It runs in a terminal where
       its content has a `terminal` entry, or its `_meta` has
       `terminal_info`, `terminal_output`, `terminal_output_delta` or
@@ -790,6 +791,9 @@ Out:
     it was cut:
     `::a_command_with_a_text_block_keeps_its_terminal_output` and
     `::terminal_output_over_one_megabyte_keeps_its_end`.
+    An empty terminal output leaves the `rawOutput` text (rule 50):
+    `::a_command_with_an_empty_terminal_output_gives_its_raw_output` and
+    `::an_edit_with_an_empty_terminal_output_gives_its_raw_output`.
 52. A call's events end with its turn and leave out other calls, and a
     long call loads its opener and its newest updates (rule 49):
     `detail.rs::a_call_ends_at_the_end_of_its_turn_and_skips_other_calls` and

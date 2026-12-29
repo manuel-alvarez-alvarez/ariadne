@@ -353,6 +353,34 @@ async fn a_command_with_a_text_block_keeps_its_terminal_output() {
     assert_eq!(detail["detail"]["output"], "built\na note");
 }
 
+/// An empty terminal output is none: `rawOutput` stands (040, rule 50).
+async fn an_empty_terminal_output_leaves_the_raw_output(kind: &str, pointer: &str) {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": kind, "status": "completed", "rawOutput": "hi\n",
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": ""}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail.pointer(pointer), Some(&json!("hi\n")), "{detail}");
+}
+
+#[tokio::test]
+async fn a_command_with_an_empty_terminal_output_gives_its_raw_output() {
+    an_empty_terminal_output_leaves_the_raw_output("execute", "/detail/output").await;
+}
+
+#[tokio::test]
+async fn an_edit_with_an_empty_terminal_output_gives_its_raw_output() {
+    an_empty_terminal_output_leaves_the_raw_output("edit", "/terminal/output").await;
+}
+
 /// An edit or a read that runs in a terminal gives its own detail, and its
 /// terminal beside it (040, rule 50).
 async fn a_call_gives_its_detail_and_its_terminal(kind: &str, content: Value, own: Value) {

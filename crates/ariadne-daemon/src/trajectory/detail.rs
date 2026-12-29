@@ -503,14 +503,18 @@ fn output_of(acp: &Value) -> Option<String> {
     reported_output(acp).or_else(|| terminal_output(acp))
 }
 
-/// The output of the call's terminal.
+/// The output of the call's terminal. An empty one is none.
 fn terminal_output(acp: &Value) -> Option<String> {
     [
         "/_meta/terminal_output/data",
         "/_meta/terminal_output_delta/data",
     ]
     .iter()
-    .find_map(|pointer| acp.pointer(pointer)?.as_str())
+    .find_map(|pointer| {
+        acp.pointer(pointer)?
+            .as_str()
+            .filter(|text| !text.is_empty())
+    })
     .map(str::to_string)
 }
 
