@@ -7,7 +7,8 @@
 # and no view of the real home, of an agent CLI or of `gh`. Every process in it
 # ends with this script, and at the latest after SECONDS (default 1800).
 # LOG_GIT=1 writes each git call to HOME_DIR/git-calls.log. GH_DELAY=2 makes the
-# stand-in for `gh` take 2 s before it fails.
+# stand-in for `gh` take 2 s before it fails. WORKERS=1 gives the daemon one
+# async thread, so each block of that thread delays every request.
 set -euo pipefail
 home=$(realpath "$1") binary=$(realpath "$2") seconds=${3:-1800}
 case "$home" in "$HOME/.ariadne"*) echo "refusing the real home" >&2; exit 2 ;; esac
@@ -36,6 +37,7 @@ timeout "$seconds" bwrap \
   --bind "$home" /home/user --ro-bind "$work/bin" /sandbox/bin --ro-bind "$binary" /sandbox/ariadned \
   --clearenv --setenv HOME /home/user --setenv ARIADNE_HOME /home/user --setenv PATH /sandbox/bin \
   ${RUST_LOG:+--setenv RUST_LOG "$RUST_LOG"} \
+  ${WORKERS:+--setenv TOKIO_WORKER_THREADS "$WORKERS"} \
   --info-fd 3 --chdir /home/user \
   /sandbox/ariadned &
 child=$!

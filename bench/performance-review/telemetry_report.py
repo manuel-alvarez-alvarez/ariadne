@@ -66,8 +66,9 @@ print("== daemon CPU by minute")
 for _, rows in series("process.cpu.time"):
     use = sorted(((100 * (b - a) / (seconds(t) - seconds(s)), t) for (s, a), (t, b) in zip(rows, rows[1:])
                   if b >= a and 0 < seconds(t) - seconds(s) < 120), reverse=True)
-    print(f"minutes={len(use)} median={use[len(use) // 2][0]:.1f}% highest:",
-          ", ".join(f"{p:.0f}% at {t[5:16]}" for p, t in use[:8]))
+    if use:
+        print(f"minutes={len(use)} median={use[len(use) // 2][0]:.1f}% highest:",
+              ", ".join(f"{p:.0f}% at {t[5:16]}" for p, t in use[:8]))
 
 print("== statements over 1 s")
 slow = collections.defaultdict(list)
@@ -77,9 +78,26 @@ for (attributes,) in db.execute("SELECT attributes FROM log_records WHERE target
 for statement, times in slow.items():
     print(f"{len(times)} x up to {max(times)[0]:.1f} s, {max(t[1] for t in times)} rows: {statement}")
 
-print("== host hold lines:", db.execute("SELECT COUNT(*) FROM log_records WHERE body LIKE 'the host hold %'").fetchone()[0])
+print("== host holds: start, metric, value at the start, duration")
+open_holds, episodes = {}, []
+for ts, body, attributes in db.execute(
+        "SELECT ts, body, attributes FROM log_records WHERE body LIKE 'the host hold %' ORDER BY ts"):
+    row = json.loads(attributes)
+    if body.endswith("started"):
+        # A second start with no end between them: the daemon stopped in the hold.
+        open_holds[row["metric"]] = episode = [ts, row["metric"], row["value"], None]
+        episodes.append(episode)
+    elif row["metric"] in open_holds:
+        episode = open_holds.pop(row["metric"])
+        episode[3] = seconds(ts) - seconds(episode[0])
+for ts, metric, value, took in episodes:
+    print(f"{ts[:19]}  {metric}  {value:.1f}  {'no end in the log' if took is None else f'{took:.0f} s'}")
+ended = [took for *_, took in episodes if took is not None]
+print(f"holds={len(episodes)} total={sum(ended):.0f} s longest={max(ended, default=0):.0f} s")
 print("== size")
 samples, first, last = db.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM metric_samples").fetchone()
+if samples == 0 or first == last:
+    raise SystemExit("too few samples to report the growth")
 days = (seconds(last) - seconds(first)) / 86400
 size = os.path.getsize(path)
 print(f"{size / 1e6:.0f} MB, {samples} samples over {days:.2f} days: {samples / days / 1e6:.2f} M samples and {size / days / 1e6:.0f} MB a day")

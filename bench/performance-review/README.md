@@ -53,7 +53,7 @@ A size **L** changes a contract between the daemon and the UI.
 | 11 | [Tests leave processes](#11-tests-leave-processes) | Little: about 0.3 GB, no CPU | High | S |
 | 12 | [Long lists are drawn whole](#12-long-lists-are-drawn-whole) | A part of the stops in finding 1 | Medium | M |
 | 13 | [Completed goals and `/v1/goals`](#13-completed-goals-and-v1goals) | Little today | Medium | S |
-| 14 | [File work on async threads](#14-file-work-on-async-threads) | Not measured | Low | S |
+| 14 | [File work on async threads](#14-file-work-on-async-threads) | Little on 16 cores; a slower start after a large leftover | High | S |
 
 ### 1. The task list is read whole after each task event
 
@@ -242,13 +242,23 @@ Without a browser, `/v1/health` stayed at 1 ms beside 6 task list readers.
 
 **Measurement**
 
-- Real log: 3 holds in 11 minutes, of 80 s, 65 s and 110 s. Their CPU values were 100%, 100% and 91%.
-- The first hold started before this review ran a load test. The review can be a part of the third.
+- Real log: 5 holds in 24 minutes, 490 s in total. So work was held for about a third of that time.
+
+  | Start (UTC) | CPU at the start | Duration |
+  | --- | --- | --- |
+  | 14:39:23 | 99.8% | 80 s |
+  | 14:44:43 | 99.9% | 65 s |
+  | 14:47:48 | 91.4% | 110 s |
+  | 14:57:03 | 100.0% | 170 s |
+  | 15:02:13 | 95.7% | 65 s |
+
+- No load test of this review ran at the start of the first and the last hold.
+  A test of this review ran during the third and the fourth.
 - The sampler recorded 13 minutes. The host had a median of 21% and was at 90% or more for 59 s.
 - A replay with 5 s samples gives 2 holds, as in the real log for that time.
   A replay with an average of 30 s gives 1 hold.
 
-**Repeat:** `sample_cpu.py record`, then `sample_cpu.py report`. Read the holds with `telemetry_report.py`.
+**Repeat:** `sample_cpu.py record`, then `sample_cpu.py report`. `telemetry_report.py` lists each hold with its duration.
 
 **Confidence:** high.
 
@@ -277,8 +287,8 @@ Keep the immediate hold for memory and disk.
 - The log has the kill at 23:01:31 UTC. The agent then sent events until 23:03:58 UTC.
 - The agent process holds 118 MB. The `relays` directory holds the files of old sessions too.
 
-**Repeat:** compare `tmux -S ~/.ariadne/tmux.sock list-sessions` with the ended rows
-of `agent_sessions`. Open the database with `mode=ro`.
+**Repeat:** `leftovers.py` lists the relay with its children, because its directory was deleted.
+Then read the row of its session in `agent_sessions`. Open the database with `mode=ro`.
 
 **Confidence:** high for the fact, from one case. Low for the cause of the failed stop.
 
@@ -480,22 +490,44 @@ The review did not separate the drawing from the JSON decoding.
 
 ### 14. File work on async threads
 
-**Cause** (from reading alone)
+**Cause**
 
-- `crates/ariadne-daemon/src/http/skills.rs:141` renames and deletes skill directories in a handler.
-- `crates/ariadne-daemon/src/agents/mod.rs:108` prepares the files of an agent.
-- `crates/ariadne-daemon/src/launcher.rs:2482` deletes a worktree directory.
+- `crates/ariadne-daemon/src/skill_bundle.rs:107` writes each file of a skill with `std::fs`.
+  The skill update calls it in the handler, and `crates/ariadne-daemon/src/http/skills.rs:186`
+  then deletes the old files. One lock makes the updates run in sequence.
+- `crates/ariadne-daemon/src/launcher.rs:2482` deletes a cut worktree with `std::fs`
+  when `git` cannot. At a start, this occurs before the daemon answers (`:2420`).
 
-**Measurement:** none shows a delay. `/v1/health` had a maximum of 7 ms under load.
-A deleted worktree with a large `target` directory is the case to measure.
+**Measurement** (copy, on the NVMe disk, 5 updates for each row)
 
-**Repeat:** delete a large worktree in the sandbox, and run `load.py` beside it.
+| Files in the skill | Update, median | Slowest `/v1/health`, 1 async thread | Slowest `/v1/health`, 16 async threads |
+| --- | --- | --- | --- |
+| 0 | 6 ms | 4.5 ms | 1.6 ms |
+| 100 | 10 ms to 12 ms | 8.6 ms | 1.9 ms |
+| 1,000 | 59 ms to 63 ms | 56 ms | 1.9 ms |
+| 10,000 | 580 ms to 592 ms | 479 ms | 1.4 ms |
 
-**Confidence:** low.
+With one async thread, a health read waits as long as the thread is blocked.
+So an update with 10,000 files blocks its thread for about 0.5 s.
+With the default of 16 threads, the other requests did not wait.
 
-**Fix:** move the directory deletes to `spawn_blocking`.
+| Files in a cut worktree at the start | Daemon ready after |
+| --- | --- |
+| none | 341 ms to 351 ms |
+| 20,000 | 891 ms |
+| 100,000 | 3,024 ms |
 
-**Risk:** low.
+A cut worktree holds only the files of the repository. This repository has about 1,500 files.
+
+**Repeat:** `WORKERS=1 ./start.sh`, then `file_work.py update`. For the start, use `file_work.py plant`
+and then `start.sh`. Put the home on the disk to test, because `/tmp` can be in memory.
+
+**Confidence:** high for the block and its size. High that the user feels little on 16 cores.
+
+**Fix:** move the file work of the skill update to `spawn_blocking`.
+Delete stale cut worktrees in the background, after the daemon answers.
+
+**Risk:** low. The skill lock must stay held until the file work ends.
 
 **Size:** S.
 
@@ -510,7 +542,7 @@ A deleted worktree with a large `target` directory is the case to measure.
 | `foreign_key_check` delays the start by 4 s | 0.07 s on 201 MB. It runs without need and grows | 8 |
 | Pull request comments took 2.0 s | It is the normal time: 2.04 s over 96 calls | 2 |
 | CPU bursts of 60% to 108% | Reproduced: 49% to 111% with 300 ended tasks | 3 |
-| The host hold starts and lifts | Seen: 3 holds in 11 minutes | 5 |
+| The host hold starts and lifts | Seen: 5 holds in 24 minutes, of 65 s to 170 s | 5 |
 | Tests leave tmux servers and relays | Seen: 21 servers and 27 relays | 11 |
 
 Other problems that the review found:
@@ -533,6 +565,7 @@ Other problems that the review found:
 - `/v1/goals` reads its parts in groups. It has no N+1 query.
 - `/v1/tasks?status=in_progress` took less than 1 ms on the copy.
 - The host sample and the transcript reads already run in `spawn_blocking`.
+- The usual delete of a worktree runs in an asynchronous `git` process (`crates/ariadne-daemon/src/gitwt.rs:682`).
 - Session events change the cached session lists in place.
 - The daemon used 1% of one core as a median over 1,327 minutes.
 - The real log has 10 slow statements in 22 h. All are from telemetry.
@@ -586,8 +619,21 @@ This task stopped none of them. The age is the age at 15:52. The parent of each 
 Sixteen stand-in agents (`python3`) run under those relays: 507914, 516235, 695619, 695765, 756015,
 768361, 768392, 768427, 768467, 776636, 777148, 777733, 778285, 778316, 778351 and 778391.
 
-One more relay is in the real home: 2539881, with its agent. It was 15.8 h old.
-Its session has ended. See [finding 6](#6-an-ended-session-can-keep-its-agent).
+One more group is in the real home. Its relay was 15.8 h old, and its session has ended.
+See [finding 6](#6-an-ended-session-can-keep-its-agent). All its processes are leftovers:
+
+| Process | Parent | What it is |
+| --- | --- | --- |
+| 2539881 | 2032305 | the relay |
+| 2539925 | 2539881 | the agent adapter (`node`) |
+| 2539984 | 2539925 | the agent (`claude`), 118 MB |
+| 2540015 | 2539984 | its `ariadne mcp serve` |
+
+The parent 2032305 is the tmux server of the user. Live sessions use it, so it is not a leftover.
+
+The total is 68 processes: 21 servers, 27 relays, 16 stand-in agents and the 4 processes above.
+A second search looked at every process of the user that started before the work.
+It looked for deleted directories, builds, tests and agents. It found no other leftover.
 
 ## Where the numbers come from
 
@@ -646,7 +692,8 @@ Copies hold session text. Keep them outside Git, and delete them after the test.
 | `startup_check.py` | Times `PRAGMA foreign_key_check` on a copy |
 | `statements.py` | Adds up the statements in a sandbox log |
 | `telemetry_report.py` | Reports routes, passes, CPU, holds and growth from `telemetry.db` |
-| `leftovers.py` | Lists leftover tmux servers, daemons and relays, and stops none |
+| `file_work.py` | Measures how long file work blocks an async thread or a start |
+| `leftovers.py` | Lists each leftover process with all its children, and stops none |
 
 1. Go to this directory. Build the UI outside the source tree:
 
@@ -685,7 +732,14 @@ Copies hold session text. Keep them outside Git, and delete them after the test.
    ./sample_cpu.py report /tmp/perf.csv
    ```
 
-6. Stop the daemon and delete the copy:
+6. For finding 14, start the daemon with one async thread:
+
+   ```sh
+   WORKERS=1 ./start.sh /tmp/perf-home /tmp/perf-ariadned 90
+   ./file_work.py update /tmp/perf-home
+   ```
+
+7. Stop the daemon and delete the copy:
 
    ```sh
    kill "$(cat /tmp/perf-home/sandbox.pid)"

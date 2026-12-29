@@ -41,6 +41,8 @@ db.execute("PRAGMA cache_size = -65536")
 tasks = [row[0] for row in db.execute("SELECT id FROM tasks ORDER BY id")]
 agents = [row[0] for row in db.execute("SELECT id FROM task_agents ORDER BY task_id, ordinal")]
 print(f"{len(tasks)} tasks, {len(agents)} agents")
+if not tasks or not agents:
+    raise SystemExit("the database has no task or no task agent to read")
 total = 0
 for queries, ids in ((PER_TASK, tasks), (PER_AGENT, agents)):
     for name, sql in queries.items():

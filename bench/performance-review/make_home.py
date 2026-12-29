@@ -99,6 +99,8 @@ def grow(db, tasks, goals, kind):
     number = 1000
     base = [row[0] for row in db.execute(f"SELECT id FROM tasks WHERE {KINDS[kind]} ORDER BY id")]
     have = db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+    if have < tasks and not base:
+        raise SystemExit(f"the source has no {kind} task to clone; use another --kind or another --source")
     while have < tasks:
         for old in base:
             if have >= tasks:
@@ -113,13 +115,22 @@ def grow(db, tasks, goals, kind):
             have += 1
     base = [row[0] for row in db.execute("SELECT id FROM goals ORDER BY id")]
     have = len(base)
-    while base and have < goals:
+    if have < goals and not base:
+        raise SystemExit("the source has no goal to clone; use another --source")
+    while have < goals:
         for old in base:
             if have >= goals:
                 break
             number += 1
             clone(db, GOAL_TABLES, {old: renamed(old, number)}, number)
             have += 1
+
+
+def fail_one_task(db):
+    changed = db.execute("UPDATE tasks SET status = 'failed' WHERE id = (SELECT id FROM tasks WHERE goal_id IS NOT NULL"
+                         " AND id NOT IN (SELECT task_id FROM remote_task_contexts) ORDER BY id DESC LIMIT 1)").rowcount
+    if changed != 1:
+        raise SystemExit("--failed-task needs a task with a goal of this daemon, and the source has none")
 
 
 def main():
@@ -140,13 +151,22 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     home.chmod(0o700)
 
+    try:
+        build(args, home)
+    except BaseException:
+        # A copy that is not ready must not stay: it can still hold work.
+        for name in ("ariadne.db", "ariadne.db-wal", "ariadne.db-shm"):
+            (home / name).unlink(missing_ok=True)
+        raise
+
+
+def build(args, home):
     db = backup(pathlib.Path(args.source, "ariadne.db"), home / "ariadne.db")
     db.execute("PRAGMA foreign_keys = OFF")
     scrub(db)
     grow(db, args.tasks, args.goals, args.kind)
     if args.failed_task:
-        db.execute("UPDATE tasks SET status = 'failed' WHERE id = (SELECT id FROM tasks WHERE goal_id IS NOT NULL"
-                   " AND id NOT IN (SELECT task_id FROM remote_task_contexts) ORDER BY id DESC LIMIT 1)")
+        fail_one_task(db)
     db.commit()
     bad = db.execute("PRAGMA foreign_key_check").fetchall()
     if bad:
