@@ -746,6 +746,10 @@ impl AgentRegistry {
     /// Everything the list says that no probe measured. What the store cannot
     /// give back is left out, so a fault there never hides an agent.
     async fn facts(&self) -> Facts {
+        // Before the records and the probes. An upgrade writes both and then
+        // ends its operation: the other order can show no operation with the
+        // old version (043).
+        let operations = self.operations.shown();
         let records = self.store.installed_agents().await.unwrap_or_else(|error| {
             tracing::warn!(error = %error, "reading the installed agents failed");
             Vec::new()
@@ -761,7 +765,7 @@ impl AgentRegistry {
                 .map(|record| (record.id.clone(), record))
                 .collect(),
             pinned,
-            operations: self.operations.shown(),
+            operations,
         }
     }
 
