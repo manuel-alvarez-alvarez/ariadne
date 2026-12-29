@@ -176,18 +176,21 @@ impl SampleReader<'_> {
             let times = export_times(&mut connection, &writer, &self.since, &self.until).await?;
             self.exports.insert(writer.clone(), times);
         }
-        // The last sample before the range holds the value it starts with.
+        // The last sample before the range holds the value it starts with. At
+        // one time, an end comes first, then the samples as written.
         let changes: Vec<Change> = sqlx::query_as(
             "SELECT ts, value FROM (
-                 SELECT ts, value FROM metric_samples
-                  WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1
+                 SELECT ts, value, written FROM (
+                     SELECT ts, value, rowid AS written FROM metric_samples
+                      WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC, rowid DESC LIMIT 1
+                 )
+                 UNION ALL
+                 SELECT ts, value, rowid FROM metric_samples
+                  WHERE series_id = ?1 AND ts >= ?2 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, NULL, 0 FROM metric_series_ends WHERE series_id = ?1 AND ts <= ?3
              )
-             UNION ALL
-             SELECT ts, value FROM metric_samples
-              WHERE series_id = ?1 AND ts >= ?2 AND ts <= ?3
-             UNION ALL
-             SELECT ts, NULL FROM metric_series_ends WHERE series_id = ?1 AND ts <= ?3
-             ORDER BY ts, value",
+             ORDER BY ts, value IS NOT NULL, written",
         )
         .bind(series_id)
         .bind(&self.since)

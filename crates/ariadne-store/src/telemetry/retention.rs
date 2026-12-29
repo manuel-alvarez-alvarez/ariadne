@@ -356,6 +356,48 @@ mod tests {
         assert_eq!(rollup.last, 4.0);
     }
 
+    #[tokio::test]
+    async fn retention_keeps_the_value_written_last_at_one_time() {
+        let (_dir, store) = store().await;
+        for (day, value) in [("01", 5.0), ("01", 2.0), ("02", 2.0), ("03", 2.0)] {
+            store
+                .write_metrics(&[MetricPoint {
+                    name: "x".to_string(),
+                    kind: MetricKind::Gauge,
+                    unit: None,
+                    description: None,
+                    labels: json!({}),
+                    timestamp: format!("2026-01-{day}T12:00:00.000Z"),
+                    value,
+                }])
+                .await
+                .unwrap();
+        }
+        store
+            .enforce_retention(
+                "2026-02-01T00:00:00Z",
+                "2026-01-02T00:00:00Z",
+                "2025-01-01T00:00:00Z",
+                "2025-01-01T00:00:00Z",
+            )
+            .await
+            .unwrap();
+
+        let id = store.list_series(&[]).await.unwrap()[0].id.clone();
+        let range = super::super::metrics::TimeRange {
+            since: "2026-01-01T00:00:00Z".to_string(),
+            until: "2026-02-01T00:00:00Z".to_string(),
+        };
+        let values: Vec<_> = store
+            .read_samples(&id, range)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|sample| sample.value)
+            .collect();
+        assert_eq!(values, [2.0, 2.0]);
+    }
+
     /// Rule 4a: the value of a series that does not change is older than the
     /// raw retention, and every read within it still needs it.
     #[tokio::test]

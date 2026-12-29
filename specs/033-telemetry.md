@@ -105,6 +105,13 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
       applies to each.
 
     No writer sends delta values. A delta value needs a different rule.
+
+    One series can get two values at one time. The store keeps both, and the
+    series holds the one written last.
+
+    An export can be the newest of its writer, but older than the last hourly
+    pass. The store writes each of its points, changed or not. No later pass
+    reads that time again, so only a stored sample counts in its hour.
 3b. The store keeps the export times of each writer in `metric_exports`, one
     row for each writer and hour. An export adds no row for each series.
 3c. A series ends at the first export of its writer that does not hold it
@@ -234,11 +241,15 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `::a_series_absent_from_an_export_reads_no_point_until_it_returns`,
   `::an_export_of_one_writer_does_not_end_the_series_of_another`,
   `telemetry_query.rs::an_unchanged_series_answers_as_if_each_export_was_stored`.
+- At one time, a series holds the value written last (rule 3a):
+  `ariadne-store::telemetry::metrics::tests::of_two_values_at_one_time_the_series_holds_the_one_written_last`,
+  `ariadne-store::telemetry::retention::tests::retention_keeps_the_value_written_last_at_one_time`.
 - A late export changes no other read and no carried value (rule 3e):
   `ariadne-store::telemetry::metrics::tests::a_late_export_adds_its_own_points_and_changes_no_other_read`,
   `::a_late_export_behind_the_last_pass_does_not_change_the_carried_value`.
-  A series that ends behind the last pass counts no later export (rule 3c):
-  `::a_series_that_ends_behind_the_last_pass_counts_no_later_export`.
+  An export behind the last pass counts in its hour, and a series that it
+  does not hold ends (rules 3a and 3c):
+  `::an_export_behind_the_last_pass_counts_in_its_hour`.
 - An upgraded database reads its old samples as before (rule 3f):
   `telemetry_changes_migration.rs::an_upgrade_reads_the_old_samples_as_they_were`.
 - A rollup counts each export once and keeps each value exact:

@@ -155,20 +155,24 @@ impl TelemetryStore {
         }
         let mut tx = self.w().begin().await?;
         for ((writer, ts), points) in &exports {
-            let newest: Option<String> =
-                sqlx::query_scalar("SELECT newest_ts FROM metric_writers WHERE writer = ?")
-                    .bind(writer)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            match newest {
-                Some(newest) if *ts < newest => {
-                    write_late(&mut tx, writer, ts, points).await?;
-                }
-                newest => {
-                    let is_new = newest.as_ref() != Some(ts);
-                    write_export(&mut tx, writer, ts, is_new, points).await?;
-                }
+            let known: Option<(String, Option<String>)> = sqlx::query_as(
+                "SELECT newest_ts, rolled_before FROM metric_writers WHERE writer = ?",
+            )
+            .bind(writer)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (newest, rolled_before) = known.unzip();
+            let rolled_before = rolled_before.flatten();
+            if newest.as_ref().is_some_and(|newest| ts < newest) {
+                write_late(&mut tx, writer, ts, rolled_before.as_deref(), points).await?;
+                continue;
             }
+            let export = match newest.as_ref() == Some(ts) {
+                true => Export::Again,
+                false if rolled_before.as_ref().is_some_and(|until| ts < until) => Export::Behind,
+                false => Export::New,
+            };
+            write_export(&mut tx, writer, ts, export, points).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -403,13 +407,26 @@ async fn insert_end(connection: &mut SqliteConnection, series_id: &str, ts: &str
     Ok(())
 }
 
+/// How the newest time of a writer stands to what the store has of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Export {
+    /// A time after each one before it.
+    New,
+    /// A new time that the last hourly pass already passed. No later pass
+    /// reads this time again, so only a stored sample counts in its hour.
+    Behind,
+    /// More points of the newest time.
+    Again,
+}
+
 /// Write the newest export of `writer`: a sample for each series whose value
-/// changed, and, where `is_new`, an end for each series it does not hold.
+/// changed, or for each series of an export [`Export::Behind`] the last pass.
+/// A new time also ends each series it does not hold.
 async fn write_export(
     connection: &mut SqliteConnection,
     writer: &str,
     ts: &str,
-    is_new: bool,
+    export: Export,
     points: &[&MetricPoint],
 ) -> Result<()> {
     let rows: Vec<(String, f64)> =
@@ -426,7 +443,7 @@ async fn write_export(
         let id = series_id(connection, point).await?;
         held.insert(id.clone());
         // By bits, so a `NaN` that stays a `NaN` is no change.
-        if live.get(&id) == Some(&point.value.to_bits()) {
+        if export != Export::Behind && live.get(&id) == Some(&point.value.to_bits()) {
             continue;
         }
         insert_sample(connection, &id, ts, point.value, false).await?;
@@ -441,7 +458,7 @@ async fn write_export(
         .await?;
         live.insert(id, point.value.to_bits());
     }
-    if !is_new {
+    if export == Export::Again {
         return Ok(());
     }
     for id in live.keys().filter(|id| !held.contains(*id)) {
@@ -463,7 +480,7 @@ async fn value_at(
     Ok(sqlx::query_scalar(
         "SELECT value FROM (
              SELECT ts, value FROM metric_samples
-              WHERE series_id = ?1 AND ts <= ?2 ORDER BY ts DESC LIMIT 1
+              WHERE series_id = ?1 AND ts <= ?2 ORDER BY ts DESC, rowid DESC LIMIT 1
          ) AS sample
          WHERE NOT EXISTS (
              SELECT 1 FROM metric_series_ends
@@ -486,7 +503,7 @@ async fn held_before(
     Ok(sqlx::query_as(
         "SELECT ts, value FROM (
              SELECT ts, value FROM metric_samples
-              WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1
+              WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC, rowid DESC LIMIT 1
          ) AS sample
          WHERE NOT EXISTS (
              SELECT 1 FROM metric_series_ends
@@ -506,16 +523,12 @@ async fn write_late(
     connection: &mut SqliteConnection,
     writer: &str,
     ts: &str,
+    rolled_before: Option<&str>,
     points: &[&MetricPoint],
 ) -> Result<()> {
     // The first time after `ts`: stored times have millisecond precision.
     let after = format!("{}~", ts);
     let next = first_export_from(connection, writer, &after).await?;
-    let rolled_before: Option<String> =
-        sqlx::query_scalar("SELECT rolled_before FROM metric_writers WHERE writer = ?")
-            .bind(writer)
-            .fetch_one(&mut *connection)
-            .await?;
     for point in points {
         let id = series_id(connection, point).await?;
         let Some(next) = &next else {
@@ -530,7 +543,7 @@ async fn write_late(
         }
         match before {
             Some(value) => {
-                let rolled_up = rolled_before.as_ref().is_some_and(|until| next < until);
+                let rolled_up = rolled_before.is_some_and(|until| next.as_str() < until);
                 insert_sample(connection, &id, next, value, rolled_up).await?;
             }
             None => insert_end(connection, &id, next).await?,
@@ -806,10 +819,10 @@ pub(super) async fn delete_samples_before(
     connection: &mut SqliteConnection,
     before: &str,
 ) -> Result<u64> {
-    let newest: Vec<(String, String, String, String)> = sqlx::query_as(
+    let newest: Vec<(String, String, String)> = sqlx::query_as(
         // The expired rows drive the join: without the index, SQLite scans
         // every sample of every series.
-        "SELECT sample.id, sample.series_id, MAX(sample.ts), series.writer
+        "SELECT sample.series_id, MAX(sample.ts), series.writer
          FROM metric_samples AS sample INDEXED BY idx_metric_samples_ts
          CROSS JOIN metric_series AS series ON series.id = sample.series_id
          WHERE sample.ts < ? GROUP BY sample.series_id",
@@ -818,7 +831,7 @@ pub(super) async fn delete_samples_before(
     .fetch_all(&mut *connection)
     .await?;
     let mut kept_from: HashMap<String, Option<String>> = HashMap::new();
-    for (id, series_id, ts, writer) in &newest {
+    for (series_id, ts, writer) in &newest {
         if !kept_from.contains_key(writer) {
             let export = first_export_from(connection, writer, before).await?;
             kept_from.insert(writer.clone(), export);
@@ -827,14 +840,14 @@ pub(super) async fn delete_samples_before(
             continue;
         };
         sqlx::query(
-            "UPDATE metric_samples SET ts = ?4
-             WHERE id = ?1
+            "UPDATE metric_samples SET ts = ?3
+             WHERE rowid = (SELECT rowid FROM metric_samples
+                             WHERE series_id = ?1 AND ts = ?2 ORDER BY rowid DESC LIMIT 1)
                AND NOT EXISTS (SELECT 1 FROM metric_samples
-                                WHERE series_id = ?2 AND ts > ?3 AND ts <= ?4)
+                                WHERE series_id = ?1 AND ts > ?2 AND ts <= ?3)
                AND NOT EXISTS (SELECT 1 FROM metric_series_ends
-                                WHERE series_id = ?2 AND ts > ?3 AND ts <= ?4)",
+                                WHERE series_id = ?1 AND ts > ?2 AND ts <= ?3)",
         )
-        .bind(id)
         .bind(series_id)
         .bind(ts)
         .bind(export)
@@ -1099,7 +1112,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_series_that_ends_behind_the_last_pass_counts_no_later_export() {
+    async fn an_export_behind_the_last_pass_counts_in_its_hour() {
         let (_dir, store) = store().await;
         export(&store, 0, &[("a", 1.0), ("b", 1.0)]).await;
         roll_up_to(&store, 30).await;
@@ -1108,7 +1121,27 @@ mod tests {
         export(&store, 40, &[("b", 1.0)]).await;
         roll_up_to(&store, 50).await;
 
+        // `a` ended at 10:02. `b` did not change, and each export counts.
         assert_eq!(ten_oclock(&store, "a").await, (1.0, 1.0, 1, 1.0));
+        assert_eq!(ten_oclock(&store, "b").await, (1.0, 3.0, 3, 1.0));
+    }
+
+    /// The exporter can write two exports within one millisecond.
+    #[tokio::test]
+    async fn of_two_values_at_one_time_the_series_holds_the_one_written_last() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 5.0)]).await;
+        export(&store, 0, &[("a", 2.0)]).await;
+        export(&store, 1, &[("a", 2.0)]).await;
+
+        assert_eq!(
+            read_day(&store, "a").await,
+            at_minutes(&[(0, 5.0), (0, 2.0), (1, 2.0)])
+        );
+        roll_up_to(&store, 5).await;
+        export(&store, 6, &[("a", 2.0)]).await;
+        roll_up_to(&store, 10).await;
+        assert_eq!(ten_oclock(&store, "a").await, (5.0, 11.0, 4, 2.0));
     }
 
     #[tokio::test]
