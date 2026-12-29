@@ -2,7 +2,7 @@
 use anyhow::Result;
 use ariadne_api::ai_gateways::{
     AiGatewayDto, AiGatewayModelDto, AiGatewayModelsResponse, CreateAiGatewayRequest,
-    DecisionModelDto, UpdateAiGatewayRequest,
+    DecisionModelDto, SetCodingModelsRequest, UpdateAiGatewayRequest,
 };
 use ariadne_client::{Client, ClientError};
 use clap::Subcommand;
@@ -62,11 +62,49 @@ pub(crate) enum AiGatewayCommand {
         #[arg(long, conflicts_with_all = ["gateway", "model"])]
         clear: bool,
     },
+    /// Show, add or remove the models that coding agents run on
+    ///
+    /// Claude Code (`claude-acp`) runs a session on each one. Pin it as
+    /// `claude-acp:<gateway>/<model>`.
+    Coding {
+        #[command(subcommand)]
+        command: CodingCommand,
+    },
     /// List the models a gateway has now, and mark the decision models and default
     Models {
         /// The gateway to read
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::ai_gateway_names))]
         name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CodingCommand {
+    /// List the coding models of a gateway
+    Ls {
+        /// The gateway to read
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::ai_gateway_names))]
+        name: String,
+    },
+    /// Add coding models to a gateway and show its coding models
+    ///
+    /// The gateway must list each one as a chat model.
+    Add {
+        /// The gateway to change
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::ai_gateway_names))]
+        name: String,
+        /// The model IDs, as `ariadne ai-gateway models` prints them
+        #[arg(required = true)]
+        models: Vec<String>,
+    },
+    /// Remove coding models from a gateway and show its coding models
+    Rm {
+        /// The gateway to change
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::ai_gateway_names))]
+        name: String,
+        /// The model IDs to remove
+        #[arg(required = true)]
+        models: Vec<String>,
     },
 }
 
@@ -85,6 +123,8 @@ const MODELS: &[Column] = &[
     col("decision", UNCAPPED),
     col("default", UNCAPPED),
 ];
+
+const CODING: &[Column] = &[col("id", UNCAPPED).title()];
 
 const DEFAULT_MODEL: &str = "/v1/decision-model";
 
@@ -171,6 +211,7 @@ pub(crate) async fn run(client: &Client, cmd: AiGatewayCommand, format: Format) 
                 outln!("No default decision model.");
             }
         }
+        AiGatewayCommand::Coding { command } => coding(client, command, format).await?,
         AiGatewayCommand::Models { name } => {
             let models: AiGatewayModelsResponse =
                 client.get_json(&format!("{}/models", path(&name))).await?;
@@ -211,6 +252,48 @@ pub(crate) async fn run(client: &Client, cmd: AiGatewayCommand, format: Format) 
         }
     }
     Ok(())
+}
+
+/// Show the coding models of a gateway, after the change that `command` asks.
+async fn coding(client: &Client, command: CodingCommand, format: Format) -> Result<()> {
+    let (CodingCommand::Ls { name }
+    | CodingCommand::Add { name, .. }
+    | CodingCommand::Rm { name, .. }) = &command;
+    let mut gateway: AiGatewayDto = client.get_json(&path(name)).await?;
+    // The route writes the whole list, so a change starts from the stored one.
+    let models = match &command {
+        CodingCommand::Ls { .. } => None,
+        CodingCommand::Add { models, .. } => {
+            Some([gateway.coding_models.as_slice(), models].concat())
+        }
+        CodingCommand::Rm { models, .. } => {
+            if let Some(absent) = models.iter().find(|id| !gateway.coding_models.contains(id)) {
+                anyhow::bail!("{absent} is not a coding model of AI gateway {name}");
+            }
+            let mut kept = gateway.coding_models.clone();
+            kept.retain(|id| !models.contains(id));
+            Some(kept)
+        }
+    };
+    if let Some(models) = models {
+        let request = SetCodingModelsRequest {
+            models,
+            synced: false,
+        };
+        gateway = client
+            .put_json(&format!("{}/coding-models", path(name)), &request)
+            .await?;
+    }
+    if format == Format::Json {
+        return print_json(&gateway.coding_models);
+    }
+    print_list(
+        format,
+        &gateway.coding_models,
+        CODING,
+        |id| vec![id.clone()],
+        "The gateway has no coding models.",
+    )
 }
 
 /// `ai-gateway ls`, as one host answers it.

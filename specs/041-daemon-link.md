@@ -338,6 +338,9 @@ changes them, toward a host that has the part:
       is (037 rule 121);
     - `tunnel`: the switch (037 rule 123);
     - `ai_gateway:<name>`: `base_url` and `api_key` (037 rule 145);
+    - `coding_models:<name>`: the coding models of the gateway, in order. A
+      host with the route has this key for each gateway, also for an empty
+      list (037 rule 145a);
     - `decision_model`: the gateway and model, or two nulls (037 rule 146);
     - `acp_agents`: the id and the version of each agent of the installed set.
       The host digests the set that it saved. A host that saved none has no
@@ -384,7 +387,8 @@ changes them, toward a host that has the part:
     or whose digest differs, is pushed again with the source's value. A key
     that only the host has is not touched (037 rule 23). A digest with no
     `decision_model` key identifies a host that predates the route, so the
-    source skips this item (037 rule 146). A push that a digest starts always
+    source skips this item (037 rule 146). A gateway that the host has with no
+    `coding_models:<name>` key does the same for that item (037 rule 145a). A push that a digest starts always
     sends its request, also where the body is the same
     as the last push: for `config`, a `PUT /v1/config/sync`, not a
     `GET /v1/config/sync`.
@@ -600,6 +604,9 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rule 33, `decision_model`: `host_sync.rs::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 33, `ai_gateway`: `host_sync.rs::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
+- Rule 33, `coding_models`: `host_sync.rs::the_coding_models_reach_the_host_and_the_digest_repairs_their_drift`
+  and `::the_digest_covers_each_synced_item_and_answers_304_unchanged`.
+- Rule 34, a host with no coding models: `host_sync.rs::a_host_that_lacks_the_coding_models_route_takes_the_other_settings`.
 - Rule 34, legacy decision model support: `host_sync.rs::a_host_with_a_digest_that_predates_the_default_reaches_in_sync`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.

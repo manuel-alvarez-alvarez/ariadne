@@ -182,6 +182,18 @@ impl StubAcpAgent {
             .collect()
     }
 
+    /// The variables that point Claude Code at a gateway, as each process of one
+    /// Ariadne session got them.
+    pub(crate) fn claude_environments_for(&self, session_id: &str) -> Vec<Value> {
+        std::fs::read_to_string(&self.launches)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("a logged launch"))
+            .filter(|launch| launch["ariadne_session"] == session_id)
+            .map(|launch| launch["claude"].clone())
+            .collect()
+    }
+
     /// Forget every message logged so far: what a test starts asserting from
     /// after the discovery probe has already driven the stub once.
     pub(crate) fn clear_messages(&self) {

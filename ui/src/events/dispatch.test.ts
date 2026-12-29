@@ -527,6 +527,21 @@ describe("pull request session events", () => {
     }
   })
 
+  it("reads the forge comments again on pull_requests_changed, and not for each move of a session", () => {
+    const queryClient = withPullRequest()
+    const comments = qk.pullRequests.comments("local", "pull-42")
+    queryClient.setQueryData(comments, [])
+
+    dispatch(queryClient, {
+      event: "session_updated",
+      data: aSession({ pull_request_id: "pull-42" }),
+    })
+    expect(stale(queryClient, comments)).toBe(false)
+
+    dispatch(queryClient, { event: "pull_requests_changed", data: { repository_id: "repo" } })
+    expect(stale(queryClient, comments)).toBe(true)
+  })
+
   it("leaves the pull requests alone for a session that watches none", () => {
     for (const event of ["session_created", "session_updated"] as const) {
       const queryClient = withPullRequest()
@@ -832,6 +847,7 @@ describe("AI gateway events", () => {
       name: "omlx",
       base_url: "http://127.0.0.1:8000/v1",
       api_key_set: true,
+      coding_models: [],
       created_at: "2026-12-28T00:00:00Z",
       updated_at: "2026-12-28T00:00:00Z",
     }
@@ -839,8 +855,10 @@ describe("AI gateway events", () => {
     queryClient.setQueryData(qk.aiGateways.models("local", "omlx"), [])
 
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
 
     dispatch(queryClient, { event: "ai_gateway_updated", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toEqual(gateway)
     expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
@@ -848,7 +866,9 @@ describe("AI gateway events", () => {
 
     queryClient.setQueryData(qk.aiGateways.list("local"), [gateway])
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
     dispatch(queryClient, { event: "ai_gateway_deleted", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toBeUndefined()
     expect(queryClient.getQueryData(qk.aiGateways.models("local", "omlx"))).toBeUndefined()

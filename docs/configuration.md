@@ -308,7 +308,8 @@ The push also carries these settings of `local`, with no restart of the host:
   and the hook secrets never leave `local`. `webhook_public_url`,
   `webhook_listen`, `tunnel_host` and `tunnel_channel` stay the settings of
   each host.
-- Each AI gateway, with its address and its key. A gateway that you remove on
+- Each AI gateway, with its address, its key and its coding models. A host that
+  lacks coding models still takes the other settings. A gateway that you remove on
   `local` is removed on the host. A gateway that only the host has stays. See
   [AI gateways](ai-gateways.md).
 - The default decision model, after the AI gateways. A clear on `local` also
@@ -450,6 +451,9 @@ starts to rank each model that has no rank. It does not wait for the ranking,
 which runs in the background:
 
 - It asks about the models of `local` and of each ready host.
+- It never asks about a [model of an AI
+  gateway](ai-gateways.md#run-claude-code-on-a-model), whose rank is always
+  `local`.
 - The answer is `fast`, `balanced` or `frontier`. Only you can set `flagship`
   and `local`.
 - Three questions run at a time, and each has 60 seconds to answer.

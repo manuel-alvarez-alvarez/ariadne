@@ -1,8 +1,9 @@
 /**
  * The worktree browser in real layout, in Chromium and WebKit: what jsdom
  * cannot lay out. A request to open a file at a line range brings that range
- * into view inside the pane that scrolls, the walkthrough stands beside the
- * browser where there is room for both, and the expanded view keeps one size.
+ * into view inside the pane that scrolls, a step of the walkthrough brings its
+ * card there, a card in the diff is as wide as the part of the diff that shows,
+ * and the expanded view keeps one size.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -19,6 +20,40 @@ type WorktreeOpen = NonNullable<ComponentProps<typeof WorktreeBrowser>["open"]>
 
 const LINES = Array.from({ length: 300 }, (_, index) => `const line${index + 1} = ${index + 1}`)
 
+const LONG = `const long = "${"x".repeat(400)}"`
+const DIFF = [
+  "diff --git a/src/big.ts b/src/big.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/src/big.ts",
+  "@@ -0,0 +1,301 @@",
+  ...[LONG, ...LINES].map((line) => `+${line}`),
+  "",
+].join("\n")
+
+/** Tall cards, so a place that leaves one out is far off. */
+const PROSE = Array.from({ length: 12 }, () => "What the lines below do, and why.").join("\n\n")
+const aStep = (title: string, line: number, side: "old" | "new" = "new") => ({
+  title,
+  body: PROSE,
+  anchors: [{ path: "src/big.ts", start_line: line, end_line: line, side }],
+})
+const STEPS = [1, 120, 121, 250].map((line, index) => aStep(`Card ${index + 1}`, line))
+const COMMENT = {
+  id: "rc-1",
+  pull_request_id: "pull-1",
+  thread_id: "thread-1",
+  kind: "review_comment",
+  author_login: "ana",
+  author_is_bot: false,
+  body: `Why? ${"a long remark on the line above ".repeat(12)}`,
+  path: "src/big.ts",
+  line: 1,
+  created_at: "2026-12-28T10:00:00Z",
+  answered: false,
+  resolved: false,
+}
+
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
 }
@@ -27,11 +62,19 @@ function mount({
   open,
   width = 560,
   explained = false,
+  steps = STEPS,
+  diff = DIFF,
+  comments = async () => [COMMENT],
 }: {
   open?: WorktreeOpen
   width?: number
+  /** The change is of one long file, with an explanation and a review thread. */
   explained?: boolean
+  steps?: ReturnType<typeof aStep>[]
+  diff?: string
+  comments?: () => Promise<unknown[]>
 }) {
+  localStorage.clear()
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL((input as Request).url)
     if (url.pathname.endsWith("/tree")) {
@@ -39,7 +82,7 @@ function mount({
         base_sha: "b".repeat(40),
         head_sha: "a".repeat(40),
         entries: [
-          { path: "src/big.ts", kind: "file" },
+          { path: "src/big.ts", kind: "file", ...(explained && { change: "added" }) },
           { path: "src/small.ts", kind: "file" },
         ],
       })
@@ -53,8 +96,17 @@ function mount({
         head_sha: "a".repeat(40),
         session_id: "session-1",
         status: "done",
-        steps: [{ title: "One step", body: "What it does.", anchors: [] }],
+        steps,
         created_at: "2026-12-28T10:00:00Z",
+      })
+    }
+    if (url.pathname === "/v1/pull-requests") {
+      return json({ pull_requests: explained ? [{ id: "pull-1" }] : [], next_cursor: null })
+    }
+    if (url.pathname.endsWith("/comments")) return json(await comments())
+    if (url.pathname.endsWith("/diff")) {
+      return new Response(url.searchParams.has("stat") ? "" : diff, {
+        headers: { "content-type": "text/plain" },
       })
     }
     const path = url.searchParams.get("path")
@@ -104,21 +156,266 @@ it("brings the opened line range into view in the box that scrolls", async () =>
   expect(line.closest("[data-line]")?.hasAttribute("data-marked")).toBe(true)
 })
 
-it.each([
-  { width: 1000, place: "beside" },
-  { width: 560, place: "above" },
-])("stands the walkthrough $place the browser at $width px", async ({ width, place }) => {
-  mount({ width, explained: true, open: { path: "src/big.ts" } })
-
-  const pane = await screen.findByRole("region", { name: "Walkthrough" })
-  const tree = await screen.findByRole("navigation", { name: "Files of the change" })
-  const walk = pane.getBoundingClientRect()
-  const files = tree.getBoundingClientRect()
-  if (place === "beside") {
-    expect(walk.left).toBeGreaterThanOrEqual(files.right)
-  } else {
-    expect(walk.bottom).toBeLessThanOrEqual(files.top)
+it("brings the card of each step to the top of the box that scrolls", async () => {
+  mount({ explained: true })
+  await screen.findByRole("article", { name: "Card 1" })
+  const box = screen.getByTestId("box")
+  const top = (name: string) => {
+    const card = screen.queryByRole("article", { name })
+    return card ? card.getBoundingClientRect().top - box.getBoundingClientRect().top : undefined
   }
+
+  const visit = async (go: string, name: string) => {
+    fireEvent.click(screen.getByRole("button", { name: go }))
+    // The top of the card, less the padding of its block.
+    await expect.poll(() => top(name)).toBeGreaterThanOrEqual(-1)
+    await expect.poll(() => top(name)).toBeLessThan(16)
+  }
+  for (const name of ["Card 1", "Card 2", "Card 3", "Card 4"]) await visit("Next step", name)
+  for (const name of ["Card 3", "Card 2", "Card 1"]) await visit("Previous step", name)
+})
+
+it.each([
+  { width: 1000, wrap: false },
+  { width: 560, wrap: false },
+  { width: 560, wrap: true },
+])(
+  "keeps a card as wide as the diff that shows, at $width px with wrap $wrap",
+  async ({ width, wrap }) => {
+    mount({ explained: true, width })
+    const step = await screen.findByRole("article", { name: "Card 1" })
+    const thread = await screen.findByRole("region", { name: /Review thread/ })
+    const toggle = screen.getByRole("button", { name: "Wrap" })
+    if (toggle.getAttribute("aria-pressed") !== String(wrap)) fireEvent.click(toggle)
+    const scroller = document.querySelector(".cm-scroller") as HTMLElement
+    const gutters = document.querySelector(".cm-gutters") as HTMLElement
+    await expect.poll(() => scroller.scrollWidth > scroller.clientWidth).toBe(!wrap)
+
+    const inside = () => {
+      const frame = scroller.getBoundingClientRect()
+      return [step, thread].map((card) => {
+        const at = card.getBoundingClientRect()
+        const left = at.left - frame.left - gutters.offsetWidth
+        return left >= 0 && left < 20 && frame.right - at.right >= 0 && frame.right - at.right < 20
+      })
+    }
+    await expect.poll(inside).toEqual([true, true])
+    // A sideways scroll moves the code, and leaves the cards where they are.
+    scroller.scrollLeft = 300
+    await expect.poll(() => scroller.scrollLeft).toBe(wrap ? 0 : 300)
+    await expect.poll(inside).toEqual([true, true])
+    // The thread stands below its line and above the next: no text lies over another.
+    const line = (text: string) =>
+      [...document.querySelectorAll(".cm-line")]
+        .find((each) => each.textContent?.startsWith(text))
+        ?.getBoundingClientRect() as DOMRect
+    const at = thread.getBoundingClientRect()
+    expect(step.getBoundingClientRect().bottom).toBeLessThanOrEqual(line("const long").top)
+    expect(at.top).toBeGreaterThanOrEqual(line("const long").bottom)
+    expect(at.bottom).toBeLessThanOrEqual(line("const line1 =").top)
+  },
+)
+
+it("shows no walkthrough around the browser, in the panel and in the expanded view", async () => {
+  mount({ explained: true, width: 1000 })
+  await screen.findByRole("article", { name: "Card 1" })
+  const rect = (element: Element | null) => (element as Element).getBoundingClientRect()
+  const files = () => screen.getByRole("navigation", { name: "Files of the change" })
+  const toolbar = () => rect(screen.getByRole("group", { name: "Steps" }).closest(".flex-wrap"))
+  /** Every card and every title of a step is inside the editor. */
+  const strays = () =>
+    [...document.querySelectorAll("article, h3")].filter((each) => !each.closest(".cm-editor"))
+
+  const box = screen.getByTestId("box")
+  expect(strays()).toEqual([])
+  expect(files().offsetWidth).toBe(box.clientWidth)
+  // The gap of the browser alone is between the toolbar and the files.
+  expect(rect(files()).top - toolbar().bottom).toBeLessThanOrEqual(24)
+  const editor = document.querySelector(".cm-editor") as HTMLElement
+  // The border of the file on each side.
+  expect(editor.offsetWidth).toBe(box.clientWidth - 2)
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
+  const dialog = await screen.findByRole("dialog")
+  await within(dialog).findByRole("article", { name: "Card 1" })
+  await expect.poll(() => dialog.getAnimations().length).toBe(0)
+
+  expect(strays()).toEqual([])
+  const pane = rect(within(dialog).getByTestId("diff-scroll"))
+  expect(rect(files()).top - toolbar().bottom).toBeLessThanOrEqual(24)
+  expect(pane.top).toBe(rect(files()).top)
+  // The files and the diff take the width of the dialog, less its padding.
+  expect(rect(files()).left - rect(dialog).left).toBeLessThanOrEqual(24)
+  expect(rect(dialog).right - pane.right).toBeLessThanOrEqual(24)
+  expect(pane.left - rect(files()).right).toBeLessThanOrEqual(16)
+})
+
+/** Waits until the editor has measured and drawn: it does both in an animation frame. */
+async function frames(count = 4): Promise<void> {
+  for (let at = 0; at < count; at += 1) await new Promise(requestAnimationFrame)
+}
+
+/** The box of the line that starts with `text`, a deleted one included. */
+function lineBox(text: string): DOMRect {
+  const line = [...document.querySelectorAll(".cm-line, .cm-deletedLine")].find((each) =>
+    each.textContent?.startsWith(text),
+  )
+  if (!line) throw new Error(`no line ${text}`)
+  return line.getBoundingClientRect()
+}
+
+it("puts the card of a line that no hunk holds above the file, and brings it into view", async () => {
+  mount({ explained: true, steps: [aStep("Near", 200), aStep("Far", 900)] })
+  const far = await screen.findByRole("article", { name: "Far" })
+  const file = document.querySelector(".cm-editor")?.closest("section") as HTMLElement
+  expect(far.getBoundingClientRect().bottom).toBeLessThanOrEqual(file.getBoundingClientRect().top)
+  const box = screen.getByTestId("box")
+  const next = screen.getByRole("button", { name: "Next step" })
+  const offset = (name: string) => {
+    const card = screen.queryByRole("article", { name })
+    return card
+      ? Math.abs(card.getBoundingClientRect().top - box.getBoundingClientRect().top)
+      : Number.POSITIVE_INFINITY
+  }
+
+  fireEvent.click(next)
+  await expect.poll(() => offset("Near")).toBeLessThan(16)
+  fireEvent.click(next)
+  await expect.poll(() => offset("Far")).toBeLessThan(16)
+})
+
+it.each([
+  { where: "below the first line in view", lineOf: (first: number) => first + 2 },
+  { where: "just above the view", lineOf: (first: number) => first - 2 },
+  { where: "far above the view", lineOf: () => 3 },
+  { where: "above the file", lineOf: () => 900 },
+])("keeps the reader's place when a comment arrives late $where", async ({ lineOf }) => {
+  let answer: (comments: unknown[]) => void = () => {}
+  const comments = new Promise<unknown[]>((resolve) => {
+    answer = resolve
+  })
+  mount({ explained: true, steps: [aStep("Card", 1)], comments: () => comments })
+  await screen.findByRole("article", { name: "Card" })
+  const box = screen.getByTestId("box")
+  // A box is as far as its content lets it: the editor takes its height in a later frame.
+  await expect.poll(() => box.scrollHeight).toBeGreaterThan(4000)
+  await frames()
+  box.scrollTop = 2000
+  // The lines around the place are drawn, and the place is at rest.
+  const first = () => {
+    const top = box.getBoundingClientRect().top
+    return [...document.querySelectorAll(".cm-line")].find(
+      (line) => line.getBoundingClientRect().top >= top,
+    )
+  }
+  await expect.poll(() => first()?.textContent).toMatch(/^const line\d+ = /)
+  await frames()
+  const line = first() as Element
+  const text = line.textContent
+  const place = line.getBoundingClientRect().top
+  const at = Number(/^const line(\d+)/.exec(text ?? "")?.[1])
+
+  // Line 1 of the source is line 2 of the file.
+  const before = box.scrollHeight
+  answer([{ ...COMMENT, line: lineOf(at + 1) }])
+
+  // A thread far from the view takes its height with no element drawn.
+  await expect.poll(() => box.scrollHeight).toBeGreaterThan(before)
+  await frames()
+  expect(first()?.textContent).toBe(text)
+  expect(Math.abs((first()?.getBoundingClientRect().top ?? 0) - place)).toBeLessThanOrEqual(1)
+})
+
+it.each([{ wrap: true }, { wrap: false }])(
+  "puts a card between two deleted lines, each beside its number, with wrap $wrap",
+  async ({ wrap }) => {
+    const diff = [
+      "diff --git a/src/big.ts b/src/big.ts",
+      "--- a/src/big.ts",
+      "+++ b/src/big.ts",
+      "@@ -10,5 +10,3 @@",
+      " kept above",
+      `-gone one ${"long ".repeat(60)}`,
+      "-gone two",
+      "-gone three",
+      "+came instead",
+      " kept below",
+      "",
+    ].join("\n")
+    mount({
+      explained: true,
+      diff,
+      steps: [aStep("First", 11, "old"), aStep("Second", 12, "old")],
+      comments: async () => [],
+    })
+    const toggle = await screen.findByRole("button", { name: "Wrap" })
+    if (toggle.getAttribute("aria-pressed") !== String(wrap)) fireEvent.click(toggle)
+    await screen.findByRole("article", { name: "Second" })
+
+    const between = (name: string, before: string, after: string) => {
+      const card = screen.getByRole("article", { name }).getBoundingClientRect()
+      // The padding of the block alone is between the card and its line.
+      const gap = lineBox(after).top - card.bottom
+      return card.top >= lineBox(before).bottom && gap >= 0 && gap < 16
+    }
+    await expect.poll(() => between("First", "kept above", "gone one")).toBe(true)
+    await expect.poll(() => between("Second", "gone one", "gone two")).toBe(true)
+    const numberGaps = () =>
+      ["gone one", "gone two", "gone three"].map((text, index) => {
+        const number = document.querySelectorAll(".cm-deletedLineNumber")[index]
+        return Math.abs((number?.getBoundingClientRect().top ?? 0) - lineBox(text).top) <= 1
+      })
+    await expect.poll(numberGaps).toEqual([true, true, true])
+
+    const box = screen.getByTestId("box")
+    const next = screen.getByRole("button", { name: "Next step" })
+    for (const name of ["First", "Second"]) {
+      fireEvent.click(next)
+      await expect
+        .poll(() => {
+          const top = screen.getByRole("article", { name }).getBoundingClientRect().top
+          return Math.abs(top - box.getBoundingClientRect().top)
+        })
+        .toBeLessThan(16)
+    }
+  },
+)
+
+it("puts a step and a thread at the deleted line of the hunk among repeated lines", async () => {
+  const diff = [
+    "diff --git a/src/big.ts b/src/big.ts",
+    "--- a/src/big.ts",
+    "+++ b/src/big.ts",
+    "@@ -1,6 +1,7 @@",
+    ...[" a", " a", " a", "+a", " b", " c", " a"],
+    "@@ -13,4 +14,3 @@",
+    ...[" c", " a", " a", "-a"],
+    "",
+  ].join("\n")
+  mount({
+    explained: true,
+    diff,
+    steps: [aStep("Gone", 16, "old")],
+    comments: async () => [{ ...COMMENT, line: 16, side: "old" }],
+  })
+  const step = await screen.findByRole("article", { name: "Gone" })
+  const thread = await screen.findByRole("region", { name: /Review thread/ })
+  await frames()
+
+  const rect = (element: Element) => element.getBoundingClientRect()
+  const deleted = document.querySelectorAll(".cm-deletedLine")
+  expect(deleted).toHaveLength(1)
+  const line = rect(deleted[0] as Element)
+  // Old line 16 is the last row: line 15 is above the step, and the thread is below them all.
+  const above = rect([...document.querySelectorAll(".cm-line")].at(-1) as Element)
+  expect(rect(step).top).toBeGreaterThanOrEqual(above.bottom)
+  expect(line.top - rect(step).bottom).toBeGreaterThanOrEqual(0)
+  expect(line.top - rect(step).bottom).toBeLessThan(16)
+  expect(rect(thread).top - line.bottom).toBeGreaterThanOrEqual(0)
+  expect(rect(thread).top - line.bottom).toBeLessThan(16)
+  const number = document.querySelector(".cm-deletedLineNumber") as Element
+  expect(number.textContent).toBe("16")
+  expect(Math.abs(rect(number).top - line.top)).toBeLessThanOrEqual(1)
 })
 
 it("fills the window with the expanded view, whatever the length of the file", async () => {
