@@ -52,8 +52,17 @@ export function useRefreshAcpAgents() {
   const queryClient = useQueryClient()
   return useMutation({
     // Every host the screen reads, each on its own daemon.
-    mutationFn: (hosts: readonly Host[]) =>
-      Promise.all(hosts.map((host) => unwrap(api(host).POST("/v1/acp-agents/refresh")))),
+    // The other hosts go first: `local` ranks the unranked models that they
+    // list, so their probes must be over. It settles only once every host has
+    // answered, a failed one included, so the lists are read after the ranking.
+    mutationFn: async (hosts: readonly Host[]) => {
+      const refresh = (some: readonly Host[]) =>
+        Promise.allSettled(some.map((host) => unwrap(api(host).POST("/v1/acp-agents/refresh"))))
+      const others = await refresh(hosts.filter((host) => host !== LOCAL_HOST))
+      const local = await refresh(hosts.filter((host) => host === LOCAL_HOST))
+      const failed = [...others, ...local].find((result) => result.status === "rejected")
+      if (failed) throw failed.reason
+    },
     onSettled: (_result, _error, hosts) => {
       for (const host of hosts) {
         void queryClient.invalidateQueries({ queryKey: qk.agents.lists(host) })

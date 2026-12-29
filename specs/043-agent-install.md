@@ -282,7 +282,8 @@ Out:
 42. A version is newer when its three numbers, compared in order as numbers,
     are higher. A refresh downloads the index (007 rule 3), sets
     `upgrade_version`, and probes the installed agents and the custom entries.
-    It installs nothing.
+    It installs nothing. On `local`, it then ranks the unranked models (011,
+    rule 17a).
 43. The event `acp_agent_updated` carries the full `AcpAgentDto` after each
     change of an operation, a record or `upgrade_version`. Download progress
     sends at most one event each second. Reason: each open client gets every
