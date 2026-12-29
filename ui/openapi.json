@@ -5693,6 +5693,43 @@
         }
       }
     },
+    "/v1/sessions/{id}/console/login": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Start an agent login or retry the action blocked on login.",
+        "operationId": "console_login",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Login or retry accepted"
+          },
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/sessions/{id}/console/terminal": {
       "get": {
         "tags": [
@@ -8090,6 +8127,36 @@
           }
         }
       },
+      "AiModelInUseDto": {
+        "type": "object",
+        "description": "The model that the AI permission mode asks.",
+        "required": [
+          "gateway",
+          "model",
+          "source"
+        ],
+        "properties": {
+          "gateway": {
+            "type": "string",
+            "description": "The name of the AI gateway."
+          },
+          "model": {
+            "type": "string",
+            "description": "The id of the model on that gateway."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AiModelSource"
+          }
+        }
+      },
+      "AiModelSource": {
+        "type": "string",
+        "description": "Where the model that the AI permission mode asks comes from.",
+        "enum": [
+          "own",
+          "default"
+        ]
+      },
       "AiPermissionsState": {
         "type": "string",
         "description": "Whether the AI permission model can answer a request.",
@@ -8108,6 +8175,7 @@
           "deny_threshold",
           "gateway",
           "model",
+          "in_use",
           "state",
           "unavailable_reason"
         ],
@@ -8133,14 +8201,25 @@
               "string",
               "null"
             ],
-            "description": "The name of the AI gateway to ask; null where none is selected."
+            "description": "The AI gateway of the own selection; null where none is selected."
+          },
+          "in_use": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiModelInUseDto",
+                "description": "The model to ask: the own selection, or the default decision model\nwhere both `gateway` and `model` are null. Null where there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The id of the model to ask on that gateway; null where none is selected."
+            "description": "The model id of the own selection; null where none is selected."
           },
           "state": {
             "$ref": "#/components/schemas/AiPermissionsState"
@@ -9017,6 +9096,23 @@
         "properties": {
           "text": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConsoleLoginRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/sessions/{id}/console/login`.",
+        "required": [
+          "method_id"
+        ],
+        "properties": {
+          "method_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null retries the blocked action after an external login."
           }
         },
         "additionalProperties": false
@@ -12320,6 +12416,47 @@
           }
         }
       },
+      "LoginMethodDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "kind",
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command for the user to run on the session's host."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LoginMethodKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginMethodKind": {
+        "type": "string",
+        "enum": [
+          "agent",
+          "terminal"
+        ]
+      },
       "MaintenanceDto": {
         "type": "object",
         "description": "The worker's explicit maintenance hold and drain state.",
@@ -14732,6 +14869,21 @@
           }
         }
       },
+      "SessionLoginDto": {
+        "type": "object",
+        "description": "Login methods available to a blocked ACP session.",
+        "required": [
+          "methods"
+        ],
+        "properties": {
+          "methods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoginMethodDto"
+            }
+          }
+        }
+      },
       "SessionPageDto": {
         "type": "object",
         "description": "One page of `GET /v1/sessions`, newest activity first.",
@@ -14772,6 +14924,7 @@
         "description": "The state of the session a trajectory belongs to.",
         "required": [
           "status",
+          "login",
           "config_options",
           "usage",
           "commands",
@@ -14840,6 +14993,17 @@
           "host": {
             "type": "string",
             "description": "The host that runs the task of the session: `local` for a session\nwith no task, else the host name of the task (`GET /v1/hosts`)."
+          },
+          "login": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionLoginDto",
+                "description": "The agent's login methods while an ACP action is blocked."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mode": {
             "oneOf": [

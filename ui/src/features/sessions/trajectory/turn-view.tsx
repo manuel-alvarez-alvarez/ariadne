@@ -3,7 +3,8 @@
  * rules 41, 42, 55, 56 and 59):
  *
  * - a divider with the start of the turn as `HH:MM`, its duration once it
- *   ended, and how it ended where it did not end well;
+ *   ended, and how it ended where it did not end well, a refusal or a limit
+ *   included;
  * - the seat brief as one folded row, `System instructions · N lines`;
  * - the prompt, with its actor;
  * - the messages and the questions of the turn, whole, in turn order, with
@@ -39,6 +40,7 @@ import { type PermissionStep, useRequests } from "./live-request"
 import {
   type PermissionStep as AnsweredStep,
   answeredPermissions,
+  hasSummary,
   isNotice,
   NoticeLine,
   permissionOf,
@@ -56,7 +58,7 @@ import {
 } from "./row-folds"
 import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { runDiff, runLabel, segmentsOf } from "./run-summary"
-import { StepDetail } from "./step-detail"
+import { StepDetail, SummaryLine } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { GroupRow } from "./step-row"
 import { contentText, promptText, type StepPage } from "./store"
@@ -99,10 +101,21 @@ function clockTime(iso: string): string {
   return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")
 }
 
-const ENDINGS: Partial<Record<TurnDto["state"], { mark: string; word: string; tone: string }>> = {
+type Ending = { mark: string; word: string; tone: string }
+
+const ENDINGS: Partial<Record<TurnDto["state"], Ending>> = {
   failed: { mark: "✗", word: "failed", tone: "text-status-danger-fg" },
   cancelled: { mark: "⊘", word: "cancelled", tone: "text-muted-foreground" },
   interrupted: { mark: "⊘", word: "interrupted", tone: "text-muted-foreground" },
+}
+
+/** How a turn ended where it did not end well: its state, or a completed
+ * turn that stopped for a reason other than `end_turn`, such as a refusal. */
+function endingOf(turn: TurnDto): Ending | undefined {
+  if (turn.state === "completed" && turn.stop_reason && turn.stop_reason !== "end_turn") {
+    return { mark: "⚠", word: turn.stop_reason, tone: "text-status-warn-fg" }
+  }
+  return ENDINGS[turn.state]
 }
 
 /** True while a block is in view, once: a block out of view reads nothing. */
@@ -213,7 +226,7 @@ export const TurnView = memo(function TurnView({
   // with no segments opens to them.
   const read = open || page !== undefined
   const readAll = () => (derived ? onToggle(turn.id, open) : onEarlier(turn.id))
-  const ending = ENDINGS[turn.state]
+  const ending = endingOf(turn)
   const took = turn.ended_at ? elapsed(turn.started_at, turn.ended_at) : undefined
   return (
     <article
@@ -335,7 +348,11 @@ export const TurnView = memo(function TurnView({
         ))}
       {turn.notices.filter(isNotice).map((step) => (
         <div key={step.id} data-item={`notice:${step.id}`}>
-          <NoticeLine step={step} />
+          {step.type === "compaction" && hasSummary(step) ? (
+            <SummaryLine host={host} step={step} />
+          ) : (
+            <NoticeLine step={step} />
+          )}
         </div>
       ))}
       {turn.attention_more > 0 ? (
@@ -684,7 +701,11 @@ function RunView({
         .map((step) => (
           <div key={step.id} data-item={`notice:${step.id}`}>
             {isNotice(step) ? (
-              <NoticeLine step={step} />
+              step.type === "compaction" && hasSummary(step) ? (
+                <SummaryLine host={host} step={step} />
+              ) : (
+                <NoticeLine step={step} />
+              )
             ) : (
               <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
             )}

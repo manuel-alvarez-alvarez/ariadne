@@ -254,6 +254,77 @@ it("shows one plan line above the input while a plan has an open entry, and a fi
   expect(within(finished).getByRole("button").textContent).toBe("Plan 3/3·done")
 })
 
+it("shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn()
+  const plan = aPlan(turn.id, [], {
+    variant: "markdown",
+    markdown: "# Ship the parser\n\nRead the code first.",
+    path: "/w/P.md",
+  })
+  const { source } = renderConsole(aSnapshot([turn], { plans: [plan] }))
+
+  const above = () =>
+    screen.queryAllByRole("region", { name: "Plan" }).filter((one) => !transcript().contains(one))
+  const [section] = above()
+  const line = within(section as HTMLElement).getByRole("button", { expanded: false })
+  expect(line.textContent).toBe("Plan·Ship the parser")
+  expect(screen.queryByText("Read the code first.")).toBeNull()
+
+  await user.click(line)
+  const text = within(section as HTMLElement).getByText("Read the code first.", { exact: false })
+  expect(text).toBeTruthy()
+  expect(within(section as HTMLElement).queryByRole("list", { name: "Plan entries" })).toBeNull()
+  // The text has no scroll box of its own, is set in the prose font, and is no wider than 100 characters.
+  const body = (section as HTMLElement).querySelector("div.font-sans") as HTMLElement
+  expect(body.className).toContain("overflow-hidden")
+  expect(body.className).not.toContain("overflow-y-auto")
+  expect(body.querySelector(".max-w-\\[100ch\\]")).not.toBeNull()
+  expect(section?.className).toContain("max-h-[50%]")
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        {
+          op: "plan_upsert",
+          plan: aPlan(turn.id, [], {
+            variant: "markdown",
+            plan_id: plan.plan_id,
+            markdown: "# Ship the lexer\n\nWrite the tests first.",
+            path: "/w/P.md",
+          }),
+        },
+      ]),
+    ),
+  )
+  const [later] = above()
+  expect(within(later as HTMLElement).getByRole("button").textContent).toBe("Plan·Ship the lexer")
+  expect(screen.queryByText("Read the code first.")).toBeNull()
+  expect(
+    within(later as HTMLElement).getByText("Write the tests first.", { exact: false }),
+  ).toBeTruthy()
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(3, [
+        {
+          op: "plan_upsert",
+          plan: aPlan(turn.id, [], {
+            variant: "markdown",
+            plan_id: plan.plan_id,
+            markdown: "# Ship the lexer",
+            path: "/w/P.md",
+            removed: true,
+          }),
+        },
+      ]),
+    ),
+  )
+  expect(above()).toHaveLength(0)
+})
+
 it("shows the state and the clock in row 1, and the seat, the host, the model, the mode, the context, the tokens and the cost in row 2", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const snapshot = aSnapshot([
@@ -1125,6 +1196,32 @@ it("shows the warnings and the compaction of a closed turn from its notices, and
   const find = within(field.closest("search") as HTMLElement)
   fireEvent.change(field, { target: { value: "Rate limited" } })
   expect(find.getByRole("status").textContent).toBe("1 of 1")
+})
+
+it("opens the summary of a finished compaction from its line, and keeps a line with no summary plain", async () => {
+  const turn = aTurn()
+  const compaction = aCompaction(turn.id)
+  renderConsole(aSnapshot([{ ...turn, steps: [], notices: [compaction] }]))
+
+  const drawn = article(turn)
+  const line = within(drawn).getByRole("button", { name: "Compacted the context" })
+  expect(line.getAttribute("aria-expanded")).toBe("false")
+  expect(line.querySelectorAll(".lucide-chevron-right")).toHaveLength(1)
+  fireEvent.click(line)
+  expect(line.getAttribute("aria-expanded")).toBe("true")
+  expect(line.querySelectorAll(".lucide-chevron-down")).toHaveLength(1)
+  within(drawn).getByText("The summary")
+})
+
+it("keeps the line of a compaction with no summary plain, with no button", async () => {
+  const turn = aTurn()
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [], notices: [{ ...aCompaction(turn.id), summary: [] }] }]),
+  )
+
+  const drawn = article(turn)
+  within(drawn).getByText("Compacted the context")
+  expect(within(drawn).queryByRole("button", { name: "Compacted the context" })).toBeNull()
 })
 
 it("counts the notices of a turn that its notices do not hold in one row, which opens the steps of the turn", async () => {

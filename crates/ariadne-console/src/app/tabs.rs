@@ -122,6 +122,14 @@ impl App {
             .find(|subagent| subagent.subagent_id == id)
     }
 
+    /// The id of the subagent of the tab on the screen, where it runs now
+    /// and permits cancel (008, rule 70). `None` in `main`.
+    pub(super) fn cancellable_subagent(&self) -> Option<String> {
+        self.shown_subagent()
+            .filter(|subagent| subagent.can_cancel && runs(subagent))
+            .map(|subagent| subagent.subagent_id.clone())
+    }
+
     /// Whether the session has a tab for the lane `lane`.
     pub(super) fn has_tab(&self, lane: &str) -> bool {
         self.view.as_ref().is_some_and(|view| {

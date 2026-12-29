@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use ariadne_store::Store;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// A daemon request together with the agent response, if one exists.
 #[derive(Debug, Clone)]
@@ -92,12 +92,38 @@ impl RecoveryHistory {
             .unwrap_or(0)
     }
 
-    /// A prompt whose response still needs runtime processing.
+    /// Recreate the setup sequence without sending an earlier login again.
+    /// A call that was retried after login now has the retry's answer.
+    pub(crate) fn setup_requests(&self) -> VecDeque<RecoveredRequest> {
+        let mut setup: VecDeque<RecoveredRequest> = VecDeque::new();
+        for request in &self.requests {
+            match request.message["method"].as_str() {
+                Some("session/prompt") => break,
+                Some("authenticate") => continue,
+                _ => {}
+            }
+            if setup.back().is_some_and(|previous| {
+                previous
+                    .response
+                    .as_ref()
+                    .is_some_and(|response| response["error"]["code"] == -32000)
+                    && previous.message["method"] == request.message["method"]
+                    && previous.message["params"] == request.message["params"]
+            }) {
+                setup.pop_back();
+            }
+            setup.push_back(request.clone());
+        }
+        setup
+    }
+
+    /// The latest prompt may be a retry of one that was refused for login.
+    /// Only this attempt can still need runtime processing.
     pub fn pending_prompt(&self) -> Option<&RecoveredRequest> {
-        self.requests.iter().rev().find(|request| {
-            request.message["method"] == "session/prompt"
-                && (request.response.is_none() || !request.response_processed)
-        })
+        self.requests
+            .iter()
+            .rfind(|request| request.message["method"] == "session/prompt")
+            .filter(|request| !request.response_processed)
     }
 }
 
@@ -203,5 +229,56 @@ impl RelayEffects {
             self.processed(effect.seq).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn recovery_uses_the_retried_setup_and_does_not_restore_a_completed_prompt() {
+        let refused = json!({"error":{"code":-32000,"message":"Authentication required"}});
+        let recovery = RecoveryHistory {
+            requests: [
+                ("initialize", json!({"result":{"protocolVersion":1}}), true),
+                ("session/new", refused.clone(), false),
+                ("authenticate", json!({"result":{}}), true),
+                (
+                    "session/new",
+                    json!({"result":{"sessionId":"opened"}}),
+                    true,
+                ),
+                ("session/prompt", refused, false),
+                (
+                    "session/prompt",
+                    json!({"result":{"stopReason":"end_turn"}}),
+                    true,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (method, response, response_processed))| {
+                let seq = index as i64 + 1;
+                RecoveredRequest {
+                    input_seq: seq,
+                    message: json!({"id":seq,"method":method}),
+                    response: Some(response),
+                    response_processed,
+                    response_seq: Some(seq as u64),
+                }
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let setup = recovery.setup_requests();
+        assert_eq!(setup.len(), 2);
+        assert_eq!(setup[0].message["method"], "initialize");
+        assert_eq!(
+            setup[1].response.as_ref().unwrap()["result"]["sessionId"],
+            "opened"
+        );
+        assert!(recovery.pending_prompt().is_none());
     }
 }

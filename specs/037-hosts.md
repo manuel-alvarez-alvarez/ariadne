@@ -288,7 +288,9 @@ picker, the Hosts screen and one stream per host — is spec
     `enabled`, `allow_threshold`, `deny_threshold`, `gateway` and `model`,
     with a `null` for a gateway or a model that is not selected. They go after
     the AI gateways (rule 145), so the host has the gateway that they name. A
-    status event that changes none of the five pushes nothing. A host that
+    status event that changes none of the five pushes nothing. A host that is
+    on already is sent no `enabled: true`. It takes the rest, and it is
+    `unavailable` where the model cannot answer there. A host that is off and
     cannot reach the model refuses `enabled: true` with a 422 (spec 022, rule
     9). That is a failed push: its reason is a problem of the host, the host
     keeps the settings it had, and the push is tried again as rule 25 states.
@@ -1689,6 +1691,9 @@ picker, the Hosts screen and one stream per host — is spec
   too (`host_sync.rs::the_whole_ai_choice_reaches_the_host_after_its_gateway`),
   and a refused choice is reported and tried again
   (`host_sync.rs::a_host_that_refuses_the_ai_choice_reports_it_and_is_tried_again`).
+  A host that is on takes a choice that cannot answer there
+  (`host_sync.rs::a_host_that_is_on_takes_a_selection_cleared_with_no_default`,
+  `::a_host_that_is_on_takes_a_clear_to_a_default_that_cannot_answer`).
 
 - Rule 17
   (`host_queries.rs::a_named_host_answers_from_its_own_daemon_and_local_from_this_one`,
