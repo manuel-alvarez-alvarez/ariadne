@@ -21,6 +21,7 @@ export const CONSOLE_KEYS: readonly KeyGroup[] = [
     keys: [
       { keys: "Enter", what: "send the prompt" },
       { keys: "Shift+Enter", what: "add a line" },
+      { keys: "⌘Enter", what: "send now: during a turn, steer it or interrupt it" },
       { keys: "↑ ↓", what: "box rows, then prompt history; the draft comes back" },
       { keys: "Esc", what: "cancel the running turn; idle and empty, go to the transcript" },
       { keys: "/", what: "open the slash commands" },

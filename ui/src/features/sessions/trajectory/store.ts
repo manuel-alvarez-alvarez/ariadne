@@ -52,6 +52,8 @@ interface QueuedPrompt {
   text: string
   /** The newest turn id when it was sent: only a newer turn holds it. */
   after: string
+  /** Sent to the running turn, which can take it as a message of its own. */
+  now: boolean
 }
 
 export interface TrajectoryState {
@@ -76,7 +78,7 @@ export interface TrajectoryState {
   queued: QueuedPrompt[]
   /** The entries of the daemon's queue seen: each takes one prompt away, once. */
   adopted: string[]
-  /** The turns that took a queued prompt away: each echo takes one prompt, once. */
+  /** The turns and messages that took a queued prompt away: each echo takes one prompt, once. */
   echoed: string[]
 }
 
@@ -233,9 +235,29 @@ export function addStepPage(
   return { ...state, pages: { ...state.pages, [turnId]: { steps, earlier: page.earlier_steps } } }
 }
 
-export function queuePrompt(state: TrajectoryState, text: string, id: string): TrajectoryState {
+/**
+ * Show a sent prompt as queued. One sent `now` can reach the running turn as a
+ * message of it: each message already there is another send's.
+ */
+export function queuePrompt(
+  state: TrajectoryState,
+  text: string,
+  id: string,
+  now = false,
+): TrajectoryState {
   const after = state.turns.at(-1)?.id ?? ""
-  return { ...state, queued: [...state.queued, { id, text, after }] }
+  const echoed = now
+    ? [...new Set([...state.echoed, ...state.turns.flatMap(sentIntoTurn).map((step) => step.id)])]
+    : state.echoed
+  return { ...state, queued: [...state.queued, { id, text, after, now }], echoed }
+}
+
+/** The messages the user sent into a turn while it ran (021, rule 28), oldest first. */
+export function sentIntoTurn(turn: TurnDto) {
+  const messages = new Map<string, Extract<StepDto, { type: "message" }>>()
+  for (const step of [...turn.shown, ...turn.steps])
+    if (step.type === "message" && step.source === "console") messages.set(step.id, step)
+  return [...messages.values()].sort(byId)
 }
 
 /**
@@ -341,15 +363,27 @@ function adopt(state: TrajectoryState): TrajectoryState {
 /**
  * A queued prompt leaves the queue once a newer console turn holds its text:
  * the text as it was submitted, else the prompt's content where a daemon
- * sends no submitted text. Each turn takes one prompt, once: the turns that
- * took one are kept, so a later revision does not take a second prompt of
- * the same text with them.
+ * sends no submitted text. A prompt sent `now` also leaves once a message of
+ * the user in the running turn holds its text. Each turn and message takes one
+ * prompt, once: the ones that took one are kept, so a later revision does not
+ * take a second prompt of the same text with them.
  */
 function echo(state: TrajectoryState): TrajectoryState {
   if (state.queued.length === 0) return state
   const taken = new Set(state.echoed)
   const echoed = [...state.echoed]
   const queued = state.queued.filter((one) => {
+    const message = one.now
+      ? state.turns
+          .filter((turn) => turn.id >= one.after)
+          .flatMap(sentIntoTurn)
+          .find((step) => !taken.has(step.id) && contentText(step.content) === one.text)
+      : undefined
+    if (message) {
+      taken.add(message.id)
+      echoed.push(message.id)
+      return false
+    }
     const turn = state.turns.find(
       (turn) =>
         turn.id > one.after &&

@@ -6,38 +6,23 @@
 
 import type { TurnDto } from "@/api"
 
-import { promptText } from "./store"
+import { contentText, promptText, sentIntoTurn } from "./store"
 
 /** The prompts typed at a console in `turns`, oldest first: a daemon prompt is not one. */
 export function typedPrompts(turns: readonly TurnDto[]): string[] {
   const prompts: string[] = []
   for (const turn of turns) {
     const prompt = turn.prompt
-    if (!prompt || (prompt.source ?? "console") !== "console") continue
-    const text = promptText(prompt)
-    if (text.length > 0) prompts.push(text)
-  }
-  return prompts
-}
-
-/**
- * The history of the console: the prompts the turns hold, then the prompts
- * sent here that no turn holds yet. A sent prompt joins once it is sent and
- * leaves once the prompts the turns hold end with it.
- */
-export function withSent(typed: readonly string[], sent: readonly string[]): string[] {
-  let confirmed = 0
-  for (let count = sent.length; count >= 0; count -= 1) {
-    const head = sent.slice(0, count)
-    if (
-      head.length <= typed.length &&
-      head.every((one, at) => one === typed[typed.length - head.length + at])
-    ) {
-      confirmed = count
-      break
+    if (prompt && (prompt.source ?? "console") === "console") {
+      const text = promptText(prompt)
+      if (text.length > 0) prompts.push(text)
+    }
+    for (const message of sentIntoTurn(turn)) {
+      const text = contentText(message.content)
+      if (text.length > 0) prompts.push(text)
     }
   }
-  return [...typed, ...sent.slice(confirmed)]
+  return prompts
 }
 
 /** Where the caret of a box stands: on its first visual row, on its last, or both. */

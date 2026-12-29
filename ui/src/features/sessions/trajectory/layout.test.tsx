@@ -319,6 +319,8 @@ it("draws the description and the hint of a command at the full muted colour", (
       onKeyDown={() => {}}
       onPick={() => {}}
       onSend={() => {}}
+      sendNow={undefined}
+      onSendNow={() => {}}
       onStop={() => {}}
     />,
   )

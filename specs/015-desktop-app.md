@@ -543,6 +543,36 @@ Out: the daemon endpoints themselves (012).
     `::draws no card of the session it left when its question read lands late`,
     `::says the session waits for the user while a question is open`,
     `ui/src/features/sessions/console/form-questions.test.ts::reads each field of the schema with its choices as the agent wrote them`).
+22g. During a turn, Enter queues the message (rule 22), and ⌘Enter or
+    Ctrl+Enter sends the draft now: the post carries `delivery: "now"`
+    (008, rule 12). A button beside Send does the same. It reads what the
+    session's `send_now` says: `steer`, or `interrupt and send` for
+    `interrupt`. Its title names the action and the chord. In a narrow console
+    its words are cut, and the input and each control stay inside
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the composer's controls inside the console during a turn, at every width`). Between turns there is no button,
+    and the chord sends as Enter does. With a blank draft, neither sends
+    anything, and no queued message goes again. While a permission waits, the
+    chord does what Enter does. While the suggestion list shows, the chord
+    completes the command as Enter does (rule 23c). The Retry of a refused
+    message (rule 22d) queues it
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::queues on Enter during a turn, and sends now on %s+Enter`,
+    `::names the send-now button after %s during a turn, and sends now on a click`,
+    `::shows no send-now button between turns, and Control+Enter then sends as Enter does`,
+    `::sends nothing now from an empty draft, and never a queued message again`,
+    `::answers a pending permission on Control+Enter as on Enter`,
+    `::completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing`,
+    `::queues the Retry of a refused message that was sent now`).
+22h. A message sent into the running turn (021, rule 28) shows as a `User`
+    message at its place in the turn, where the agent took it, and never as
+    the agent's. Its queued block leaves once that message holds its text; a
+    message of the same text that was already there does not remove the block. The
+    input's prompt history holds it, and each sent prompt once, also where a
+    message sent now overtakes a queued one
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a steered message as the user's where the agent took it, and drops its queued block`,
+    `::keeps the queued block of a message sent now until its own echo, not an older one`,
+    `::leaves a steered message with no text out of the prompt history`,
+    `::recalls each prompt once after one sent now overtakes a queued one`,
+    `::keeps the answer of a turn of no segments that holds a steered message`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream
