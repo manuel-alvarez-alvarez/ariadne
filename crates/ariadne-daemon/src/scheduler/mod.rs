@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use ariadne_core::{GoalStatus, PromptKind, Seat};
-use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
+use ariadne_store::{AgentSession, SessionFilter, Store, TaskCleanup, TaskFilter};
 
 use crate::launcher::Launcher;
 use crate::sleep::SleepInhibitor;
@@ -578,9 +578,14 @@ impl Scheduler {
     }
 
     /// Reconcile every goal, and queue every task of the active ones for the
-    /// full pass.
+    /// full pass, with each task without a local goal that has work left.
     async fn queue_tasks(&mut self) {
-        match self.store.tasks_without_local_goals().await {
+        let settings = self.launcher.cfg.live_settings();
+        let wanted = TaskCleanup {
+            worktrees: settings.delete_merged_worktrees,
+            branch: settings.delete_merged_worktrees && settings.delete_merged_branches,
+        };
+        match self.store.tasks_without_local_goals(wanted).await {
             Ok(tasks) => {
                 for task in tasks {
                     self.starts.queue(Rank::of_task(&task), Item::Task(task.id));

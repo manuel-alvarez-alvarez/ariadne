@@ -1246,6 +1246,17 @@ impl Store {
         .await?)
     }
 
+    /// The ids of the tasks that depend on `task_id`, in id order. A join
+    /// with `task_index` would make SQLite read the whole view.
+    pub async fn task_dependents(&self, task_id: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT task_id FROM task_dependencies WHERE depends_on_task_id = ? ORDER BY task_id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
     /// True when every dependency of the task is finished.
     pub async fn task_dependencies_merged(&self, task_id: &str) -> Result<bool> {
         let unmerged: i64 = sqlx::query_scalar(
