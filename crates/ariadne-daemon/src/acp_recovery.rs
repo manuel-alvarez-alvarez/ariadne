@@ -92,6 +92,18 @@ impl RecoveryHistory {
             .unwrap_or(0)
     }
 
+    /// The text of each message sent into a turn, by the id of its request.
+    pub(crate) fn steered(&self) -> HashMap<String, String> {
+        self.requests
+            .iter()
+            .filter(|request| request.message["method"] == "_session/steering")
+            .filter_map(|request| {
+                let text = request.message.pointer("/params/prompt/0/text")?.as_str()?;
+                Some((request.message["id"].to_string(), text.to_string()))
+            })
+            .collect()
+    }
+
     /// A prompt whose response still needs runtime processing.
     pub fn pending_prompt(&self) -> Option<&RecoveredRequest> {
         self.requests.iter().rev().find(|request| {

@@ -26,6 +26,7 @@ struct StubState {
     pid_file: PathBuf,
     options: Vec<Value>,
     prompts: VecDeque<Value>,
+    steers: VecDeque<Value>,
     permissions: usize,
     elicitations: usize,
     writer: Option<WriterChild>,
@@ -147,6 +148,12 @@ fn main() {
         .cloned()
         .unwrap_or_default()
         .into();
+    let steers = script
+        .get("steers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into();
 
     let mut state = StubState {
         script,
@@ -154,6 +161,7 @@ fn main() {
         pid_file,
         options,
         prompts,
+        steers,
         permissions: 0,
         elicitations: 0,
         writer,
@@ -495,8 +503,29 @@ impl StubState {
             if message.get("method").and_then(Value::as_str) == Some("session/cancel") {
                 return true;
             }
+            if message.get("method").and_then(Value::as_str) == Some("_session/steering") {
+                self.answer_steer(&message);
+            }
         }
         false
+    }
+
+    /// Answer one `_session/steering` with the next entry of `steers`: its
+    /// `before` updates, its `result` or its `error`, then its `after`
+    /// updates. An entry with neither answer gets none.
+    fn answer_steer(&mut self, request: &Value) {
+        let sid = self.session_id();
+        let steer = self.steers.pop_front().unwrap_or_default();
+        let updates = |key: &str| steer[key].as_array().cloned().unwrap_or_default();
+        send_updates(&sid, &updates("before"));
+        for key in ["result", "error"] {
+            if let Some(answer) = steer.get(key) {
+                let mut response = json!({"jsonrpc": "2.0", "id": request["id"]});
+                response[key] = answer.clone();
+                send(&response);
+            }
+        }
+        send_updates(&sid, &updates("after"));
     }
 
     fn claim_writer(&self, session: &str, resumed: bool) -> Result<(), Failure> {
@@ -581,6 +610,9 @@ impl StubState {
                 );
                 if let Some(info) = self.script.get("agent_info") {
                     initialized.insert("agentInfo".into(), info.clone());
+                }
+                if let Some(meta) = self.script.get("initialize_meta") {
+                    initialized.insert("_meta".into(), meta.clone());
                 }
                 Ok(Value::Object(initialized))
             }

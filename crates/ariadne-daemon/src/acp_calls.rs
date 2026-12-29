@@ -23,6 +23,14 @@ use serde_json::Value;
 #[serde(transparent)]
 pub(crate) struct PromptTurn(pub(crate) Value);
 
+/// `_session/steering`: a message for the turn that runs (021, rule 26).
+///
+/// An extension of the adapters, so the SDK has no type for it.
+#[derive(Debug, Clone, Serialize, Deserialize, agent_client_protocol::JsonRpcRequest)]
+#[request(method = "_session/steering", response = Value)]
+#[serde(transparent)]
+pub(crate) struct Steer(pub(crate) Value);
+
 /// Send `request` and wait for its answer.
 ///
 /// `method` names the call in the error: the SDK's carries the JSON-RPC code

@@ -298,7 +298,10 @@ where
                         .send_no_content(
                             http::Method::POST,
                             &format!("/v1/sessions/{id}/console/input"),
-                            Some(&ConsoleInputRequest { text }),
+                            Some(&ConsoleInputRequest {
+                                text,
+                                delivery: Default::default(),
+                            }),
                         )
                         .await?;
                 }

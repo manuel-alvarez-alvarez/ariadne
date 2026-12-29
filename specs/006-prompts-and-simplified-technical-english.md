@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -317,8 +317,10 @@ they describe (003, 030) — what a skill is (017), and the switch itself
 15. One entry follows per kept event, oldest first, each under its own
     marker: a `user_prompt_submit` whole under `user` where its source is
     `console`, and folded to its first six lines with a count of the rest
-    under `daemon` where its source is `daemon`; an `agent_message` whole
-    under `agent`; a `plan` as a checklist, headed by how many of its entries
+    under `daemon` where its source is `daemon`; a `user_message` (021, rule
+    26) whole under `user`
+    (`handoff.rs::a_message_sent_into_a_turn_is_the_users`); an `agent_message`
+    whole under `agent`; a `plan` as a checklist, headed by how many of its entries
     are complete; a paired `pre_tool_use` and `post_tool_use` as the head
     line of the call — the command, the path, the
     pattern, or the title — then its output and its diff, read from the

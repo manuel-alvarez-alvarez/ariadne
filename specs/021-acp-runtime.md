@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-11
+updated: 2026-12-29
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -19,6 +19,7 @@ tests:
   - crates/ariadne-daemon/tests/it/subagents.rs
   - crates/ariadne-daemon/src/acp_subagents.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
+  - crates/ariadne-daemon/tests/it/send_now.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
   - crates/ariadne-daemon/src/acp.rs
   - crates/ariadne-daemon/src/http/console.rs
@@ -440,7 +441,8 @@ it leaves nothing to delete.
 10. After a turn ends the agent stays up and the runtime keeps serving it.
    Everything the daemon says to the agent after the launch — a scheduler
    nudge, a review briefing, a post — is a `session/prompt`, sent
-   at once between turns and queued in order behind a running one. Console
+   at once between turns and queued in order behind a running one. Only
+   console input that asks for `now` leaves that order (rule 26). Console
    input (008) arrives the same way, except that a pending permission question takes it as
    the answer (rule 9): only a person's input selects a console choice.
    The step briefing of a column with `session:` goes to the session of the
@@ -675,7 +677,8 @@ it leaves nothing to delete.
     - The session row keeps a display state, which
       `Store::session_display_state` reads:
       `{mode {current_id, available}, config_options, title,
-      cost {amount, currency}, commands}`. Each mode, option and command is
+      cost {amount, currency}, commands, steering}`. Rule 26 sets
+      `steering`. Each mode, option and command is
       the ACP JSON. The state is in the store, so it survives a daemon
       restart. `Store::reported_display_state` reads it as none where the
       current launch has reported none, so a reader tells an empty report
@@ -721,8 +724,55 @@ it leaves nothing to delete.
       an earlier release has none and gets no call, because a relay
       reconnect repeats the setup that the relay recorded.
     - No other agent gets this call.
+26. Console input with `delivery: "now"` (008 rule 12) reaches a turn that
+    runs. The adapters take it through the extension `_session/steering`.
+    - The runtime reads `_meta.steering.supported` from the `initialize`
+      result. Only `true` turns steering on. The display state keeps the
+      value as `steering`, so a relay reconnect reads the last one.
+    - An agent that steers gets `_session/steering` with
+      `{sessionId, prompt, _meta: {steering: {idleBehavior:
+      "promptRequired"}}}`. `prompt` is the text alone, with no seat brief.
+      One request is out at a time, so the messages keep their order.
+    - The outcome `injected` or `startedNewTurn` stores the message as
+      `user_message` with `{session_id, content, text, source: "console"}`.
+      The run of text before it ends first (rule 6). The runtime stores it
+      before it reads the agent's next message. This event is the one record
+      of the message: a live `user_message_chunk` that echoes it is dropped.
+    - The outcome `promptRequired` makes the message the next prompt.
+    - The outcome `failed`, another outcome or another error makes the
+      message the next prompt, and stores a `notice` of severity `warning`.
+    - The error `-32601` turns steering off for the session. The runtime
+      then interrupts, for this message and each later one.
+    - To interrupt, the runtime cancels the turn (rule 8) and makes the
+      message the next prompt. An agent without steering is always
+      interrupted.
+    - A message that waits as the next prompt goes out before every queued
+      prompt. Several such messages keep the order they were sent in.
+    - A turn that ends with a request still out waits for its answer up to
+      `Timeouts::steering_answer` (5 seconds), before its `stop`. No answer
+      counts as `failed`.
+    - A relay reconnect during the turn stores each steered message once and
+      in its place. A message that the agent did not take goes to the queue.
+      The queue itself does not survive a daemon restart.
+    - A step briefing, a post, news and a scheduler nudge never steer.
 
 ## Acceptance criteria
+
+- Rule 26, steering: the capability, the request, one stored message in its
+  place and one turn
+  (`crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`).
+- Rule 26, the other answers: `promptRequired`
+  (`::a_message_that_needs_a_prompt_is_sent_as_the_next_one`); a refusal and
+  its notice (`::a_message_the_agent_refuses_heads_the_queue_with_a_notice`);
+  `-32601` (`::an_agent_that_does_not_know_steering_is_interrupted_from_then_on`);
+  no answer (`::a_message_with_no_answer_heads_the_queue_after_the_turn`).
+- Rule 26, interrupt: `::an_agent_without_steering_is_interrupted`.
+- Rule 26, what stays queued or normal:
+  `::a_message_sent_now_between_turns_is_a_normal_prompt`,
+  `::queued_input_and_daemon_prompts_never_steer`,
+  `::text_sent_now_answers_a_pending_permission`.
+- Rule 26, a relay reconnect:
+  `::a_reconnect_keeps_a_steered_message_once_and_in_its_place`.
 
 - `initialize` advertises plans, notices and compaction
   (`ariadne-daemon::acp::tests::initialize_tells_the_agent_what_the_daemon_supports`).

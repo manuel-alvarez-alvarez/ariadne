@@ -14,7 +14,7 @@
 //! vocabulary, which is what moves a session's status, attention and internal
 //! id.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -35,12 +35,13 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 
 use ariadne_api::events::{AgentEventDto, IngestEventRequest, PermissionReplyDto};
+use ariadne_api::sessions::InputDelivery;
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
 use ariadne_core::{PermissionMode, PromptKind, TokenUsage};
 use ariadne_store::{PullRequestTold, Store};
 
-use crate::acp_calls::PromptTurn;
+use crate::acp_calls::{PromptTurn, Steer};
 use crate::acp_questions::{QUESTION_EVENT, QUESTION_RESOLVED_EVENT, Questions};
 use crate::acp_subagents::{CancelEligibility, SUBAGENT_UPDATE, Subagents};
 use crate::acp_transport::{PromptWrites, witnessed_pipes};
@@ -794,6 +795,8 @@ struct RunningAgent {
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
     prompts: mpsc::UnboundedSender<Prompt>,
+    /// Console input to deliver to the turn that runs (021, rule 26).
+    now: mpsc::UnboundedSender<Prompt>,
     switches: mpsc::UnboundedSender<ConfigSwitch>,
     /// The deliveries in `prompts` that the driver has not taken off yet, by
     /// [`Delivery::key`]. A scheduler pass hands every unstamped message and
@@ -897,6 +900,8 @@ struct DriverIo {
     task_id: Option<String>,
     subagents: Subagents,
     reports: Followers,
+    /// Console input to deliver to the turn that runs.
+    now: mpsc::UnboundedReceiver<Prompt>,
 }
 
 impl AcpRuntime {
@@ -1579,24 +1584,41 @@ impl AcpRuntime {
     }
 
     /// Hand the running agent console input. A pending permission consumes it
-    /// as an option answer; otherwise it becomes a prompt as before.
+    /// as an option answer; otherwise it becomes a prompt. With
+    /// [`InputDelivery::Now`], a turn that runs gets it at once (021, rule
+    /// 26). Between turns it is a prompt like any other.
     ///
     /// Errs where there is nobody here to hear it: no agent runs for this
     /// session.
-    pub(crate) fn send_input(&self, session_id: &str, text: String) -> Result<()> {
-        let (prompts, permission) = {
+    pub(crate) async fn send_input(
+        &self,
+        session_id: &str,
+        text: String,
+        delivery: InputDelivery,
+    ) -> Result<()> {
+        let (prompts, now, turn, permission) = {
             let running = self.inner.running.lock().expect("acp registry lock");
             let agent = running
                 .get(session_id)
                 .ok_or_else(|| anyhow!("no ACP agent is running for session {session_id}"))?;
-            (agent.prompts.clone(), agent.permission.clone())
+            (
+                agent.prompts.clone(),
+                agent.now.clone(),
+                agent.turn.clone(),
+                agent.permission.clone(),
+            )
         };
-        if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
+        let reply = permission.lock().expect("ACP permission lock").take();
+        if let Some(reply) = reply {
             return reply.send(text).map_err(|_| {
                 anyhow!("the ACP agent for session {session_id} is no longer waiting")
             });
         }
-        prompts
+        // A turn that ends before the driver takes the message leaves it to
+        // go out as the next prompt.
+        let to_turn = delivery == InputDelivery::Now && turn.lock().await.running;
+        let queue = if to_turn { now } else { prompts };
+        queue
             .send(Prompt {
                 text,
                 source: PromptSource::Console,
@@ -1604,6 +1626,23 @@ impl AcpRuntime {
                 kind: None,
             })
             .map_err(|_| anyhow!("the ACP agent for session {session_id} is no longer listening"))
+    }
+
+    /// Queue console input that an earlier daemon sent into the turn and the
+    /// agent did not take.
+    fn requeue(&self, session_id: &str, launch_id: &str, text: &str) {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        if let Some(agent) = running
+            .get(session_id)
+            .filter(|agent| agent.launch_id == launch_id)
+        {
+            let _ = agent.prompts.send(Prompt {
+                text: text.to_string(),
+                source: PromptSource::Console,
+                delivery: None,
+                kind: None,
+            });
+        }
     }
 
     /// Whether the session's agent waits on a permission answer now, so
@@ -1922,6 +1961,7 @@ impl AcpRuntime {
         let (stop, stopped) = oneshot::channel();
         let (reaped, ended) = oneshot::channel();
         let (prompts, queued) = mpsc::unbounded_channel();
+        let (now, sent_now) = mpsc::unbounded_channel();
         let (switches, pending_switches) = mpsc::unbounded_channel();
         let reports: Followers = Arc::default();
         let permission = Arc::new(Mutex::new(None));
@@ -1955,6 +1995,7 @@ impl AcpRuntime {
                     launch_id: launch.launch_id.clone(),
                     stop,
                     prompts,
+                    now,
                     switches,
                     queued_messages: HashSet::new(),
                     permission: permission.clone(),
@@ -1986,6 +2027,7 @@ impl AcpRuntime {
                         task_id,
                         subagents,
                         reports,
+                        now: sent_now,
                     },
                     stopped,
                     queued,
@@ -2384,6 +2426,35 @@ impl AcpRuntime {
                     },
                     agent_client_protocol::on_receive_notification!(),
                 )
+                .on_receive_notification(
+                    async |steered: RecoveredSteering, _cx| {
+                        let RecoveredSteering(steered) = steered;
+                        let Some(effects) = &effects else {
+                            return Ok(());
+                        };
+                        let mut sink = incoming.sink.clone();
+                        sink.effect = effects.take("_ariadne/steered", &steered);
+                        let outcome = match steered["response"].get("error") {
+                            Some(error) if error["code"] == -32601 => SteerOutcome::Unsupported,
+                            _ => SteerOutcome::of(Ok(steered["response"]["result"].clone())),
+                        };
+                        let session = incoming.turn.lock().await.agent_session.clone();
+                        let session = session.unwrap_or_default();
+                        let text = steered["text"].as_str().unwrap_or_default();
+                        record_steering(&sink, &incoming.turn, &session, text, outcome).await;
+                        // The turn it was sent into is not over, so the
+                        // earlier daemon never sent it as a prompt.
+                        if outcome != SteerOutcome::Taken {
+                            sink.runtime
+                                .requeue(&sink.session_id, &sink.launch_id, text);
+                        }
+                        if let Some(effect) = &sink.effect {
+                            effects.processed(effect.seq).await?;
+                        }
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
                 .on_receive_request(
                     async |request: RawPermissionRequest, responder, _cx| {
                         let mut incoming = incoming.clone();
@@ -2448,6 +2519,8 @@ impl AcpRuntime {
                         closing.clone(),
                         turn_ended.clone(),
                     );
+                    rpc.questions = questions.clone();
+                    rpc.now = io.now;
                     rpc.effects = effects.clone();
                     rpc.reconnected = recovery.is_some();
                     rpc.default_mode = launch.default_mode;
@@ -3122,6 +3195,15 @@ struct Rpc {
     closing: Arc<AtomicBool>,
     /// Told each time a turn's `stop` has been recorded.
     turn_ended: Arc<Notify>,
+    /// The questions the agent waits on, which an interrupt cancels.
+    questions: Questions,
+    /// Console input to deliver to the turn that runs (rule 26).
+    now: mpsc::UnboundedReceiver<Prompt>,
+    /// The messages sent now that no turn took: the next prompts, before
+    /// every queued one, in the order they were sent.
+    first: VecDeque<Prompt>,
+    /// Whether the agent takes `_session/steering`.
+    steering: bool,
     /// This launch's turn reports; nobody listening costs nothing.
     reports: Followers,
     /// The agent message whose prompt is going out.
@@ -3170,6 +3252,10 @@ impl Rpc {
             transcript: None,
             closing,
             turn_ended,
+            questions: Questions::default(),
+            now: mpsc::unbounded_channel().1,
+            first: VecDeque::new(),
+            steering: false,
             reports,
             in_flight: MessageInFlight::default(),
             seat_brief: None,
@@ -3195,7 +3281,238 @@ impl Rpc {
             .await
             .with_context(|| format!("ACP {method} failed"))
     }
+
+    /// Learn whether the agent steers: what this launch recorded, else what
+    /// `initialize` said. A relay reconnect repeats the recorded
+    /// `initialize`, which an agent that refused steering has disproved.
+    async fn learn_steering(&mut self, initialized: &v1::InitializeResponse) {
+        let recorded = self
+            .sink
+            .runtime
+            .inner
+            .store
+            .session_display_state(&self.sink.session_id)
+            .await
+            .ok()
+            .and_then(|state| state.steering);
+        match recorded {
+            Some(steering) => self.steering = steering,
+            None => self.set_steering(steering_supported(initialized)).await,
+        }
+    }
+
+    async fn set_steering(&mut self, steering: bool) {
+        self.steering = steering;
+        let session_id = self.sink.agent_session.get().cloned();
+        self.sink
+            .update_display(&json!(session_id), &["steering"], |state| {
+                state.steering = Some(steering);
+            })
+            .await;
+    }
+
+    /// Deliver a message to the turn that runs. An agent that steers gets it
+    /// as `_session/steering`, and the answer comes back for
+    /// [`Self::settle_steering`]. Any other agent has its turn cancelled, and
+    /// the message is the next prompt.
+    async fn deliver_now(&mut self, session_id: &str, prompt: Prompt) -> Result<Option<Steering>> {
+        if !self.steering {
+            self.interrupt_for(prompt).await?;
+            return Ok(None);
+        }
+        let sent = self.connection.send_request(Steer(json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": prompt.text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        })));
+        let request_id = serde_json::to_value(sent.id())?;
+        let (tell, answer) = oneshot::channel();
+        let (mut sink, turn) = (self.sink.clone(), self.turn.clone());
+        let effects = self.effects.clone();
+        let (session, text) = (session_id.to_string(), prompt.text.clone());
+        // The dispatch loop waits for this callback, so the message is
+        // stored between what the agent said before it and after it.
+        sent.on_receiving_result(move |result| async move {
+            // The turn ended and stopped waiting: the message is queued.
+            if tell.is_closed() {
+                return Ok(());
+            }
+            let outcome = SteerOutcome::of(result);
+            sink.effect = effects
+                .as_ref()
+                .and_then(|effects| effects.response(&request_id));
+            record_steering(&sink, &turn, &session, &text, outcome).await;
+            if let (Some(effects), Some(effect)) = (&effects, &sink.effect) {
+                effects.processed(effect.seq).await?;
+            }
+            let _ = tell.send(outcome);
+            Ok(())
+        })?;
+        Ok(Some(Steering { prompt, answer }))
+    }
+
+    /// Cancel the turn that runs, and make `prompt` the next one.
+    async fn interrupt_for(&mut self, prompt: Prompt) -> Result<()> {
+        self.first.push_back(prompt);
+        if self.outbound.cancel(&self.turn).await? {
+            self.questions.cancel_all();
+        }
+        Ok(())
+    }
+
+    /// Act on what the agent did with a message. `in_turn` says whether the
+    /// turn it was sent into still runs.
+    async fn settle_steering(
+        &mut self,
+        prompt: Prompt,
+        outcome: SteerOutcome,
+        in_turn: bool,
+    ) -> Result<()> {
+        match outcome {
+            SteerOutcome::Taken => {}
+            SteerOutcome::PromptRequired | SteerOutcome::Refused => self.first.push_back(prompt),
+            SteerOutcome::Unsupported => {
+                self.set_steering(false).await;
+                if in_turn {
+                    self.interrupt_for(prompt).await?;
+                } else {
+                    self.first.push_back(prompt);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Wait for the answer to a message whose turn has ended, no longer than
+    /// [`Timeouts::steering_answer`]. No answer is a refusal.
+    async fn finish_steering(&mut self, session_id: &str, steering: Steering) -> Result<()> {
+        let Steering { prompt, answer } = steering;
+        let grace = self.sink.runtime.inner.timeouts.steering_answer;
+        let outcome = match tokio::time::timeout(grace, answer).await {
+            Ok(Ok(outcome)) => outcome,
+            _ => {
+                // No output frame stands behind this record, so it takes no
+                // place among the records of one.
+                let sink = EventSink {
+                    effect: None,
+                    ..self.sink.clone()
+                };
+                let outcome = SteerOutcome::Refused;
+                record_steering(&sink, &self.turn, session_id, &prompt.text, outcome).await;
+                outcome
+            }
+        };
+        self.settle_steering(prompt, outcome, false).await
+    }
+
+    /// The next prompt: a message sent now, then the queue. None once the
+    /// console side is gone.
+    async fn next_prompt(
+        first: &mut VecDeque<Prompt>,
+        now: &mut mpsc::UnboundedReceiver<Prompt>,
+        queued: &mut mpsc::UnboundedReceiver<Prompt>,
+    ) -> Option<Prompt> {
+        if let Some(prompt) = first.pop_front() {
+            return Some(prompt);
+        }
+        tokio::select! {
+            biased;
+            Some(prompt) = now.recv() => Some(prompt),
+            prompt = queued.recv() => prompt,
+        }
+    }
 }
+
+/// A message the agent was asked to take into its turn, and the answer it
+/// owes.
+struct Steering {
+    prompt: Prompt,
+    answer: oneshot::Receiver<SteerOutcome>,
+}
+
+/// What an agent did with a message sent into its turn (rule 26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SteerOutcome {
+    /// `injected` or `startedNewTurn`: the agent has the message.
+    Taken,
+    /// `promptRequired`: no turn could take it, and it must be a prompt.
+    PromptRequired,
+    /// The agent does not know the method.
+    Unsupported,
+    /// `failed`, another outcome or another error.
+    Refused,
+}
+
+impl SteerOutcome {
+    fn of(result: Result<Value, agent_client_protocol::Error>) -> Self {
+        match result {
+            Ok(result) => match result["outcome"].as_str() {
+                Some("injected" | "startedNewTurn") => Self::Taken,
+                Some("promptRequired") => Self::PromptRequired,
+                _ => Self::Refused,
+            },
+            Err(error) if i32::from(error.code) == -32601 => Self::Unsupported,
+            Err(_) => Self::Refused,
+        }
+    }
+}
+
+/// Whether `initialize` says the agent takes `_session/steering`.
+fn steering_supported(initialized: &v1::InitializeResponse) -> bool {
+    initialized
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("steering"))
+        .and_then(|steering| steering.get("supported"))
+        == Some(&Value::Bool(true))
+}
+
+/// Store what became of a message sent into a turn: the message where the
+/// agent took it, a notice where it refused it. The run of text the agent
+/// was writing ends first, so the record stands where it happened.
+///
+/// This is the one record of a steered message. An adapter may also echo it
+/// as a live `user_message_chunk`, which the runtime drops.
+async fn record_steering(
+    sink: &EventSink,
+    turn: &tokio::sync::Mutex<Turn>,
+    session_id: &str,
+    text: &str,
+    outcome: SteerOutcome,
+) {
+    let (kind, payload) = match outcome {
+        SteerOutcome::Taken => (
+            "user_message",
+            json!({
+                "session_id": session_id,
+                "content": stored_content(&[json!({"type": "text", "text": text})]),
+                "text": text,
+                "source": PromptSource::Console.as_str(),
+            }),
+        ),
+        SteerOutcome::Refused => (
+            "notice",
+            json!({
+                "session_id": session_id,
+                "severity": "warning",
+                "title": "The agent did not take the message in its turn",
+                "description": "The message is first in the queue.",
+            }),
+        ),
+        SteerOutcome::PromptRequired | SteerOutcome::Unsupported => return,
+    };
+    let mut turn = turn.lock().await;
+    if let Some((kind, payload)) = turn.end_text() {
+        sink.emit(kind, payload).await;
+    }
+    sink.emit(kind, payload).await;
+}
+
+/// The answer to a message that an earlier daemon sent into the turn, as
+/// `relay_bridge` hands it to this one: `{text, response}`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
+#[notification(method = "_ariadne/steered")]
+struct RecoveredSteering(Value);
 
 /// Everything the handling of one incoming ACP message needs, owned rather
 /// than borrowed: the SDK's handlers outlive any one call, so this is cloned
@@ -4221,6 +4538,7 @@ async fn run_protocol(
     let mut setup = session_setup(rpc, cwd, config, &initialized).await?;
     let session_id = setup.session_id;
     let _ = rpc.sink.agent_session.set(session_id.clone());
+    rpc.learn_steering(&initialized).await;
     let (homes, internal, cwd_owned) = (
         rpc.sink.runtime.inner.transcripts.clone(),
         session_id.clone(),
@@ -4368,7 +4686,8 @@ async fn run_protocol(
 /// `prompts` for this loop to come back around, and is sent the moment it
 /// does. Only one turn is ever in flight — `prompt_once` does not return
 /// until the agent's response does — so nothing here is sent while another
-/// `session/prompt` is outstanding. A prompt that carries an agent message
+/// `session/prompt` is outstanding. A message sent now that no turn took goes
+/// out before the queue (rule 26). A prompt that carries an agent message
 /// is claimed before it goes out, and skipped where the claim fails.
 async fn serve_with_input(
     rpc: &mut Rpc,
@@ -4419,7 +4738,7 @@ async fn serve_with_input(
                     None => switches_open = false,
                 }
             }
-            prompt = prompts.recv(), if console_open && !closing.load(Ordering::SeqCst) => {
+            prompt = Rpc::next_prompt(&mut rpc.first, &mut rpc.now, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
                     Some(prompt) => {
                         if !claim_message(rpc, &prompt).await {
@@ -5209,9 +5528,29 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         tokio::pin!(request);
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // One message at a time goes into the turn, so they keep their order.
+        let mut steering: Option<Steering> = None;
+        let closing = rpc.closing.clone();
         let response = loop {
             tokio::select! {
                 response = &mut request => break response,
+                Some(prompt) = rpc.now.recv(),
+                    if steering.is_none() && !closing.load(Ordering::SeqCst) =>
+                {
+                    steering = rpc.deliver_now(session_id, prompt).await?;
+                }
+                answer = async {
+                    match &mut steering {
+                        Some(steering) => (&mut steering.answer).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    // No answer means the connection is gone, and the
+                    // prompt's own error follows.
+                    if let (Some(Steering { prompt, .. }), Ok(outcome)) = (steering.take(), answer) {
+                        rpc.settle_steering(prompt, outcome, true).await?;
+                    }
+                }
                 _ = ticks.tick(), if reading.is_some() => {
                     if let Some(usage) = transcript_usage(reading.as_ref()).await {
                         sink.record_usage(usage).await;
@@ -5219,6 +5558,11 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                 }
             }
         };
+        // The message belongs to this turn, so its record comes before the
+        // turn's `stop`.
+        if let Some(steering) = steering.filter(|_| response.is_ok()) {
+            rpc.finish_steering(session_id, steering).await?;
+        }
         rpc.sink.effect = rpc
             .effects
             .as_ref()
@@ -5758,6 +6102,10 @@ async fn relay_bridge(
                 .collect()
         })
         .unwrap_or_default();
+    let steered = recovery
+        .as_ref()
+        .map(|history| history.steered())
+        .unwrap_or_default();
     let mut pending = recovery
         .as_ref()
         .and_then(|history| history.pending_prompt())
@@ -5822,6 +6170,10 @@ async fn relay_bridge(
                         if message.get("method").is_none() && let Some(id) = message.get("id") {
                             let key = id.to_string();
                             if let Some(sdk_id) = ids.remove(&key) { message["id"] = sdk_id; }
+                            else if let Some(text) = steered.get(&key) {
+                                message = json!({"jsonrpc": "2.0", "method": "_ariadne/steered",
+                                    "params": {"text": text, "response": message}});
+                            }
                             else if old_responses.contains(&key) { continue; }
                         }
                         effects.track(&frame, &message)?;

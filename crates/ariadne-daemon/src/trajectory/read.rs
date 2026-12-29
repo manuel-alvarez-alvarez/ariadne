@@ -182,6 +182,7 @@ fn scratch(session_id: &str) -> Fold {
             agent: String::new(),
             model: None,
             effort: None,
+            send_now: Default::default(),
         },
     )
 }
@@ -192,6 +193,7 @@ const OPENS_TURN: &[&str] = &[
     "agent_thought_chunk",
     "agent_message",
     "agent_thought",
+    "user_message",
     "pre_tool_use",
     "tool_call_update",
     "post_tool_use",

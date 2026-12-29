@@ -127,6 +127,10 @@ pub struct Timeouts {
     /// result does. The agent is killed when the turn stops, or when this
     /// runs out, whichever comes first.
     pub turn_end_grace: Duration,
+    /// How long a turn that ended waits for the agent to answer a message
+    /// sent into it (021, rule 26). An agent that never answers would
+    /// otherwise hold every later prompt.
+    pub steering_answer: Duration,
     /// How long one discovery ACP exchange and its OpenCode delete may each
     /// take.
     pub probe: Duration,
@@ -239,6 +243,7 @@ impl Default for Timeouts {
             shutdown_drain: Duration::from_secs(10),
             cancel_grace: Duration::from_secs(5),
             turn_end_grace: Duration::from_secs(30),
+            steering_answer: Duration::from_secs(5),
             probe: Duration::from_secs(5),
             registry_download: Duration::from_secs(30),
             agent_download_stall: Duration::from_secs(30),
