@@ -444,6 +444,13 @@ does that (031).
 | No match | a dim line that says so |
 | Keys | Up, Down, Tab completes, Enter sends, Esc closes |
 
+### Attachments (rule 75)
+
+The `@` list takes the place and the marks of the slash command list. Each
+attachment of the draft is one dim row above the input box, `image` or `file`
+and its name, with a row that names Ctrl-R. A word names the kind, so no new
+glyph takes a meaning. The pick takes the accent colour, as in the queue.
+
 ### Command palette and session selector
 
 Not built (section 7). The `?` overlay lists every key; `ariadne session ls`

@@ -10,6 +10,7 @@
 //! is the session's routes as its host.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -29,8 +30,9 @@ use ariadne_api::events::AgentEventDto;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
-    InputDelivery, MoveQueuedMessageRequest, QuestionDto, SessionDto, SetSessionConfigRequest,
+    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleFilesDto, ConsoleInputRequest,
+    ConsoleLoginRequest, InputAttachment, InputDelivery, MoveQueuedMessageRequest, QuestionDto,
+    SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
@@ -270,6 +272,19 @@ struct Posts<'a> {
 
 impl Host for Posts<'_> {
     async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
+        self.send_attached(text, Vec::new(), delivery).await
+    }
+
+    fn attaches(&self) -> bool {
+        true
+    }
+
+    async fn send_attached(
+        &self,
+        text: String,
+        attachments: Vec<InputAttachment>,
+        delivery: InputDelivery,
+    ) -> Result<(), String> {
         self.client
             .send_no_content(
                 http::Method::POST,
@@ -277,11 +292,24 @@ impl Host for Posts<'_> {
                 Some(&ConsoleInputRequest {
                     text,
                     delivery,
-                    attachments: Vec::new(),
+                    attachments,
                 }),
             )
             .await
             .map_err(|e| e.human())
+    }
+
+    async fn files(&self, query: &str) -> Result<Vec<String>, String> {
+        let query = serde_urlencoded::to_string([("query", query)]).map_err(|e| e.to_string())?;
+        self.client
+            .get_json::<ConsoleFilesDto>(&format!("/v1/sessions/{}/console/files?{query}", self.id))
+            .await
+            .map(|files| files.paths)
+            .map_err(|e| e.human())
+    }
+
+    async fn image(&self, path: &str) -> Result<InputAttachment, String> {
+        image(path).await
     }
 
     async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
@@ -494,6 +522,35 @@ impl Host for Posts<'_> {
     }
 }
 
+/// The image file at `path` on this machine, `~/` being the home of the user.
+async fn image(path: &str) -> Result<InputAttachment, String> {
+    let unread = |error: std::io::Error| format!("cannot read {path}: {error}");
+    let file = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
+    };
+    // A pipe or a device would hold the console for as long as it gives bytes.
+    if !tokio::fs::metadata(&file).await.map_err(unread)?.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    let subtype = match file
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "jpeg",
+        Some("gif") => "gif",
+        Some("webp") => "webp",
+        _ => "png",
+    };
+    let bytes = tokio::fs::read(&file).await.map_err(unread)?;
+    Ok(InputAttachment::Image {
+        mime_type: format!("image/{subtype}"),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
 /// The sequence that puts `text` on the terminal's clipboard: OSC 52, which
 /// reaches the clipboard of the machine the terminal runs on, over SSH too.
 fn osc52(text: &str) -> String {
@@ -689,6 +746,27 @@ mod tests {
             },
             "turns": [], "has_older": false, "subagents": [], "plans": []
         })
+    }
+
+    #[tokio::test]
+    async fn an_image_file_is_read_as_an_image_attachment() {
+        let dir = std::env::temp_dir().join(format!("ariadne-image-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shot.JPG");
+        std::fs::write(&path, b"abc").unwrap();
+
+        let read = image(path.to_str().unwrap()).await;
+        let directory = image(dir.to_str().unwrap()).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(
+            read,
+            Ok(InputAttachment::Image {
+                mime_type: "image/jpeg".into(),
+                data: "YWJj".into(),
+            })
+        );
+        assert!(directory.is_err(), "{directory:?}");
     }
 
     #[tokio::test]

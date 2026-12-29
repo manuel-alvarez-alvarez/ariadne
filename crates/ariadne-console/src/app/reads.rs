@@ -20,6 +20,8 @@ pub(super) enum Read {
     Lane(Lane, Result<LaneRead, String>),
     Detail(String, bool, Box<Result<ToolCallDetailDto, String>>),
     Questions(Result<Vec<QuestionDto>, String>),
+    /// The paths of the `@` completion.
+    Files(Result<Vec<String>, String>),
     LoginReport(Result<Option<LoginReport>, String>),
 }
 
@@ -37,6 +39,7 @@ enum Asked {
     Lane(Lane),
     Detail(String, bool),
     Questions,
+    Files,
     LoginReport,
 }
 
@@ -48,6 +51,7 @@ impl Read {
             Read::Lane(lane, _) => Asked::Lane(lane.clone()),
             Read::Detail(step, raw, _) => Asked::Detail(step.clone(), *raw),
             Read::Questions(_) => Asked::Questions,
+            Read::Files(_) => Asked::Files,
             Read::LoginReport(_) => Asked::LoginReport,
         }
     }
@@ -117,6 +121,11 @@ impl<'a> Reads<'a> {
         if app.wants_questions() {
             self.push(Asked::Questions, async move {
                 Read::Questions(host.questions().await)
+            });
+        }
+        if let Some(query) = app.wants_files() {
+            self.push(Asked::Files, async move {
+                Read::Files(host.files(&query).await)
             });
         }
         if app.wants_login_report() {
@@ -207,6 +216,12 @@ impl App {
             Read::Detail(step, raw, detail) => self.detail_read(step, raw, *detail),
             Read::Questions(Ok(questions)) => self.questions_read(questions),
             Read::LoginReport(report) => self.login_report_read(report),
+            Read::Files(Ok(paths)) => {
+                self.files = Some(paths);
+                self.suggested = 0;
+                self.scrolled.set(0);
+            }
+            Read::Files(Err(reason)) => self.say(&reason),
             Read::Questions(Err(reason)) => {
                 self.question_failures += 1;
                 self.asked_questions.clear();

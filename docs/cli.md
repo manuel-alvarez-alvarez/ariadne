@@ -445,6 +445,24 @@ Press Ctrl-Q to change the queue.
 The console refuses a change to a message that already went out, and reads the
 queue again.
 
+### Images and files
+
+Type `@` to list the paths of the working directory of the session. The text
+after `@` filters them. Up and Down select a path, Enter attaches it, and
+Escape closes the list. Tab on a directory lists what it holds.
+
+To attach an image, paste its path, or drag the file onto the terminal. You can
+also type the path and press Ctrl-V. The image is a `png`, `jpg`, `gif` or
+`webp` file on the machine of your terminal. Where the agent takes no images,
+the console says so and keeps the path as text.
+
+Each attachment shows as a row above the input box. Press Ctrl-R, select a row,
+and press `d` to remove it. Send the message with its text: a message of
+attachments alone is not sent. A refused message stays in the box with its
+attachments.
+
+The daemon terminal route attaches nothing.
+
 ### Agent slash commands
 
 When an agent supplies slash commands, type `/` at the start of the input box

@@ -327,6 +327,51 @@ impl Input {
         )
     }
 
+    /// The word that ends at the cursor: its row, its start and its text.
+    pub(super) fn word_before_cursor(&self) -> (usize, usize, String) {
+        let line = &self.lines[self.row][..self.column];
+        let start = line
+            .iter()
+            .rposition(|character| character.is_whitespace())
+            .map_or(0, |at| at + 1);
+        (self.row, start, line[start..].iter().collect())
+    }
+
+    /// The path that ends at the cursor, or at the spaces before it, as
+    /// typed, and where it starts: quoted, or a word whose spaces each have
+    /// a backslash.
+    pub(super) fn path_before_cursor(&self) -> Option<(usize, String)> {
+        let line = &self.lines[self.row][..self.column];
+        let end = line.iter().rposition(|c| !c.is_whitespace())? + 1;
+        let quote = line[end - 1];
+        let start = match matches!(quote, '\'' | '"') {
+            true => line[..end - 1].iter().rposition(|c| *c == quote)?,
+            false => {
+                let mut at = end;
+                while at > 0 {
+                    if !line[at - 1].is_whitespace() {
+                        at -= 1;
+                    } else if at >= 2 && line[at - 2] == '\\' {
+                        at -= 2;
+                    } else {
+                        break;
+                    }
+                }
+                at
+            }
+        };
+        Some((start, line[start..end].iter().collect()))
+    }
+
+    /// Write `text` over the row of the cursor from `start` to the cursor.
+    pub(super) fn replace_before(&mut self, start: usize, text: &str) {
+        let written: Vec<char> = text.chars().collect();
+        let length = written.len();
+        self.lines[self.row].splice(start..self.column, written);
+        self.column = start + length;
+        self.vertical_column = None;
+    }
+
     /// Write `word` over the first word of the box, with a space after it
     /// where `space` is set, and put the cursor after both.
     pub(super) fn complete(&mut self, word: &str, space: bool) {

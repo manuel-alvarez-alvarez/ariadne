@@ -195,6 +195,12 @@ impl App {
         ));
         let queue_rows = queued.len() as u16;
         let below = below + queue_rows;
+        let mut attached = self.attached_lines(width);
+        attached.truncate(usize::from(
+            area.height.saturating_sub(below + plan_rows + 1),
+        ));
+        let attached_rows = attached.len() as u16;
+        let below = below + attached_rows;
         let room = area
             .height
             .saturating_sub(below + plan_rows)
@@ -222,6 +228,7 @@ impl App {
         let plan_area = next(plan_rows);
         let choices_area = next(choice_rows);
         let queue_area = next(queue_rows);
+        let attached_area = next(attached_rows);
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
@@ -257,6 +264,7 @@ impl App {
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
         frame.render_widget(Paragraph::new(Text::from(choices)), choices_area);
         frame.render_widget(Paragraph::new(Text::from(queued)), queue_area);
+        frame.render_widget(Paragraph::new(Text::from(attached)), attached_area);
         self.draw_suggestions(frame, suggestions_area);
         self.input.draw(
             frame,
@@ -1358,6 +1366,9 @@ impl App {
             && let Some((_, tabs)) = keys.iter_mut().find(|(zone, _)| *zone == "Tabs")
         {
             tabs.push(("ctrl-x", "in a subagent tab, cancel it"));
+        }
+        if self.attaches {
+            keys.insert(2, ("Attachments", self.attach_keys()));
         }
         let groups = keys
             .iter()

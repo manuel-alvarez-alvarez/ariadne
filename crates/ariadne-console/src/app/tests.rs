@@ -14,7 +14,9 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
-use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionAction, QuestionDto};
+use ariadne_api::sessions::{
+    AnswerQuestionRequest, InputAttachment, InputDelivery, QuestionAction, QuestionDto,
+};
 use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TrajectorySnapshotDto};
 
@@ -253,9 +255,51 @@ struct Stub {
     raw_fails: bool,
     /// The queue the session holds.
     queue: Arc<Mutex<Vec<QueuedMessageDto>>>,
+    /// Whether the host takes attachments.
+    attaches: bool,
+    /// The paths of the working directory.
+    files: Vec<String>,
+    /// Each prompt sent with attachments.
+    attached: AttachedPrompts,
 }
 
+type AttachedPrompts = Arc<Mutex<Vec<(String, Vec<InputAttachment>)>>>;
+
 impl Host for Stub {
+    fn attaches(&self) -> bool {
+        self.attaches
+    }
+
+    async fn send_attached(
+        &self,
+        text: String,
+        attachments: Vec<InputAttachment>,
+        _: InputDelivery,
+    ) -> Result<(), String> {
+        self.attached.lock().unwrap().push((text, attachments));
+        match self.refuses {
+            true => Err("the agent of this session takes no images".into()),
+            false => Ok(()),
+        }
+    }
+
+    async fn files(&self, query: &str) -> Result<Vec<String>, String> {
+        Ok(self
+            .files
+            .iter()
+            .filter(|path| path.contains(query))
+            .cloned()
+            .collect())
+    }
+
+    /// Each path that ends in `shot.png` is an image.
+    async fn image(&self, path: &str) -> Result<InputAttachment, String> {
+        match path.ends_with("shot.png") {
+            true => Ok(png(path)),
+            false => Err(format!("cannot read {path}")),
+        }
+    }
+
     async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
         let mut queue = self.queue.lock().unwrap();
         match queue.iter().position(|message| message.id == id) {
@@ -11709,4 +11753,218 @@ async fn a_failure_read_by_a_poll_under_way_ends_the_sent_notice() {
         0,
         "{screen:#?}"
     );
+}
+
+/// The attachment the stub reads from the image file at `path`.
+fn png(path: &str) -> InputAttachment {
+    InputAttachment::Image {
+        mime_type: "image/png".into(),
+        data: path.into(),
+    }
+}
+
+fn file(path: &str) -> InputAttachment {
+    InputAttachment::File { path: path.into() }
+}
+
+/// A host of a session whose working directory holds three paths.
+fn attaching() -> Stub {
+    Stub {
+        attaches: true,
+        files: vec!["src/".into(), "src/main.rs".into(), "README.md".into()],
+        ..Stub::default()
+    }
+}
+
+fn capable(image: bool) -> Frame {
+    let mut snapshot = snapshot(1, vec![]);
+    snapshot.session.prompt_capabilities.image = image;
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+fn typing(text: &str) -> Vec<TermEvent> {
+    text.chars()
+        .map(|character| key(KeyCode::Char(character)))
+        .collect()
+}
+
+fn paste(text: &str) -> TermEvent {
+    TermEvent::Paste(text.into())
+}
+
+/// The screen after `events` on a session whose agent takes images or not.
+async fn attach_run(stub: &mut Stub, image: bool, events: Vec<TermEvent>) -> (App, Vec<String>) {
+    let mut app = App::new("s1");
+    let screen = run(&mut app, stub, vec![capable(image)], events).await;
+    (app, screen)
+}
+
+fn shows(screen: &[String], text: &str) -> bool {
+    screen.iter().any(|row| row.contains(text))
+}
+
+#[tokio::test]
+async fn an_at_sign_lists_the_paths_of_the_working_directory() {
+    let mut stub = attaching();
+
+    let (_, screen) = attach_run(&mut stub, true, typing("read @ma")).await;
+
+    assert!(shows(&screen, "❯ src/main.rs"), "{screen:#?}");
+    assert!(!shows(&screen, "README.md"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_picked_path_goes_with_the_message_as_a_file() {
+    let mut stub = attaching();
+    let mut events = typing("read @ma");
+    events.push(key(KeyCode::Enter));
+    events.extend(typing("now"));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [(
+            "read @src/main.rs now".to_string(),
+            vec![file("src/main.rs")]
+        )]
+    );
+}
+
+#[tokio::test]
+async fn tab_on_a_directory_completes_into_it() {
+    let mut stub = attaching();
+    let mut events = typing("@sr");
+    events.push(key(KeyCode::Tab));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "@src/");
+    assert!(shows(&screen, "src/main.rs"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_pasted_or_typed_image_path_goes_with_the_message_as_an_image() {
+    for mut events in [
+        vec![paste("/tmp/My\\ shot.png ")],
+        vec![paste("'/tmp/My shot.png'")],
+        {
+            let mut events = typing("/tmp/My\\ shot.png");
+            events.push(ctrl('v'));
+            events
+        },
+    ] {
+        let mut stub = attaching();
+        events.extend(typing("look"));
+        events.push(key(KeyCode::Enter));
+
+        attach_run(&mut stub, true, events).await;
+
+        assert_eq!(
+            *stub.attached.lock().unwrap(),
+            [("look".to_string(), vec![png("/tmp/My shot.png")])]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_session_without_images_offers_no_image_action_and_says_why() {
+    let mut stub = attaching();
+    let (app, screen) = attach_run(&mut stub, false, vec![paste("/tmp/shot.png")]).await;
+    assert_eq!(app.input.joined(), "/tmp/shot.png");
+    assert!(
+        shows(&screen, "the agent of this session takes no images"),
+        "{screen:#?}"
+    );
+
+    let mut app = App::new("s1");
+    app.attaches = true;
+    app.frame(capable(false));
+    app.event(key(KeyCode::Char('?')));
+    let keys = draw(&app, WIDTH, 100);
+    assert!(!shows(&keys, "ctrl-v"), "{keys:#?}");
+    assert!(
+        shows(&keys, "no image action: the agent takes none"),
+        "{keys:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_draft_shows_each_attachment_and_one_can_be_removed() {
+    let mut stub = attaching();
+    let mut events = typing("@READ");
+    events.push(key(KeyCode::Enter));
+    events.push(paste("/tmp/shot.png"));
+
+    let (_, screen) = attach_run(&mut stub, true, events.clone()).await;
+    assert!(shows(&screen, "file  README.md"), "{screen:#?}");
+    assert!(shows(&screen, "image  shot.png"), "{screen:#?}");
+
+    events.extend([ctrl('r'), key(KeyCode::Char('d')), key(KeyCode::Esc)]);
+    events.push(key(KeyCode::Enter));
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@README.md ".to_string(), vec![png("/tmp/shot.png")])]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_message_keeps_its_text_and_attachments() {
+    let mut stub = Stub {
+        refuses: true,
+        ..attaching()
+    };
+    let mut events = vec![paste("/tmp/shot.png")];
+    events.extend(typing("look"));
+    events.push(key(KeyCode::Enter));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "look");
+    assert!(shows(&screen, "image  shot.png"), "{screen:#?}");
+    assert!(
+        shows(&screen, "the agent of this session takes no images"),
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn enter_on_attachments_without_text_asks_for_text() {
+    let mut stub = attaching();
+    let events = vec![paste("/tmp/shot.png"), key(KeyCode::Enter)];
+
+    let (_, screen) = attach_run(&mut stub, true, events).await;
+
+    assert!(stub.attached.lock().unwrap().is_empty());
+    assert!(shows(&screen, "write a message"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn a_message_without_attachments_is_sent_as_before() {
+    let mut stub = attaching();
+    let mut events = typing("hello");
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(*stub.sent.lock().unwrap(), ["hello"]);
+    assert!(stub.attached.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text() {
+    let mut stub = Stub {
+        attaches: false,
+        ..attaching()
+    };
+    let mut events = typing("@ma ");
+    events.push(paste("/tmp/shot.png"));
+
+    let (app, screen) = attach_run(&mut stub, true, events).await;
+
+    assert_eq!(app.input.joined(), "@ma /tmp/shot.png");
+    assert!(!shows(&screen, "src/main.rs"), "{screen:#?}");
 }

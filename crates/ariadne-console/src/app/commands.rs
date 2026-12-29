@@ -24,6 +24,8 @@ const ROWS: usize = 8;
 
 /// The one row of a list that no command matches.
 const NO_MATCH: &str = "no matching command";
+/// The one row of a list of paths that no path matches.
+const NO_PATHS: &str = "no matching path";
 
 /// The commands whose name holds `query`, without regard to case: first the
 /// names that start with it, then the names that hold it elsewhere, each
@@ -66,39 +68,52 @@ impl App {
     /// How many rows the suggestion list takes: a row per match, or the one
     /// row that says none does, eight at most, and no more than `room`.
     pub(super) fn suggestion_rows(&self, room: u16) -> u16 {
-        let Some(matches) = self.suggestions() else {
-            return 0;
+        let count = match self.listed_files() {
+            Some(paths) => paths.len(),
+            None => match self.suggestions() {
+                Some(matches) => matches.len(),
+                None => return 0,
+            },
         };
-        u16::try_from(matches.len().clamp(1, ROWS))
-            .unwrap_or(1)
-            .min(room)
+        u16::try_from(count.clamp(1, ROWS)).unwrap_or(1).min(room)
     }
 
     /// Draw the suggestion list: one row per command, `/name` and the
     /// description dim, the pick marked, scrolled to keep the pick on the
     /// screen.
     pub(super) fn draw_suggestions(&self, frame: &mut Draw, area: Rect) {
-        let Some(matches) = self.suggestions() else {
-            return;
-        };
         if area.height == 0 {
             return;
         }
-        if matches.is_empty() {
-            let row = Line::from(vec![Span::raw(OPTION_IDLE), Span::styled(NO_MATCH, DIM)]);
-            frame.render_widget(Paragraph::new(row), area);
+        if let Some(paths) = self.listed_files() {
+            if paths.is_empty() {
+                return empty(frame, area, NO_PATHS);
+            }
+            let (top, picked) = self.scroll_list(paths.len(), usize::from(area.height));
+            let lines: Vec<Line<'static>> = paths
+                .iter()
+                .enumerate()
+                .skip(top)
+                .take(usize::from(area.height))
+                .map(|(at, path)| {
+                    let (mark, style) = marked(at == picked);
+                    Line::from(vec![
+                        Span::styled(mark, style),
+                        Span::styled(path.clone(), style),
+                    ])
+                })
+                .collect();
+            frame.render_widget(Paragraph::new(Text::from(lines)), area);
             return;
         }
-        let rows = usize::from(area.height);
-        let picked = self.pick(matches.len());
-        let mut top = self.scrolled.get();
-        if picked < top {
-            top = picked;
-        } else if picked >= top + rows {
-            top = picked + 1 - rows;
+        let Some(matches) = self.suggestions() else {
+            return;
+        };
+        if matches.is_empty() {
+            return empty(frame, area, NO_MATCH);
         }
-        top = top.min(matches.len().saturating_sub(rows));
-        self.scrolled.set(top);
+        let rows = usize::from(area.height);
+        let (top, picked) = self.scroll_list(matches.len(), rows);
         let named = matches
             .iter()
             .map(|command| command.name.width() + 1)
@@ -112,6 +127,21 @@ impl App {
             .map(|(at, command)| row(command, at == picked, named))
             .collect();
         frame.render_widget(Paragraph::new(Text::from(lines)), area);
+    }
+
+    /// The first row a list of `count` rows draws in `rows`, and its pick,
+    /// which stays on the screen.
+    fn scroll_list(&self, count: usize, rows: usize) -> (usize, usize) {
+        let picked = self.pick(count);
+        let mut top = self.scrolled.get();
+        if picked < top {
+            top = picked;
+        } else if picked >= top + rows {
+            top = picked + 1 - rows;
+        }
+        top = top.min(count.saturating_sub(rows));
+        self.scrolled.set(top);
+        (top, picked)
     }
 
     /// The hint of the command the box names, while its argument is empty.
@@ -172,17 +202,29 @@ impl App {
         self.scrolled.set(0);
         if self.input.is_empty() {
             self.dismissed = false;
+            self.closed_files = None;
         }
+    }
+}
+
+/// The one row of a list with nothing in it.
+fn empty(frame: &mut Draw, area: Rect, says: &'static str) {
+    let row = Line::from(vec![Span::raw(OPTION_IDLE), Span::styled(says, DIM)]);
+    frame.render_widget(Paragraph::new(row), area);
+}
+
+/// The mark and the style of a row of a list.
+fn marked(picked: bool) -> (&'static str, Style) {
+    match picked {
+        true => (OPTION_PICKED, PICKED),
+        false => (OPTION_IDLE, Style::new()),
     }
 }
 
 /// One row of the suggestion list: the mark, `/name` padded to `named`
 /// columns, and the description dim.
 fn row(command: &CommandDto, picked: bool, named: usize) -> Line<'static> {
-    let (mark, style) = match picked {
-        true => (OPTION_PICKED, PICKED),
-        false => (OPTION_IDLE, Style::new()),
-    };
+    let (mark, style) = marked(picked);
     let name = format!("/{}", command.name);
     let pad = " ".repeat(named.saturating_sub(name.width()) + 2);
     let description = command
