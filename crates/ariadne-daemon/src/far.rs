@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ariadne_api::explanations::{ExplanationDto, ExplanationSubjectKind};
 use ariadne_api::goals::{CreateGoalRequest, GoalDto, LinkedGoalDto};
 use ariadne_api::hosts::HostDto;
 use ariadne_api::stream::{DomainEvent, TaskUpdatedDto};
@@ -797,11 +798,41 @@ impl Follower<'_> {
                 }
                 Ok(())
             }
+            "explanation_updated" => {
+                self.relay_explanation(serde_json::from_str(&frame.data)?)
+                    .await
+            }
             "source_post" => self.on_post(serde_json::from_str(&frame.data)?).await,
             // The stream lost events: read every far task again.
             "resync" => self.refresh().await,
             _ => Ok(()),
         }
+    }
+
+    /// Publish an explanation of a far task here, with its explainer under
+    /// the `far~` id (044). One of a pull request is the host's own.
+    async fn relay_explanation(&self, mut explanation: ExplanationDto) -> Result<(), ClientError> {
+        if explanation.subject_kind != ExplanationSubjectKind::Task {
+            return Ok(());
+        }
+        if let Some(reference) = self
+            .ctx
+            .store
+            .source_task_reference(&explanation.subject_id)
+            .await
+            .map_err(local_store)?
+            && reference.host == self.host
+            && self.current()
+        {
+            explanation.session_id = format!("far~{}~{}", reference.id, explanation.session_id);
+            self.ctx.events.publish(BusEvent {
+                goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
+                task_id: Some(reference.id),
+                recorded: None,
+                event: DomainEvent::ExplanationUpdated(explanation),
+            });
+        }
+        Ok(())
     }
 
     /// Write what the host reports of a far task, and wake the scheduler

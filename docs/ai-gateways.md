@@ -43,6 +43,9 @@ The models table marks the default. Removing the gateway keeps the selection
 until you clear it or choose another model. The AI permission mode uses its
 own selection.
 
+A refresh of the agents on `local` asks the default decision model to [rank
+each unranked model](configuration.md).
+
 ## Change or remove a gateway
 
 ```sh

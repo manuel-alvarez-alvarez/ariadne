@@ -1982,3 +1982,103 @@ async fn source_console_reads_and_answers_the_worker_login() {
         "browser"
     );
 }
+
+/// Give the far task a branch and a worktree on its worker, to explain in.
+async fn worktree_on_worker(l: &Listed) {
+    let far = &l.p.far;
+    let worker_task = far.store.get_task(&l.task.id).await.unwrap();
+    let worktree = far.at("explained");
+    sh(
+        &far.at("worker"),
+        &format!(
+            "git worktree add -q -b '{}' '{}'",
+            worker_task.branch,
+            worktree.display()
+        ),
+    );
+    far.store
+        .set_task_worktree(&l.task.id, worktree.to_str())
+        .await
+        .unwrap();
+}
+
+/// The worker names the explainer by its own session id, which the source
+/// does not hold: the start and the read each answer the `far~` id, and that
+/// id opens the session (044).
+#[tokio::test]
+async fn the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers() {
+    let l = listed().await;
+    let far = &l.p.far;
+    worktree_on_worker(&l).await;
+
+    let started: ariadne_api::explanations::ExplanationDto =
+        l.p.local
+            .json(
+                post(&format!("/v1/tasks/{}/explanations", l.task.id)),
+                StatusCode::ACCEPTED,
+            )
+            .await;
+    let on_worker: ariadne_api::explanations::ExplanationDto = far
+        .get(&format!("/v1/tasks/{}/explanation", l.task.id))
+        .await;
+    let expected = format!("far~{}~{}", l.task.id, on_worker.session_id);
+    assert_eq!(started.session_id, expected);
+    let read: ariadne_api::explanations::ExplanationDto =
+        l.p.local
+            .get(&format!("/v1/tasks/{}/explanation", l.task.id))
+            .await;
+    assert_eq!(read.session_id, expected);
+    assert_eq!(read.id, on_worker.id);
+
+    let opened: ariadne_api::sessions::SessionDto =
+        l.p.local
+            .get(&format!("/v1/sessions/{}", read.session_id))
+            .await;
+    assert_eq!(opened.id, expected);
+    assert_eq!(opened.seat, Some(ariadne_core::Seat::Explainer));
+    assert_eq!(opened.task_id.as_deref(), Some(l.task.id.as_str()));
+    assert_eq!(opened.host, "far");
+}
+
+/// The end of the explanation reaches the source with its steps, under the
+/// `far~` id, so a client shows the walkthrough with no read (044).
+async fn the_steps_reach_the_source(p: Pair) {
+    let l = listed_on(p).await;
+    worktree_on_worker(&l).await;
+    let mut events = l.p.local.bus.subscribe();
+    let started: ariadne_api::explanations::ExplanationDto =
+        l.p.local
+            .json(
+                post(&format!("/v1/tasks/{}/explanations", l.task.id)),
+                StatusCode::ACCEPTED,
+            )
+            .await;
+    let steps = json!([{"title": "The rename", "body": "It is clearer.", "anchors": []}]);
+    l.p.far
+        .store
+        .finish_explanation(&started.id, &steps)
+        .await
+        .unwrap();
+    let event = crate::common::next_event(&mut events, |event| {
+        matches!(&event.event, DomainEvent::ExplanationUpdated(e)
+            if e.status == ariadne_api::explanations::ExplanationStatus::Done)
+    })
+    .await;
+    assert_eq!(event.task_id.as_ref(), Some(&l.task.id));
+    assert_eq!(event.goal_id.as_ref(), Some(&l.goal.id));
+    let sent = event.event.payload();
+    assert_eq!(sent["id"], started.id.as_str());
+    assert_eq!(sent["subject_id"], l.task.id.as_str());
+    assert_eq!(sent["session_id"], started.session_id.as_str());
+    assert_eq!(sent["steps"], steps);
+}
+
+#[tokio::test]
+async fn the_end_of_a_far_explanation_reaches_the_source_on_the_link_stream() {
+    the_steps_reach_the_source(pair().await).await;
+}
+
+#[tokio::test]
+async fn the_end_of_a_far_explanation_reaches_the_source_from_an_old_host() {
+    the_steps_reach_the_source(pair_037().await).await;
+}

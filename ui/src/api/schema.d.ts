@@ -60,6 +60,8 @@ export interface paths {
          * Download the index, and probe every installed and configured agent
          *     again. It installs nothing: an agent with a newer version in the index
          *     gets an `upgrade_version`.
+         * @description With a default decision model, `local` then gives each unranked model
+         *     of its own and of its ready hosts a rank (011).
          */
         post: operations["acp-agents_refresh"];
         delete?: never;
