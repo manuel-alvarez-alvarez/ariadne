@@ -18,8 +18,20 @@
  * `invalidateEverything` — see {@link createQueryClient}.
  */
 
-import type { QueryKey, UseQueryOptions } from "@tanstack/react-query"
-import { QueryClient, useMutation, useQueries, useQueryClient } from "@tanstack/react-query"
+import type {
+  InfiniteData,
+  InfiniteQueryObserverOptions,
+  QueryKey,
+  UseQueryOptions,
+} from "@tanstack/react-query"
+import {
+  InfiniteQueryObserver,
+  QueryClient,
+  useMutation,
+  useQueries,
+  useQueryClient,
+} from "@tanstack/react-query"
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 
 import type { Host } from "./client"
 import { ApiError } from "./errors"
@@ -97,9 +109,7 @@ interface HostError {
   cached: boolean
 }
 
-interface HostLists<T> {
-  /** Every host's rows, tagged with their host, in the order the hosts were given. */
-  rows: HostRow<T>[]
+interface HostStates {
   /** One entry per host whose list failed; its rows, if any, are its last good read. */
   errors: HostError[]
   /** The hosts that have neither answered nor failed yet, in the order given. */
@@ -112,6 +122,39 @@ interface HostLists<T> {
   loading: Host[]
   /** Ask every host whose read failed again. */
   refetch: () => void
+}
+
+interface HostLists<T> extends HostStates {
+  /** Every host's rows, tagged with their host, in the order the hosts were given. */
+  rows: HostRow<T>[]
+}
+
+/** What each host's list read came to, whether the list has pages or not. */
+export function hostStates(
+  hosts: readonly Host[],
+  results: readonly {
+    data: unknown
+    error: Error | null
+    isPending: boolean
+    refetch: () => unknown
+  }[],
+): HostStates {
+  return {
+    errors: results.flatMap((result, index) =>
+      result.error
+        ? [{ host: hosts[index] as Host, error: result.error, cached: result.data !== undefined }]
+        : [],
+    ),
+    pending: results.flatMap((result, index) => (result.isPending ? [hosts[index] as Host] : [])),
+    isPending: results.length === 0 || results.every((result) => result.isPending),
+    isSettled: results.every((result) => !result.isPending),
+    loading: results.flatMap((result, index) =>
+      result.isPending && !result.error ? [hosts[index] as Host] : [],
+    ),
+    refetch: () => {
+      for (const result of results) if (result.error) void result.refetch()
+    },
+  }
 }
 
 /**
@@ -130,28 +173,100 @@ export function useHostLists<TQueryFnData, TRow, TKey extends QueryKey>(
       rows: results.flatMap((result, index) =>
         (result.data ?? []).map((row) => ({ ...row, host: hosts[index] as Host })),
       ),
-      errors: results.flatMap((result, index) =>
-        result.error
-          ? [
-              {
-                host: hosts[index] as Host,
-                error: result.error,
-                cached: result.data !== undefined,
-              },
-            ]
-          : [],
-      ),
-      pending: results.flatMap((result, index) => (result.isPending ? [hosts[index] as Host] : [])),
-      isPending: results.length === 0 || results.every((result) => result.isPending),
-      isSettled: results.every((result) => !result.isPending),
-      loading: results.flatMap((result, index) =>
-        result.isPending && !result.error ? [hosts[index] as Host] : [],
-      ),
-      refetch: () => {
-        for (const result of results) if (result.error) void result.refetch()
-      },
+      ...hostStates(hosts, results),
     }),
   })
+}
+
+// ── One paged list over several hosts ─────────────────────────────────────
+
+/** The options of one host's infinite query, whose pages hold `TPage`. */
+type HostPageOptions<TPage, TKey extends QueryKey> = InfiniteQueryObserverOptions<
+  TPage,
+  Error,
+  InfiniteData<TPage>,
+  TKey,
+  string | null
+>
+
+/**
+ * One infinite query per host, each its own cache entry. `key` names what is
+ * read, so the observers are made again only when a host or a filter changes.
+ * The next page asks every host that has one, and a host that fails keeps its
+ * error apart from the others.
+ */
+export function useHostPages<TPage, TKey extends QueryKey>(
+  hosts: readonly Host[],
+  key: string,
+  options: (host: Host, index: number) => HostPageOptions<TPage, TKey>,
+) {
+  const client = useQueryClient()
+  const hostsKey = hosts.join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the two keys are `hosts` and `options`, spelled stably
+  const { observers, names } = useMemo(
+    () => ({
+      names: [...hosts],
+      observers: hosts.map(
+        (host, index) => new InfiniteQueryObserver(client, options(host, index)),
+      ),
+    }),
+    [client, hostsKey, key],
+  )
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const stops = observers.map((observer) => observer.subscribe(notify))
+      return () => {
+        for (const stop of stops) stop()
+      }
+    },
+    [observers],
+  )
+  const last = useRef<{
+    observers: typeof observers
+    results: ReturnType<(typeof observers)[number]["getCurrentResult"]>[]
+  } | null>(null)
+  // The same object until a result changes, as `useSyncExternalStore` needs.
+  const snapshot = () => {
+    const results = observers.map((observer) => observer.getCurrentResult())
+    const before = last.current
+    if (
+      before &&
+      before.observers === observers &&
+      before.results.every((result, index) => result === results[index])
+    ) {
+      return before
+    }
+    last.current = { observers, results }
+    return last.current
+  }
+  const { results } = useSyncExternalStore(subscribe, snapshot)
+  return {
+    names,
+    results,
+    hasNextPage: results.some((result) => result.hasNextPage),
+    isFetchingNextPage: results.some((result) => result.isFetchingNextPage),
+    pages: results.reduce((count, result) => count + (result.data?.pages.length ?? 0), 0),
+    fetchNextPage: () => {
+      for (const result of results) {
+        if (result.hasNextPage && !result.isFetchingNextPage) void result.fetchNextPage()
+      }
+    },
+    /** Ask every host whose read failed again. */
+    refetch: () => {
+      for (const result of results) if (result.error) void result.refetch()
+    },
+  }
+}
+
+/** The pages of a list, and the way to read more of them. */
+export interface MorePages {
+  hasNextPage: boolean
+  /** A read of the list is under way: a next page waits for it to end. */
+  isFetching: boolean
+  isFetchingNextPage: boolean
+  /** How many pages are loaded. */
+  pages: number
+  fetchNextPage: () => void
 }
 
 // ── Optimistic status flips ───────────────────────────────────────────────
@@ -210,9 +325,18 @@ export async function optimisticStatus<S extends string>(
   queryClient.setQueryData(detailKey, (row: StatusRow | undefined) =>
     row ? { ...row, status } : row,
   )
-  queryClient.setQueriesData({ queryKey: listsKey }, (rows: StatusRow[] | undefined) =>
-    Array.isArray(rows) ? rows.map((row) => (row.id === id ? { ...row, status } : row)) : rows,
-  )
+  const flip = <T extends StatusRow>(rows: T[]): T[] =>
+    rows.map((row) => (row.id === id ? { ...row, status } : row))
+  queryClient.setQueriesData({ queryKey: listsKey }, (list: unknown) => {
+    if (Array.isArray(list)) return flip(list as StatusRow[])
+    // The task lists hold pages of rows.
+    const paged = list as InfiniteData<{ tasks?: StatusRow[] }> | undefined
+    if (!paged?.pages) return list
+    return {
+      ...paged,
+      pages: paged.pages.map((page) => (page.tasks ? { ...page, tasks: flip(page.tasks) } : page)),
+    }
+  })
 
   return snapshot
 }

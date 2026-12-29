@@ -2,6 +2,7 @@
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
+import { qk } from "@/api"
 import { PinPicker } from "@/features/models/pin-picker"
 import { LearnedPermissionsTab } from "@/features/permissions/learned-tab"
 import { TunnelSettings } from "@/features/repositories/tunnel-settings"
@@ -32,14 +33,10 @@ it("shows skeletons for standalone repository and workflow fields", () => {
 })
 it("shows skeletons for task fields until goal detail answers", () => {
   pending()
-  renderScreen(
-    <EditTaskDialog
-      host="local"
-      task={aTask({ execution_context: null })}
-      open
-      onOpenChange={() => {}}
-    />,
-  )
+  const task = aTask({ execution_context: null })
+  renderScreen(<EditTaskDialog host="local" taskId={task.id} open onOpenChange={() => {}} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
   skeleton("Loading repository")
   skeleton("Loading steps")
   skeleton("Loading dependencies")

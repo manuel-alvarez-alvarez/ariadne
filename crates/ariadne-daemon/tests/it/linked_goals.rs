@@ -139,7 +139,7 @@ async fn a_linked_goal_refuses_task_dependencies() {
         .await;
     assert!(err.error.message.contains("linked goal"));
 
-    let tasks: Vec<TaskDto> = h.get(&format!("/v1/tasks?goal={}", goal_id(&goal))).await;
+    let tasks = h.tasks(&format!("/v1/tasks?goal={}", goal_id(&goal))).await;
     assert_eq!(tasks.len(), 1);
 }
 

@@ -1,7 +1,7 @@
 import { useId, useState } from "react"
 import { toast } from "sonner"
 
-import { type Host, LOCAL_HOST, type TaskDto, useDaemonHosts } from "@/api"
+import { type Host, LOCAL_HOST, type TaskRowDto, useDaemonHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
@@ -26,7 +26,7 @@ export function MoveTaskDialog({
   onClose,
 }: {
   host: Host
-  task: TaskDto
+  task: Pick<TaskRowDto, "id" | "title">
   onClose: () => void
 }) {
   const id = useId()

@@ -9,9 +9,10 @@
 //!
 //! A test programs the stub with a JSON script, a list of entries, each an
 //! argument prefix (`args`), a `stdout`, an optional `stderr` and an `exit`
-//! code, an optional `program` that holds the entry to `gh`, and an
-//! optional `wait_for`, a file the answer waits for, so a test holds a call
-//! open. [`write_script`] compiles that list into a `sh` function the stub
+//! code, an optional `program` that holds the entry to `gh`, an optional
+//! `wait_for`, a file the answer waits for, so a test holds a call open,
+//! and an optional `then`, the script that takes over before the answer
+//! goes out, so a forge holds what a call wrote. [`write_script`] compiles that list into a `sh` function the stub
 //! sources on each call. The stub answers the first entry whose prefix
 //! matches, and an invocation no entry matches exits 1. It records every
 //! invocation, its name and its arguments, in a log the test reads.
@@ -308,7 +309,7 @@ fn write_script(path: &Path, script: &Value) {
         .as_array()
         .expect("a forge script is a list of entries");
     let mut sh = String::from("answer() {\n");
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let prefix: Vec<&str> = entry
             .get("args")
             .map(|args| {
@@ -338,12 +339,19 @@ fn write_script(path: &Path, script: &Value) {
         let exit = entry.get("exit").map_or(0, |code| {
             code.as_i64().expect("an entry's exit is a number") & 0xff
         });
+        let next = entry.get("then").map_or(String::new(), |script| {
+            let mut next = path.as_os_str().to_owned();
+            next.push(format!(".{index}"));
+            write_script(Path::new(&next), script);
+            next.into_string().expect("a script path is UTF-8")
+        });
         sh.push_str(&format!(
-            "    if {}; then\n        stdout={}\n        stderr={}\n        wait_for={}\n        code={exit}\n        return 0\n    fi\n",
+            "    if {}; then\n        stdout={}\n        stderr={}\n        wait_for={}\n        next={}\n        code={exit}\n        return 0\n    fi\n",
             test.join(" && "),
             quote(text("stdout")),
             quote(text("stderr")),
             quote(text("wait_for")),
+            quote(&next),
         ));
     }
     sh.push_str("    return 1\n}\n");
@@ -469,6 +477,8 @@ if answer "$@"; then
         [ $((polls % 10)) -ne 0 ] || alive || exit 0
         sleep 0.02
     done
+    [ -z "$next" ] ||
+        { cp "$next" "$dir/forge-next.$$" && mv "$dir/forge-next.$$" "$dir/forge-script.sh"; }
     printf '%s' "$stdout"
     printf '%s' "$stderr" >&2
     record "$dir/forge-finished" 0 "$program" "$@"

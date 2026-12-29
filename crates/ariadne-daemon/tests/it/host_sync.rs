@@ -5149,16 +5149,19 @@ async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them
     })
     .await;
 
+    let mut events = local.bus.subscribe();
     gate.health_off.store(true, Ordering::SeqCst);
     let _: HostDto = local
         .json(post("/v1/hosts/far/reconnect"), StatusCode::OK)
         .await;
-    eventually(TIMEOUT, "the host is down", || async {
-        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
-        hosts[1].status == HostStatus::Down
-    })
-    .await;
-    let sync = sync_of(&local).await;
+    // The update that shows the host down shows its sync too: no client
+    // reads a down host as `failed`.
+    let sync = loop {
+        let host = next_host(&mut events).await;
+        if host.status == HostStatus::Down {
+            break host.sync;
+        }
+    };
     assert_eq!(sync.state, SyncState::Pending);
     assert_eq!(sync.error, None);
     assert_eq!(sync.next_retry_at, None);
@@ -5169,6 +5172,107 @@ async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them
     gate.health_off.store(false, Ordering::SeqCst);
     until_in_sync(&local).await;
     assert_eq!(sync_of(&local).await.problems, Vec::new());
+    assert!(skill_on(&far, "shared").await.is_none());
+}
+
+/// A warning shows only while the sync is `in_sync` or `pending_restart`
+/// (rule 143), so the update that shows the host down lists none.
+#[tokio::test]
+async fn a_host_that_leaves_ready_lists_no_warning() {
+    let far = harness().await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    let document = format!(
+        "{}\n[external](../external.txt)\n",
+        skill("bundle", "links")
+    );
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "bundle", "document": document}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let before = sync_of(&local).await;
+    assert_eq!(before.problems.len(), 1);
+    assert_eq!(before.problems[0].kind, SyncProblemKind::Warning);
+
+    let mut events = local.bus.subscribe();
+    gate.health_off.store(true, Ordering::SeqCst);
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/reconnect"), StatusCode::OK)
+        .await;
+    let sync = loop {
+        let host = next_host(&mut events).await;
+        if host.status == HostStatus::Down {
+            break host.sync;
+        }
+    };
+    assert_eq!(sync.problems, Vec::new());
+    assert_eq!(sync.last_in_sync_at, before.last_in_sync_at);
+}
+
+/// The next update of the host `far`.
+async fn next_host(events: &mut Receiver<BusEvent>) -> HostDto {
+    let event = next_event(
+        events,
+        |event| matches!(&event.event, DomainEvent::HostUpdated(host) if host.name == "far"),
+    )
+    .await;
+    let DomainEvent::HostUpdated(host) = event.event else {
+        unreachable!()
+    };
+    host
+}
+
+/// The gate holds the push of a new skill while it is deleted, so the push
+/// ends on a skill that is gone. No update lists a problem for it.
+#[tokio::test]
+async fn a_skill_deleted_during_its_push_is_no_problem() {
+    let far = harness().await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+
+    let mut held = gate.held_events.subscribe();
+    gate.hold_only(&["PUT /v1/skills/shared"]);
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "shared", "document": skill("shared", "local")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    tokio::time::timeout(TIMEOUT, held.recv())
+        .await
+        .expect("the push of the skill reaches the host")
+        .unwrap();
+    let mut events = local.bus.subscribe();
+    let (status, _) = local.send(delete("/v1/skills/shared")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    gate.held.store(false, Ordering::SeqCst);
+    gate.permits.add_permits(1);
+
+    loop {
+        let sync = next_host(&mut events).await.sync;
+        assert_eq!(sync.problems, Vec::new(), "{sync:?}");
+        if sync.state == SyncState::InSync {
+            break;
+        }
+    }
     assert!(skill_on(&far, "shared").await.is_none());
 }
 

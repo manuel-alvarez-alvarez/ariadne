@@ -32,7 +32,7 @@ async fn new_remote_tasks_are_worker_drafts_during_source_planning() {
             .unwrap()
             .is_empty()
     );
-    let listed: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, worker.id);
 }
@@ -354,7 +354,7 @@ async fn a_lost_worker_creation_response_replays_one_task_identity() {
             .is_none()
     })
     .await;
-    let workers: Vec<TaskDto> = p.far.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let workers = p.far.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
     assert_eq!(workers.len(), 1);
     assert_eq!(workers[0].id, source.id);
     assert!(!workers[0].execution_context.as_ref().unwrap().authorized);
@@ -1137,7 +1137,7 @@ async fn reopening_the_source_store_recovers_an_unacknowledged_creation_without_
             .is_none()
     })
     .await;
-    let workers: Vec<TaskDto> = p.far.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let workers = p.far.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
     assert_eq!(workers.len(), 1);
     assert_eq!(workers[0].id, source.id);
     assert!(!workers[0].execution_context.as_ref().unwrap().authorized);
@@ -1463,7 +1463,7 @@ async fn a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository() {
         message.contains("host far lacks repository acme/gadgets"),
         "{message}"
     );
-    let tasks: Vec<TaskDto> = p.local.get("/v1/tasks").await;
+    let tasks = p.local.tasks("/v1/tasks").await;
     assert!(tasks.is_empty());
 }
 

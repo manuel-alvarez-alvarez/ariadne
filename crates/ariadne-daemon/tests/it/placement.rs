@@ -606,7 +606,7 @@ async fn a_task_that_no_host_can_run_is_refused_with_each_reason() {
     ] {
         assert!(refused.contains(&reason), "{reason}: {refused}");
     }
-    let tasks: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let tasks = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
     assert!(tasks.is_empty());
 }
 

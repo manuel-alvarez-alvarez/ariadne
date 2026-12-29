@@ -21,7 +21,7 @@
 import { useId } from "react"
 import { Link } from "react-router-dom"
 
-import { type Host, type TaskDto, UNKNOWN_HOST, type WorkflowStepDto } from "@/api"
+import { type Host, type TaskRowDto, UNKNOWN_HOST } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
@@ -30,10 +30,11 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
+import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
-import { findStep, stepAgent, stepTitle } from "./steps"
+import { findStep, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 
@@ -96,9 +97,9 @@ export function TaskRow({
 }: {
   /** The host that lists the task, which its panel link carries. */
   host: Host
-  task: TaskDto
+  task: TaskRowDto
   /** The workflow columns the step track draws one dot for each. */
-  steps: WorkflowStepDto[]
+  steps: readonly TrackStep[]
   /** Why one of this task's sessions wants a person, as on the card. */
   attention?: SessionAttention | null
   /** The latest session activity of the task, as on the card. */
@@ -110,6 +111,8 @@ export function TaskRow({
   showHost?: boolean
   activeOnly?: boolean
 }) {
+  // As on the card: the whole task is read when the row is looked at.
+  const { look, ...looked } = useLookedAtTask(host, task.id)
   // `task.host` is the host the task runs on, as the board resolves it from the
   // task's daemon id. A row names it only where the screen shows hosts (rule 74).
   const displayedHost = task.host || host
@@ -126,14 +129,14 @@ export function TaskRow({
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
   const hintsId = useId()
   const currentStep = task.status === "in_progress" ? findStep(steps, task.step) : undefined
-  const currentAgent = currentStep ? stepAgent(task, currentStep) : undefined
   const hints = cardHints(
     { ...task, host: displayedHost },
-    { state, flagged, currentStep, currentAgent, activity, steps, wait },
+    { state, flagged, currentStep, activity, steps, wait, whole: looked.task },
   )
 
   return (
     <div
+      {...look}
       data-task-row
       className={cn(
         BOARD_LINE,
@@ -203,13 +206,13 @@ export function TaskRow({
             STEP_DOTS,
           )}
         >
-          <StepTrack task={task} steps={steps} host={host} />
+          <StepTrack task={task} looked={looked} steps={steps} host={host} />
         </span>
         {/* Never cut: the column is as wide as the widest figure. */}
         <span data-column="tokens" className={TOKEN_CELL}>
           <TokenFigure
-            usage={task.usage.total}
-            rows={stepUsageRows(task.usage, (step) => stepTitle(steps, step))}
+            usage={task.usage}
+            rows={looked.task && stepUsageRows(looked.task.usage, (step) => stepTitle(steps, step))}
             tabIndex={NOT_A_STOP}
           />
         </span>

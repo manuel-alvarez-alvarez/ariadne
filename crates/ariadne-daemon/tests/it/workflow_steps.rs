@@ -98,7 +98,7 @@ async fn a_sessions_step_is_its_staffed_agents_column() {
         .iter()
         .find(|s| s["id"] == session.id)
         .unwrap();
-    assert!(!entry.as_object().unwrap().contains_key("step"), "{entry}");
+    assert_eq!(entry["step"], "develop");
 
     let orchestrator = h
         .store

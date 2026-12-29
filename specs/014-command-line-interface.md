@@ -210,8 +210,7 @@ same binary also serves (013).
     `task`, `seat`, `agent`, `model`, `age` and `tokens`; `directory` is
     available with `--columns`. The `seat` column names a column agent's
     workflow column beside its seat, `agent · develop`; every other seat
-    names only itself (rule 24). That column reads the task behind each row,
-    since the page object carries no step of its own.
+    names only itself (rule 24). That column reads the task behind each row.
     Its filters and paging follow 012. A date activity bound uses the start of
     its UTC day for `--since` and the end for `--until`. The table ends with
     `<shown> of <total> sessions` and a reusable next-page command when the
@@ -560,8 +559,14 @@ same binary also serves (013).
 59. A task with `host_unreachable` true shows its host followed by
     `(unreachable)` in the `HOST` column. A task with `host_pending` (037 rule
     133) shows `not chosen` there and as the host of `task inspect`.
-60. `task ls --format json` carries `host` and `host_unreachable` on each
-    task.
+59a. A command that needs all tasks reads every page of `GET /v1/tasks` (012)
+    and puts them oldest first: `task ls`, `task inspect` and each other
+    command that takes an id prefix, the task counts of `goal ls` and
+    `goal inspect`, and the completion of a task id. No output says that the
+    list has pages, and no task is cut from it.
+60. `task ls --format json` prints the short rows of the list (012), and
+    carries `host` and `host_unreachable` on each task. The description, the
+    agents and the usage of each agent are in `task inspect --format json`.
 61. With `--host all`, the `HOST` column is the daemon that answered, as rule
     46a says. The task's own host is a second column, `TASK HOST`. A host with
     no far task shows `local` in that column. In `--format json`, `host` is
@@ -1054,6 +1059,9 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   (`crates/ariadne-cli/tests/task_hosts.rs::a_far_task_on_an_unreachable_host_is_marked`).
 - A task with no host yet shows `not chosen`, rule 59
   (`commands/task.rs::a_task_with_no_host_yet_says_so`).
+- Every page of the task list is read, a task that two pages hold is given
+  once, and the tasks are oldest first, rule 59a
+  (`crates/ariadne-client/src/lib.rs::tests::every_page_of_the_task_list_is_read`).
 - `task ls --format json` carries `host` and `host_unreachable` on each task,
   rule 60
   (`crates/ariadne-cli/tests/task_hosts.rs::json_carries_the_host_and_the_unreachable_flag_of_each_task`).

@@ -7,8 +7,15 @@
  * should not look like it did nothing until then.
  */
 
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import type { Client } from "openapi-fetch"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   api,
@@ -16,12 +23,19 @@ import {
   type CreateTaskRequest,
   cacheRow,
   type Host,
+  type HostRow,
+  hostStates,
   LOCAL_HOST,
+  type MorePages,
   qk,
   type TaskDto,
+  type TaskRowDto,
   type TaskStatus,
+  taskPage,
+  taskRows,
   type UpdateTaskRequest,
   unwrap,
+  useHostPages,
   useRowAction,
 } from "@/api"
 
@@ -31,17 +45,87 @@ interface TaskListFilters {
   status?: TaskStatus
 }
 
+/** The most `GET /v1/tasks` hands back in one page. */
+const PAGE_LIMIT = 200
+
+/**
+ * The short rows of `GET /v1/tasks`, newest task first, a page at a time. A
+ * view that needs more of a task than its row reads {@link taskQueryOptions}.
+ */
 export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) {
-  return queryOptions({
+  return infiniteQueryOptions({
     queryKey: qk.tasks.list(host, filters),
-    queryFn: ({ signal }) =>
-      unwrap(
-        api(host).GET("/v1/tasks", {
-          params: { query: { goal: filters.goal, status: filters.status } },
-          signal,
-        }),
+    queryFn: async ({ pageParam, signal }) =>
+      taskPage(
+        await unwrap(
+          api(host).GET("/v1/tasks", {
+            params: {
+              query: {
+                goal: filters.goal,
+                status: filters.status,
+                limit: PAGE_LIMIT,
+                cursor: pageParam ?? undefined,
+              },
+            },
+            signal,
+          }),
+        ),
       ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next_cursor ?? null,
   })
+}
+
+/**
+ * The loaded task rows of several hosts, each tagged with the host that lists
+ * it, and the way to the pages that are not loaded. `partial` names the hosts
+ * that have more pages: what a screen says of their tasks is not the whole.
+ */
+export function useTaskLists(hosts: readonly Host[], filters: TaskListFilters = {}) {
+  const { names, results, pages, hasNextPage, isFetchingNextPage } = useHostPages(
+    hosts,
+    JSON.stringify(filters),
+    (host) => taskListQueryOptions(host, filters),
+  )
+  const rows = useMemo(
+    () =>
+      results.flatMap((result, index) =>
+        taskRows(result.data).map(
+          (row): HostRow<TaskRowDto> => ({ ...row, host: names[index] as Host }),
+        ),
+      ),
+    [results, names],
+  )
+  const partial = useMemo(
+    () => names.filter((_, index) => results[index]?.hasNextPage),
+    [results, names],
+  )
+  // The hosts whose next page can be read now, without a retry of a failed one.
+  const readable = results.filter(
+    (result) => result.hasNextPage && !result.isFetching && !result.isError,
+  )
+  return {
+    rows,
+    ...hostStates(names, results),
+    partial,
+    /** Nothing is left to read, but for the hosts that failed. */
+    isComplete: results.every(
+      (result) => !result.isPending && (!result.hasNextPage || result.isError),
+    ),
+    canReadOn: readable.length > 0,
+    readOn: () => {
+      for (const result of readable) void result.fetchNextPage()
+    },
+    pages,
+    hasNextPage,
+    isFetching: results.some((result) => result.isFetching),
+    isFetchingNextPage,
+    fetchNextPage: () => {
+      for (const result of results) {
+        if (result.hasNextPage && !result.isFetching) void result.fetchNextPage()
+      }
+    },
+  } satisfies MorePages & Record<string, unknown>
 }
 
 export function taskQueryOptions(host: Host, taskId: string) {
@@ -49,6 +133,36 @@ export function taskQueryOptions(host: Host, taskId: string) {
     queryKey: qk.tasks.detail(host, taskId),
     queryFn: () => unwrap(api(host).GET("/v1/tasks/{id}", { params: { path: { id: taskId } } })),
   })
+}
+
+/**
+ * Read every page of `tasks` that is left, while `enabled`: for a view that
+ * searches or offers every task. A host whose read failed stops there, and the
+ * others go on.
+ */
+export function useEveryTaskPage(tasks: ReturnType<typeof useTaskLists>, enabled: boolean): void {
+  const { canReadOn, pages } = tasks
+  const read = useRef(tasks.readOn)
+  read.current = tasks.readOn
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page that lands asks for the one after it
+  useEffect(() => {
+    if (enabled && canReadOn) read.current()
+  }, [enabled, canReadOn, pages])
+}
+
+/**
+ * The whole task behind a short row. It is read once a pointer or the keyboard
+ * focus comes to the row, and the event stream keeps it current from there.
+ */
+export function useLookedAtTask(host: Host, taskId: string) {
+  const [looked, setLooked] = useState(false)
+  const task = useQuery({ ...taskQueryOptions(host, taskId), enabled: looked })
+  const look = useCallback(() => setLooked(true), [])
+  return {
+    task: task.data,
+    failed: task.isError && task.data === undefined,
+    look: { onPointerEnter: look, onFocus: look },
+  }
 }
 
 export function taskTransitionsQueryOptions(host: Host, taskId: string) {

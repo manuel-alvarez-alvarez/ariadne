@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
 import { type AttentionItemDto, type GoalDto, qk, type SessionDto, type TaskDto } from "@/api"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { GoalBoard } from "./goal-board"
@@ -51,7 +51,7 @@ function open(
 ) {
   const seen = stubHosts({
     local: {
-      "/v1/tasks": tasks,
+      "/v1/tasks": aTaskPage(tasks),
       "/v1/goals": goals,
       "/v1/sessions": aSessionPage(extra.sessions ?? []),
       "/v1/attention": { items, complete: extra.complete ?? true },
@@ -327,7 +327,7 @@ it("keeps a standalone row's task dialog open when an attention block appears", 
   const block = item("late-block", [{ kind: "task", id: task.id, label: task.title }])
   stubHosts({
     local: {
-      "/v1/tasks": [task],
+      "/v1/tasks": aTaskPage([task]),
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { items: [], complete: true },
     },

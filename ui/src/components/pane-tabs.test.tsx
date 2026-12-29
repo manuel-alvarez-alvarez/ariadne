@@ -17,7 +17,7 @@ import { SessionPanel } from "@/features/sessions/session-panel"
 import { TaskPanel } from "@/features/tasks/task-panel"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aSessionPage, aTask, GOAL_ID } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { pull } from "@/test/pull-request"
 
@@ -38,7 +38,7 @@ beforeEach(() => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
     if (path === `/v1/sessions/${session.id}`) return jsonResponse(session)
     if (path === "/v1/sessions") return jsonResponse(aSessionPage([session]))
-    if (path === "/v1/tasks") return jsonResponse([task])
+    if (path === "/v1/tasks") return jsonResponse(aTaskPage([task]))
     if (path === "/v1/attention") return jsonResponse({ items: [] })
     if (path.startsWith("/v1/pull-requests/") || path.includes("/pull-requests/")) {
       return jsonResponse(pull)

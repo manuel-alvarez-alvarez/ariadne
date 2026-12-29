@@ -261,8 +261,11 @@ picker, the Hosts screen and one stream per host — is spec
     round that leaves one failed, up to 60 seconds, and reset once none is.
     A later push of the same item ends its failed push, both when it is
     queued and when it runs, so no retry writes an older version over a
-    newer one. When the host leaves `ready`, the tries stop and the host is
-    `pending` with a null `error`. Its `problems` stay (rule 143). Its next
+    newer one. A skill that is deleted before its push ends is no failed
+    push: the push of its deletion follows. When the host leaves `ready`, the
+    tries stop and the host is `pending` with a null `error`. Its status and
+    its sync change in one `host_updated`, so no read shows a host that is
+    not `ready` as `failed`. Its `problems` stay (rule 143). Its next
     `ready` starts the push of rule 23 again. Queued or interrupted deletions remain pending across recovery.
     A later change of the same item supersedes its pending deletion.
 26. A local repository matches a host repository on the same forge
@@ -802,8 +805,10 @@ picker, the Hosts screen and one stream per host — is spec
     daemon sends it to its host. A send whose answer was lost makes no second goal or task
     when it is sent again (001 rules 14 and 15):
     - `GET /v1/tasks?origin_task_id=<id>` asks first what the host made of the far task, in
-      whatever goal and status. A task found is recorded, with the goal it is in, and the
-      send ends.
+      whatever goal and status. The answer is a page of short rows (012), so
+      `GET /v1/tasks/{id}` then reads the whole task. A host with an older Ariadne answers a
+      bare list, which is read the same way. A task found is recorded, with the goal it is
+      in, and the send ends.
     - `POST /v1/goals` with `linked: { origin_goal_id }`, the goal's workflow, title,
       description and issue URL, and the host's id of each goal repository that the host has,
       the task's own first. The model is the one of the task's first agent. The host has one
@@ -876,7 +881,8 @@ picker, the Hosts screen and one stream per host — is spec
      Each far row has the `far~` session ID, the source goal and task, and the host of the task.
      `SessionDto` and the session list entry carry `host`. A session of this daemon has `local`.
      `TaskDto`, `SessionDto` and the session list entry also carry `host_daemon_id`, the durable
-     ID of the daemon that runs the work. A row of this daemon has its own ID. A far task row and
+     ID of the daemon that runs the work. A row of this daemon has its own ID, which a
+     `TaskRowDto` leaves out (012). A far task row and
      a far session row have the worker's ID, the `execution_owner` and protocol `daemon_id` of the worker.
      A far session read, resume, kill, switch or event names the host of its task.
      A worker that does not answer does not fail the list. The source keeps its own rows.
@@ -1459,6 +1465,10 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::a_repository_batch_clears_a_repaired_problem_while_another_stays`).
 - Rule 143, warnings for matching skills after a sync request
   (`host_sync.rs::a_sync_request_keeps_warnings_for_matching_skills`).
+- Rule 143, no warning on a host that left `ready`, and no new
+  `last_in_sync_at` from a late publish
+  (`host_sync.rs::a_host_that_leaves_ready_lists_no_warning`,
+  `hosts.rs::tests::a_late_sync_publish_leaves_a_host_that_is_down_pending`).
 - Rule 143, a blocked agent as a problem
   (`agent_set_sync.rs::a_blocked_agent_warns_and_a_failed_one_fails_the_host`).
 - Rule 144, the push at once
@@ -1698,6 +1708,11 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_refused_repository_holds_back_no_other_repository`,
   `::a_newer_push_of_an_item_ends_its_older_failed_push`,
   `ssh_forward.rs::a_forward_to_a_socket_path_comes_up_and_goes_down`).
+- Rule 25, a skill deleted before its push ends
+  (`host_sync.rs::a_skill_deleted_during_its_push_is_no_problem`).
+- Rule 25, the status and the sync of a host that leaves `ready`
+  (`host_sync.rs::the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them`,
+  `crates/ariadne-daemon/src/hosts.rs::a_late_sync_publish_leaves_a_host_that_is_down_pending`).
 - Rules 120 and 124
   (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`,
   `::a_refused_model_push_fails_the_host_and_is_tried_again`,

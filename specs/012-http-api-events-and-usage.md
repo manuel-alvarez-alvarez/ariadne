@@ -137,8 +137,9 @@ and the ACP runtime that reports the agent events (021).
    A `goal` or `task` filter also lists the worker sessions of far tasks (037 rule 105).
    `SessionPageDto` carries `sessions`, `next_cursor`, `total` and `unreachable_hosts` after filters.
    Each entry carries its session fields and the title of its task, goal or request.
+   The entry of an agent also carries `step`, the workflow column of that agent (030).
    Each entry and each `SessionDto` carries `host`: `local`, or the host of its far task.
-   Each entry, each `SessionDto` and each `TaskDto` carries `host_daemon_id`: the durable ID of the
+   Each session entry, each `SessionDto` and each `TaskDto` carries `host_daemon_id`: the durable ID of the
    daemon that runs it, this daemon's own, or the worker's for a far task (037 rule 105).
    `SessionPageQuery` keeps `agent`, `dir`, `since`, `until`, `q`, `status`,
    `seat`, `goal`, `task`, `pull_request`, `attention`, `all`, `limit` and `cursor`.
@@ -153,6 +154,23 @@ and the ACP runtime that reports the agent events (021).
    The opaque cursor carries the last entry's exact activity, agent id and session id.
    It continues after that key, even when entries change between requests.
    An unreadable cursor returns 400 with code `invalid_cursor`.
+   `GET /v1/tasks` lists tasks in pages, newest first, by descending task id.
+   Its `limit` and `cursor` have the names, the default and the bounds of `GET /v1/sessions`,
+   and an unreadable cursor gets the same answer.
+   `goal`, `no_goal`, `status` and `origin_task_id` narrow the list before it is cut in pages.
+   `TaskPageDto` carries `tasks`, `daemon_id`, `next_cursor` and `total`, the number of tasks
+   on all pages. Each entry of `tasks` is a `TaskRowDto`, the short row of a task: `id`,
+   `goal_id`, `title`, `status`, `step`, `stalled`, `running`, `reason`, `branch`, `pr_url`,
+   `depends_on`, `stacked_on`, `usage`, `created_at`, `updated_at`, `host`, `host_daemon_id`,
+   `host_unreachable`, `host_pending` and `execution_context`.
+   `running` says that an agent of the task has a live session. `usage` is the total alone.
+   `execution_context` holds only the execution owner, the source goal and the source daemon.
+   A task with no goal on this daemon also carries `steps`: the id, the title and the shared
+   `session` of each column.
+   A row leaves out each field that is null, false or empty. An absent `host` is `local`, and
+   an absent `host_daemon_id` is the `daemon_id` of the page.
+   `GET /v1/tasks/{id}` gives the full `TaskDto`: the row has no description, no agents, no
+   usage per agent and no workflow. A page of 200 rows is meant to stay below 100 KB.
    Session creation and resume routes for unowned conversations do not exist.
    Migration 0002 deletes sessions with no goal, task or seat and drops their stored title column.
    Goal, task and PR review sessions keep their data.
@@ -231,11 +249,11 @@ and the ACP runtime that reports the agent events (021).
     or in `GET /v1/goals`, is built from one batched read of every goal it
     answers (`Store::goal_parts`): its repositories, columns, seat usage and
     each task's agents, skills and usage, in a fixed number of queries
-    whatever the number of goals, tasks and agents. A task's DTO, alone or
-    in `GET /v1/tasks`, is built the same way (`Store::task_list_parts`):
-    one batched read of every task it answers, in a fixed number of queries
-    whatever the number of tasks and agents. It reads the skill names and no
-    skill document.
+    whatever the number of goals, tasks and agents. A task's DTO, and the
+    rows of a page of `GET /v1/tasks`, are built the same way
+    (`Store::task_list_parts`): one batched read of every task the answer
+    holds, in a fixed number of queries whatever the number of tasks and
+    agents. It reads the skill names and no skill document.
 16. The ACP runtime takes a launch's usage from the transcript its agent
     writes, found by the session's ACP session id
     (`internal_session_id`), and names the running launch as the source:
@@ -732,6 +750,14 @@ Each route reads a head commit against a base.
   (`task_list.rs::each_row_of_the_list_holds_the_parts_of_its_own_task`), and
   the list runs as many queries for many tasks as for few
   (`task_list.rs::the_list_runs_as_many_queries_for_many_tasks_as_for_few`).
+- A page of `GET /v1/tasks` holds 50 tasks by default and 200 at most, newest
+  first, and its cursor continues the list
+  (`task_list.rs::a_page_holds_50_tasks_by_default_and_200_at_most`). An
+  unreadable cursor is refused
+  (`::an_unreadable_cursor_of_the_task_list_is_refused`), and a row holds only
+  what a list shows (`::a_row_holds_only_what_a_list_shows`).
+- The session entry of an agent names its column
+  (`workflow_steps.rs::a_sessions_step_is_its_staffed_agents_column`).
 - A context update changes the session DTO before its turn ends and carries no
   cost
   (`acp_console.rs::context_updates_keep_the_sessions_window_current_while_it_runs`).

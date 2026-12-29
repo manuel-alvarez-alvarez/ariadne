@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionListDto, GoalDto, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { aGoal, aSession, aSessionPage, aTask, aWorkflow } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage, aWorkflow } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX as BOX_HOST, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { GoalBoard } from "./goal-board"
@@ -38,7 +38,9 @@ function stubDaemon(
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input : input.url,
     )
-    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(tasks))
+    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(aTaskPage(tasks)))
+    const whole = tasks.find((task) => url.pathname === `/v1/tasks/${task.id}`)
+    if (whole) return Promise.resolve(jsonResponse(whole))
     if (url.pathname === "/v1/remote-tasks/protocol")
       return Promise.resolve(jsonResponse(protocol(LOCAL_ID)))
     if (url.pathname === "/v1/attention") return Promise.resolve(jsonResponse(attention))
@@ -90,8 +92,8 @@ it("draws each task as one row of one list, the rows of a goal in its group, and
   const group = screen.getByRole("group", { name: `${GOAL_TITLE}: Tasks` })
   const rows = group.querySelectorAll("[data-task-row]")
   expect([...rows].map((row) => row.querySelector("a span")?.textContent)).toEqual([
-    "First",
     "Second",
+    "First",
   ])
   expect(screen.queryByText("No goal")).toBeNull()
   // The rows speak for themselves: no line of column names over them.
@@ -266,10 +268,10 @@ it("names the host in each task row of a goal, and none on the goal line", async
   stubHosts({
     local: {
       ...EMPTY_DAEMON,
-      "/v1/tasks": [
+      "/v1/tasks": aTaskPage([
         aTask({ id: "here", goal_id: goal.id, title: "Here", host_daemon_id: LOCAL_ID }),
         aTask({ id: "there", goal_id: goal.id, title: "There", host_daemon_id: BOX_ID }),
-      ],
+      ]),
       "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
     },
     box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
@@ -448,9 +450,9 @@ it("shows the execution host of a projected task in its row", async () => {
   stubHosts({
     local: {
       ...EMPTY_DAEMON,
-      "/v1/tasks": [
+      "/v1/tasks": aTaskPage([
         aTask({ id: "remote", goal_id: goal.id, title: "Remote work", host_daemon_id: BOX_ID }),
-      ],
+      ]),
       "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
     },
     box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
@@ -492,12 +494,16 @@ it("names the host that holds the daemon id of a goal-less task, not the host th
   stubHosts({
     local: {
       ...EMPTY_DAEMON,
-      "/v1/tasks": [
+      "/v1/tasks": aTaskPage([
         aTask({ id: "n1", goal_id: null, title: "Loose there", host_daemon_id: BOX_ID, steps: [] }),
-      ],
+      ]),
       "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
     },
-    box: { ...EMPTY_DAEMON, "/v1/tasks": [], "/v1/remote-tasks/protocol": protocol(BOX_ID) },
+    box: {
+      ...EMPTY_DAEMON,
+      "/v1/tasks": aTaskPage([]),
+      "/v1/remote-tasks/protocol": protocol(BOX_ID),
+    },
   })
   renderScreen(<GoalBoard hosts={["local", "box"]} goals={[]} showHost />)
 
@@ -582,12 +588,12 @@ it("shows a far goal-less task once, though its source and its worker both list 
   stubHosts({
     local: {
       ...EMPTY,
-      "/v1/tasks": [task],
+      "/v1/tasks": aTaskPage([task]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source" },
     },
     box: {
       ...EMPTY,
-      "/v1/tasks": [task],
+      "/v1/tasks": aTaskPage([task]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "worker" },
     },
   })
@@ -759,7 +765,7 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
   stubHosts({
     local: {
       ...EMPTY_DAEMON,
-      "/v1/tasks": [
+      "/v1/tasks": aTaskPage([
         aTask({
           id: "t1",
           goal_id: goal.id,
@@ -779,7 +785,7 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
             authorized_revision: 1,
           },
         }),
-      ],
+      ]),
       "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
     },
     box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
@@ -866,7 +872,10 @@ it("withholds far copies and the task count until daemon identities arrive", asy
       authorized_revision: 1,
     },
   })
-  const seen = stubHosts({ local: { "/v1/tasks": [far] }, box: { "/v1/tasks": [far] } })
+  const seen = stubHosts({
+    local: { "/v1/tasks": aTaskPage([far]) },
+    box: { "/v1/tasks": aTaskPage([far]) },
+  })
   renderScreen(<GoalBoard hosts={["local", "box"]} goals={[]} />)
   await waitFor(() =>
     expect(seen.filter((request) => request.url.pathname === "/v1/tasks")).toHaveLength(2),
@@ -893,7 +902,7 @@ it("keeps a far task when another host has no identity", async () => {
   stubHosts(
     {
       local: {
-        "/v1/tasks": [far],
+        "/v1/tasks": aTaskPage([far]),
         "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source" },
       },
     },

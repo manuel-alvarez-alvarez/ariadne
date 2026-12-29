@@ -131,13 +131,13 @@ async function app() {
   console.log("main thread stalls (ms):", await stalls(), "DOM nodes:", await page.evaluate(() => document.querySelectorAll("*").length))
 
   const failed = await (await context.request.get(`${base}/v1/tasks?status=failed`)).json()
-  if (failed.length === 0) return console.log("no failed task to edit; see README.md")
+  if (failed.tasks.length === 0) return console.log("no failed task to edit; see README.md")
   for (const screen of ["/", "/settings", "/skills"]) {
     await page.goto(base + screen)
     await quiet(2500)
     await stalls()
     since = Date.now()
-    await context.request.patch(`${base}/v1/tasks/${failed[0].id}`, { data: { title: `edited ${since}` } })
+    await context.request.patch(`${base}/v1/tasks/${failed.tasks[0].id}`, { data: { title: `edited ${since}` } })
     await page.waitForTimeout(300)
     await quiet(2000)
     summary(`one task_updated event, screen ${screen}:`, since)

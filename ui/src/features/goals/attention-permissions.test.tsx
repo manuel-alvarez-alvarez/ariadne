@@ -10,7 +10,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
 import type { AttentionItemDto } from "@/api"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { aPermissionStep, aSnapshot, aTurn } from "@/test/trajectory"
@@ -50,7 +50,7 @@ function stub(trajectory: unknown, input?: (url: URL, request: Request) => Respo
   return stubHosts(
     {
       local: {
-        "/v1/tasks": [task],
+        "/v1/tasks": aTaskPage([task]),
         "/v1/goals": [goal],
         "/v1/sessions": aSessionPage([session]),
         "/v1/attention": { items: [ITEM], complete: true },
@@ -203,7 +203,7 @@ it("keeps an answered permission disabled when the attention list refresh fails"
   stubHosts(
     {
       local: {
-        "/v1/tasks": [task],
+        "/v1/tasks": aTaskPage([task]),
         "/v1/goals": [goal],
         "/v1/sessions": aSessionPage([session]),
         "/v1/attention": () =>
@@ -246,7 +246,7 @@ it("shows the permission now pending after the attention list changes", async ()
   stubHosts(
     {
       local: {
-        "/v1/tasks": [task],
+        "/v1/tasks": aTaskPage([task]),
         "/v1/goals": [goal],
         "/v1/sessions": aSessionPage([session]),
         "/v1/attention": { items: [ITEM], complete: true },
@@ -289,7 +289,7 @@ it("lists a session that waits for a login, with a link to its console", async (
   stubHosts(
     {
       local: {
-        "/v1/tasks": [task],
+        "/v1/tasks": aTaskPage([task]),
         "/v1/goals": [goal],
         "/v1/sessions": aSessionPage([{ ...session, attention_reason: "waiting_input" }]),
         "/v1/attention": {

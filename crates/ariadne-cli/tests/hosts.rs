@@ -689,7 +689,12 @@ async fn completion_reads_the_typed_endpoint_and_the_typed_host() {
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let app = Router::new()
             .route("/v1/hosts", get(move || async move { Json(registry) }))
-            .route("/v1/tasks", get(move || async move { Json(tasks) }));
+            .route(
+                "/v1/tasks",
+                get(move || async move {
+                    Json(json!({"tasks": tasks, "next_cursor": null, "total": 1}))
+                }),
+            );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         endpoint
     }
@@ -759,7 +764,7 @@ async fn completion_of_all_hosts_reads_them_together_within_one_budget() {
                 "/v1/tasks",
                 get(move || async move {
                     both.wait().await;
-                    Json(json!([{"id":task,"status":"open","title":"t"}]))
+                    Json(json!({"tasks": [{"id":task,"status":"open","title":"t"}], "next_cursor": null, "total": 1}))
                 }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1980,7 +1985,7 @@ fn task_daemon(id: &'static str) -> Router {
         )
         .route(
             "/v1/tasks",
-            get(move || async move { Json(json!([{"id": id, "title": "work"}])) }),
+            get(move || async move { Json(json!({"tasks": [{"id": id, "title": "work"}], "next_cursor": null, "total": 1})) }),
         )
         .route("/v1/goals", get(|| async { Json(json!([])) }))
         .route(

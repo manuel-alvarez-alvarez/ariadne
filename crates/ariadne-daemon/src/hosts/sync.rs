@@ -1242,7 +1242,19 @@ impl Pusher<'_> {
             Push::All | Push::Drift(_) | Push::AgentStatus | Push::Agent(_) => {
                 unreachable!("this one runs as pushes of their own, or not at all")
             }
-            Push::Skill(skill) => self.skill(skill).await,
+            Push::Skill(skill) => match self.skill(skill).await {
+                // Deleted before the push ended: the push of the deletion
+                // follows, so this one did not fail (037, rule 25).
+                Err(_)
+                    if matches!(
+                        self.inner.store.get_skill(&skill.name).await,
+                        Err(ariadne_store::StoreError::NotFound { .. })
+                    ) =>
+                {
+                    Ok(())
+                }
+                result => result,
+            },
             Push::SkillDeleted(name) => {
                 self.delete(&format!("/v1/skills/{name}"))
                     .await

@@ -6,41 +6,13 @@ import { DetailPanels } from "@/components/detail-panels"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { aForge, aRepository } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { stubObserver } from "@/test/near-end"
 import { pull } from "@/test/pull-request"
 import { PullRequestsPage } from "./pull-requests-page"
 
 /** One page of `GET /v1/pull-requests`: the last one where `next` is null. */
 function page(rows: (typeof pull)[], next: string | null = null) {
   return jsonResponse({ pull_requests: rows, next_cursor: next })
-}
-
-/**
- * An `IntersectionObserver` stand-in: jsdom has none. `reach()` tells the
- * newest observer that its mark under the table scrolled into view.
- */
-function stubObserver() {
-  type Callback = (entries: { isIntersecting: boolean }[]) => void
-  const observers: Callback[] = []
-  let made = 0
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      callback: Callback
-      constructor(callback: Callback) {
-        this.callback = callback
-        observers.push(callback)
-        made += 1
-      }
-      observe() {}
-      disconnect() {
-        observers.splice(observers.indexOf(this.callback), 1)
-      }
-    },
-  )
-  return {
-    reach: () => act(() => observers.at(-1)?.([{ isIntersecting: true }])),
-    count: () => made,
-  }
 }
 
 /** The search params of every `GET /v1/pull-requests` sent. */

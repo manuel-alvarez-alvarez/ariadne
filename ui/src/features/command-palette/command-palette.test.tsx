@@ -19,7 +19,15 @@ import { beforeEach, expect, it, vi } from "vitest"
 import type { AttentionListDto, GoalDto, RepositoryDto, SessionDto, TaskDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { useStreamStore } from "@/stores/stream"
-import { aGoal, aRepository, aSession, aSessionPage, aSkill, aTask } from "@/test/fixtures"
+import {
+  aGoal,
+  aRepository,
+  aSession,
+  aSessionPage,
+  aSkill,
+  aTask,
+  aTaskPage,
+} from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { CommandPalette } from "./command-palette"
 
@@ -69,7 +77,7 @@ function stubDaemon(tasks: TaskDto[] = [TASK, STUCK]) {
         : pathname === `/v1/goals/${GOAL.id}`
           ? GOAL
           : pathname === "/v1/tasks"
-            ? tasks
+            ? aTaskPage(tasks)
             : task
               ? task
               : pathname === "/v1/sessions"

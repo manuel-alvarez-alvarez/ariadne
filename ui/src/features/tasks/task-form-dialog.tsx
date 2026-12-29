@@ -6,6 +6,7 @@ import { Controller, useFieldArray, useForm } from "react-hook-form"
 import { toast } from "sonner"
 
 import { ApiError, type GoalDto, type Host, type TaskDto } from "@/api"
+import { ErrorState } from "@/components/error-state"
 import {
   FormDialog,
   FormDialogBody,
@@ -27,7 +28,13 @@ import { modelsQueryOptions } from "@/features/models/queries"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { SkillsInput } from "@/features/skills/skills-input"
-import { taskListQueryOptions, useCreateTask, useUpdateTask } from "./queries"
+import {
+  taskQueryOptions,
+  useCreateTask,
+  useEveryTaskPage,
+  useTaskLists,
+  useUpdateTask,
+} from "./queries"
 import { SharedColumnNote } from "./shared-column-note"
 import {
   makeTaskFormSchema,
@@ -48,19 +55,49 @@ export function CreateTaskDialog(props: {
   return <TaskFormDialog {...props} />
 }
 
-export function EditTaskDialog(props: {
+/** The form over the whole task, which a list row does not hold. */
+export function EditTaskDialog({
+  host,
+  taskId,
+  open,
+  onOpenChange,
+}: {
   host: Host
-  task: TaskDto
+  taskId: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const task = useQuery({ ...taskQueryOptions(host, taskId), enabled: open })
+  if (task.data) {
+    return (
+      <TaskFormDialog host={host} editing={task.data} open={open} onOpenChange={onOpenChange} />
+    )
+  }
   return (
-    <TaskFormDialog
-      host={props.host}
-      editing={props.task}
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-    />
+    <FormDialog open={open} onOpenChange={onOpenChange} dirty={false}>
+      <FormDialogContent
+        className="sm:max-w-2xl"
+        title="Edit task"
+        description="One workflow agent runs each column."
+        onSubmit={(event) => event.preventDefault()}
+        submitLabel="Save changes"
+        pending={false}
+        submitDisabled
+      >
+        <FormDialogBody>
+          {task.error ? (
+            <ErrorState
+              showIcon
+              title="Could not load task"
+              error={task.error}
+              onRetry={() => void task.refetch()}
+            />
+          ) : (
+            <Skeleton aria-label="Loading task" className="h-80 w-full" />
+          )}
+        </FormDialogBody>
+      </FormDialogContent>
+    </FormDialog>
   )
 }
 
@@ -89,7 +126,9 @@ function TaskFormDialog({
   const repositories = useQuery({ ...repositoriesQueryOptions(host), enabled: open && !!editing })
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open })
   const models = useQuery({ ...modelsQueryOptions(host), enabled: open })
-  const tasks = useQuery({ ...taskListQueryOptions(host, { goal: goalId }), enabled: open })
+  const tasks = useTaskLists(open ? [host] : [], { goal: goalId })
+  // A task can depend on any task of its goal, so the choice is every page.
+  useEveryTaskPage(tasks, open)
   const create = useCreateTask(host, goalId)
   const update = useUpdateTask(host, editing?.id ?? "")
   const submit = editing ? update : create
@@ -110,7 +149,7 @@ function TaskFormDialog({
     [skills.data],
   )
   const soleRepository = actualGoal?.repos.length === 1 ? actualGoal.repos[0] : undefined
-  const taskItems = (tasks.data ?? [])
+  const taskItems = tasks.rows
     .filter((task) => task.id !== editing?.id)
     .map((task) => ({ label: task.title, value: task.id }))
   const error = ApiError.is(submit.error) ? submit.error : null
@@ -250,7 +289,7 @@ function TaskFormDialog({
             </div>
             <FieldDescription>Each row staffs one workflow column.</FieldDescription>
           </Field>
-          {goalPending || tasks.isPending ? (
+          {goalPending || !tasks.isComplete ? (
             <Skeleton aria-label="Loading dependencies" className="h-9 w-full" />
           ) : taskItems.length > 0 ? (
             <Field>

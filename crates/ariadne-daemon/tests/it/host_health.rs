@@ -174,6 +174,8 @@ async fn a_direct_host_is_ready_while_it_answers_and_down_while_it_does_not() {
     health.set_off(true);
     let down = updates.next().await;
     assert_eq!(down.status, HostStatus::Down);
+    // The sync stops with the host, in the same update.
+    assert_eq!(down.sync.state, SyncState::Pending);
     assert_eq!(down.endpoint.as_deref(), Some(endpoint.as_str()));
     let error = down.error.clone().unwrap();
     assert!(error.contains(&endpoint), "{error}");
@@ -183,13 +185,6 @@ async fn a_direct_host_is_ready_while_it_answers_and_down_while_it_does_not() {
         (listed_down.status, listed_down.error),
         (HostStatus::Down, Some(error))
     );
-    // The sync stopped with the host.
-    let stopped = updates.next().await;
-    assert_eq!(
-        (stopped.status, stopped.sync.state),
-        (HostStatus::Down, SyncState::Pending)
-    );
-
     // The daemon goes on to check the host that is down.
     health.set_off(false);
     let again = updates.next().await;

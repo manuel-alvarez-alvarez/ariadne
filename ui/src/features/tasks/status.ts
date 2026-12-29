@@ -22,7 +22,7 @@ import {
   LoaderCircleIcon,
 } from "lucide-react"
 
-import type { TaskDto, TaskStatus } from "@/api"
+import type { TaskRowDto, TaskStatus } from "@/api"
 
 /** Pipeline columns, in the order a task moves through them. */
 
@@ -119,10 +119,10 @@ const ATTENTION_RANK = {
  * Orders a list of tasks by how much they want to be looked at: what needs the
  * user first, most recently touched first within the same status.
  */
-export function compareByAttention(a: TaskDto, b: TaskDto): number {
+export function compareByAttention(a: TaskRowDto, b: TaskRowDto): number {
   // A stalled agent is the one thing that will not resolve itself, whatever
   // status the task is parked in.
-  if (a.stalled !== b.stalled) return a.stalled ? -1 : 1
+  if (!!a.stalled !== !!b.stalled) return a.stalled ? -1 : 1
   const rank = ATTENTION_RANK[a.status] - ATTENTION_RANK[b.status]
   return rank !== 0 ? rank : Date.parse(b.updated_at) - Date.parse(a.updated_at)
 }
@@ -151,9 +151,9 @@ export function canRetry(status: TaskStatus): boolean {
  * A task moves to another host only while nothing runs it: pending, ready or
  * failed, with no agent that has a live session.
  */
-export function canMove(task: TaskDto): boolean {
+export function canMove(task: Pick<TaskRowDto, "status" | "running">): boolean {
   const waits = task.status === "pending" || task.status === "ready" || task.status === "failed"
-  return waits && task.agents.every((agent) => !agent.session_id)
+  return waits && !task.running
 }
 
 /** Editing is available before workflow work begins. */

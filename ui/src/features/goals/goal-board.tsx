@@ -27,7 +27,7 @@ import {
 } from "react"
 import { Link } from "react-router-dom"
 
-import { type GoalDto, type Host, type HostRow, type TaskDto, useHostLists } from "@/api"
+import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { StatusIcon } from "@/components/status-icon"
@@ -37,7 +37,8 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
-import { taskListQueryOptions } from "@/features/tasks/queries"
+import { MoreTasks } from "@/features/tasks/more-tasks"
+import { useTaskLists } from "@/features/tasks/queries"
 import {
   useDaemonIdentities,
   useRunHostResolver,
@@ -52,7 +53,7 @@ import {
   TaskRow,
   TOKEN_CELL,
 } from "@/features/tasks/task-row"
-import { cn, formatAbsolute } from "@/lib/format"
+import { cn, formatAbsolute, plural } from "@/lib/format"
 import { paths } from "@/routes/paths"
 import {
   type AttentionItem,
@@ -105,11 +106,14 @@ const BOARD_FRAME = "relative min-h-0 flex-1"
 const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-2 px-3 pb-3")
 
 /** A task row and the host it runs on, by the daemon id the listing sends with it. */
-type BoardTask = HostRow<TaskDto & { executionHost: string }>
+type BoardTask = HostRow<TaskRowDto & { executionHost: string }>
 
-/** Every task of the hosts the board reads, goal-less ones too. */
+/**
+ * The loaded tasks of the hosts the board reads, goal-less ones too: the newest
+ * page of each host, and the older ones as the reader scrolls to the end.
+ */
 function useBoardTasks(hosts: readonly Host[]) {
-  const read = useHostLists(hosts, (host) => taskListQueryOptions(host, {}))
+  const read = useTaskLists(hosts)
   const runHostOf = useRunHostResolver()
   const rows = useMemo(
     () => read.rows.map((row) => ({ ...row, executionHost: runHostOf(row.host_daemon_id) })),
@@ -120,7 +124,7 @@ function useBoardTasks(hosts: readonly Host[]) {
 
 /** One group of the list: a goal with its tasks, or one task with no goal. */
 type BoardGroup =
-  | { kind: "goal"; key: string; goal: HostRow<GoalDto>; tasks: TaskDto[] }
+  | { kind: "goal"; key: string; goal: HostRow<GoalDto>; tasks: TaskRowDto[] }
   | { kind: "task"; key: string; row: BoardTask }
 
 export function GoalBoard({
@@ -174,21 +178,22 @@ export function GoalBoard({
   // query the attention strip above the board already holds.
   const attentionByHost = useBoardAttention(hosts)
   const attention = (host: Host) => attentionByHost.get(host) ?? NO_BOARD_ATTENTION
-  // The hosts whose tasks are not on screen: failed with no last read, or not
-  // answered yet. Their goals are not empty, only unread.
+  // The hosts whose tasks are not all on screen: failed with no last read, not
+  // answered yet, or with pages left. Their goals are not empty, only unread.
   const unread = useMemo(
     () =>
       new Set<Host>([
         ...tasks.errors.filter((one) => !one.cached).map((one) => one.host),
         ...tasks.pending,
+        ...tasks.partial,
       ]),
-    [tasks.errors, tasks.pending],
+    [tasks.errors, tasks.pending, tasks.partial],
   )
   const { isCollapsed, setCollapsed } = useCollapsedLanes()
   // Folding swaps the goal's rows for its summary, so the fold button is mounted
   // again: the goal it was on takes the keyboard back.
   const refocus = useRef<string | null>(null)
-  const visible = (task: TaskDto) =>
+  const visible = (task: TaskRowDto) =>
     !activeOnly || (task.status !== "finished" && task.status !== "cancelled")
   // A far task with no goal is listed by its source and by its worker, both
   // with no goal: the board shows the source's copy alone.
@@ -254,7 +259,7 @@ export function GoalBoard({
 
   // The empty state says the board read nothing: it waits for the task reads, and
   // a failed one keeps its warning and its Retry instead.
-  if (groups.length === 0 && empty) {
+  if (groups.length === 0 && empty && !tasks.hasNextPage) {
     if (tasks.errors.length > 0) return warnings
     return tasks.isSettled && !pending && !identitiesPending ? empty : <BoardSkeleton />
   }
@@ -289,6 +294,8 @@ export function GoalBoard({
               <Badge variant="secondary" className="tabular-nums">
                 {pending || tasks.pending.length > 0 || identitiesPending ? (
                   <Skeleton aria-label="Loading task count" className="h-4 w-6" />
+                ) : tasks.hasNextPage ? (
+                  `${total} loaded`
                 ) : (
                   total
                 )}
@@ -331,6 +338,7 @@ export function GoalBoard({
                   tasks={group.tasks}
                   showHost={showHost}
                   unread={unread.has(goal.host)}
+                  partial={tasks.partial.includes(goal.host)}
                   visible={visible}
                   activeOnly={activeOnly}
                   attention={attention(goal.host)}
@@ -345,6 +353,7 @@ export function GoalBoard({
                 <BoardSkeleton />
               </div>
             ) : null}
+            <MoreTasks lists={tasks} />
           </div>
         </section>
       </div>
@@ -357,6 +366,7 @@ function GoalGroup({
   tasks,
   showHost,
   unread,
+  partial,
   attention,
   visible,
   activeOnly,
@@ -365,13 +375,15 @@ function GoalGroup({
   onToggle,
 }: {
   goal: HostRow<GoalDto>
-  tasks: TaskDto[]
+  tasks: TaskRowDto[]
   showHost: boolean
   /** The goal's host has not given its tasks: an empty goal is not "No tasks". */
   unread: boolean
+  /** The goal's host has pages of tasks left, so the goal's counts are not known. */
+  partial: boolean
   /** The whole host's index; the goal takes its own rows out of it. */
   attention: BoardAttention
-  visible: (task: TaskDto) => boolean
+  visible: (task: TaskRowDto) => boolean
   activeOnly: boolean
   collapsed: boolean
   refocus: RefObject<string | null>
@@ -390,14 +402,17 @@ function GoalGroup({
       <GoalLine
         goal={goal}
         tasks={tasks}
+        partial={partial}
         orchestrator={orchestrator}
         collapsed={collapsed}
         refocus={refocus}
         onToggle={onToggle}
       >
         {collapsed ? (
-          <span className="min-w-0 truncate text-muted-foreground">{goalSummary(tasks)}</span>
-        ) : (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {partial ? loadedText(tasks) : goalSummary(tasks)}
+          </span>
+        ) : partial ? null : (
           <span className="shrink-0 text-muted-foreground">
             {counts.finished}/{counts.pipeline}
           </span>
@@ -410,7 +425,7 @@ function GoalGroup({
           data-goal-placeholder
           className="col-span-full flex h-8 min-w-0 items-center pl-3 text-xs text-muted-foreground"
         >
-          <span className="min-w-0 truncate">{placeholderText(goal, tasks, unread)}</span>
+          <span className="min-w-0 truncate">{placeholderText(goal, tasks, unread, partial)}</span>
         </p>
       ) : (
         shown.map((task) => (
@@ -484,7 +499,15 @@ function FoldToggle({
 }
 
 /** The goal's title as a link to its panel, with the rest of the goal in its tooltip. */
-function GoalTitle({ goal, tasks }: { goal: HostRow<GoalDto>; tasks: TaskDto[] }) {
+function GoalTitle({
+  goal,
+  tasks,
+  partial,
+}: {
+  goal: HostRow<GoalDto>
+  tasks: TaskRowDto[]
+  partial: boolean
+}) {
   const counts = goalCounts(tasks)
   const repos = goal.repos.map((repo) => `${repo.path} [${repo.base_branch}]`).join("\n")
   return (
@@ -507,8 +530,9 @@ function GoalTitle({ goal, tasks }: { goal: HostRow<GoalDto>; tasks: TaskDto[] }
         <span className="whitespace-pre-line text-background/70">{repos || "Open the goal"}</span>
         <span className="text-background/70">created {formatAbsolute(goal.created_at)}</span>
         <span className="text-background/70">
-          {counts.finished}/{counts.pipeline} done · {counts.failed} failed · {counts.stalled}{" "}
-          stalled
+          {partial
+            ? loadedText(tasks)
+            : `${counts.finished}/${counts.pipeline} done · ${counts.failed} failed · ${counts.stalled} stalled`}
         </span>
       </TooltipContent>
     </Tooltip>
@@ -524,6 +548,7 @@ function GoalTitle({ goal, tasks }: { goal: HostRow<GoalDto>; tasks: TaskDto[] }
 function GoalLine({
   goal,
   tasks,
+  partial,
   orchestrator,
   collapsed,
   refocus,
@@ -531,7 +556,8 @@ function GoalLine({
   children,
 }: {
   goal: HostRow<GoalDto>
-  tasks: TaskDto[]
+  tasks: TaskRowDto[]
+  partial: boolean
   orchestrator?: SessionAttention
   collapsed: boolean
   refocus: RefObject<string | null>
@@ -549,7 +575,7 @@ function GoalLine({
           the padding keeps the chevron's and the link's focus rings inside. */}
       <div className="col-span-4 -ml-[3px] flex min-w-0 items-center gap-2 overflow-hidden py-[3px] pl-[3px] whitespace-nowrap">
         <FoldToggle goal={goal} collapsed={collapsed} refocus={refocus} onToggle={onToggle} />
-        <GoalTitle goal={goal} tasks={tasks} />
+        <GoalTitle goal={goal} tasks={tasks} partial={partial} />
         <StatusIcon icon={status.icon} label={status.label} tone={status.text} />
         {children}
         {orchestrator ? <SessionAttentionBadge size="sm" attention={orchestrator} /> : null}
@@ -567,10 +593,22 @@ function GoalLine({
   )
 }
 
+const UNREAD = "Tasks are not loaded"
+
+/** What a goal says in place of its counts while pages of tasks are left. */
+function loadedText(tasks: TaskRowDto[]): string {
+  return tasks.length === 0 ? UNREAD : `${plural(tasks.length, "task")} loaded`
+}
+
 /** What a goal with no shown task says in place of its rows. */
-function placeholderText(goal: GoalDto, tasks: TaskDto[], unread: boolean): string {
-  if (tasks.length === 0 && unread) return "Tasks are not loaded"
-  if (tasks.length > 0) return "No active tasks"
+function placeholderText(
+  goal: GoalDto,
+  tasks: TaskRowDto[],
+  unread: boolean,
+  partial: boolean,
+): string {
+  if (tasks.length === 0 && unread) return UNREAD
+  if (tasks.length > 0) return partial ? "No active tasks loaded" : "No active tasks"
   return goal.status === "planning"
     ? "No tasks yet — the orchestrator is still working"
     : "No tasks"
@@ -608,7 +646,7 @@ function groupHost(group: BoardGroup): Host {
  * rule by its own state.
  */
 function groupOrder(group: BoardGroup, attention: BoardAttention): GroupOrder {
-  const flagged = (task: TaskDto) =>
+  const flagged = (task: TaskRowDto) =>
     attention.byTask.has(task.id) || taskAttentionReason(task) !== null
   if (group.kind === "task") {
     const { row } = group
@@ -634,8 +672,8 @@ function rowKey(host: Host, id: string): string {
 }
 
 /** Group the listed goals' tasks, each on its goal's host. */
-function groupByGoal(tasks: BoardTask[], goals: HostRow<GoalDto>[]): Map<string, TaskDto[]> {
-  const groups = new Map<string, TaskDto[]>()
+function groupByGoal(tasks: BoardTask[], goals: HostRow<GoalDto>[]): Map<string, TaskRowDto[]> {
+  const groups = new Map<string, TaskRowDto[]>()
   const shown = new Set(goals.map((goal) => rowKey(goal.host, goal.id)))
   for (const task of tasks) {
     // A task with no goal is a group of its own.

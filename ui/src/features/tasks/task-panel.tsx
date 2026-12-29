@@ -18,7 +18,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
-import type { Host, TaskDto } from "@/api"
+import { type Host, type TaskDto, taskRow } from "@/api"
 import { CopyableIdMenu } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
@@ -238,7 +238,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
       title={task.title}
       actions={
         <div className="flex items-center gap-2">
-          <TaskMenu host={host} task={task} variant="outline" />
+          <TaskMenu host={host} task={taskRow(task)} variant="outline" />
         </div>
       }
       status={

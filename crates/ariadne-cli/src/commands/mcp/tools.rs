@@ -9,6 +9,7 @@
 //! depend on the session rather than on the arguments go through
 //! [`AriadneMcp::task_path`].
 
+use futures_util::future::try_join_all;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
@@ -22,7 +23,7 @@ use ariadne_api::sessions::SwitchSessionRequest;
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::{
     AgentAssignment, CompleteStepRequest, CreateTaskRequest, FailStepRequest, MoveTaskRequest,
-    OpenPullRequestRequest, TransitionRequest, UpdateTaskRequest,
+    OpenPullRequestRequest, TaskListQuery, TaskRowDto, TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::TaskStatus;
 
@@ -693,7 +694,23 @@ impl AriadneMcp {
         Parameters(_): Parameters<Empty>,
     ) -> Result<CallToolResult, McpError> {
         let goal_id = self.goal()?;
-        let tasks: Vec<serde_json::Value> = self.get(&format!("/v1/tasks?goal={goal_id}")).await?;
+        let rows: Vec<TaskRowDto> = self
+            .client
+            .all_tasks(&TaskListQuery {
+                goal: Some(goal_id.to_owned()),
+                ..TaskListQuery::default()
+            })
+            .await
+            .map_err(to_mcp_err)?;
+        // A row holds no agents, so each task is read whole.
+        let paths: Vec<String> = rows
+            .iter()
+            .map(|row| format!("/v1/tasks/{}", row.id))
+            .collect();
+        let mut tasks: Vec<serde_json::Value> = Vec::with_capacity(paths.len());
+        for paths in paths.chunks(READS_AT_ONCE) {
+            tasks.extend(try_join_all(paths.iter().map(|path| self.get(path))).await?);
+        }
         let goal: serde_json::Value = self.get(&format!("/v1/goals/{goal_id}")).await?;
         let tasks: Vec<serde_json::Value> = tasks.iter().map(task_summary).collect();
         json_result(serde_json::json!({"goal_steps": goal["steps"], "tasks": tasks}))
@@ -1074,6 +1091,9 @@ impl AriadneMcp {
         json_result(result)
     }
 }
+
+/// How many tasks `list_tasks` reads at a time.
+const READS_AT_ONCE: usize = 8;
 
 /// The fields of a task that `list_tasks` keeps.
 fn task_summary(task: &serde_json::Value) -> serde_json::Value {
@@ -2054,7 +2074,8 @@ mod tests {
     async fn listing_tasks_gives_the_goal_columns_once_and_task_summaries() {
         let task = r#"{"id":"01T","goal_id":"01GOAL","repo_id":"01R","title":"t","description":"d","status":"running","step":"develop","depends_on":["01D"],"branch":"b","worktree_path":"/w","pr_url":"https://x/1","reason":"why","stalled":true,"merge_commit":"abc","agents":[{"step":"develop","id":"01A","skills":["coding"],"model":"m","effort":"high","brief":"br","session_id":"01S"}],"usage":{"total":{}},"created_at":"x","updated_at":"y"}"#;
         let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
-            format!("[{task}]"),
+            r#"{"tasks":[{"id":"01T","title":"t","status":"in_progress","branch":"b","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0},"created_at":"x","updated_at":"y"}],"daemon_id":"d","next_cursor":null,"total":1}"#.into(),
+            task.into(),
             r#"{"steps":[{"id":"develop"}]}"#.into(),
         ])
         .await;
@@ -2065,7 +2086,15 @@ mod tests {
         let result = mcp.list_tasks(Parameters(Empty {})).await.expect("list");
 
         let seen = seen.lock().expect("lock").clone();
-        assert_eq!(seen[0].path, "/v1/tasks?goal=01GOAL");
+        let paths: Vec<&str> = seen.iter().map(|call| call.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/v1/tasks?goal=01GOAL&limit=200",
+                "/v1/tasks/01T",
+                "/v1/goals/01GOAL"
+            ]
+        );
         let body: serde_json::Value =
             serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
         assert_eq!(

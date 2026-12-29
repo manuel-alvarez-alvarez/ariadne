@@ -16,6 +16,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 use ariadne_api::sessions::{SessionPageDto, SessionPageQuery};
+use ariadne_api::tasks::TaskListQuery;
 use ariadne_client::Client;
 
 use super::query_path;
@@ -319,6 +320,7 @@ async fn list(client: &Client, kind: Kind) -> Result<Vec<Row>> {
                 .map(serde_json::to_value)
                 .collect::<serde_json::Result<_>>()?
         }
+        Kind::Task => client.all_tasks(&TaskListQuery::default()).await?,
         _ => client.get_json(kind.path()).await?,
     };
     Ok(rows.iter().map(|v| kind.row(v)).collect())
@@ -373,6 +375,7 @@ mod tests {
                 task_id: None,
                 seat: None,
                 task_agent_id: None,
+                step: None,
                 model: Some("codex-acp:model".into()),
                 effort: None,
                 internal_session_id: Some(id.into()),

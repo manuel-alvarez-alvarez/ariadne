@@ -28,6 +28,8 @@ export type DetectForgeRequest = Schemas["DetectForgeRequest"]
 export type PermissionMode = Schemas["PermissionMode"]
 
 export type TaskDto = Schemas["TaskDto"]
+export type TaskPageDto = Schemas["TaskPageDto"]
+export type TaskRowDto = Schemas["TaskRowDto"]
 export type AgentAssignment = Schemas["AgentAssignment"]
 export type TaskUsage = Schemas["TaskUsageDto"]
 export type TaskStatus = Schemas["TaskStatus"]
@@ -39,6 +41,8 @@ export type UpdateTaskRequest = Schemas["UpdateTaskRequest"]
 export type SessionDto = Schemas["SessionDto"]
 export type SessionStatus = Schemas["SessionStatus"]
 export type AttentionReason = Schemas["AttentionReason"]
+/** A row of a sessions list: `title` is only on the listing, not on an event. */
+export type SessionRowDto = Schemas["SessionDto"] & { title?: string | null }
 export type SessionEntryDto = Schemas["SessionEntryDto"]
 export type SwitchSessionRequest = Schemas["SwitchSessionRequest"]
 

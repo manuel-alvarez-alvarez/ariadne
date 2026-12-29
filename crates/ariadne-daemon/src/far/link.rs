@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
-use super::{Follower, Kick, Link, Lost, Unsent, local_store};
+use super::{Follower, Kick, Link, Lost, Unsent, local_store, task_made_of};
 use crate::bus::BusEvent;
 use crate::hosts::LinkGuard;
 use crate::link::parse;
@@ -894,17 +894,14 @@ impl Follower<'_> {
                 continue;
             }
             let made = self
-                .fenced(
-                    self.client
-                        .get_json::<Vec<TaskDto>>(&format!("/v1/tasks?origin_task_id={task_id}")),
-                )
+                .fenced(task_made_of(&self.client, &task_id))
                 .await
                 .ok_or(Left)?;
             let Ok(made) = made else {
                 again.push(retry);
                 continue;
             };
-            match made.into_iter().next() {
+            match made {
                 Some(far) => {
                     // The host's status, recorded: a cancel that fails now
                     // is due again on the next try.

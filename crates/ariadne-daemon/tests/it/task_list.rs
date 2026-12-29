@@ -6,11 +6,13 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tracing::Instrument;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
+use ariadne_api::tasks::{TaskDto, TaskRowDto};
 use ariadne_core::id::new_id;
 use ariadne_core::workflow::PrOperation;
 use ariadne_core::{Actor, Seat, TaskStatus, TokenUsage};
@@ -18,7 +20,7 @@ use ariadne_store::{
     Goal, NewTask, NewTaskAgent, Repository, SourceTaskReference, StartPrOperation, Task,
 };
 
-use crate::common::{Harness, harness, put_json, test_pin};
+use crate::common::{Harness, get, harness, put_json, test_pin};
 
 /// The tasks of one [`fill`].
 struct Filled {
@@ -241,6 +243,15 @@ fn row<'a>(rows: &'a [Value], id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no row of task {id}"))
 }
 
+/// The fields of `row` that the list keeps.
+fn fields(row: &Value) -> Vec<&str> {
+    row.as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
 #[tokio::test]
 async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
     let h = harness().await;
@@ -248,57 +259,38 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
     let first = fill(&h, &goal, &repo, 1).await;
     let second = fill(&h, &goal, &repo, 2).await;
 
-    let rows: Vec<Value> = h.get("/v1/tasks").await;
+    let page: Value = h.get("/v1/tasks").await;
+    let rows = page["tasks"].as_array().unwrap();
+    let daemon_id = h.store.daemon_id().await.unwrap();
+    assert_eq!(page["daemon_id"], daemon_id);
 
-    // A task another host runs answers its own read from that host.
-    for row in rows
-        .iter()
-        .filter(|row| row["id"] != first.far.as_str() && row["id"] != second.far.as_str())
-    {
-        let alone: Value = h
+    for row in rows {
+        let alone: TaskDto = h
             .get(&format!("/v1/tasks/{}", row["id"].as_str().unwrap()))
             .await;
-        assert_eq!(row, &alone);
+        let short = serde_json::to_value(TaskRowDto::of(alone, &daemon_id)).unwrap();
+        assert_eq!(row, &short);
     }
 
     for filled in [&first, &second] {
-        let staffed = row(&rows, &filled.staffed.id);
-        // The workflow adds `merge` to the skills of its last column.
+        let staffed = row(rows, &filled.staffed.id);
+        assert_eq!(staffed["running"], true);
         assert_eq!(
-            staffed["agents"][0]["skills"],
-            json!(["research", "coding", "merge"])
-        );
-        assert_eq!(staffed["agents"][1]["skills"], json!(["code-review"]));
-        let sessions = h
-            .store
-            .list_sessions(ariadne_store::SessionFilter {
-                task_id: Some(filled.staffed.id.clone()),
-                live_only: true,
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        assert_eq!(staffed["agents"][0]["session_id"], sessions[0].id.as_str());
-        assert_eq!(staffed["agents"][1]["session_id"], Value::Null);
-        assert_eq!(staffed["usage"]["total"]["input_tokens"], 120);
-        assert_eq!(
-            staffed["usage"]["agents"][0]["skills"],
-            json!(["research", "coding", "merge"])
+            staffed["usage"],
+            json!({"input_tokens": 120, "cached_input_tokens": 10, "output_tokens": 2})
         );
 
-        let stacked = row(&rows, &filled.stacked.id);
+        let stacked = row(rows, &filled.stacked.id);
         assert_eq!(stacked["depends_on"], json!([filled.staffed.id]));
         assert_eq!(stacked["stacked_on"], json!([filled.staffed.id]));
 
-        let cancelled = row(&rows, &filled.cancelled.id);
+        let cancelled = row(rows, &filled.cancelled.id);
         assert_eq!(cancelled["reason"], "not wanted");
 
-        let standalone = row(&rows, &filled.standalone.id);
-        assert_eq!(standalone["workflow"], goal.workflow.as_str());
+        let standalone = row(rows, &filled.standalone.id);
         assert_eq!(standalone["steps"][0]["id"], "develop");
 
-        let reviewing = row(&rows, &filled.reviewing.task.id);
-        assert_eq!(reviewing["operation"], "review");
+        let reviewing = row(rows, &filled.reviewing.task.id);
         assert_eq!(
             reviewing["pr_url"],
             format!(
@@ -307,26 +299,58 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
             )
         );
 
-        let far = row(&rows, &filled.far);
+        let far = row(rows, &filled.far);
         assert_eq!(far["host"], "far");
+        assert_eq!(far["host_daemon_id"], "worker");
         assert_eq!(far["host_unreachable"], true);
+        assert_eq!(far["running"], true);
         assert_eq!(far["depends_on"], json!([filled.staffed.id]));
-        assert_eq!(
-            far["agents"][0]["session_id"],
-            format!("far~{}~far-session", filled.far)
-        );
 
-        assert_eq!(row(&rows, &filled.unplaced.id)["host_pending"], true);
-        assert_eq!(staffed["host_pending"], false);
-        assert_eq!(row(&rows, &filled.waiting.id)["reason"], "no host is free");
+        assert_eq!(row(rows, &filled.unplaced.id)["host_pending"], true);
+        assert_eq!(row(rows, &filled.waiting.id)["reason"], "no host is free");
 
-        let remote = row(&rows, &filled.remote);
+        let remote = row(rows, &filled.remote);
         assert_eq!(
             remote["execution_context"]["source_goal"]["title"],
             "Source goal"
         );
-        assert_eq!(remote["workflow"], "saved-workflow");
-        assert_eq!(remote["steps"][0]["title"], "Develop");
+        assert_eq!(
+            remote["steps"],
+            json!([{"id": "develop", "title": "Develop"}])
+        );
+    }
+}
+
+/// A page of 200 rows stays small because a row is short: it holds no field
+/// that only the task itself shows, and none that says nothing.
+#[tokio::test]
+async fn a_row_holds_only_what_a_list_shows() {
+    let h = harness().await;
+    let (goal, repo) = h.goal().await;
+    let filled = fill(&h, &goal, &repo, 1).await;
+
+    let page: Value = h.get("/v1/tasks").await;
+    let rows = page["tasks"].as_array().unwrap();
+
+    let mut plain = vec![
+        "id",
+        "goal_id",
+        "title",
+        "status",
+        "branch",
+        "usage",
+        "created_at",
+        "updated_at",
+    ];
+    plain.sort();
+    let mut waiting = fields(row(rows, &filled.waiting.id));
+    waiting.retain(|field| *field != "reason");
+    waiting.sort();
+    assert_eq!(waiting, plain);
+    for row in rows {
+        for field in ["description", "agents", "worktree_path", "repo_id"] {
+            assert!(row.get(field).is_none(), "{field} in {row}");
+        }
     }
 }
 
@@ -353,11 +377,11 @@ where
 
 async fn statements_of_one_list_read(h: &Harness) -> (usize, usize) {
     let before = STATEMENTS.load(Ordering::SeqCst);
-    let rows: Vec<Value> = h
+    let page: Value = h
         .get("/v1/tasks")
         .instrument(tracing::info_span!("list_read"))
         .await;
-    (rows.len(), STATEMENTS.load(Ordering::SeqCst) - before)
+    (ids(&page).len(), STATEMENTS.load(Ordering::SeqCst) - before)
 }
 
 #[tokio::test]
@@ -370,7 +394,7 @@ async fn the_list_runs_as_many_queries_for_many_tasks_as_for_few() {
     let (goal, repo) = h.goal().await;
     fill(&h, &goal, &repo, 1).await;
     // The first read of a new database also writes the daemon's identity.
-    let _: Vec<Value> = h.get("/v1/tasks").await;
+    let _: Value = h.get("/v1/tasks").await;
 
     let (few, of_few) = statements_of_one_list_read(&h).await;
     for number in 2..6 {
@@ -381,4 +405,55 @@ async fn the_list_runs_as_many_queries_for_many_tasks_as_for_few() {
     assert_eq!(many, 5 * few);
     assert!(of_few > 0, "no statement was counted");
     assert_eq!(of_many, of_few, "{few} tasks, then {many}");
+}
+
+fn ids(page: &Value) -> Vec<String> {
+    page["tasks"]
+        .as_array()
+        .expect("a page holds its tasks")
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_holds_50_tasks_by_default_and_200_at_most() {
+    let h = harness().await;
+    let (goal, repo) = h.goal().await;
+    let mut made = Vec::new();
+    for number in 0..201 {
+        let new = new_task(&goal, &repo, &format!("task {number}"), vec![]);
+        made.push(h.store.create_task(new).await.unwrap().id);
+    }
+
+    let default: Value = h.get("/v1/tasks").await;
+    assert_eq!(ids(&default).len(), 50);
+
+    let first: Value = h.get("/v1/tasks?limit=500").await;
+    assert_eq!(ids(&first).len(), 200);
+    assert_eq!(first["total"], 201);
+
+    let cursor = first["next_cursor"].as_str().expect("one task is left");
+    let last: Value = h.get(&format!("/v1/tasks?limit=500&cursor={cursor}")).await;
+    assert_eq!(last["next_cursor"], Value::Null);
+    assert_eq!(last["total"], 201);
+
+    made.sort();
+    made.reverse();
+    let read = [ids(&first), ids(&last)].concat();
+    assert_eq!(read, made, "each task is on one page, newest first");
+}
+
+#[tokio::test]
+async fn an_unreadable_cursor_of_the_task_list_is_refused() {
+    let h = harness().await;
+
+    let error = h
+        .error(
+            get("/v1/tasks?cursor=not-a-cursor"),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+
+    assert_eq!(error.error.code, "invalid_cursor");
 }

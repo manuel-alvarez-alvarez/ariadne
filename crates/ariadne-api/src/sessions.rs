@@ -105,6 +105,9 @@ pub struct SessionEntryDto {
     pub seat: Option<Seat>,
     /// The staffed agent this session runs; None for an orchestrator or PR session.
     pub task_agent_id: Option<String>,
+    /// The workflow column that agent works (`SessionDto.step`).
+    #[serde(default)]
+    pub step: Option<String>,
     /// Model requested at launch, `<agent>:<model>`.
     pub model: Option<String>,
     /// Effort that model was launched at, off the same pin as `model`.

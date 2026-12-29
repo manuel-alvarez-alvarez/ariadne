@@ -23,7 +23,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 import type { AttentionItemDto, AttentionListDto, SessionDto } from "@/api"
 
 import { Toaster } from "@/components/ui/sonner"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
 import { AttentionAlerts, AttentionBadge } from "./attention-alerts"
@@ -74,7 +74,7 @@ function stubDaemon() {
       url.pathname === "/v1/goals"
         ? [GOAL]
         : url.pathname === "/v1/tasks"
-          ? [TASK]
+          ? aTaskPage([TASK])
           : url.pathname === "/v1/attention"
             ? (attentionOverride ?? {
                 items: [

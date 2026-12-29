@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { screen } from "@testing-library/react"
 import { expect, it } from "vitest"
-import { qk } from "@/api"
+import { qk, taskRow } from "@/api"
 import { SessionDetailView } from "@/features/sessions/session-detail-view"
 import { useSettingsStore } from "@/stores/settings"
 import { aSession, aTask } from "@/test/fixtures"
@@ -22,7 +22,7 @@ it("shows a skeleton while the worker identity loads", () => {
       authorized_revision: 1,
     },
   })
-  renderScreen(<TaskCard host="local" task={task} steps={[]} />)
+  renderScreen(<TaskCard host="local" task={taskRow(task)} steps={[]} />)
   expect(document.querySelector('[aria-label="Loading worker"][data-slot="skeleton"]')).toBeTruthy()
   expect(screen.queryByText("Unconfigured worker")).toBeNull()
 })

@@ -30,6 +30,7 @@ import {
   type Seat,
   type SessionDto,
   type SessionEntryDto,
+  type SessionRowDto,
   type SessionStatus,
   type SwitchSessionRequest,
   unwrap,
@@ -80,7 +81,9 @@ export function sessionsQueryOptions(
     queryKey: qk.sessions.list(host, query),
     queryFn: ({ signal }) => everyAriadneSession(host, query, signal),
     select:
-      seat || live || attention ? (sessions: SessionDto[]) => sessions.filter(narrowed) : undefined,
+      seat || live || attention
+        ? (sessions: SessionRowDto[]) => sessions.filter(narrowed)
+        : undefined,
   })
 }
 
@@ -89,7 +92,7 @@ const PAGE_LIMIT = 200
 
 /**
  * Every session Ariadne runs under these filters, ended ones too, as
- * `SessionDto` rows: the whole list, followed page by page.
+ * `SessionRowDto` rows: the whole list, followed page by page.
  *
  * `GET /v1/sessions` leaves out what ended or went quiet over a week ago
  * unless `all` is set. Every view reading this list wants the lot — a task's
@@ -101,7 +104,7 @@ async function everyAriadneSession(
   query: Omit<SessionListFilters, "seat" | "live" | "attention">,
   signal: AbortSignal,
 ) {
-  const sessions: SessionDto[] = []
+  const sessions: SessionRowDto[] = []
   let cursor: string | undefined
   do {
     const page = await unwrap(
@@ -119,16 +122,18 @@ async function everyAriadneSession(
 /**
  * A listing row of an Ariadne session, as the `SessionDto` that
  * `GET /v1/sessions/{id}` answers for it — the shape the detail cache and
- * every session view read. The fields a listing row leaves optional are ones
- * an Ariadne session always has.
+ * every session view read, with the title of what it is about. The fields a
+ * listing row leaves optional are ones an Ariadne session always has.
  */
-function ariadneSession(entry: SessionEntryDto): SessionDto {
+function ariadneSession(entry: SessionEntryDto): SessionRowDto {
   return {
     id: entry.id,
     goal_id: entry.goal_id,
     task_id: entry.task_id,
     seat: entry.seat,
     task_agent_id: entry.task_agent_id,
+    step: entry.step,
+    title: entry.title,
     model: entry.model ?? "",
     effort: entry.effort,
     internal_session_id: entry.internal_session_id,

@@ -2,7 +2,7 @@
 //! docker-style) or TCP where the daemon exposes one. Used by the CLI and the
 //! MCP server.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,6 +28,7 @@ use ariadne_api::permissions::{
     UpdateAiPermissionsRequest, UpdateLearnedPermissionRequest,
 };
 use ariadne_api::skills::SkillDto;
+use ariadne_api::tasks::TaskListQuery;
 use ariadne_api::trajectory::{
     ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
     TrajectoryStepsDto, TrajectoryStepsQuery, TrajectoryStreamQuery,
@@ -362,6 +363,41 @@ impl Client {
     pub async fn reset_skill(&self, skill: &str) -> Result<SkillDto, ClientError> {
         self.post_empty(&format!("/v1/skills/{skill}/document/reset"))
             .await
+    }
+
+    /// Every task the filters of `query` leave, oldest first, read page by
+    /// page. A task that two pages hold, because it moved between the reads,
+    /// is given once. `T` reads a `TaskRowDto`, or a part of one.
+    pub async fn all_tasks<T: DeserializeOwned>(
+        &self,
+        query: &TaskListQuery,
+    ) -> Result<Vec<T>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Page {
+            tasks: Vec<serde_json::Value>,
+            next_cursor: Option<String>,
+        }
+        let mut query = TaskListQuery {
+            limit: Some(200),
+            cursor: None,
+            ..query.clone()
+        };
+        let mut tasks = BTreeMap::new();
+        loop {
+            let page: Page = self.get_json(&with_query("/v1/tasks", &query)).await?;
+            for task in page.tasks {
+                let id = task["id"].as_str().unwrap_or_default().to_owned();
+                tasks.insert(id, task);
+            }
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        tasks
+            .into_values()
+            .map(|task| serde_json::from_value(task).map_err(ClientError::from))
+            .collect()
     }
 
     /// The AI permission settings, and whether the model can answer now (022).
@@ -1230,6 +1266,56 @@ mod tests {
             }
         });
         (Client::tcp(endpoint), handle)
+    }
+
+    /// A list of several pages is read to its last one, with the filters on
+    /// each read, and a task that two pages hold is given once.
+    #[tokio::test]
+    async fn every_page_of_the_task_list_is_read() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::tcp(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let mut paths = Vec::new();
+            for body in [
+                r#"{"tasks":[{"id":"03"},{"id":"02"}],"next_cursor":"more","total":3}"#,
+                r#"{"tasks":[{"id":"02"},{"id":"01"}],"next_cursor":null,"total":3}"#,
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 1024];
+                let read = socket.read(&mut buffer).await.unwrap();
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                paths.push(request.split(' ').nth(1).unwrap().to_owned());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            paths
+        });
+
+        let tasks: Vec<serde_json::Value> = client
+            .all_tasks(&TaskListQuery {
+                goal: Some("g".into()),
+                ..TaskListQuery::default()
+            })
+            .await
+            .unwrap();
+
+        let ids: Vec<&str> = tasks
+            .iter()
+            .filter_map(|task| task["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["01", "02", "03"]);
+        assert_eq!(
+            server.await.unwrap(),
+            [
+                "/v1/tasks?goal=g&limit=200",
+                "/v1/tasks?goal=g&limit=200&cursor=more"
+            ]
+        );
     }
 
     /// A `204` with no body is the contract a bodyless operation documents,

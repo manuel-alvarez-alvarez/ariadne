@@ -2679,6 +2679,17 @@ impl Harness {
         self.json(get(uri), StatusCode::OK).await
     }
 
+    /// The tasks that the first page of `GET /v1/tasks` under `uri` lists,
+    /// each read whole, oldest first.
+    pub(crate) async fn tasks(&self, uri: &str) -> Vec<ariadne_api::tasks::TaskDto> {
+        let page: ariadne_api::tasks::TaskPageDto = self.get(uri).await;
+        let mut tasks = Vec::new();
+        for row in page.tasks.iter().rev() {
+            tasks.push(self.get(&format!("/v1/tasks/{}", row.id)).await);
+        }
+        tasks
+    }
+
     /// The rows of the first page of `GET /v1/pull-requests` under `uri`.
     pub(crate) async fn pull_requests(&self, uri: &str) -> Vec<serde_json::Value> {
         let page: serde_json::Value = self.get(uri).await;

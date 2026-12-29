@@ -19,7 +19,7 @@
 
 import { CheckIcon } from "lucide-react"
 
-import type { TaskDto, WorkflowStepDto } from "@/api"
+import type { TaskDto, TaskRowDto, WorkflowStepDto } from "@/api"
 import { AgentSummary } from "@/features/models/agent-summary"
 import { cn } from "@/lib/format"
 import { stepAgent, stepTitle } from "./steps"
@@ -133,7 +133,11 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
   )
 }
 
-export function stepState(task: TaskDto, index: number, current: number): StepState {
+export function stepState(
+  task: Pick<TaskRowDto, "status">,
+  index: number,
+  current: number,
+): StepState {
   if (task.status === "finished") return "done"
   if (current < 0) return "ahead"
   if (index < current) return "done"

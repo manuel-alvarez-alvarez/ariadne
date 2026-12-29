@@ -7,18 +7,40 @@
  * asks here, and a column the goal no longer lists falls back to its id.
  */
 
-import type { GoalDto, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
+import type { GoalDto, SessionDto, TaskDto, TaskRowDto, WorkflowStepDto } from "@/api"
+
+/**
+ * A column as a task's track draws it. The list row of a task with no goal
+ * has its columns without their descriptions.
+ */
+export type TrackStep = Pick<WorkflowStepDto, "id" | "title" | "session"> & {
+  description?: string
+}
+
+/** The columns, each with the description that only the whole task has. */
+export function describedSteps(
+  steps: readonly TrackStep[],
+  task: TaskDto | undefined,
+): readonly TrackStep[] {
+  const whole = task?.execution_context?.workflow.steps ?? task?.steps
+  return steps.map((step) =>
+    step.description === undefined ? (findStep(whole, step.id) ?? step) : step,
+  )
+}
 
 /** The column an id names on the goal, if the goal has it. */
-export function findStep(
-  steps: readonly WorkflowStepDto[] | undefined,
+export function findStep<S extends Pick<WorkflowStepDto, "id">>(
+  steps: readonly S[] | undefined,
   id: string | null | undefined,
-): WorkflowStepDto | undefined {
+): S | undefined {
   return id ? steps?.find((step) => step.id === id) : undefined
 }
 
 /** A column's title, or its id where the goal does not list it. */
-export function stepTitle(steps: readonly WorkflowStepDto[] | undefined, id: string): string {
+export function stepTitle(
+  steps: readonly Pick<WorkflowStepDto, "id" | "title">[] | undefined,
+  id: string,
+): string {
   return findStep(steps, id)?.title ?? id
 }
 
@@ -26,16 +48,19 @@ export function stepTitle(steps: readonly WorkflowStepDto[] | undefined, id: str
  * The column a session of seat `agent` staffs, by title — the name a step
  * agent is given in place of its seat, which is `agent` for every column and
  * says nothing on its own about which one it staffs. Undefined for any other
- * seat, and where the task is not at hand to say which column it is.
+ * seat. The title is the goal's, or the one of the task's own columns, and the
+ * column's id where neither is at hand.
  */
 export function sessionColumn(
-  session: Pick<SessionDto, "seat" | "task_agent_id">,
-  task: Pick<TaskDto, "agents" | "execution_context"> | undefined,
+  session: Pick<SessionDto, "seat" | "step">,
+  task: Pick<TaskRowDto, "steps"> | undefined,
   goal: Pick<GoalDto, "steps"> | undefined,
 ): string | undefined {
-  if (session.seat !== "agent") return undefined
-  const step = task?.agents.find((agent) => agent.id === session.task_agent_id)?.step
-  return step ? stepTitle(task?.execution_context?.workflow.steps ?? goal?.steps, step) : undefined
+  if (session.seat !== "agent" || !session.step) return undefined
+  return (
+    (findStep(goal?.steps, session.step) ?? findStep(task?.steps, session.step))?.title ??
+    session.step
+  )
 }
 
 /** Whether a column shares the session of another column, and so has no agent of its own. */
@@ -49,7 +74,7 @@ export function isShared(step: Pick<WorkflowStepDto, "session">): boolean {
  */
 export function stepAgent(
   task: Pick<TaskDto, "agents">,
-  step: WorkflowStepDto,
+  step: Pick<WorkflowStepDto, "id" | "session">,
 ): TaskDto["agents"][number] | undefined {
   const owner = isShared(step) ? step.session : step.id
   return task.agents.find((agent) => agent.step === owner)
