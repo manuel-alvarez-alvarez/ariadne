@@ -149,6 +149,30 @@ it("lists a comment with no shown line above its file, and none that is on no fi
   expect(screen.queryByText("Hello.")).toBeNull()
 })
 
+it.each([
+  { side: "old", line: "gone", next: "added line" },
+  { side: "new", line: "added line", next: "last line" },
+] as const)(
+  "shows a thread of line 11 of the $side side below that line",
+  async ({ side, line, next }) => {
+    // Line 11 is `gone` before the change and `added line` after it.
+    renderBrowser(worktree({ comments: [aComment({ line: 11, side })] }))
+
+    const card = await thread("src/a.ts:11")
+    expect(above(screen.getByText(line), card)).toBe(true)
+    expect(above(card, screen.getByText(next))).toBe(true)
+  },
+)
+
+it("lists an outdated thread above its file, though the diff shows a line of its number", async () => {
+  renderBrowser(worktree({ comments: [aComment({ line: 11, side: "new", outdated: true })] }))
+
+  const card = await thread("src/a.ts:11")
+  expect(card.closest(".cm-editor")).toBeNull()
+  expect(above(card, screen.getByText("keep"))).toBe(true)
+  expect(within(card).getByText("Outdated · line 11")).toBeTruthy()
+})
+
 it("shows a thread of a deleted file below its line", async () => {
   renderBrowser(worktree({ comments: [aComment({ path: "src/old.ts", line: 1 })] }))
   fireEvent.click(await screen.findByRole("button", { name: "old.ts deleted" }))

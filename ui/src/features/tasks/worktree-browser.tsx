@@ -223,12 +223,12 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
         const entry = entryOf(entries ?? [], thread.path, "new")
         if (!entry) return []
         const key = `thread:${thread.id}`
-        // The forge names no side: a line is of the new one, which a deleted file has not.
-        const side = entry.change === "deleted" ? "old" : "new"
+        // With no side from the forge, a line is of the new one, which a deleted file has not.
+        const side = thread.side ?? (entry.change === "deleted" ? "old" : "new")
+        // The line of an outdated thread is of an older head: another line has its number now.
+        const line = thread.outdated ? null : thread.line
         const content = <ThreadCard key={thread.id} thread={thread} />
-        return [
-          { key, group: key, path: entry.path, side, line: thread.line, place: "below", content },
-        ]
+        return [{ key, group: key, path: entry.path, side, line, place: "below", content }]
       }),
     [review.comments, entries],
   )

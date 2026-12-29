@@ -3585,12 +3585,14 @@ content blocks that are not text.
       each read asks the forge, and each move of a session refreshes the
       detail. `pull_requests_changed` reads the comments again.
     - Each thread is a card below its line. Each comment has its author, its
-      time and its body through `Markdown`, the oldest first. The forge route
-      names no side: a line is of the new side, and of the old side in a
-      deleted file.
+      time and its body through `Markdown`, the oldest first. The line is of
+      the `side` of the comment (026 rule 10). With no side, it is of the new
+      one, and of the old one in a deleted file.
     - A resolved thread shows collapsed, and opens on a click.
-    - A thread with a path and no shown line stands above its file. A comment
-      with no path, or on a path that the tree does not have, does not show.
+    - A thread with a path and no shown line stands above its file. An
+      `outdated` thread stands there too, and names the line it was written
+      on. A comment with no path, or on a path that the tree does not have,
+      does not show.
     - A comment has no reply action and no resolve action.
     - A Skeleton shows in the toolbar until the comments are read. A failed
       read shows its error with a retry.
@@ -3603,6 +3605,8 @@ content blocks that are not text.
   `::shows a resolved thread collapsed, and opens it on a click`,
   `::lists a comment with no shown line above its file, and none that is on no file`,
   `::shows a thread of a deleted file below its line`,
+  `::shows a thread of line 11 of the $side side below that line`,
+  `::lists an outdated thread above its file, though the diff shows a line of its number`,
   `::keeps a resolved thread open when a newer comment arrives`.
 - Rule 138, the read:
   `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,

@@ -17,6 +17,10 @@ interface ReviewThread {
   path: string
   /** `null` for a comment on the whole file. */
   line: number | null
+  /** The side of the change `line` is of; `null` where the forge names none. */
+  side: "old" | "new" | null
+  /** The forge no longer places it: `line` is of an older head. */
+  outdated: boolean
   resolved: boolean
   /** Oldest first. */
   comments: PullRequestCommentDto[]
@@ -39,6 +43,8 @@ export function threadsOf(comments: PullRequestCommentDto[]): ReviewThread[] {
       id,
       path: first.path,
       line: first.line ?? null,
+      side: first.side ?? null,
+      outdated: first.outdated ?? false,
       resolved: thread.every((comment) => comment.resolved),
       comments: thread,
     }
@@ -71,6 +77,9 @@ export function ThreadCard({ thread }: { thread: ReviewThread }) {
             {plural(thread.comments.length, "comment")}
           </span>
         </button>
+      ) : null}
+      {thread.outdated && thread.line !== null ? (
+        <p className="px-2 pt-1 text-xs text-muted-foreground">Outdated · line {thread.line}</p>
       ) : null}
       {open ? (
         <ol className="divide-y">

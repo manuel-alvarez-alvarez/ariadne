@@ -569,6 +569,8 @@ mod tests {
             body: "a finding".into(),
             path: None,
             line: None,
+            side: None,
+            outdated: false,
             in_reply_to: None,
             created_at: "2026-10-02T00:00:00Z".into(),
             answered: false,

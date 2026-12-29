@@ -6,7 +6,7 @@ use serde::Deserialize;
 use super::Github;
 use super::details::review_comment_id;
 use crate::forge::pulls::{REVIEW_MARK, ReviewDraft, split_slug};
-use ariadne_store::NewPullRequestComment;
+use ariadne_store::{CommentSide, NewPullRequestComment};
 
 #[derive(Deserialize)]
 struct Login {
@@ -126,6 +126,9 @@ impl Github {
                 body: comment.body,
                 path: comment.path,
                 line: comment.line,
+                // The side this review posts every finding on.
+                side: Some(CommentSide::New),
+                outdated: false,
                 in_reply_to: None,
                 created_at: comment.created_at,
                 resolved: false,
