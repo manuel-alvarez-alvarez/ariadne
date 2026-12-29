@@ -26,6 +26,9 @@ struct StubState {
     pid_file: PathBuf,
     options: Vec<Value>,
     prompts: VecDeque<Value>,
+    steers: VecDeque<Value>,
+    /// Steering answers held back, each with its `answer_at`.
+    late_answers: Vec<(String, Value)>,
     permissions: usize,
     elicitations: usize,
     writer: Option<WriterChild>,
@@ -147,6 +150,12 @@ fn main() {
         .cloned()
         .unwrap_or_default()
         .into();
+    let steers = script
+        .get("steers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into();
 
     let mut state = StubState {
         script,
@@ -154,6 +163,8 @@ fn main() {
         pid_file,
         options,
         prompts,
+        steers,
+        late_answers: Vec::new(),
         permissions: 0,
         elicitations: 0,
         writer,
@@ -197,6 +208,7 @@ fn main() {
                     send_updates(&sid, &new_updates);
                 }
                 if method == "session/prompt" {
+                    state.send_late_answers("turn_end");
                     state.send_between_turn_updates();
                 }
             }
@@ -495,8 +507,45 @@ impl StubState {
             if message.get("method").and_then(Value::as_str) == Some("session/cancel") {
                 return true;
             }
+            if message.get("method").and_then(Value::as_str) == Some("_session/steering") {
+                self.answer_steer(&message);
+            }
         }
         false
+    }
+
+    /// Answer one `_session/steering` with the next entry of `steers`: its
+    /// `before` updates, its `result` or its `error`, then its `after`
+    /// updates. An entry with neither answer gets none. `wait_for` holds the
+    /// answer until that file exists, and `answer_at` until the turn has
+    /// ended (`turn_end`) or the next one starts (`next_turn`).
+    fn answer_steer(&mut self, request: &Value) {
+        let sid = self.session_id();
+        let steer = self.steers.pop_front().unwrap_or_default();
+        let updates = |key: &str| steer[key].as_array().cloned().unwrap_or_default();
+        if let Some(held) = steer["wait_for"].as_str() {
+            while !Path::new(held).exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        send_updates(&sid, &updates("before"));
+        for key in ["result", "error"] {
+            if let Some(answer) = steer.get(key) {
+                let mut response = json!({"jsonrpc": "2.0", "id": request["id"]});
+                response[key] = answer.clone();
+                match steer["answer_at"].as_str() {
+                    Some(at) => self.late_answers.push((at.to_string(), response)),
+                    None => send(&response),
+                }
+            }
+        }
+        send_updates(&sid, &updates("after"));
+    }
+
+    fn send_late_answers(&mut self, now: &str) {
+        for (_, response) in self.late_answers.extract_if(.., |(at, _)| at == now) {
+            send(&response);
+        }
     }
 
     fn claim_writer(&self, session: &str, resumed: bool) -> Result<(), Failure> {
@@ -581,6 +630,9 @@ impl StubState {
                 );
                 if let Some(info) = self.script.get("agent_info") {
                     initialized.insert("agentInfo".into(), info.clone());
+                }
+                if let Some(meta) = self.script.get("initialize_meta") {
+                    initialized.insert("_meta".into(), meta.clone());
                 }
                 Ok(Value::Object(initialized))
             }
@@ -700,6 +752,7 @@ impl StubState {
     }
 
     fn handle_prompt(&mut self, request: &Value, sid: &str) -> Result<Value, Failure> {
+        self.send_late_answers("next_turn");
         let mut turn = self.prompts.pop_front().unwrap_or_else(|| json!({}));
         if let Some(error) = turn.get("error") {
             return Err(Failure {

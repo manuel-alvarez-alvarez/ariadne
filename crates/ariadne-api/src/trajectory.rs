@@ -114,6 +114,21 @@ pub struct SessionStateDto {
     #[serde(default)]
     #[schema(required = true)]
     pub effort: Option<String>,
+    /// What console input with `delivery: "now"` does to a turn that runs.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub send_now: SendNow,
+}
+
+/// How a session takes a message that is sent now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SendNow {
+    /// The running turn takes the message and goes on.
+    Steer,
+    /// The running turn is cancelled, and the message is the next prompt.
+    #[default]
+    Interrupt,
 }
 
 /// The host of a state that names none: the daemon's own.
@@ -369,7 +384,7 @@ impl StepDto {
     }
 }
 
-/// Text the agent wrote.
+/// Text the agent wrote, or a message the user sent into the running turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MessageStepDto {
     pub id: String,
@@ -384,6 +399,10 @@ pub struct MessageStepDto {
     pub streaming: bool,
     /// The ACP `messageId`, where the agent sent one.
     pub message_id: Option<String>,
+    /// `console` for a message the user sent into the running turn (021,
+    /// rule 26). None for the agent's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// Text the agent thought.

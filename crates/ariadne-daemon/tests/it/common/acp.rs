@@ -2,7 +2,8 @@
 //!
 //! [`stub_acp_agent`] links the compiled `acp-stub` binary that speaks ACP version 1 over
 //! its standard input and output, answering from a script the test wrote:
-//! the capabilities it declares, the configuration options it offers, the
+//! the capabilities it declares, the `_meta` of its `initialize` answer
+//! (`initialize_meta`), the configuration options it offers, the
 //! ACP session modes it offers (`modes`, with `reject_mode` the one it
 //! refuses), the
 //! reply to each prompt — updates of any kind (message and thought chunks, a
@@ -14,7 +15,12 @@
 //! nothing more and stays up until it is killed, or a pause
 //! (`wait_for`) a test holds the turn open on after its updates went out,
 //! during which a `session/cancel` ends the turn as `cancelled`, with the
-//! turn's usage, unless `ignore_cancel` says otherwise, and during which
+//! turn's usage, unless `ignore_cancel` says otherwise, during which each
+//! `_session/steering` takes the next answer of the script's `steers`
+//! (`{before, result | error, after}`, the updates around the answer; an
+//! entry with no answer gives none; `wait_for` holds the answer until that
+//! file exists, and `answer_at` until the turn's answer went out (`turn_end`)
+//! or the next prompt came in (`next_turn`)), and during which
 //! `updates_when` sends more updates once a file exists, `updates_on_trigger`
 //! sends its next update each time its file appears and removes the file,
 //! `new_updates` sends

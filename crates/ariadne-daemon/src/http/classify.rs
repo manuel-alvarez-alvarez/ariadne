@@ -280,9 +280,11 @@ fn agent_text(kind: &str, payload: &serde_json::Value) -> Option<String> {
         "user_prompt_submit" => {
             non_empty_str(payload.get("text")).or_else(|| non_empty_str(payload.get("prompt")))
         }
-        "agent_message" | "agent_thought" | "agent_message_chunk" | "agent_thought_chunk" => {
-            non_empty_str(payload.get("text"))
-        }
+        "agent_message"
+        | "agent_thought"
+        | "agent_message_chunk"
+        | "agent_thought_chunk"
+        | "user_message" => non_empty_str(payload.get("text")),
         "session.error" => non_empty_str(
             payload
                 .get("error")

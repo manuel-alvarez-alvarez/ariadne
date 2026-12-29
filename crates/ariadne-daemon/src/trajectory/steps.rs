@@ -8,8 +8,8 @@ use ariadne_core::event_facts::{EventFacts, FactLocation, output_text};
 use ariadne_api::events::AgentEventDto;
 use ariadne_api::trajectory::{
     CommandDto, ConfigOptionDto, ConfigValueDto, ContentBlockDto, CostDto, DiffStatDto,
-    LocationDto, MessageStepDto, ModeDto, ModeStateDto, PermissionOptionDto, SessionStateDto,
-    StepDto, SubagentRefDto, ThoughtStepDto, ToolCallStatus, ToolCallStepDto,
+    LocationDto, MessageStepDto, ModeDto, ModeStateDto, PermissionOptionDto, SendNow,
+    SessionStateDto, StepDto, SubagentRefDto, ThoughtStepDto, ToolCallStatus, ToolCallStepDto,
 };
 
 /// What a tool call reads as when its event names no tool.
@@ -86,6 +86,7 @@ pub(super) fn text_step(
             content,
             streaming,
             message_id: string_at(&event.payload, "/message_id"),
+            source: string_at(&event.payload, "/source"),
         })
     }
 }
@@ -541,6 +542,12 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
                 amount,
                 currency: string_at(cost, "/currency").unwrap_or_default(),
             });
+    }
+    if let Some(steering) = display.get("steering") {
+        session.send_now = match steering.as_bool() {
+            Some(true) => SendNow::Steer,
+            _ => SendNow::Interrupt,
+        };
     }
     let commands = display.get("commands");
     if commands.is_some() {

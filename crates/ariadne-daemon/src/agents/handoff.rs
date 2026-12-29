@@ -187,6 +187,14 @@ fn priority(moment: &Moment, rendered: &str) -> u8 {
             }
         }
         Moment::Plan(plan) if plan.entries.iter().any(|entry| entry.status != "completed") => 80,
+        // A message the user sent into a turn weighs as a prompt does.
+        Moment::Step(StepDto::Message(message)) if message.source.is_some() => {
+            if correction(&text_of(&message.content)) {
+                100
+            } else {
+                90
+            }
+        }
         Moment::Step(StepDto::Error(_)) => 70,
         Moment::Step(StepDto::ToolCall(call)) if call.status == ToolCallStatus::Failed => 70,
         Moment::Step(StepDto::Message(_)) if blocker(rendered) => 70,
@@ -252,7 +260,14 @@ fn render_entry(moment: &Moment, details: &HashMap<String, CallDetail>) -> Optio
         ),
         Moment::Plan(plan) => plan_body(&plan.entries),
         Moment::Step(step) => match step {
-            StepDto::Message(message) => format!("agent\n{}", text_of(&message.content)),
+            StepDto::Message(message) => {
+                let who = if message.source.is_some() {
+                    "user"
+                } else {
+                    "agent"
+                };
+                format!("{who}\n{}", text_of(&message.content))
+            }
             StepDto::ToolCall(call) => tool_body(call, details.get(&call.id)),
             StepDto::Permission(permission) => permission_body(permission),
             StepDto::Error(error) => {
@@ -613,6 +628,23 @@ mod tests {
         let out = handoff_text(&events, 10_000);
 
         assert!(out.contains(text), "{out}");
+    }
+
+    #[test]
+    fn a_message_sent_into_a_turn_is_the_users() {
+        let events = [
+            event("a", "agent_message", json!({"text": "working"})),
+            event(
+                "b",
+                "user_message",
+                json!({"text": "use tabs", "source": "console"}),
+            ),
+        ];
+
+        let out = handoff_text(&events, 10_000);
+
+        assert!(out.contains("agent\nworking"), "{out}");
+        assert!(out.contains("user\nuse tabs"), "{out}");
     }
 
     #[test]

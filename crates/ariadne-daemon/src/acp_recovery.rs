@@ -92,6 +92,21 @@ impl RecoveryHistory {
             .unwrap_or(0)
     }
 
+    /// The messages sent into the turn that is not over, in order. What
+    /// became of an earlier turn's was settled before the next prompt.
+    pub(crate) fn steered(&self) -> Vec<&RecoveredRequest> {
+        let Some(pending) = self.pending_prompt() else {
+            return Vec::new();
+        };
+        self.requests
+            .iter()
+            .filter(|request| {
+                request.message["method"] == "_session/steering"
+                    && request.input_seq > pending.input_seq
+            })
+            .collect()
+    }
+
     /// A prompt whose response still needs runtime processing.
     pub fn pending_prompt(&self) -> Option<&RecoveredRequest> {
         self.requests.iter().rev().find(|request| {

@@ -185,6 +185,7 @@ export function aSnapshot(
       agent: "claude-acp",
       model: null,
       effort: null,
+      send_now: "interrupt",
     },
     turns,
     has_older: false,
