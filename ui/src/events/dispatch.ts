@@ -21,15 +21,16 @@
  *
  * Every host has its own stream, and an event patches the keys of the host it
  * came from (`[host, entity, …]`). `host_updated` of the settings daemon
- * patches the app's hosts in `qk.hosts.list()`; that of another daemon patches
- * only the list read from it, `qk.hosts.list(host)`.
+ * patches the app's hosts in `qk.hosts.list()`, and reads the models of a host
+ * whose sync ended again; that of another daemon patches only the list read
+ * from it, `qk.hosts.list(host)`.
  *
  * Anything that arrives while a stream is down is lost — the daemon has no
  * replay. `invalidateEverything` is the recovery path and runs on every
  * reconnect and on every `resync`, for that stream's host.
  */
 
-import type { QueryClient } from "@tanstack/react-query"
+import type { Query, QueryClient } from "@tanstack/react-query"
 
 import {
   type AcpAgentDto,
@@ -69,7 +70,10 @@ export function dispatchDomainEvent(
     case "pull_requests_changed": {
       // The event carries no request, so every list and detail reads the
       // daemon's newest held fetch or row read again.
-      void queryClient.invalidateQueries({ queryKey: qk.pullRequests.all(host) })
+      void queryClient.invalidateQueries({
+        queryKey: qk.pullRequests.all(host),
+        predicate: (query) => !holdsWorktreeRead(query),
+      })
       // A reviewer session's own give-up, set or cleared, is a recovery
       // item's own evidence (`PullRequestRow::reviewer_given_up_at`).
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
@@ -261,6 +265,15 @@ export function dispatchDomainEvent(
       queryClient.setQueryData(queryKey, event.data)
       break
     }
+    case "model_ranking_updated": {
+      const queryKey = qk.models.ranking(host)
+      // A read started before this event can still carry the older count.
+      void queryClient.cancelQueries({ queryKey, exact: true })
+      queryClient.setQueryData(queryKey, event.data)
+      // Each answer stores a rank, so the catalog is read again with it.
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
+      break
+    }
     case "ai_gateway_updated": {
       queryClient.setQueryData(qk.aiGateways.detail(host, event.data.name), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
@@ -303,6 +316,9 @@ export function dispatchDomainEvent(
         break
       }
       const before = hostBaseUrl(event.data.name)
+      const syncedBefore = queryClient
+        .getQueryData<HostDto[]>(qk.hosts.list())
+        ?.find((row) => row.name === event.data.name)?.sync?.last_in_sync_at
       const rows = queryClient.setQueryData<HostDto[]>(qk.hosts.list(), (rows) =>
         upsertHost(rows ?? [], event.data),
       )
@@ -311,6 +327,11 @@ export function dispatchDomainEvent(
       const after = hostBaseUrl(event.data.name)
       if (after !== null && after !== before) {
         void queryClient.invalidateQueries({ queryKey: qk.host(event.data.name) })
+      }
+      // A sync that ended pushed the ranks and switches of `local`: the
+      // host's catalog is read again, so no row says it still differs.
+      if (event.data.sync?.last_in_sync_at !== syncedBefore) {
+        void queryClient.invalidateQueries({ queryKey: qk.models.lists(event.data.name) })
       }
       break
     }
@@ -378,6 +399,20 @@ function invalidateTaskChange(queryClient: QueryClient, host: Host, taskId: stri
 }
 
 /**
+ * A tree, stat, diff or file of a pull request that has its answer. No event
+ * reads it again: the Changes tab does, when the head or the base moves. A
+ * read that failed is not one, so a session that starts ends its `409`.
+ */
+function holdsWorktreeRead({ queryKey, state }: Query): boolean {
+  const [, , scope, , part] = queryKey
+  return (
+    scope === "detail" &&
+    (part === "tree" || part === "diff" || part === "file") &&
+    state.status === "success"
+  )
+}
+
+/**
  * A pull request session that starts or moves: the request names its newest
  * session (`PullRequestDto.session_id`), so its detail and every list holding
  * it are read again. Nothing for any other session.
@@ -388,7 +423,10 @@ function invalidateWatchedPullRequest(
   pullRequestId: string | null | undefined,
 ): void {
   if (!pullRequestId) return
-  void queryClient.invalidateQueries({ queryKey: qk.pullRequests.detail(host, pullRequestId) })
+  void queryClient.invalidateQueries({
+    queryKey: qk.pullRequests.detail(host, pullRequestId),
+    predicate: (query) => !holdsWorktreeRead(query),
+  })
   void queryClient.invalidateQueries({ queryKey: qk.pullRequests.lists(host) })
 }
 

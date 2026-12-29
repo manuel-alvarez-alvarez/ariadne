@@ -186,13 +186,13 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
     assert!(
         briefing.lines().any(|line| line
             == "- develop [Develop]: Build the task on its branch and commit \
-                                   it. Skills: coding. Ranks: fast, balanced, frontier."),
+                                   it. Skills: coding. Ranks: fast, balanced, frontier, flagship."),
         "{briefing}"
     );
     assert!(
         briefing.lines().any(|line| line
             == "- review [Review]: Judge the change against the task and the repository \
-                rules. Skills: code-review. Ranks: balanced, frontier."),
+                rules. Skills: code-review. Ranks: balanced, frontier, flagship."),
         "{briefing}"
     );
 
@@ -202,7 +202,11 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
     // happen to share.
     let edited = ariadne_store::defaults::default_workflow_document(&goal.workflow)
         .unwrap()
-        .replacen("ranks: fast, balanced, frontier\n", "ranks: local\n", 1);
+        .replacen(
+            "ranks: fast, balanced, frontier, flagship\n",
+            "ranks: local\n",
+            1,
+        );
     h.store
         .set_workflow_document(&goal.workflow, &edited)
         .await

@@ -52,9 +52,10 @@ export function useRefreshAcpAgents() {
   const queryClient = useQueryClient()
   return useMutation({
     // Every host the screen reads, each on its own daemon.
-    // The other hosts go first: `local` ranks the unranked models that they
-    // list, so their probes must be over. It settles only once every host has
-    // answered, a failed one included, so the lists are read after the ranking.
+    // The other hosts go first: `local` then starts to rank the unranked
+    // models that they list, so their probes must be over. It settles once
+    // every host has answered, a failed one included. The ranking goes on in
+    // the background, and `model_ranking_updated` brings each rank.
     mutationFn: async (hosts: readonly Host[]) => {
       const refresh = (some: readonly Host[]) =>
         Promise.allSettled(some.map((host) => unwrap(api(host).POST("/v1/acp-agents/refresh"))))

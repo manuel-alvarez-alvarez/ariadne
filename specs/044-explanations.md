@@ -6,6 +6,7 @@ areas: [api, store, daemon, mcp, prompts, core]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/explanations.rs
+  - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-store/tests/explanation_migration.rs
@@ -55,6 +56,7 @@ comments, which an explanation never writes.
 6. The start pins two commits: the head, and the merge base of the base and the head.
    The change of a task is the one of 012, "Task read routes" rule 1.
    The change of a request is from its base to the `HEAD` of the worktree.
+   The base of a request is the one of its diff read, with the shared fetch (026 rule 27).
    A later commit moves neither.
 7. A start whose agent does not start answers `409`. Its explanation is `failed`, with the reason.
 
@@ -166,6 +168,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `the_end_of_a_far_explanation_reaches_the_source_from_an_old_host`.
 - The migration keeps each session, its events and the triggers:
   `crates/ariadne-store/tests/explanation_migration.rs::an_upgrade_keeps_the_sessions_their_events_and_the_triggers`.
+- Rule 6, the start of a request shares the recent fetch of its base:
+  `crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs::the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base`.
 
 ## Known gap
 

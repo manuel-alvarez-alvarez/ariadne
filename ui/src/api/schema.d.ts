@@ -60,8 +60,10 @@ export interface paths {
          * Download the index, and probe every installed and configured agent
          *     again. It installs nothing: an agent with a newer version in the index
          *     gets an `upgrade_version`.
-         * @description With a default decision model, `local` then gives each unranked model
-         *     of its own and of its ready hosts a rank (011).
+         * @description With a default decision model, `local` then starts to give each
+         *     unranked model of its own and of its ready hosts a rank (011). The
+         *     answer does not wait for it: `GET /v1/models/ranking` and the event
+         *     `model_ranking_updated` say how far it is.
          */
         post: operations["acp-agents_refresh"];
         delete?: never;
@@ -2119,6 +2121,26 @@ export interface paths {
         get?: never;
         /** Set or clear a catalog entry's rank without changing its enabled flag. */
         put: operations["models_set_rank"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How far the ranking that a refresh started is, or how the last one
+         *     ended (011). A daemon start begins with no ranking.
+         */
+        get: operations["models_ranking"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5031,6 +5053,14 @@ export interface components {
             data: components["schemas"]["ExplanationDto"];
             /** @enum {string} */
             event: "explanation_updated";
+        } | {
+            /**
+             * @description The ranking of the unranked models started, got an answer or ended
+             *     (011).
+             */
+            data: components["schemas"]["ModelRankingDto"];
+            /** @enum {string} */
+            event: "model_ranking_updated";
         };
         /**
          * @description One reasoning effort an entry can be run at: the name it is passed by, and
@@ -5938,9 +5968,30 @@ export interface components {
         };
         /**
          * @description A user-set rank, independent of discovery and model availability.
+         *
+         *     `fast`, `balanced`, `frontier` and `flagship` are a ladder of capability
+         *     and cost, from `fast` up. `local` is off the ladder: it says where a model
+         *     runs.
          * @enum {string}
          */
-        ModelRank: "frontier" | "balanced" | "fast" | "local";
+        ModelRank: "flagship" | "frontier" | "balanced" | "fast" | "local";
+        /**
+         * @description The ranking of the unranked models by the default decision model: how far
+         *     it is, or how the last one ended.
+         */
+        ModelRankingDto: {
+            /**
+             * @description The ids of the models that got no rank: the decision model failed, did
+             *     not answer in time or gave an invalid answer.
+             */
+            failed: string[];
+            /** @description How many of them have a rank now. */
+            ranked: number;
+            /** @description Whether questions are still open. */
+            running: boolean;
+            /** @description How many models had no rank when it started. */
+            total: number;
+        };
         /** @description Body of `POST /v1/sessions/{id}/console/queue/{message_id}/move`. */
         MoveQueuedMessageRequest: {
             /**
@@ -10271,7 +10322,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description rank must be frontier, balanced, fast or local */
+            /** @description rank must be flagship, frontier, balanced, fast or local */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10352,12 +10403,31 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description rank must be frontier, balanced, fast or local */
+            /** @description rank must be flagship, frontier, balanced, fast or local */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    models_ranking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRankingDto"];
+                };
             };
         };
     };

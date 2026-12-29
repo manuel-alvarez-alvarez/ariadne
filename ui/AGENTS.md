@@ -391,6 +391,7 @@ the host first; below, the host is left out of each key for brevity:
 ["workflows",    "parse", document]
 ["repositories", "list", filters]   ["repositories", "detail", id]
 ["agents",       "list", {}]        ["models",   "list", {}]
+["models",       "ranking"]
 ["attention",    "list", {}]
 ["acp-agents",   "list", {}]
 ["agent-events", "list", filters]
@@ -471,7 +472,7 @@ Which host a screen reads follows who owns what it shows:
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
   rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
-  `qk.models.list(host)` and refetches `local`'s alone, and the screen shows
+  `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
   which defaults to the picker. The dashboard iframe takes `host=` and its
@@ -527,8 +528,8 @@ event's row into each cached list it belongs in, newest activity first.
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
-| `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in (refetch one whose read is under way); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
-| `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists` |
+| `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in (refetch one whose read is under way); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
+| `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
 | `agent_event` | invalidate `agentEvents.lists` |
 | `skill_created`, `skill_updated` | patch `skills.detail`, invalidate `skills.lists` |
 | `skill_deleted` | remove `skills.detail`, invalidate `skills.lists` |
@@ -539,7 +540,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `repository_deleted` | remove `repositories.detail`, invalidate `repositories.lists` and `attention.lists` |
 | `ai_permissions_updated` | patch `permissions.ai()` whole — the one settings row, no list beside it |
 | `forge_settings_updated` | patch `forge.tunnel()` whole — the tunnel switch and state, no list beside it |
-| `pull_requests_changed` | invalidate every `pullRequests` key — requests are read live off the forge, so the event carries none |
+| `pull_requests_changed` | invalidate every `pullRequests` key but an answered tree, stat, diff or file — requests are read live off the forge, so the event carries none. The Changes tab reads those again when it opens and when the head or the base moves |
 | `issues_changed` | invalidate `issues.ofRepository(id)` — both assignment filters of the repository whose open issues moved; issues are read off the forge, so the event carries none |
 | `learned_permission_created`, `learned_permission_updated` | patch `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
 | `learned_permission_deleted` | remove `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
@@ -547,9 +548,10 @@ event's row into each cached list it belongs in, newest activity first.
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
 | `acp_agent_updated` | patch the agent into `acpAgents.list` (refetch one whose read is under way; drop one `not_installed` with no `index_version`); with no `operation`, also invalidate `agents.lists` and `models.lists` |
 | `decision_model_updated` | patch `aiGateways.defaultModel(host)` with the gateway and model pair |
+| `model_ranking_updated` | patch `models.ranking(host)` whole, and invalidate `models.lists`: each answer stores a rank |
 | `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models` and `permissions.ai()`, whose state is what the gateway answers |
 | `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` and `permissions.ai()` |
-| `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
+| `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. Where its `sync.last_in_sync_at` moved, also invalidate `models.lists` of that host: the push of `local`'s ranks and switches landed. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
 | `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
 `dashboard_deleted` and `ai_gateway_deleted` are fat, like their own
@@ -982,6 +984,14 @@ language, theme and text, so the console does not parse a text again on a
 render or a remount. A diff keeps its line tints and is not parsed.
 
 ### UI components
+
+Use `DataTable` in `src/components/data-table.tsx` for every application
+table and `RowMenu` in `src/components/row-menu.tsx` for its row actions.
+The table supplies the frame, typography, cell spacing, row hover and list
+states. Choose folding or horizontal scrolling for the available space.
+Omit the last column's heading to give it the screen-reader label **Actions**.
+Put all row actions inside the menu, name the row in its trigger, and use the
+trigger ref as the final focus target for dialogs opened from the menu.
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

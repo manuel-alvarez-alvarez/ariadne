@@ -8,7 +8,7 @@
  * sizing a plan, while work already staffed on it keeps running, because a
  * pin is the snapshot a task was created with rather than a lookup.
  *
- * The rank beside it is a second, independent decision: frontier, balanced,
+ * The rank beside it is a second, independent decision: flagship, frontier, balanced,
  * fast or local, so the orchestrator staffs the smallest one a task earns
  * rather than always reaching for the strongest model in the catalog. An
  * unranked model stays usable — a fresh install still works — with a ranked
@@ -72,7 +72,7 @@ const PLACEHOLDER_ROWS = [0, 1, 2]
 const UNRANKED = "unranked"
 
 /**
- * The four ranks a model can be given, in ladder order, and the one line each
+ * The ranks a model can be given, in ladder order, and the one line each
  * means on screen — the picker's own list is where a reader learns what they
  * are, since there is nowhere else on this screen to put it.
  *
@@ -81,7 +81,12 @@ const UNRANKED = "unranked"
  * it on its own — only a pin that names it does.
  */
 const RANKS: { value: ModelRank; label: string; meaning: string }[] = [
-  { value: "frontier", label: "Frontier", meaning: "the strongest model, when a task earns it" },
+  {
+    value: "flagship",
+    label: "Flagship",
+    meaning: "the vendor's most capable and most costly model, for the hardest work only",
+  },
+  { value: "frontier", label: "Frontier", meaning: "a highly capable model, for hard work" },
   { value: "balanced", label: "Balanced", meaning: "the default for most tasks" },
   { value: "fast", label: "Fast", meaning: "the cheapest model that still earns a task" },
   {

@@ -12,6 +12,10 @@ use std::ops::{Add, AddAssign};
 use std::str::FromStr;
 
 /// A user-set rank, independent of discovery and model availability.
+///
+/// `fast`, `balanced`, `frontier` and `flagship` are a ladder of capability
+/// and cost, from `fast` up. `local` is off the ladder: it says where a model
+/// runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -21,6 +25,7 @@ use std::str::FromStr;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum ModelRank {
+    Flagship,
     Frontier,
     Balanced,
     Fast,
@@ -28,11 +33,33 @@ pub enum ModelRank {
 }
 
 crate::wire_enum! { ModelRank, "model rank", [
+    Flagship = "flagship",
     Frontier = "frontier",
     Balanced = "balanced",
     Fast = "fast",
     Local = "local",
 ] }
+
+impl ModelRank {
+    /// What the rank says of a model, in one sentence: the one text that the
+    /// orchestrator reads with each model, and that the default decision
+    /// model ranks by.
+    pub fn meaning(&self) -> &'static str {
+        match self {
+            Self::Flagship => {
+                "The most capable and most costly model of its vendor. Use it for the hardest work only, where a frontier model would fall short."
+            }
+            Self::Frontier => {
+                "A highly capable model, for hard work that a balanced model would get wrong."
+            }
+            Self::Balanced => "An everyday model, for ordinary coding work.",
+            Self::Fast => "A small, quick and cheap model, for simple and well-defined work.",
+            Self::Local => {
+                "A model that runs on the user's own machine, at no usage cost. It is off the ladder: judge what it can do from its description."
+            }
+        }
+    }
+}
 
 /// What an agent runs on, as the single string that names it:
 /// `<agent>:<model>` — the id of an agent in the ACP registry, and after the

@@ -109,8 +109,12 @@ function hostsQueryOptions(daemon: Host = LOCAL_HOST) {
  * The hosts, live through `host_updated`: `local` alone until the settings
  * daemon answers, and when it cannot.
  */
-export function useHosts(): { hosts: HostView[]; isPending: boolean; error: Error | null } {
-  const query = useQuery(hostsQueryOptions())
+export function useHosts(enabled = true): {
+  hosts: HostView[]
+  isPending: boolean
+  error: Error | null
+} {
+  const query = useQuery({ ...hostsQueryOptions(), enabled })
   return { hosts: hostViews(query.data), isPending: query.isPending, error: query.error }
 }
 
