@@ -3686,7 +3686,9 @@ content blocks that are not text.
     small muted column headings, base text size, cell spacing, top alignment,
     row hover, and loading, empty and error states. Screens supply the columns
     and their content. A folding table stacks its rows below 60rem. A scrolling
-    table can keep its last column pinned with opaque cells.
+    table can keep its last column pinned with opaque cells. A pinned cell
+    shows the color of its row at each moment: during the hover fade, on a
+    selected row and on a row with an open menu, in both themes.
     - The last column is named **Actions** for screen readers. A shared
       `RowMenu` puts all row actions behind one vertical ellipsis button with
       the accessible name “Actions for” followed by the row name.
@@ -3793,7 +3795,8 @@ content blocks that are not text.
 - Rule 138:
   `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
   `::keeps the hosts it read under a warning when a refresh fails`,
-  `ui/src/components/data-table.browser.test.tsx::draws the pinned cell of a selected row in the color of the row`,
+  `ui/src/components/data-table-pinned-color.browser.test.tsx::follows the color of the %s row through hover and back`,
+  `::draws no hover color on a loading or empty row (%s)`,
   `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
   `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
   `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
