@@ -312,6 +312,7 @@ async fn main() -> Result<()> {
         closing: Default::default(),
         fleet: std::sync::Arc::new(ariadne_daemon::fleet::FleetStates::open(&config.root)),
         trajectories: Default::default(),
+        model_ranking: Default::default(),
     };
     // A task move that the last stop ended never finishes: its mark goes,
     // and the draft it sent is cancelled (037).

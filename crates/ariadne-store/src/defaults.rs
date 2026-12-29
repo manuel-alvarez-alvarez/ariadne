@@ -270,8 +270,8 @@ pub(crate) fn is_pr_operation_workflow(name: &str) -> bool {
 }
 
 /// The one column of an operation's task (029, 032). Ariadne fixes it: the
-/// column loads the operation's own skill, allows the balanced and frontier
-/// ranks, and waits for the request to merge or close.
+/// column loads the operation's own skill, allows the balanced, frontier and
+/// flagship ranks, and waits for the request to merge or close.
 pub fn pr_operation_step(
     operation: ariadne_core::workflow::PrOperation,
 ) -> ariadne_core::workflow::WorkflowStep {
@@ -296,7 +296,11 @@ pub fn pr_operation_step(
         title: title.to_string(),
         description: description.to_string(),
         skills: vec![skill.to_string()],
-        ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
+        ranks: vec![
+            ModelRank::Balanced,
+            ModelRank::Frontier,
+            ModelRank::Flagship,
+        ],
         session: None,
         gate: Some(StepGate::RequestMerged),
     }
@@ -1695,16 +1699,34 @@ pub(crate) mod tests {
             (
                 DEFAULT_WORKFLOW,
                 vec![
-                    vec![ModelRank::Fast, ModelRank::Balanced, ModelRank::Frontier],
-                    vec![ModelRank::Balanced, ModelRank::Frontier],
+                    vec![
+                        ModelRank::Fast,
+                        ModelRank::Balanced,
+                        ModelRank::Frontier,
+                        ModelRank::Flagship,
+                    ],
+                    vec![
+                        ModelRank::Balanced,
+                        ModelRank::Frontier,
+                        ModelRank::Flagship,
+                    ],
                     vec![],
                 ],
             ),
             (
                 PULL_REQUEST_WORKFLOW,
                 vec![
-                    vec![ModelRank::Fast, ModelRank::Balanced, ModelRank::Frontier],
-                    vec![ModelRank::Balanced, ModelRank::Frontier],
+                    vec![
+                        ModelRank::Fast,
+                        ModelRank::Balanced,
+                        ModelRank::Frontier,
+                        ModelRank::Flagship,
+                    ],
+                    vec![
+                        ModelRank::Balanced,
+                        ModelRank::Frontier,
+                        ModelRank::Flagship,
+                    ],
                     vec![],
                 ],
             ),
@@ -1731,7 +1753,7 @@ pub(crate) mod tests {
     }
 
     /// Each operation's one column loads that operation's own skill,
-    /// allows the balanced and frontier ranks, and waits for the request to
+    /// allows the balanced, frontier and flagship ranks, and waits for the request to
     /// merge or close; no shipped workflow carries an operation's name.
     #[test]
     fn each_pr_operation_runs_one_fixed_column_and_no_shipped_workflow() {
@@ -1743,7 +1765,14 @@ pub(crate) mod tests {
             let step = pr_operation_step(operation);
             assert_eq!(step.id, column);
             assert_eq!(step.skills, [skill]);
-            assert_eq!(step.ranks, [ModelRank::Balanced, ModelRank::Frontier]);
+            assert_eq!(
+                step.ranks,
+                [
+                    ModelRank::Balanced,
+                    ModelRank::Frontier,
+                    ModelRank::Flagship
+                ]
+            );
             assert_eq!(step.gate, Some(StepGate::RequestMerged));
             assert_eq!(pr_operation_workflow(operation), name);
             assert!(default_workflow_document(name).is_none(), "{name} ships");

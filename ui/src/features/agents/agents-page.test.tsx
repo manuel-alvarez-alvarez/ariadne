@@ -54,6 +54,9 @@ const LOCAL = aModel({
   enabled: false,
 })
 
+/** No ranking ran: what a daemon answers before its first refresh. */
+const NO_RANKING = { running: false, total: 0, ranked: 0, failed: [] }
+
 interface Recorded {
   method: string
   path: string
@@ -97,6 +100,7 @@ function stubDaemon(
     const body = raw.length > 0 ? JSON.parse(raw) : null
     requests.push({ method: request.method, path: pathname, body })
 
+    if (pathname === "/v1/models/ranking") return jsonResponse(NO_RANKING)
     if (pathname === "/v1/hosts") return jsonResponse([])
     if (pathname === "/v1/models/enabled") {
       if (refuse !== undefined) return errorResponse(409, "conflict", refuse)
@@ -344,6 +348,7 @@ describe("editing an agent's flags", () => {
       // The catalog is a separate request and not what this is about; answering
       // it with the agent list would hand the models table agent configs.
       const { pathname } = new URL(request.url)
+      if (pathname === "/v1/models/ranking") return jsonResponse(NO_RANKING)
       if (pathname === "/v1/models" || pathname === "/v1/hosts" || pathname === "/v1/acp-agents") {
         return jsonResponse([])
       }
@@ -550,7 +555,12 @@ describe("ranking a model", () => {
 
     await user.click(await rankPicker(OPUS.id))
 
-    expect(await screen.findByText("the strongest model, when a task earns it")).toBeDefined()
+    expect(
+      await screen.findByText(
+        "the vendor's most capable and most costly model, for the hardest work only",
+      ),
+    ).toBeDefined()
+    expect(screen.getByText("a highly capable model, for hard work")).toBeDefined()
     expect(screen.getByText("the default for most tasks")).toBeDefined()
     expect(screen.getByText("the cheapest model that still earns a task")).toBeDefined()
     expect(screen.getByText("off the ladder — staffed only where a task names it")).toBeDefined()
@@ -564,6 +574,7 @@ describe("ranking a model", () => {
     await selectAgent(user, "opencode-acp")
 
     const picks: [string, string][] = [
+      ["Flagship", "flagship"],
       ["Frontier", "frontier"],
       ["Balanced", "balanced"],
       ["Fast", "fast"],
@@ -662,6 +673,7 @@ describe("editing several models at once", () => {
         return errorResponse(409, "conflict", "it would leave no model enabled")
       }
       if (pathname === "/v1/models") return jsonResponse([OPUS])
+      if (pathname === "/v1/models/ranking") return jsonResponse(NO_RANKING)
       if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
       return jsonResponse([CLAUDE_CODE])
     })
@@ -727,6 +739,7 @@ describe("refreshing the ACP agents", () => {
         return jsonResponse([])
       }
       if (pathname === "/v1/models") return jsonResponse([OPUS, LOCAL])
+      if (pathname === "/v1/models/ranking") return jsonResponse(NO_RANKING)
       if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
       return jsonResponse([CLAUDE_CODE, CODEX, OPENCODE])
     })
@@ -750,6 +763,7 @@ describe("refreshing the ACP agents", () => {
         return errorResponse(500, "internal", "the registry is not answering")
       }
       if (pathname === "/v1/models") return jsonResponse([OPUS, LOCAL])
+      if (pathname === "/v1/models/ranking") return jsonResponse(NO_RANKING)
       if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
       return jsonResponse([CLAUDE_CODE, CODEX, OPENCODE])
     })

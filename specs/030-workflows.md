@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -63,12 +63,12 @@ workflow develop-review-merge
   develop[Develop]
     Build the task on its branch and commit it.
     skills: coding
-    ranks: fast, balanced, frontier
+    ranks: fast, balanced, frontier, flagship
     gate: committed
   review[Review]
     Judge the change against the task and the repository rules.
     skills: code-review
-    ranks: balanced, frontier
+    ranks: balanced, frontier, flagship
   merge[Merge]
     Land the task on the base branch.
     skills: merge
@@ -83,10 +83,10 @@ workflow develop-review-merge
    belongs to that column.
 4. A body line `skills: a, b` names the skills, comma-separated. `ranks:
    a, b` names the column's capability band: one or more of `fast`,
-   `balanced`, `frontier`, `local`, comma-separated, unordered, each at most
+   `balanced`, `frontier`, `flagship`, `local`, comma-separated, unordered, each at most
    once — a column that lists more than one lets planning staff it on any
    rank it named. `ranks:` with no word, or a word that repeats another in
-   the same list or that names none of the four, is refused naming the
+   the same list or that names no rank, is refused naming the
    line. `session: <column id>` names the earlier column whose session this
    column runs in (Running a goal, rule 15). The id must name a column above this one, and that
    column has no `session:` key of its own. A column with `session:` has no
@@ -123,7 +123,7 @@ every other kebab-case word in it; the wire spells the same gate
    a name the catalog gains, and prunes a built-in the catalog drops that
    holds nothing of anybody's.
 2. Ariadne ships `develop-review-merge` with `develop` (`fast`, `balanced`,
-   `frontier`; `committed`), `review` (`balanced`, `frontier`; no gate), and
+   `frontier`, `flagship`; `committed`), `review` (`balanced`, `frontier`, `flagship`; no gate), and
    `merge` (`session: develop`, no ranks; `merged`) columns, and `develop-review-pr`
    with the same `develop` and `review` bands and gates, then `pr[Pull request]`
    (`session: develop`, no ranks; `request-merged`). `merge` stages `merge`, `pr` stages
@@ -451,7 +451,7 @@ every other kebab-case word in it; the wire spells the same gate
     (`defaults::pr_operation_step`): for `review` the column is
     `review[Review]` and loads `pr-reviewer`; for `babysit` the column is
     `babysit[Babysit]` and loads `pr-babysit`. Both columns allow the
-    `balanced` and `frontier` ranks and wait on the `request-merged` gate.
+    `balanced`, `frontier` and `flagship` ranks and wait on the `request-merged` gate.
     The task of an operation, which belongs to no goal, snapshots that
     column and records `pr-review` or `pr-babysit` as its workflow name
     (`defaults::pr_operation_workflow`). Those two names are reserved: a

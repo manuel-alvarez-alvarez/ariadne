@@ -759,6 +759,35 @@ describe("hosts", () => {
     forgetHosts()
   })
 
+  it("reads a host's models again when host_updated says its sync ended", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const synced = (at: string) => ({ ...BOX, sync: { ...BOX.sync, last_in_sync_at: at } })
+    queryClient.setQueryData(qk.hosts.list(), [LOCAL, synced("2026-12-29T14:00:00Z")])
+    rememberHosts([LOCAL, synced("2026-12-29T14:00:00Z")])
+    queryClient.setQueryData(qk.models.list("box"), [])
+    queryClient.setQueryData(qk.models.list("local"), [])
+
+    // The same sync, with other load figures: nothing was pushed.
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:00:00Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(false)
+
+    dispatch(queryClient, { event: "host_updated", data: synced("2026-12-29T14:40:50Z") })
+    expect(stale(queryClient, qk.models.list("box"))).toBe(true)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(false)
+    forgetHosts()
+  })
+
+  it("keeps the ranking and reads the models again on model_ranking_updated", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(qk.models.list("local"), [])
+    const ranking = { running: true, total: 3, ranked: 1, failed: [] }
+
+    dispatch(queryClient, { event: "model_ranking_updated", data: ranking })
+
+    expect(queryClient.getQueryData(qk.models.ranking("local"))).toEqual(ranking)
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
+  })
+
   it("ignores host_updated from a named host's own stream", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(qk.hosts.list(), [LOCAL, BOX])

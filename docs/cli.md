@@ -771,9 +771,19 @@ ariadne models rank codex-acp:<model-id> frontier
 ariadne models rank codex-acp:<model-id> --clear   # back to unranked
 ```
 
-The four ranks: `frontier` is the agent's most capable model, `balanced` is
-its everyday one, `fast` is its quick and cheap one, and `local` runs on the
-user's own machine. A task can change its model before it starts:
+The ranks are a ladder of capability and cost:
+
+| Rank | What it says of a model |
+| --- | --- |
+| `fast` | Small, quick and cheap, for simple and well-defined work. |
+| `balanced` | An everyday model, for ordinary coding work. |
+| `frontier` | Highly capable, for hard work that a balanced model would get wrong. |
+| `flagship` | The most capable and most costly model of its vendor, for the hardest work only. |
+| `local` | Runs on your own machine, at no usage cost. It is off the ladder. |
+
+The orchestrator reads this meaning with each model when it lists them, and
+staffs the lowest rank that covers the task. Give `flagship` to one model of a
+vendor at most: only you can set it, as only you can set `local`. A task can change its model before it starts:
 
 ```sh
 ariadne task update <task-id> --model codex-acp:<model-id> --effort high
@@ -795,7 +805,8 @@ to `false` in the configuration to wait for input instead.
 The daemon picks a replacement in this order: another agent at the same rank,
 then the same agent at the same rank, then one rank up, then one rank down. For
 example, a `balanced` model tries another balanced agent, then itself, then
-`frontier`, then `fast`.
+`frontier`, then `fast`. No switch goes up into `flagship`: a `flagship` model
+steps down to `frontier`, and a `frontier` model to `balanced`.
 When the current model has no rank, or when nothing fits, the daemon flags the
 session `exhausted` and waits. OpenCode's silent retries are not detected, so a
 token limit there cannot trigger a switch.
@@ -911,8 +922,8 @@ list.
 `ariadne pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill
 S]... [--attach]` asks Ariadne to review a request of your own (029):
 `--model` is required with neither `--stop` nor `--again`, since there is no repository
-setting to fall back to, and the model must be ranked `balanced` or
-`frontier`, the band of the [fixed `review` column](workflows.md#pull-request-reviews-and-babysits).
+setting to fall back to, and the model must be ranked `balanced`,
+`frontier` or `flagship`, the band of the [fixed `review` column](workflows.md#pull-request-reviews-and-babysits).
 The ask makes one task with no goal; `pr inspect` prints its id as `review
 task`. `--skill` loads another skill beside `pr-reviewer`, which
 every review loads anyway; repeat it for more than one. `--attach` waits for
@@ -927,8 +938,8 @@ The round runs when the session becomes idle.
 `ariadne pr babysit <repo> <number> --model AGENT:MODEL [--effort E]
 [--skill S]... [--attach]` asks Ariadne to keep an open request that
 no task opened (032), the same way `pr review` asks for a review:
-`--model` is required with neither `--stop` nor `--again`, and the model must be ranked `balanced`
-or `frontier`, the band of the [fixed `babysit`
+`--model` is required with neither `--stop` nor `--again`, and the model must be ranked `balanced`,
+`frontier` or `flagship`, the band of the [fixed `babysit`
 column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task with
 no goal; `pr inspect` prints its id as `babysit task`. `--skill` loads another
 skill beside `pr-babysit`, which every keeper session loads anyway. `--attach`

@@ -160,6 +160,9 @@ pub enum DomainEvent {
     AcpAgentUpdated(Box<crate::agents::AcpAgentDto>),
     /// An explanation of a change started or ended (044).
     ExplanationUpdated(crate::explanations::ExplanationDto),
+    /// The ranking of the unranked models started, got an answer or ended
+    /// (011).
+    ModelRankingUpdated(crate::models::ModelRankingDto),
 }
 
 /// Payload of `issues_changed`: the repository whose open issues moved.
@@ -215,6 +218,7 @@ impl DomainEvent {
             Self::FleetUpdated(_) => "fleet_updated",
             Self::AcpAgentUpdated(_) => "acp_agent_updated",
             Self::ExplanationUpdated(_) => "explanation_updated",
+            Self::ModelRankingUpdated(_) => "model_ranking_updated",
         }
     }
 
@@ -227,6 +231,7 @@ impl DomainEvent {
         match self {
             Self::PullRequestsChanged(p) => json(p),
             Self::ExplanationUpdated(e) => json(e),
+            Self::ModelRankingUpdated(r) => json(r),
             Self::AttentionChanged(p) => p.clone(),
             Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),
             Self::GoalDeleted(d) => json(d),

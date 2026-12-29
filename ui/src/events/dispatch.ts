@@ -21,8 +21,9 @@
  *
  * Every host has its own stream, and an event patches the keys of the host it
  * came from (`[host, entity, …]`). `host_updated` of the settings daemon
- * patches the app's hosts in `qk.hosts.list()`; that of another daemon patches
- * only the list read from it, `qk.hosts.list(host)`.
+ * patches the app's hosts in `qk.hosts.list()`, and reads the models of a host
+ * whose sync ended again; that of another daemon patches only the list read
+ * from it, `qk.hosts.list(host)`.
  *
  * Anything that arrives while a stream is down is lost — the daemon has no
  * replay. `invalidateEverything` is the recovery path and runs on every
@@ -264,6 +265,15 @@ export function dispatchDomainEvent(
       queryClient.setQueryData(queryKey, event.data)
       break
     }
+    case "model_ranking_updated": {
+      const queryKey = qk.models.ranking(host)
+      // A read started before this event can still carry the older count.
+      void queryClient.cancelQueries({ queryKey, exact: true })
+      queryClient.setQueryData(queryKey, event.data)
+      // Each answer stores a rank, so the catalog is read again with it.
+      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
+      break
+    }
     case "ai_gateway_updated": {
       queryClient.setQueryData(qk.aiGateways.detail(host, event.data.name), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })
@@ -306,6 +316,9 @@ export function dispatchDomainEvent(
         break
       }
       const before = hostBaseUrl(event.data.name)
+      const syncedBefore = queryClient
+        .getQueryData<HostDto[]>(qk.hosts.list())
+        ?.find((row) => row.name === event.data.name)?.sync?.last_in_sync_at
       const rows = queryClient.setQueryData<HostDto[]>(qk.hosts.list(), (rows) =>
         upsertHost(rows ?? [], event.data),
       )
@@ -314,6 +327,11 @@ export function dispatchDomainEvent(
       const after = hostBaseUrl(event.data.name)
       if (after !== null && after !== before) {
         void queryClient.invalidateQueries({ queryKey: qk.host(event.data.name) })
+      }
+      // A sync that ended pushed the ranks and switches of `local`: the
+      // host's catalog is read again, so no row says it still differs.
+      if (event.data.sync?.last_in_sync_at !== syncedBefore) {
+        void queryClient.invalidateQueries({ queryKey: qk.models.lists(event.data.name) })
       }
       break
     }

@@ -1666,7 +1666,7 @@ async fn check_operation_band(
         "model {model} is {}: the {} column allows {} for {verb}",
         rank.map_or("unranked", |rank| rank.as_str()),
         fixed.id,
-        allowed.join(" and ")
+        allowed.join(", ")
     )))
 }
 

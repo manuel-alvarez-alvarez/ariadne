@@ -246,7 +246,9 @@ the ACP runtime that takes a prompt (021).
 38. Candidate order is another agent at the same rank, the same agent at that
     rank, then those steps one rank above, then one rank below. Catalog order
     breaks ties. The ladder is `fast`, `balanced`, `frontier`; `local` is never
-    selected.
+    selected. `flagship` is above `frontier`, and no switch goes up into it:
+    a `flagship` model steps down to `frontier`, and a `frontier` model to
+    `balanced`.
 39. Disabled automatic switching leaves the session flagged `exhausted`.
     An unranked model, no candidate, or a spent spawn-retry budget fails the
     task of a column agent's session instead, with the reason "its session
