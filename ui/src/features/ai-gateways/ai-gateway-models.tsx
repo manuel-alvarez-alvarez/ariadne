@@ -1,6 +1,7 @@
 /**
- * The models one gateway lists now, as a table with the decision models
- * marked. A row opens the model in a side panel (`ai-gateway-model-panel.tsx`).
+ * The models one gateway lists now, as a table with the decision models and
+ * the coding models marked. A chat model has a control that selects it for
+ * coding. A row opens the model in a side panel (`ai-gateway-model-panel.tsx`).
  * A gateway that does not answer shows the daemon's own reason.
  */
 
@@ -25,9 +26,16 @@ import { readModelDetails } from "./ai-gateway-model-details"
 import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
 import {
   aiGatewayModelsQueryOptions,
+  aiGatewaysQueryOptions,
   decisionModelQueryOptions,
+  useSetCodingModels,
   useUpdateDecisionModel,
 } from "./queries"
+
+/** A chat model: one that an agent can code on. */
+function isChatModel({ model_type }: AiGatewayModelDto): boolean {
+  return model_type == null || model_type === "llm" || model_type === "vlm"
+}
 
 export function AiGatewayModels({ name }: { name: string }) {
   const {
@@ -43,6 +51,11 @@ export function AiGatewayModels({ name }: { name: string }) {
   })
   const selection = useQuery(decisionModelQueryOptions())
   const update = useUpdateDecisionModel()
+  // The selection is on the gateway's own row, which `ai_gateway_updated` reads again.
+  const coding = useQuery(aiGatewaysQueryOptions()).data?.find(
+    (gateway) => gateway.name === name,
+  )?.coding_models
+  const setCoding = useSetCodingModels(name)
   const [openId, setOpenId] = useState<string | null>(null)
 
   if (error && !isFetching) {
@@ -57,6 +70,18 @@ export function AiGatewayModels({ name }: { name: string }) {
     return <p className="text-sm text-muted-foreground">This gateway lists no models.</p>
   }
   const open = models.find((model) => model.id === openId)
+
+  function toggleCoding(selected: string[], id: string) {
+    const next = selected.includes(id) ? selected.filter((one) => one !== id) : [...selected, id]
+    // The daemon refuses the whole list for one id that is not a chat model it
+    // lists, so a stored id that the gateway dropped or retyped is left out.
+    const chat = new Set(models?.filter(isChatModel).map((model) => model.id))
+    setCoding.mutate(
+      next.filter((one) => chat.has(one)),
+      { onError: (error) => toast.error(describeError(error)) },
+    )
+  }
+
   return (
     <>
       {selection.error ? (
@@ -84,8 +109,22 @@ export function AiGatewayModels({ name }: { name: string }) {
                 key={model.id}
                 model={model}
                 isDefault={isDefault}
+                isCoding={coding?.includes(model.id) ?? false}
                 onOpen={() => setOpenId(model.id)}
               >
+                {isChatModel(model) && coding ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={setCoding.isPending}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      toggleCoding(coding, model.id)
+                    }}
+                  >
+                    {coding.includes(model.id) ? "Remove from coding" : "Use for coding"}
+                  </Button>
+                ) : null}
                 {model.decision && selection.isPending ? (
                   <Skeleton
                     aria-label="Loading default decision model"
@@ -116,7 +155,12 @@ export function AiGatewayModels({ name }: { name: string }) {
         </TableBody>
       </Table>
       {open ? (
-        <AiGatewayModelPanel gateway={name} model={open} onClose={() => setOpenId(null)} />
+        <AiGatewayModelPanel
+          gateway={name}
+          model={open}
+          coding={coding?.includes(open.id) ?? false}
+          onClose={() => setOpenId(null)}
+        />
       ) : null}
     </>
   )
@@ -125,11 +169,13 @@ export function AiGatewayModels({ name }: { name: string }) {
 function ModelRow({
   model,
   isDefault,
+  isCoding,
   onOpen,
   children,
 }: {
   model: AiGatewayModelDto
   isDefault: boolean
+  isCoding: boolean
   onOpen: () => void
   children: ReactNode
 }) {
@@ -156,6 +202,11 @@ function ModelRow({
         {isDefault ? (
           <Badge className="ml-2" variant="secondary">
             default
+          </Badge>
+        ) : null}
+        {isCoding ? (
+          <Badge className="ml-2" variant="secondary">
+            coding
           </Badge>
         ) : null}
       </TableCell>

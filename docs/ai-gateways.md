@@ -111,8 +111,14 @@ Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
   When the gateway does not answer, it shows the reason.
 - Select **Set as default** on a decision model. The selected model shows a
   **default** badge and a **Clear default** action.
+- Select **Use for coding** on a chat model to add it to the coding models. A
+  chat model has the type `llm` or `vlm`, or no type. The model shows a
+  **coding** badge. Select **Remove from coding** to remove it.
 - Select a model to open its details in a side panel. The panel shows every
-  field that the gateway gives for the model.
+  field that the gateway gives for the model, and whether it is a coding model.
+
+The **Agents** screen shows the rank of a gateway model as **Local**. You cannot
+change it, and a bulk rank edit skips the model.
 
 The screen reads and writes `local`, whichever host the picker selects.
 

@@ -372,8 +372,8 @@ it("marks the decision models of a gateway", async () => {
   ])
   expect(body.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
     ["d3-ultra", "decision", "262k", "omlx", "Set as default"],
-    ["qwen", "llm", "8.2k", "—", ""],
-    ["plain", "—", "—", "—", ""],
+    ["qwen", "llm", "8.2k", "—", "Use for coding"],
+    ["plain", "—", "—", "—", "Use for coding"],
   ])
   expect(body.map((row) => row.querySelector('[data-slot="badge"]')?.textContent ?? null)).toEqual([
     "decision",
@@ -413,6 +413,7 @@ it("shows the details of a model in a side panel", async () => {
     Gateway: "omlx",
     Type: "decision",
     "Decision model": "Yes",
+    "Coding model": "No",
     "Context window": "262,144 tokens",
     Owner: "omlx",
     object: "model",
@@ -450,6 +451,7 @@ it("opens the panel from any cell of a model, and marks what the gateway does no
     Gateway: "omlx",
     Type: "—",
     "Decision model": "No",
+    "Coding model": "No",
     "Context window": "—",
     Owner: "—",
     Created: "—",
@@ -561,4 +563,127 @@ it("can clear a stored default when its model stops being a decision model", asy
   expect(within(table).queryByRole("button", { name: "Set as default" })).toBeNull()
   expect(within(table).queryByRole("button", { name: "Clear default" })).toBeNull()
   expect(writes(seen)).toEqual([{ method: "PUT", path: "/v1/decision-model", body: empty }])
+})
+
+/** One model of each type the coding selection tells apart. */
+const TYPED: AiGatewayModelDto[] = [
+  { id: "qwen", model_type: "llm", decision: false, details: {} },
+  { id: "llava", model_type: "vlm", decision: false, details: {} },
+  { id: "plain", model_type: null, decision: false, details: {} },
+  { id: "d3-ultra", model_type: "decision", decision: true, details: {} },
+  { id: "bge", model_type: "embedding", decision: false, details: {} },
+]
+
+/** The daemon over one gateway, which keeps the coding models written to it. */
+function stubCoding(coding_models: string[], refuse?: () => Response) {
+  const gateway = { ...OMLX, coding_models }
+  const gateways = [gateway]
+  const seen = stubDaemon(gateways, (sent) => {
+    if (sent.method !== "PUT") return jsonResponse({ items: TYPED })
+    if (refuse) return refuse()
+    gateways[0] = { ...gateway, coding_models: (sent.body as { models: string[] }).models }
+    return jsonResponse(gateways[0])
+  })
+  return seen
+}
+
+/** The row of model `id` in the open table. */
+function modelRow(table: HTMLElement, id: string): HTMLElement {
+  return within(table).getByRole("button", { name: id }).closest("tr") as HTMLElement
+}
+
+/** Whether the row of each model has the coding badge. */
+function badged(table: HTMLElement): string[] {
+  return TYPED.map((model) => model.id).filter((id) =>
+    within(modelRow(table, id)).queryByText("coding", { exact: true }),
+  )
+}
+
+it("offers the coding control on chat models alone", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubCoding([])
+  mount()
+  const table = await openModels(user)
+
+  const offered = TYPED.map((model) => model.id).filter((id) =>
+    within(modelRow(table, id)).queryByRole("button", { name: /coding/ }),
+  )
+  expect(offered).toEqual(["qwen", "llava", "plain"])
+})
+
+it("adds a model to the coding models and removes it, writing the whole list", async () => {
+  const user = userEvent.setup({ delay: null })
+  const seen = stubCoding(["llava"])
+  mount()
+  const table = await openModels(user)
+  expect(badged(table)).toEqual(["llava"])
+
+  await user.click(within(modelRow(table, "qwen")).getByRole("button", { name: "Use for coding" }))
+  await waitFor(() => expect(badged(table)).toEqual(["qwen", "llava"]))
+
+  await user.click(
+    within(modelRow(table, "llava")).getByRole("button", { name: "Remove from coding" }),
+  )
+  await waitFor(() => expect(badged(table)).toEqual(["qwen"]))
+
+  const path = "/v1/ai-gateways/omlx/coding-models"
+  expect(writes(seen)).toEqual([
+    { method: "PUT", path, body: { models: ["llava", "qwen"] } },
+    { method: "PUT", path, body: { models: ["qwen"] } },
+  ])
+  // The control is its own action: it opens no side panel.
+  expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("leaves a stored model that is no longer a chat model out of a write", async () => {
+  const user = userEvent.setup({ delay: null })
+  const seen = stubCoding(["gone", "bge", "llava"])
+  mount()
+  const table = await openModels(user)
+
+  await user.click(within(modelRow(table, "qwen")).getByRole("button", { name: "Use for coding" }))
+
+  await waitFor(() => expect(writes(seen)).toHaveLength(1))
+  expect(writes(seen)[0]?.body).toEqual({ models: ["llava", "qwen"] })
+})
+
+it("says why a write of the coding models is refused", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubCoding([], () => errorResponse(400, "bad_request", "qwen is not a chat model of omlx"))
+  mount()
+  const table = await openModels(user)
+
+  await user.click(within(modelRow(table, "qwen")).getByRole("button", { name: "Use for coding" }))
+
+  expect(await screen.findByText("qwen is not a chat model of omlx (bad_request)")).toBeTruthy()
+  expect(badged(table)).toEqual([])
+})
+
+it("follows the coding models of ai_gateway_updated", async () => {
+  const user = userEvent.setup({ delay: null })
+  const gateways = [OMLX]
+  stubDaemon(gateways, () => jsonResponse({ items: TYPED }))
+  const { queryClient } = mount()
+  const table = await openModels(user)
+  expect(badged(table)).toEqual([])
+
+  const updated = { ...OMLX, coding_models: ["plain"] }
+  gateways[0] = updated
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", { event: "ai_gateway_updated", data: updated })
+  })
+
+  await waitFor(() => expect(badged(table)).toEqual(["plain"]))
+})
+
+it("says in the side panel that a model is a coding model", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubCoding(["qwen"])
+  mount()
+  const table = await openModels(user)
+
+  await user.click(within(table).getByRole("button", { name: "qwen" }))
+
+  const panel = await screen.findByRole("dialog", { name: "qwen" })
+  expect(facts(panel)["Coding model"]).toBe("Yes")
 })
