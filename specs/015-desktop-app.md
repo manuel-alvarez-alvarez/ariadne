@@ -2631,7 +2631,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     turn (040). It reads no page of steps to find them. A compaction line
     says it runs, ended, or failed with its error. An info note is a row of
     the open activity fold alone: it is not a line of the turn, nor one of
-    the last rows of a running turn (`trajectory/notices.tsx`)
+    the last rows of a running turn (`trajectory/notices.tsx`). A finished
+    compaction with a summary opens it from its line (rule 135)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 99c1. Where `notices_more` is above zero, one row gives the count, open fold
@@ -3373,17 +3374,23 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
-135. The step detail of a finished compaction shows its summary. The
-    summary is the Markdown of its text, under a section named `summary`,
-    and its other blocks show as rule 118 says. A compaction with no
-    summary shows `Nothing to show.`, as before. A failed compaction shows
-    its error as before, and no summary takes its place.
+135. A finished compaction with a summary opens it from its line. The line
+    keeps its text, `Compacted the context`, and `aria-expanded` opens the
+    summary under it. The summary is the Markdown of its text, under a
+    section named `summary`, and its other blocks show as rule 104 says. A
+    compaction with no summary text and no other block keeps its plain line,
+    with no button. A failed compaction shows its error as before, and no
+    summary takes its place.
 
 ## Acceptance criteria
 
-- Rule 135: `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws the summary of a finished compaction as Markdown`,
-  `::shows no summary for a compaction that has none, as before`, and
-  `::draws the error of a compaction as Markdown`.
+- Rule 135: `ui/src/features/sessions/trajectory/console-state.test.tsx::opens the summary of a finished compaction from its line, and keeps a line with no summary plain`,
+  `::keeps the line of a compaction with no summary plain, with no button`,
+  `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws the summary of a finished compaction as Markdown`,
+  `::shows nothing for a summary of empty text, as before`,
+  `::shows the error of a failed compaction, and no summary beside it`,
+  `::draws the picture in the summary of a compaction, with no text section`,
+  and `::shows no summary for a compaction that has none, as before`.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,

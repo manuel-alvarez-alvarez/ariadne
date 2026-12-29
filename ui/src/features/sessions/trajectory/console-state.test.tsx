@@ -1127,6 +1127,30 @@ it("shows the warnings and the compaction of a closed turn from its notices, and
   expect(find.getByRole("status").textContent).toBe("1 of 1")
 })
 
+it("opens the summary of a finished compaction from its line, and keeps a line with no summary plain", async () => {
+  const turn = aTurn()
+  const compaction = aCompaction(turn.id)
+  renderConsole(aSnapshot([{ ...turn, steps: [], notices: [compaction] }]))
+
+  const drawn = article(turn)
+  const line = within(drawn).getByRole("button", { name: "Compacted the context" })
+  expect(line.getAttribute("aria-expanded")).toBe("false")
+  fireEvent.click(line)
+  expect(line.getAttribute("aria-expanded")).toBe("true")
+  within(drawn).getByText("The summary")
+})
+
+it("keeps the line of a compaction with no summary plain, with no button", async () => {
+  const turn = aTurn()
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [], notices: [{ ...aCompaction(turn.id), summary: [] }] }]),
+  )
+
+  const drawn = article(turn)
+  within(drawn).getByText("Compacted the context")
+  expect(within(drawn).queryByRole("button", { name: "Compacted the context" })).toBeNull()
+})
+
 it("counts the notices of a turn that its notices do not hold in one row, which opens the steps of the turn", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn()

@@ -25,7 +25,7 @@
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { BracesIcon, CopyIcon } from "lucide-react"
+import { BracesIcon, CopyIcon, PackageIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 
@@ -49,6 +49,7 @@ import { StepRow } from "./step-row"
 import { contentText } from "./store"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
+type CompactionStep = Extract<StepDto, { type: "compaction" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 type ToolDetail = NonNullable<Awaited<ReturnType<typeof readDetail>>>["detail"]
 type DiffFileDetail = Extract<ToolDetail, { type: "diff" }>["files"][number]
@@ -520,17 +521,55 @@ function PlainBody({
         </>
       )
     case "compaction":
-      if (step.error) return <MarkdownSection name="error" text={step.error} fold={fold} />
-      if (step.summary.length === 0) return <Empty />
-      return (
-        <>
-          {contentText(step.summary) ? (
-            <MarkdownSection name="summary" text={contentText(step.summary)} fold={fold} />
-          ) : null}
-          <MediaBlocks host={host} blocks={step.summary} />
-        </>
-      )
+      return <CompactionBody host={host} step={step} fold={fold} />
   }
+}
+
+/**
+ * The body of a compaction: its error, else its summary as Markdown with its
+ * other blocks (spec 015 rule 135). Nothing when it has neither, as before.
+ */
+function CompactionBody({ host, step, fold }: { host: Host; step: CompactionStep; fold: boolean }) {
+  if (step.error) return <MarkdownSection name="error" text={step.error} fold={fold} />
+  const text = contentText(step.summary).trim()
+  const media = step.summary.some((block) => block.type !== "text")
+  if (!text && !media) return <Empty />
+  return (
+    <>
+      {text ? <MarkdownSection name="summary" text={text} fold={fold} /> : null}
+      <MediaBlocks host={host} blocks={step.summary} />
+    </>
+  )
+}
+
+/**
+ * The line of a finished compaction with a summary. The line keeps its text,
+ * and `aria-expanded` opens the summary under it (spec 015 rule 135).
+ */
+export function SummaryLine({ host, step }: { host: Host; step: CompactionStep }) {
+  const [open, toggle] = useRowFold(detailFoldId(step.id))
+  return (
+    <div
+      data-notice="compaction"
+      data-step-id={step.id}
+      className="min-w-0 font-mono text-xs text-muted-foreground"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-0.5 text-left"
+      >
+        <PackageIcon aria-hidden className="size-3 shrink-0 self-center" />
+        <span className="min-w-0 break-words">Compacted the context</span>
+      </button>
+      {open ? (
+        <div data-step-detail={step.id} className="mt-1 ml-4 px-1">
+          <CompactionBody host={host} step={step} fold />
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 /** Markdown with no frame of its own, folded by lines. */
