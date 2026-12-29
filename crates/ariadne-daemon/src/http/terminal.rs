@@ -37,8 +37,8 @@ use futures_util::{SinkExt, Stream, StreamExt};
 use tokio::sync::mpsc;
 
 use ariadne_api::sessions::{
-    AnswerQuestionRequest, QuestionDto, TerminalClientMessage, TerminalKey, TerminalModifier,
-    TerminalMouse, TerminalServerMessage,
+    AnswerQuestionRequest, InputDelivery, QuestionDto, TerminalClientMessage, TerminalKey,
+    TerminalModifier, TerminalMouse, TerminalServerMessage,
 };
 use ariadne_api::trajectory::{
     StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
@@ -393,7 +393,7 @@ struct Posts {
 
 impl Host for Posts {
     async fn send(&self, text: String) -> Result<(), String> {
-        console::take_input(&self.state, &self.id, text)
+        console::take_input(&self.state, &self.id, text, InputDelivery::Queue)
             .await
             .map_err(|error| error.body.error.message)
     }

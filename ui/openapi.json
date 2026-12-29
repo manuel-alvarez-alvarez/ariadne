@@ -5700,7 +5700,7 @@
           "sessions"
         ],
         "summary": "Type into a session.",
-        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends.\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
+        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends. With `delivery: \"now\"`, a turn that\nruns takes the text at once where the agent steers; elsewhere the turn is\ncancelled and the text goes out before each queued prompt (021, rule 28).\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
         "operationId": "console_input",
         "parameters": [
           {
@@ -9135,11 +9135,15 @@
       },
       "ConsoleInputRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/sessions/{id}/console/input`.\n\nWhile a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt`, sent at once or\nqueued behind the turn still running.",
+        "description": "Body of `POST /v1/sessions/{id}/console/input`.\n\nWhile a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt`, sent at once or\nqueued behind the turn still running. `delivery` can ask for the running\nturn to take the text instead.",
         "required": [
           "text"
         ],
         "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/InputDelivery",
+            "description": "What a turn that runs does with the text. A request without it queues."
+          },
           "text": {
             "type": "string"
           }
@@ -12017,6 +12021,14 @@
           }
         }
       },
+      "InputDelivery": {
+        "type": "string",
+        "description": "When console input reaches an agent whose turn runs. Between turns both\nvalues send the text the same way.",
+        "enum": [
+          "queue",
+          "now"
+        ]
+      },
       "InspectRequest": {
         "type": "object",
         "description": "Read-only inspection needs only an account with noninteractive SSH access.",
@@ -12553,7 +12565,7 @@
       },
       "MessageStepDto": {
         "type": "object",
-        "description": "Text the agent wrote.",
+        "description": "Text the agent wrote, or a message the user sent into the running turn.",
         "required": [
           "id",
           "turn_id",
@@ -12593,6 +12605,13 @@
             "format": "int64",
             "description": "The place of the step in its turn (040, rule 59).",
             "minimum": 0
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`console` for a message the user sent into the running turn (021,\nrule 28). None for the agent's own text."
           },
           "streaming": {
             "type": "boolean",
@@ -14595,6 +14614,14 @@
           "explainer"
         ]
       },
+      "SendNow": {
+        "type": "string",
+        "description": "How a session takes a message that is sent now.",
+        "enum": [
+          "steer",
+          "interrupt"
+        ]
+      },
       "SessionChoiceDto": {
         "type": "object",
         "description": "A mode or config option a user chose: pending until the agent confirms\nit, or refused with the reason.",
@@ -15019,7 +15046,8 @@
           "host",
           "agent",
           "model",
-          "effort"
+          "effort",
+          "send_now"
         ],
         "properties": {
           "agent": {
@@ -15132,6 +15160,10 @@
                 "type": "null"
               }
             ]
+          },
+          "send_now": {
+            "$ref": "#/components/schemas/SendNow",
+            "description": "What console input with `delivery: \"now\"` does to a turn that runs."
           },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"

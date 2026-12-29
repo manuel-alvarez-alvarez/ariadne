@@ -18,7 +18,9 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::sessions::{ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest};
+use ariadne_api::sessions::{
+    ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest, InputDelivery,
+};
 use ariadne_store::StoreError;
 
 use super::AppState;
@@ -371,7 +373,9 @@ impl Resync {
 /// While a permission request is pending, the text selects that request's
 /// option; otherwise it becomes a fresh `session/prompt` — sent at once if
 /// the agent is between turns, or queued, in order, behind whichever one is
-/// running and sent the moment it ends.
+/// running and sent the moment it ends. With `delivery: "now"`, a turn that
+/// runs takes the text at once where the agent steers; elsewhere the turn is
+/// cancelled and the text goes out before each queued prompt (021, rule 28).
 ///
 /// Both halves of "live" matter: the row's status, because a finished
 /// session takes no more input, and the runtime itself, which has no agent to
@@ -393,14 +397,19 @@ pub(super) async fn input(
     Path(id): Path<String>,
     Json(req): Json<ConsoleInputRequest>,
 ) -> ApiResult<StatusCode> {
-    take_input(&state, &id, req.text).await?;
+    take_input(&state, &id, req.text, req.delivery).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// What `POST /console/input` does, for every console that types into a
 /// session: the HTTP handler, and the terminal console the daemon hosts
 /// in process (`super::terminal`).
-pub(super) async fn take_input(state: &AppState, id: &str, text: String) -> ApiResult<()> {
+pub(super) async fn take_input(
+    state: &AppState,
+    id: &str,
+    text: String,
+    delivery: InputDelivery,
+) -> ApiResult<()> {
     let session = state.store.get_session(id).await?;
     if !session.status().is_live() {
         return Err(ApiError::conflict(format!(
@@ -413,7 +422,8 @@ pub(super) async fn take_input(state: &AppState, id: &str, text: String) -> ApiR
     state
         .launcher
         .acp
-        .send_input(id, text)
+        .send_input(id, text, delivery)
+        .await
         .map_err(|e| ApiError::conflict(e.to_string()))?;
     state.store.clear_session_attention(id).await?;
     state.notify_scheduler_session(id);

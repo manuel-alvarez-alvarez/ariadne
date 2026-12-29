@@ -213,11 +213,34 @@ impl SessionPageQuery {
 ///
 /// While a permission request is pending, the text selects that request's
 /// option; otherwise it becomes a fresh `session/prompt`, sent at once or
-/// queued behind the turn still running.
+/// queued behind the turn still running. `delivery` can ask for the running
+/// turn to take the text instead.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConsoleInputRequest {
     pub text: String,
+    /// What a turn that runs does with the text. A request without it queues.
+    #[serde(default, skip_serializing_if = "InputDelivery::is_queue")]
+    pub delivery: InputDelivery,
+}
+
+/// When console input reaches an agent whose turn runs. Between turns both
+/// values send the text the same way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputDelivery {
+    /// After the turn, behind the messages queued before it.
+    #[default]
+    Queue,
+    /// At once: into the turn where the agent steers, else first after the
+    /// turn, which is cancelled. The session's `send_now` tells which.
+    Now,
+}
+
+impl InputDelivery {
+    fn is_queue(&self) -> bool {
+        *self == Self::Queue
+    }
 }
 
 /// Body of `POST /v1/sessions/{id}/console/login`.

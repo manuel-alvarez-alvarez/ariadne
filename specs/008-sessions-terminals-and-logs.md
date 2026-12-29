@@ -11,6 +11,7 @@ tests:
   - crates/ariadne-console/src/theme.rs
   - crates/ariadne-store/tests/session_place.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
+  - crates/ariadne-daemon/tests/it/send_now.rs
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
   - crates/ariadne-daemon/tests/it/acp_terminal.rs
   - crates/ariadne-daemon/tests/it/resume.rs
@@ -56,6 +57,11 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 10. `GET /v1/sessions/{id}/console` and `GET /v1/sessions/{id}/console/stream` are gone: each answers `404`, also for a session on a remote host, which the source answers without asking the worker, and the OpenAPI document lists neither.
 11. A session's turns are read through the trajectory (040), and its stored events through `GET /v1/events` (012).
 12. `POST /v1/sessions/{id}/console/input` sends or queues one prompt and answers a pending permission request.
+    The optional `delivery` is `queue` or `now`. A request without it queues.
+    `now` delivers the text to the turn that runs, or cancels that turn and sends the text next. See 021 rule 28.
+    The `send_now` of the trajectory's session (040 rule 33) says which: `steer` or `interrupt`.
+    Between turns, `now` acts as `queue`.
+    A pending permission request takes the text as its answer, whatever the `delivery`.
 13. A finished or unavailable session refuses console input with `409`.
 14. `POST /v1/sessions/{id}/console/cancel` cancels a running turn and refuses a session without a running turn with `409`.
 15. `GET /v1/sessions/{id}/console/terminal` upgrades a known session to the terminal WebSocket.
@@ -610,6 +616,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 ## Acceptance criteria
 
+- Rule 12, `delivery`: `crates/ariadne-daemon/tests/it/send_now.rs::a_steering_agent_takes_the_message_into_its_turn`;
+  `::an_agent_without_steering_is_interrupted`;
+  `::a_message_sent_now_between_turns_is_a_normal_prompt`;
+  `::queued_input_and_daemon_prompts_never_steer`;
+  `::text_sent_now_answers_a_pending_permission`.
 - Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
   `ariadne_daemon::trajectory::fold::tests::declined_and_cancelled_forms_keep_their_schema_without_answers`;
   `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole` closes and reopens the store before reconstruction.

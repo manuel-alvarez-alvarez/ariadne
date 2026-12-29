@@ -745,6 +745,7 @@ fn row_state(session: &SessionDto) -> SessionStateDto {
         agent: agent_of(&session.model).into(),
         model: Some(stored_model(&session.model).into()),
         effort: session.effort.clone(),
+        send_now: Default::default(),
     }
 }
 
@@ -774,6 +775,7 @@ pub(crate) fn blank_session(status: ariadne_core::SessionStatus) -> SessionState
         agent: String::new(),
         model: None,
         effort: None,
+        send_now: Default::default(),
     }
 }
 
@@ -1576,6 +1578,7 @@ impl Fold {
             "user_prompt_submit" => self.open_turn(input, ops),
             "agent_message_chunk" | "agent_thought_chunk" => self.chunk(input, ops),
             "agent_message" | "agent_thought" => self.whole(input, ops),
+            "user_message" => self.said(input, ops),
             "pre_tool_use" | "tool_call_update" | "post_tool_use" | "tool_call_abandoned" => {
                 self.tool(input, ops)
             }
@@ -1887,6 +1890,35 @@ impl Fold {
         } else {
             lane.answer = Some(id);
         }
+    }
+
+    /// A message the user sent into the running turn: a message step of its
+    /// own, and never the turn's answer.
+    fn said(&mut self, input: &Input, ops: &mut Ops) {
+        let index = self.turn_for(input, ops);
+        let turn_id = self.turns[index].id.clone();
+        let step = input.full.map(|event| {
+            let content = content_of(&event.payload, &self.session_id, &event.id);
+            text_step(
+                false,
+                input.id.to_string(),
+                turn_id,
+                &input.lane,
+                event,
+                content,
+                false,
+            )
+        });
+        self.open_step(
+            index,
+            input,
+            &input.lane,
+            input.id,
+            input.row(),
+            Opens::Message,
+            step,
+            ops,
+        );
     }
 
     fn whole(&mut self, input: &Input, ops: &mut Ops) {

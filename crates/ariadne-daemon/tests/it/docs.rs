@@ -107,7 +107,9 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
     for (name, fields) in [
         (
             "SessionStateDto",
-            &["seat", "step", "host", "agent", "model", "effort", "login"][..],
+            &[
+                "seat", "step", "host", "agent", "model", "effort", "login", "send_now",
+            ][..],
         ),
         ("PromptDto", &["brief"][..]),
         ("TurnDto", &["segments", "shown"][..]),
