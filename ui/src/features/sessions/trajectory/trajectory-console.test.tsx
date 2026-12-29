@@ -567,6 +567,156 @@ it("sends a prompt as queued, and drops the queued block once a turn holds it", 
   expect(within(transcript()).getAllByText("Add a test")).toHaveLength(1)
 })
 
+/** A console on a turn that runs, whose agent takes a message sent now as `sendNow` says. */
+function renderRunning(sendNow: "steer" | "interrupt", turn = aTurn({ state: "running" })) {
+  const snapshot = aSnapshot([turn])
+  snapshot.session.send_now = sendNow
+  return { ...renderConsole(snapshot, "running"), turn }
+}
+
+function sentBodies() {
+  return posts("/console/input").map((one) => JSON.parse(one.body))
+}
+
+it.each([
+  ["Control", { ctrlKey: true }],
+  ["Command", { metaKey: true }],
+])("queues on Enter during a turn, and sends now on %s+Enter", async (_name, held) => {
+  const user = userEvent.setup({ delay: null })
+  renderRunning("steer")
+
+  await user.type(input(), "after this{Enter}")
+  fireEvent.change(input(), { target: { value: "use tabs" } })
+  fireEvent.keyDown(input(), { key: "Enter", ...held })
+
+  await waitFor(() =>
+    expect(sentBodies()).toEqual([{ text: "after this" }, { text: "use tabs", delivery: "now" }]),
+  )
+  expect(input()).toHaveProperty("value", "")
+})
+
+it.each([
+  ["steer", "steer"],
+  ["interrupt", "interrupt and send"],
+] as const)(
+  "names the send-now button after %s during a turn, and sends now on a click",
+  async (sendNow, label) => {
+    renderRunning(sendNow)
+
+    fireEvent.change(input(), { target: { value: "use tabs" } })
+    fireEvent.click(screen.getByRole("button", { name: label }))
+
+    await waitFor(() => expect(sentBodies()).toEqual([{ text: "use tabs", delivery: "now" }]))
+  },
+)
+
+it("shows no send-now button between turns, and Control+Enter then sends as Enter does", async () => {
+  renderConsole(aSnapshot([aTurn()]))
+
+  expect(screen.queryByRole("button", { name: "steer" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "interrupt and send" })).toBeNull()
+  fireEvent.change(input(), { target: { value: "next" } })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+
+  await waitFor(() => expect(sentBodies()).toEqual([{ text: "next" }]))
+})
+
+it("sends nothing now from an empty draft, and never a queued message again", async () => {
+  const user = userEvent.setup({ delay: null })
+  renderRunning("steer")
+
+  await user.type(input(), "after this{Enter}")
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+  fireEvent.click(screen.getByRole("button", { name: "steer" }))
+
+  expect(sentBodies()).toEqual([{ text: "after this" }])
+})
+
+it("answers a pending permission on Control+Enter as on Enter", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const permission = aPermissionStep(turn.id)
+  renderRunning("steer", { ...turn, attention: [permission] })
+
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+
+  await waitFor(() => expect(sentBodies()).toEqual([{ text: "allow" }]))
+})
+
+it("shows a steered message as the user's where the agent took it, and drops its queued block", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const before = aMessageStep(turn.id, { content: text("Working."), streaming: false })
+  const { source } = renderRunning("steer", {
+    ...turn,
+    steps: [before],
+    segments: [{ type: "message", id: before.id }],
+  })
+
+  fireEvent.change(input(), { target: { value: "use tabs" } })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+  within(transcript()).getByText("queued")
+
+  const steered = aMessageStep(turn.id, {
+    content: text("use tabs"),
+    source: "console",
+    streaming: false,
+  })
+  const after = aMessageStep(turn.id, { content: text("Tabs it is."), streaming: false })
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: steered },
+        { op: "item_upsert", step: after },
+        {
+          op: "turn_upsert",
+          turn: {
+            ...turn,
+            segments: [before, steered, after].map((one) => ({ type: "message", id: one.id })),
+          },
+        },
+      ]),
+    ),
+  )
+
+  expect(within(transcript()).queryByText("queued")).toBeNull()
+  expect(
+    within(transcript())
+      .getAllByRole("region", { name: /message$/ })
+      .slice(1)
+      .map((one) => [one.getAttribute("aria-label"), one.textContent]),
+  ).toEqual([
+    ["Assistant message", "Working."],
+    ["User message", "use tabs"],
+    ["Assistant message", "Tabs it is."],
+  ])
+  // Up in the empty box brings it back, as each prompt typed here.
+  fireEvent.keyDown(input(), { key: "ArrowUp" })
+  expect(input()).toHaveProperty("value", "use tabs")
+})
+
+it("keeps the queued block of a message sent now until its own echo, not an older one", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const earlier = aMessageStep(turn.id, { content: text("go on"), source: "console" })
+  renderRunning("steer", {
+    ...turn,
+    steps: [earlier],
+    segments: [{ type: "message", id: earlier.id }],
+  })
+
+  fireEvent.change(input(), { target: { value: "go on" } })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+
+  within(transcript()).getByText("queued")
+})
+
+it("keeps the answer of a turn of no segments that holds a steered message", () => {
+  const turn = aTurn()
+  const steered = aMessageStep(turn.id, { content: text("use tabs"), source: "console" })
+  renderConsole(aSnapshot([{ ...turn, steps: [steered] }]))
+
+  within(transcript()).getByText("Fixed it")
+})
+
 it("keeps a refused prompt with Retry and Edit", async () => {
   const user = userEvent.setup({ delay: null })
   const refused = () => errorResponse(409, "busy", "the agent is busy")

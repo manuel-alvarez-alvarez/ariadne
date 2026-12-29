@@ -6,16 +6,18 @@
 
 import type { TurnDto } from "@/api"
 
-import { promptText } from "./store"
+import { contentText, promptText, sentIntoTurn } from "./store"
 
 /** The prompts typed at a console in `turns`, oldest first: a daemon prompt is not one. */
 export function typedPrompts(turns: readonly TurnDto[]): string[] {
   const prompts: string[] = []
   for (const turn of turns) {
     const prompt = turn.prompt
-    if (!prompt || (prompt.source ?? "console") !== "console") continue
-    const text = promptText(prompt)
-    if (text.length > 0) prompts.push(text)
+    if (prompt && (prompt.source ?? "console") === "console") {
+      const text = promptText(prompt)
+      if (text.length > 0) prompts.push(text)
+    }
+    prompts.push(...sentIntoTurn(turn).map((message) => contentText(message.content)))
   }
   return prompts
 }
