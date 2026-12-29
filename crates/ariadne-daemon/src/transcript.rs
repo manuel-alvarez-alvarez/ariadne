@@ -15,7 +15,7 @@
 //! launch spent: a resumed conversation's file already holds what earlier
 //! launches spent, and each of them reports under a source of its own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -92,9 +92,10 @@ impl LaunchTranscript {
         transcript
     }
 
-    /// What this launch has spent so far, or `None` where no transcript of
-    /// the session is found.
-    pub(crate) fn usage(&mut self) -> Option<TokenUsage> {
+    /// What this launch has spent so far by model, or `None` where no
+    /// transcript of the session is found. A model the transcript does not
+    /// name has an empty name.
+    pub(crate) fn usage(&mut self) -> Option<BTreeMap<String, TokenUsage>> {
         if self.found.is_none() {
             self.find();
         }
@@ -221,7 +222,8 @@ impl Tail {
 /// A Codex rollout. Each `token_count` line carries the running total of
 /// the process that wrote it, and a resume starts that total again from
 /// zero in the same file, so the lines fall into segments: this launch's
-/// figure is the last total of each segment, summed.
+/// figure is the last total of each segment, summed. What a line adds to the
+/// total is of the model that the last `turn_context` line names.
 ///
 /// `input_tokens` already holds `cached_input_tokens`, and `output_tokens`
 /// already holds `reasoning_output_tokens`, so neither pair is added. Nor is
@@ -233,8 +235,12 @@ impl Tail {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CodexRollout {
     tail: Tail,
-    /// The segments that have ended, summed.
-    ended: TokenUsage,
+    /// What each model has spent.
+    #[serde(default)]
+    models: BTreeMap<String, TokenUsage>,
+    /// The model of the turn being written.
+    #[serde(default)]
+    model: String,
     /// The last total of the segment being written.
     current: Option<TokenUsage>,
 }
@@ -243,15 +249,24 @@ impl CodexRollout {
     fn new(path: PathBuf) -> Self {
         Self {
             tail: Tail::new(path),
-            ended: TokenUsage::default(),
+            models: BTreeMap::new(),
+            model: String::new(),
             current: None,
         }
     }
 
-    fn read(&mut self) -> TokenUsage {
+    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         for line in self.tail.new_lines() {
-            let Some(total) = line
-                .get("payload")
+            let Some(payload) = line.get("payload") else {
+                continue;
+            };
+            if line.get("type").and_then(Value::as_str) == Some("turn_context")
+                && let Some(model) = payload.get("model").and_then(Value::as_str)
+            {
+                self.model = model.to_string();
+                continue;
+            }
+            let Some(total) = Some(payload)
                 .filter(|payload| {
                     payload.get("type").and_then(Value::as_str) == Some("token_count")
                 })
@@ -263,17 +278,31 @@ impl CodexRollout {
             let total = TokenUsage {
                 input_tokens: count("input_tokens"),
                 cached_input_tokens: count("cached_input_tokens"),
+                cache_write_input_tokens: count("cache_write_input_tokens"),
                 output_tokens: count("output_tokens"),
+                ..TokenUsage::default()
             };
-            if let Some(last) = self.current
-                && (total.input_tokens < last.input_tokens
-                    || total.output_tokens < last.output_tokens)
-            {
-                self.ended += last;
-            }
+            let last = self
+                .current
+                .filter(|last| {
+                    total.input_tokens >= last.input_tokens
+                        && total.output_tokens >= last.output_tokens
+                })
+                .unwrap_or_default();
+            *self.models.entry(self.model.clone()).or_default() += TokenUsage {
+                input_tokens: total.input_tokens - last.input_tokens,
+                cached_input_tokens: total
+                    .cached_input_tokens
+                    .saturating_sub(last.cached_input_tokens),
+                cache_write_input_tokens: total
+                    .cache_write_input_tokens
+                    .saturating_sub(last.cache_write_input_tokens),
+                output_tokens: total.output_tokens - last.output_tokens,
+                ..TokenUsage::default()
+            };
             self.current = Some(total);
         }
-        self.ended + self.current.unwrap_or_default()
+        self.models.clone()
     }
 }
 
@@ -288,7 +317,8 @@ struct ClaudeTranscript {
     subagents: Vec<Tail>,
     /// The requests written before this launch: an earlier launch's.
     baseline: HashSet<String>,
-    requests: HashMap<String, TokenUsage>,
+    /// The model and the usage of each request, by its id.
+    requests: HashMap<String, (String, TokenUsage)>,
 }
 
 impl ClaudeTranscript {
@@ -308,7 +338,7 @@ impl ClaudeTranscript {
             .extend(self.requests.drain().map(|(id, _)| id));
     }
 
-    fn read(&mut self) -> TokenUsage {
+    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         if let Ok(entries) = std::fs::read_dir(&self.subagents_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -338,10 +368,20 @@ impl ClaudeTranscript {
             if self.baseline.contains(id) {
                 continue;
             }
-            self.requests
-                .insert(id.to_string(), claude_request_usage(usage));
+            let model = line
+                .pointer("/message/model")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            self.requests.insert(
+                id.to_string(),
+                (model.to_string(), claude_request_usage(usage)),
+            );
         }
-        self.requests.values().sum()
+        let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
+        for (model, usage) in self.requests.values() {
+            *models.entry(model.clone()).or_default() += *usage;
+        }
+        models
     }
 }
 
@@ -349,16 +389,18 @@ impl ClaudeTranscript {
 /// `assistant` line.
 ///
 /// Input is `input_tokens` + `cache_read_input_tokens` +
-/// `cache_creation_input_tokens`, and cached is the cache reads alone.
-pub(crate) fn claude_request_usage(usage: &Value) -> TokenUsage {
+/// `cache_creation_input_tokens`, cached is the cache reads alone, and the
+/// cache writes are `cache_creation_input_tokens`.
+fn claude_request_usage(usage: &Value) -> TokenUsage {
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let cached_input_tokens = count("cache_read_input_tokens");
+    let cache_write_input_tokens = count("cache_creation_input_tokens");
     TokenUsage {
-        input_tokens: count("input_tokens")
-            + cached_input_tokens
-            + count("cache_creation_input_tokens"),
+        input_tokens: count("input_tokens") + cached_input_tokens + cache_write_input_tokens,
         cached_input_tokens,
+        cache_write_input_tokens,
         output_tokens: count("output_tokens"),
+        ..TokenUsage::default()
     }
 }
 
@@ -376,6 +418,11 @@ mod tests {
             claude: dir.join("claude"),
             opencode: dir.join("opencode"),
         }
+    }
+
+    /// What every model of the transcript has spent together.
+    fn spent(transcript: &mut LaunchTranscript) -> Option<TokenUsage> {
+        Some(transcript.usage()?.values().sum())
     }
 
     fn token_count(input: u64, cached: u64, output: u64) -> String {
@@ -416,11 +463,12 @@ mod tests {
         );
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 340,
                 cached_input_tokens: 220,
                 output_tokens: 34,
+                ..TokenUsage::default()
             })
         );
     }
@@ -430,14 +478,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
-        assert_eq!(transcript.usage(), Some(TokenUsage::default()));
+        assert_eq!(spent(&mut transcript), Some(TokenUsage::default()));
         append(&rollout(dir.path()), &[token_count(40, 20, 4)]);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 40,
                 cached_input_tokens: 20,
                 output_tokens: 4,
+                ..TokenUsage::default()
             })
         );
     }
@@ -448,11 +497,12 @@ mod tests {
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
         append(&rollout(dir.path()), &[token_count(40, 20, 4)]);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 40,
                 cached_input_tokens: 20,
                 output_tokens: 4,
+                ..TokenUsage::default()
             })
         );
     }
@@ -486,11 +536,13 @@ mod tests {
             ],
         );
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 333,
                 cached_input_tokens: 300,
+                cache_write_input_tokens: 30,
                 output_tokens: 7,
+                ..TokenUsage::default()
             })
         );
     }
@@ -509,16 +561,16 @@ mod tests {
             .unwrap()
             .write_all(head.as_bytes())
             .unwrap();
-        assert_eq!(transcript.usage().unwrap().input_tokens, 1);
+        assert_eq!(spent(&mut transcript).unwrap().input_tokens, 1);
         append(&path, &[rest.to_string()]);
-        assert_eq!(transcript.usage().unwrap().input_tokens, 9);
+        assert_eq!(spent(&mut transcript).unwrap().input_tokens, 9);
     }
 
     #[test]
     fn no_transcript_reads_as_none() {
         let dir = tempfile::tempdir().unwrap();
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
-        assert_eq!(transcript.usage(), None);
+        assert_eq!(spent(&mut transcript), None);
     }
 
     #[test]

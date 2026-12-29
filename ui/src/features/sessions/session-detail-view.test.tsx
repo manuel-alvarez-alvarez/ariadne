@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { beforeEach, expect, it } from "vitest"
 import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
-import { aSession } from "@/test/fixtures"
+import { aSession, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { stubHosts } from "@/test/hosts"
 import { anUpdate, aSnapshot, aTurn } from "@/test/trajectory"
@@ -150,7 +150,11 @@ it("follows the tokens of the trajectory in the open facts", () => {
           op: "session_patch",
           session: {
             ...snapshot.session,
-            usage: { input_tokens: 123_000, output_tokens: 45_000, cached_input_tokens: 0 },
+            usage: aTokenUsage({
+              input_tokens: 123_000,
+              output_tokens: 45_000,
+              cached_input_tokens: 0,
+            }),
           },
         },
       ]),

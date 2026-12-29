@@ -12,7 +12,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use ariadne_api::agents::AcpAgentStatus;
 use ariadne_api::prices::{ModelPriceDto, PriceSource, PriceTableDto};
+pub use ariadne_core::Price;
+use ariadne_core::models::agent_of;
 use ariadne_store::Store;
 
 use crate::acp_discovery::{AgentRegistry, IndexFetch};
@@ -29,15 +32,6 @@ const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 
 /// The snapshot the daemon ships, which `examples/price-snapshot.rs` writes.
 const SNAPSHOT: &str = include_str!("../models-dev/prices.json");
-
-/// The price of a model, in USD for each million tokens.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Price {
-    pub input: f64,
-    pub cache_read: f64,
-    pub cache_write: f64,
-    pub output: f64,
-}
 
 /// The cost of a model as models.dev writes it: a cache price can be absent.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -306,6 +300,43 @@ impl Prices {
         providers
             .iter()
             .find_map(|provider| table.get(provider, model))
+    }
+
+    /// Give the usage from before there were costs one cost each (012): what
+    /// its tokens cost now, at the price of its session's model. A failure
+    /// records a warning, and the next start does what is left.
+    ///
+    /// A model with no price settles its usage without a cost. The exception
+    /// is a model of an agent that did not answer this start: its aliases name
+    /// no model until it does, so its usage waits for the next start.
+    pub async fn backfill(&self, store: &Store) {
+        if let Err(error) = self.try_backfill(store).await {
+            tracing::warn!(error = %error, "giving the past usage its cost failed");
+        }
+    }
+
+    async fn try_backfill(&self, store: &Store) -> ariadne_store::Result<()> {
+        let models = store.models_without_cost().await?;
+        if models.is_empty() {
+            return Ok(());
+        }
+        let silent: Vec<String> = self
+            .agents
+            .agents()
+            .await
+            .into_iter()
+            .filter(|agent| agent.status == AcpAgentStatus::Rejected)
+            .map(|agent| agent.id)
+            .collect();
+        let mut settled = Vec::new();
+        for model in models {
+            let agent = agent_of(&model);
+            let price = self.price(agent, &model).await;
+            if price.is_some() || !silent.iter().any(|id| id == agent) {
+                settled.push((model, price));
+            }
+        }
+        store.backfill_costs(&settled).await
     }
 
     /// Every row, and when models.dev was last fetched.

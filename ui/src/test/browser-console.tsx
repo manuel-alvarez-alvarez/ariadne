@@ -20,7 +20,7 @@ import { TrajectoryConsole } from "@/features/sessions/trajectory/trajectory-con
 
 import { daemonFetch } from "./browser-setup"
 import { latestSource, stubEventSource } from "./event-source"
-import { aSession } from "./fixtures"
+import { aSession, aTokenUsage } from "./fixtures"
 import { anId, anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn, text } from "./trajectory"
 
 const DAEMON = "http://127.0.0.1:7676"
@@ -626,7 +626,11 @@ export function fullSession(planEntries = 3) {
     model: "opus",
     context: { used: 84_000, size: 200_000 },
     cost: { amount: 1.42, currency: "USD" },
-    usage: { input_tokens: 1_200_000, cached_input_tokens: 1_069_200, output_tokens: 45_000 },
+    usage: aTokenUsage({
+      input_tokens: 1_200_000,
+      cached_input_tokens: 1_069_200,
+      output_tokens: 45_000,
+    }),
   }
   return { snapshot, first, second }
 }

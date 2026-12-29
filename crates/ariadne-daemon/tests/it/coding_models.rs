@@ -438,6 +438,32 @@ async fn a_session_on_the_agents_own_model_gets_no_gateway_setting() {
     assert_eq!(options_set(&h, &session.id), ["old-model"]);
 }
 
+/// A gateway may name its model as a vendor does. The vendor's price is not
+/// the gateway's, so only the session on the agent's own model has a cost.
+#[tokio::test]
+async fn a_model_of_a_gateway_takes_no_price_of_the_vendor_model_it_is_named_after() {
+    for (model, costs) in [(ROW, false), (OWN, true)] {
+        let (h, _gateway) = daemon().await;
+        select(&h, &[QWEN]).await;
+        let sessions = h.transcript_homes().codex.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let lines = [
+            json!({"type": "turn_context", "payload": {"model": "claude-opus-5-5"}}),
+            json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "total_token_usage": {"input_tokens": 1000, "output_tokens": 10}}}}),
+        ];
+        std::fs::write(
+            sessions.join("rollout-stub-session.jsonl"),
+            lines.map(|line| format!("{line}\n")).concat(),
+        )
+        .unwrap();
+        let session = session_on(&h, model).await;
+        let usage = h.store.session_usage(&session.id).await.unwrap();
+        assert_eq!(usage.input_tokens, 1000, "{model}");
+        assert_eq!(usage.cost_usd.is_some(), costs, "{model}");
+    }
+}
+
 #[tokio::test]
 async fn a_launch_the_gateway_cannot_serve_fails_with_the_reason() {
     let (h, gateway) = daemon().await;

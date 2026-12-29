@@ -1,0 +1,458 @@
+//! The cost of a session, a task and a goal (012): a new session of each
+//! agent that has prices, the cost an agent reports itself, and the one cost
+//! that usage from before the costs gets when the daemon starts.
+//!
+//! A model's price is a power of ten apart for each kind of token, so a cost
+//! says how many of each it priced.
+
+use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
+
+use ariadne_api::goals::GoalDto;
+use ariadne_api::sessions::SessionDto;
+use ariadne_api::tasks::TaskDto;
+use ariadne_api::usage::TokenUsageDto;
+use ariadne_client::Client;
+use ariadne_core::{SessionStatus, TaskStatus};
+use ariadne_daemon::timeouts::Timeouts;
+use ariadne_store::{AgentSession, NewSession, Store};
+use serde_json::{Value, json};
+
+use crate::common::acp::{
+    StubAcpAgent, discovery_accepted, registry_home_as, script, stub_acp_agent,
+};
+use crate::common::daemon::Daemon;
+use crate::common::{Cast, Harness, TIMEOUT, eventually, eventually_some, harness};
+use crate::prices::fetched;
+
+/// A model that costs `unit` dollars for each fresh token, and a hundredth, a
+/// ten-thousandth and a millionth of it for one read from the cache, written
+/// to it, and of output.
+fn priced(unit: f64) -> Value {
+    let million = unit * 1e6;
+    json!({"cost": {"input": million, "cache_read": million / 1e2,
+                    "cache_write": million / 1e4, "output": million / 1e6}})
+}
+
+fn price_document() -> String {
+    json!({
+        "anthropic": {"models": {
+            "claude-opus-9": priced(1.0), "claude-haiku-9": priced(1000.0),
+        }},
+        "openai": {"models": {"gpt-one": priced(1.0), "gpt-two": priced(1000.0)}},
+        "google": {"models": {"gemini-4-neon": priced(1.0)}},
+    })
+    .to_string()
+}
+
+/// A harness whose agent `agent_id` is a stub that runs `scripted` and offers
+/// `opus`, and whose task's column agent is pinned to `model`.
+struct World {
+    h: Harness,
+    cast: Cast,
+    stub: StubAcpAgent,
+    script: Value,
+    _dir: tempfile::TempDir,
+}
+
+impl World {
+    async fn new(agent_id: &str, model: &str, mut scripted: Value) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        scripted["agent_info"] = json!({"name": agent_id, "version": "1.0"});
+        scripted["config_options"] = json!([{"id": "model", "name": "Model",
+            "category": "model", "type": "select", "currentValue": model,
+            "options": [{"value": model, "name": "Opus 9", "description": "For complex work"}]}]);
+        let stub = stub_acp_agent(dir.path(), scripted.clone());
+        let h = harness()
+            .home(registry_home_as(&stub, agent_id))
+            .discover_agents()
+            .timeouts(Timeouts {
+                transcript_poll: Duration::from_millis(20),
+                ..Timeouts::default()
+            })
+            .await;
+        discovery_accepted(&h, &stub, agent_id).await;
+        fetched(&h, price_document()).await;
+        h.git_repo("repo");
+        let cast = h.cast_pinned(&format!("{agent_id}:{model}")).await;
+        let goal = h.activate(&cast.goal).await;
+        h.advance(&cast.task, TaskStatus::InProgress).await;
+        let task = h.store.get_task(&cast.task.id).await.unwrap();
+        Self {
+            h,
+            cast: Cast { goal, task, ..cast },
+            stub,
+            script: scripted,
+            _dir: dir,
+        }
+    }
+
+    /// Start the develop column's agent and hand it its first prompt.
+    async fn started(&self) -> AgentSession {
+        let session = self
+            .h
+            .launcher
+            .start_step_agent(&self.cast.task, self.cast.develop())
+            .await
+            .unwrap();
+        self.prompt(&session);
+        session
+    }
+
+    fn prompt(&self, session: &AgentSession) {
+        self.h
+            .launcher
+            .acp
+            .send_prompt(&session.id, "Go on.".into())
+            .unwrap();
+    }
+
+    async fn turns_ended(&self, session: &AgentSession, turns: usize) {
+        eventually(TIMEOUT, "the turn to end", || async {
+            self.stub.calls_of("session/prompt").len() == turns
+                && self.h.session_status(session).await == SessionStatus::Idle
+        })
+        .await;
+    }
+
+    async fn usage(&self, session: &AgentSession) -> TokenUsageDto {
+        let session: SessionDto = self.h.get(&format!("/v1/sessions/{}", session.id)).await;
+        session.usage
+    }
+
+    /// Where Claude Code keeps the transcript of the stub's conversation.
+    async fn claude_project(&self, session: &AgentSession) -> std::path::PathBuf {
+        let worktree = self
+            .h
+            .store
+            .get_session(&session.id)
+            .await
+            .unwrap()
+            .worktree_path
+            .unwrap();
+        let slug: String = std::fs::canonicalize(worktree)
+            .unwrap()
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        self.h.transcript_homes().claude.join("projects").join(slug)
+    }
+}
+
+fn append(path: &Path, lines: &[Value]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    for line in lines {
+        writeln!(file, "{line}").unwrap();
+    }
+}
+
+/// One request of Claude Code: `usage` is its fresh input, cache reads, cache
+/// writes and output.
+fn request(id: &str, model: &str, usage: [u64; 4]) -> Value {
+    let [fresh, read, written, output] = usage;
+    json!({"type": "assistant", "message": {"id": id, "model": model, "usage": {
+        "input_tokens": fresh, "cache_read_input_tokens": read,
+        "cache_creation_input_tokens": written, "output_tokens": output,
+    }}})
+}
+
+/// A turn that is held open until `release` exists.
+fn held(release: &Path, updates: Value) -> Value {
+    json!({"updates": updates, "wait_for": release.display().to_string()})
+}
+
+async fn reached(release: &Path) {
+    let reached = release.with_extension("reached");
+    eventually(TIMEOUT, "the turn to be held open", || async {
+        reached.exists()
+    })
+    .await;
+}
+
+fn close_to(cost: Option<f64>, expected: f64) -> bool {
+    cost.is_some_and(|cost| (cost - expected).abs() < 1e-6)
+}
+
+fn assert_cost(usage: &TokenUsageDto, expected: f64) {
+    assert!(close_to(usage.cost_usd, expected), "{expected}: {usage:?}");
+    assert!(!usage.cost_estimated, "{usage:?}");
+}
+
+/// Two fresh tokens, three read, four written and five of output of the main
+/// model, and as many of the subagent's, which costs a thousand times more.
+/// The session's own model is an alias that no transcript line names.
+#[tokio::test]
+async fn a_claude_session_costs_each_request_at_the_price_of_its_own_model() {
+    let mut scripted = script();
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    scripted["prompts"] = json!([held(&release, json!([]))]);
+    let w = World::new("claude-acp", "opus", scripted).await;
+    let session = w.started().await;
+    reached(&release).await;
+    let project = w.claude_project(&session).await;
+    let main = request("msg_1", "claude-opus-9", [2, 3, 4, 5]);
+    append(&project.join("stub-session.jsonl"), &[main.clone(), main]);
+    append(
+        &project.join("stub-session/subagents/agent-a1.jsonl"),
+        &[request("msg_2", "claude-haiku-9", [2, 3, 4, 5])],
+    );
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    let usage = w.usage(&session).await;
+    assert_eq!(
+        (usage.input_tokens, usage.cache_write_input_tokens),
+        (18, 8)
+    );
+    assert_cost(&usage, 2.030405 * 1001.0);
+
+    // The task and the goal hold the same cost, by agent and in total.
+    let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
+    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+    for total in [
+        task.usage.total,
+        task.usage.agents[0].usage,
+        goal.usage.total,
+        goal.usage.agents[0].usage,
+    ] {
+        assert_eq!(total, usage);
+    }
+    assert_eq!(goal.usage.orchestrator.cost_usd, None, "it spent nothing");
+}
+
+/// The report of a turn, as claude-agent-acp 0.120.1 sends it before the
+/// turn's response: the cost and the tokens of the conversation.
+fn cost_update(usd: f64, tokens: u64) -> Value {
+    json!({"sessionUpdate": "usage_update", "used": 14, "size": 1000,
+           "cost": {"amount": usd, "currency": "USD"},
+           "cumulativeUsage": {"totalTokens": tokens}})
+}
+
+#[tokio::test]
+async fn a_cost_that_claude_reports_replaces_the_computed_one() {
+    let mut scripted = script();
+    let gate = tempfile::tempdir().unwrap();
+    let (first, second) = (gate.path().join("first"), gate.path().join("second"));
+    let report = gate.path().join("report");
+    let mut turn = held(&first, json!([]));
+    turn["updates_when"] = json!({"file": report.display().to_string(),
+                                  "updates": [cost_update(0.75, 14)]});
+    scripted["prompts"] = json!([turn, held(&second, json!([]))]);
+    let w = World::new("claude-acp", "opus", scripted).await;
+    let session = w.started().await;
+    reached(&first).await;
+    let transcript = w.claude_project(&session).await.join("stub-session.jsonl");
+    append(
+        &transcript,
+        &[request("msg_1", "claude-opus-9", [2, 3, 4, 5])],
+    );
+    eventually(TIMEOUT, "a computed cost while the turn runs", || async {
+        close_to(w.usage(&session).await.cost_usd, 2.030405)
+    })
+    .await;
+
+    std::fs::write(&report, "go").unwrap();
+    eventually(TIMEOUT, "the reported cost", || async {
+        close_to(w.usage(&session).await.cost_usd, 0.75)
+    })
+    .await;
+    // A line of the turn that lands after the report is part of it.
+    append(
+        &transcript,
+        &[request("msg_2", "claude-opus-9", [0, 0, 0, 9])],
+    );
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.output_tokens, 14);
+    assert_cost(&usage, 0.75);
+
+    // The next turn's tokens are priced on top until it reports too.
+    w.prompt(&session);
+    reached(&second).await;
+    append(
+        &transcript,
+        &[request("msg_3", "claude-opus-9", [1, 0, 0, 0])],
+    );
+    std::fs::write(&second, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_cost(&w.usage(&session).await, 1.75);
+}
+
+/// The rollout changes its model between two turns, and neither is the
+/// model of the session.
+#[tokio::test]
+async fn a_codex_session_costs_at_the_price_of_the_model_its_rollout_names() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": []}]);
+    let w = World::new("codex-acp", "gpt-pinned", scripted).await;
+    let context = |model: &str| json!({"type": "turn_context", "payload": {"model": model}});
+    let total = |input: u64, read: u64, written: u64, output: u64| {
+        json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": input, "cached_input_tokens": read,
+                "cache_write_input_tokens": written, "output_tokens": output}}}})
+    };
+    append(
+        &w.h.transcript_homes()
+            .codex
+            .join("sessions/2026/12/30/rollout-2026-12-30T10-00-00-stub-session.jsonl"),
+        &[
+            context("gpt-one"),
+            total(5, 2, 1, 3),
+            total(9, 3, 4, 5),
+            context("gpt-two"),
+            total(18, 6, 8, 10),
+        ],
+    );
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let usage = w.usage(&session).await;
+    assert_eq!(
+        (usage.input_tokens, usage.cache_write_input_tokens),
+        (18, 8)
+    );
+    // 2 fresh, 3 read, 4 written and 5 of output on each model.
+    assert_cost(&usage, 2.030405 * 1001.0);
+}
+
+/// The two prompt responses that `agy acp` 1.6.5 gave to two short prompts of
+/// one session on 2026-12-30. Its `thoughtTokens` are part of the output:
+/// `totalTokens` holds them once.
+#[tokio::test]
+async fn an_antigravity_session_costs_its_responses_at_the_price_of_its_model() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([
+        {"updates": [], "usage": {"inputTokens": 12779, "outputTokens": 28,
+            "cachedReadTokens": 0, "cachedWriteTokens": 0, "thoughtTokens": 26,
+            "totalTokens": 12807}},
+        {"updates": [], "usage": {"inputTokens": 2298, "outputTokens": 20,
+            "cachedReadTokens": 10586, "cachedWriteTokens": 0, "thoughtTokens": 18,
+            "totalTokens": 12904}},
+    ]);
+    let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    assert_cost(&w.usage(&session).await, 12779.000028);
+
+    w.prompt(&session);
+    w.turns_ended(&session, 2).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.input_tokens + usage.output_tokens, 12807 + 12904);
+    assert_cost(&usage, 12779.0 + 2298.0 + 105.86 + 0.000048);
+}
+
+#[tokio::test]
+async fn a_session_whose_model_has_no_price_has_an_empty_cost() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": [], "usage": {"inputTokens": 10, "outputTokens": 5}}]);
+    let w = World::new("antigravity-acp", "gemini-unlisted", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let answer: Value = w.h.get(&format!("/v1/sessions/{}", session.id)).await;
+    assert_eq!(
+        answer["usage"],
+        json!({"input_tokens": 10, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+               "output_tokens": 5, "cost_usd": null, "cost_estimated": false})
+    );
+}
+
+/// A session of `model` that spent a hundred thousand fresh tokens before the
+/// daemon kept costs, as an upgrade leaves it.
+async fn past_session(store: &Store, db: &sqlx::SqlitePool, model: &str) -> String {
+    let session = store
+        .create_session(NewSession {
+            goal_id: None,
+            task_id: None,
+            seat: None,
+            task_agent_id: None,
+            model: model.into(),
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO session_usage (session_id, source, input_tokens, cached_input_tokens,
+                                    output_tokens, updated_at)
+         VALUES (?, 'launch', 100000, 0, 0, '2026-01-01')",
+        "INSERT INTO usage_cost_backfill (session_id, source) VALUES (?, 'launch')",
+    ] {
+        sqlx::query(statement)
+            .bind(&session.id)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    session.id
+}
+
+#[tokio::test]
+async fn past_usage_takes_the_price_of_what_the_alias_of_its_session_runs() {
+    let w = World::new("claude-acp", "opus", script()).await;
+    let past = past_session(&w.h.store, &w.h.db, "claude-acp:opus").await;
+
+    w.h.state.prices.backfill(&w.h.store).await;
+
+    let usage = w.h.store.session_usage(&past).await.unwrap();
+    assert_eq!(usage.cost_usd, Some(100000.0));
+    assert!(usage.cost_estimated);
+}
+
+/// An alias names no model while its agent does not answer. The usage then
+/// waits for a start where the agent does, and the rest does not.
+#[tokio::test]
+async fn past_usage_waits_for_an_agent_that_did_not_answer_the_start() {
+    let w = World::new("claude-acp", "opus", script()).await;
+    let alias = past_session(&w.h.store, &w.h.db, "claude-acp:opus").await;
+    let codex = past_session(&w.h.store, &w.h.db, "codex-acp:gpt-one").await;
+    let cost = async |id: &str| w.h.store.session_usage(id).await.unwrap().cost_usd;
+    let mut silent = w.script.clone();
+    silent["protocol_version"] = json!(99);
+    w.stub.reprogram(silent);
+    w.h.launcher.registry.refresh().await;
+
+    w.h.state.prices.backfill(&w.h.store).await;
+    assert_eq!(cost(&codex).await, Some(100000.0));
+    assert_eq!(cost(&alias).await, None);
+
+    w.stub.reprogram(w.script.clone());
+    discovery_accepted(&w.h, &w.stub, "claude-acp").await;
+    w.h.state.prices.backfill(&w.h.store).await;
+    assert_eq!(cost(&alias).await, Some(100000.0));
+}
+
+/// The binary itself, on a home that a release without costs left behind.
+#[tokio::test]
+async fn the_daemon_gives_past_usage_its_cost_when_it_starts() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("ariadne.db");
+    let store = Store::open(&path).await.unwrap();
+    let db = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let past = past_session(&store, &db, "codex-acp:gpt-5.5").await;
+    db.close().await;
+    store.close().await;
+
+    let _daemon = Daemon::spawn(home.path(), &[]);
+    let client = Client::unix(home.path().join("ariadne.sock"));
+    let session: SessionDto = eventually_some(TIMEOUT, "the daemon to answer", || async {
+        client.get_json(&format!("/v1/sessions/{past}")).await.ok()
+    })
+    .await;
+
+    // The shipped snapshot has gpt-5.5 at 5 dollars a million.
+    assert_eq!(session.usage.cost_usd, Some(0.5));
+    assert!(session.usage.cost_estimated);
+}
