@@ -732,7 +732,10 @@ it leaves nothing to delete.
     - A choice of an option goes to the agent as
       `session/set_config_option`. A mode goes the same way to the option of
       category `mode` that offers the value. With no such option, it goes as
-      `session/set_mode`.
+      `session/set_mode`. An option or a mode that the agent no longer offers
+      when the choice goes out is refused with that reason.
+    - A `config_option_update` that moves the option of category `mode` moves
+      `mode.current_id` too, where the modes hold the value.
     - The choice waits in the queue of a model switch, ahead of the next
       prompt. A choice made during a turn so goes out when the turn ends.
     - The display state (rule 24) holds `choices`, each `{id, option_id,
@@ -1240,7 +1243,11 @@ it leaves nothing to delete.
   (`crates/ariadne-daemon/tests/it/session_choices.rs::an_agent_with_modes_only_takes_a_mode_as_set_mode`,
   `::an_agent_with_a_mode_option_takes_a_mode_as_set_config_option`). A choice
   during a turn is pending until the turn ends
-  (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A refused one
+  (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A dropped option
+  sets no mode
+  (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), and
+  a mode option moves the shown mode
+  (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
   says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the
   user chooses, among what the agent offers
   (`::only_the_user_chooses_and_only_what_the_agent_offers`).

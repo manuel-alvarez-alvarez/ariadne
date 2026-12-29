@@ -251,3 +251,60 @@ async fn only_the_user_chooses_and_only_what_the_agent_offers() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("go");
+    let drop = dir.path().join("drop");
+    let (_dir, stub, h, session) = started(json!({
+        "modes": modes(),
+        "prompts": [{"updates": [], "wait_for": marker, "stop_reason": "end_turn",
+                     "updates_when": {"file": drop, "updates": [{
+                         "sessionUpdate": "config_option_update",
+                         "configOptions": [select("model-id", "model", "test-model", &["test-model"])],
+                     }]}}],
+    }))
+    .await;
+    eventually(TIMEOUT, "the turn to start", || async {
+        marker.with_extension("reached").exists()
+    })
+    .await;
+    choose(&h, &session, json!("effort-id"), "high").await;
+    let before = sent(&stub, "session/set_config_option").len();
+
+    std::fs::write(&drop, "").unwrap();
+    eventually(TIMEOUT, "the option to go", || async {
+        value_of(&state(&h, &session).await, "effort-id") == Value::Null
+    })
+    .await;
+    std::fs::write(&marker, "").unwrap();
+    eventually(TIMEOUT, "the refusal", || async {
+        state(&h, &session).await["choices"][0]["error"].is_string()
+    })
+    .await;
+
+    let state = state(&h, &session).await;
+    assert_eq!(
+        state["choices"][0]["error"],
+        "the agent no longer offers this option"
+    );
+    assert_eq!(state["mode"]["current_id"], "code");
+    assert!(sent(&stub, "session/set_mode").is_empty());
+    assert_eq!(sent(&stub, "session/set_config_option").len(), before);
+}
+
+#[tokio::test]
+async fn a_mode_option_the_agent_reports_moves_the_shown_mode() {
+    let (_dir, _stub, h, session) = started(json!({
+        "modes": modes(),
+        "config_options": [select("mode-id", "mode", "code", &["code", "ask"])],
+        "prompts": [{"updates": [{
+            "sessionUpdate": "config_option_update",
+            "configOptions": [select("mode-id", "mode", "ask", &["code", "ask"])],
+        }], "stop_reason": "end_turn"}],
+    }))
+    .await;
+
+    assert_eq!(state(&h, &session).await["mode"]["current_id"], "ask");
+}

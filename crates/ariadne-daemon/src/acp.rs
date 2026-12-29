@@ -1364,12 +1364,7 @@ impl AcpRuntime {
         let options = reported_options(&state);
         let offered = match chosen_option(&options, option_id.as_deref(), &value) {
             Some(option) => select_values(option).contains(&value.as_str()),
-            None => {
-                option_id.is_none()
-                    && state.mode.as_ref().is_some_and(|modes| {
-                        modes.available.iter().any(|mode| mode["id"] == *value)
-                    })
-            }
+            None => option_id.is_none() && offers_mode(&state, &value),
         };
         if !offered {
             let what = match &option_id {
@@ -3563,8 +3558,9 @@ impl RuntimeIncoming {
                     .cloned()
                     .unwrap_or_default();
                 self.sink
-                    .update_display(&session_id, &["config_options"], |state| {
+                    .update_display(&session_id, &["config_options", "mode"], |state| {
                         state.config_options = options;
+                        follow_mode_option(state);
                     })
                     .await;
             }
@@ -4538,6 +4534,28 @@ fn reported_options(state: &ariadne_store::SessionDisplayState) -> Vec<v1::Sessi
         .collect()
 }
 
+/// Move the session mode to the value of the option of category `mode`: an
+/// agent may report a new mode in that option alone.
+fn follow_mode_option(state: &mut ariadne_store::SessionDisplayState) {
+    let options = reported_options(state);
+    let Some(value) = find_config_option(&options, &["mode"], &[]).and_then(current_value) else {
+        return;
+    };
+    if offers_mode(state, value)
+        && let Some(modes) = &mut state.mode
+    {
+        modes.current_id = Some(value.to_string());
+    }
+}
+
+/// Whether the ACP session modes hold `value`.
+fn offers_mode(state: &ariadne_store::SessionDisplayState, value: &str) -> bool {
+    state
+        .mode
+        .as_ref()
+        .is_some_and(|modes| modes.available.iter().any(|mode| mode["id"] == *value))
+}
+
 /// The config option a choice sets: the one of `option_id`, else for the
 /// mode the option of category `mode` that offers `value`. A mode with no
 /// such option is an ACP session mode.
@@ -4621,10 +4639,16 @@ async fn apply_choice(
                 Err(error) => Err(error),
             }
         }
-        None => {
+        // An option can go while its choice waits, as an effort does with a
+        // model that has none. Its value is no mode.
+        None if choice.option_id.is_some() => {
+            Err(anyhow!("the agent no longer offers this option"))
+        }
+        None if offers_mode(&state, &value) => {
             let request = v1::SetSessionModeRequest::new(session_id.to_string(), value.clone());
             rpc.call("session/set_mode", request).await.map(|_| ())
         }
+        None => Err(anyhow!("the agent no longer offers this mode")),
     };
     if result.is_ok() {
         // The user's mode stands after the plan is finalized too.
@@ -4652,8 +4676,8 @@ async fn apply_choice(
                     Ok(()) => {
                         state.choices.retain(|held| held.id != choice.id);
                         if is_mode
+                            && offers_mode(state, &value)
                             && let Some(modes) = &mut state.mode
-                            && modes.available.iter().any(|mode| mode["id"] == *value)
                         {
                             modes.current_id = Some(value);
                         }
