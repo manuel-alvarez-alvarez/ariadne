@@ -170,6 +170,7 @@ dto! {
         host_unreachable: t.is_host_unreachable(),
         host: t.host.clone().unwrap_or_else(|| ariadne_api::tasks::LOCAL_HOST.into()),
         host_daemon_id: String::new(),
+        host_pending: false,
         agents: agents
             .into_iter()
             .map(|(a, skills)| {
@@ -286,6 +287,9 @@ fn live_session_id(agent_id: &str, sessions: &[store::AgentSession]) -> Option<S
 /// The skills beside every agent are what a task is read for: an agent is its
 /// skills, and no prompt can teach a reader to read an id.
 pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<TaskDto, StoreError> {
+    // Read before the reference: a task that gets a far host meanwhile then
+    // reads as one with no host yet, never as a task of this daemon.
+    let host_pending = store.task_unplaced(&task.id).await?;
     if let Some(reference) = store.source_task_reference(&task.id).await? {
         return super::source_tasks::project_reference(store, &task.id, reference).await;
     }
@@ -343,6 +347,7 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
     };
     let mut dto = task_dto(task, agents, sessions, depends_on, usage, reason, operation);
     dto.host_daemon_id = store.daemon_id().await?;
+    dto.host_pending = host_pending;
     dto.stacked_on = stacked_on;
     dto.workflow = workflow;
     dto.steps = steps;

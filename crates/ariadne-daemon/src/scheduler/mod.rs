@@ -42,6 +42,7 @@ use coalesce::Coalesced;
 use quiet::Quiet;
 pub(crate) use starts::is_paced;
 use starts::{Item, Rank, Starts};
+pub(crate) use tasks::stacked_upstreams;
 
 /// Events that wake the scheduler for reconciliation.
 pub enum SchedEvent {

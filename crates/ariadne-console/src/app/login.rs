@@ -1,6 +1,6 @@
 //! The login that a session waits for (021): the methods of the agent, the
 //! retry, and why the last attempt failed. The view is at the end of the
-//! transcript while the session state holds a login (008, rule 71).
+//! transcript while the session state holds a login (008, rule 72).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

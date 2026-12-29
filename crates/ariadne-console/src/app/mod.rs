@@ -62,6 +62,7 @@ mod reads;
 mod runs;
 mod scroll;
 mod select;
+mod settings;
 mod status;
 mod tabs;
 
@@ -126,6 +127,17 @@ pub trait Host {
     /// the last attempt failed. A host that cannot read it gives none.
     fn login_report(&self) -> impl Future<Output = Result<Option<LoginReport>, String>> + Send {
         std::future::ready(Ok(None))
+    }
+
+    /// Choose the value of the mode (`option_id` none) or of a config
+    /// option of the session. A host that cannot says so.
+    fn choose(
+        &self,
+        option_id: Option<String>,
+        value: String,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (option_id, value);
+        std::future::ready(Err("this console changes no session settings".to_string()))
     }
 
     /// Cancel the running turn. A turn that ended between the key and the
@@ -237,6 +249,12 @@ pub enum Action {
     },
     /// Start this login method, or retry with none.
     Login(Option<String>),
+    /// Choose the value of the mode (`option_id` none) or of a config
+    /// option.
+    Choose {
+        option_id: Option<String>,
+        value: String,
+    },
     /// Cancel the running turn.
     Cancel,
     /// Cancel the subagent of this id, which the open tab shows.
@@ -548,6 +566,10 @@ pub struct App {
     notices: Vec<String>,
     /// Every turn this attach showed, as it last saw it.
     shown: BTreeMap<String, TurnDto>,
+    /// The picker of the mode and the config options, while it is open.
+    picker: Option<settings::Picker>,
+    /// The refused choices the reader has put away, by their ids.
+    dismissed_choices: HashSet<String>,
     /// One Ctrl-C has been seen: the next one leaves.
     armed: bool,
     /// The list of keys is open over the screen.
@@ -627,6 +649,8 @@ impl App {
             known: HashSet::new(),
             notices: Vec::new(),
             shown: BTreeMap::new(),
+            picker: None,
+            dismissed_choices: HashSet::new(),
             armed: false,
             keys_open: false,
             keys_scroll: Cell::new(0),
@@ -1501,8 +1525,15 @@ impl App {
             }
             return Action::None;
         }
-        // The list of keys takes every key until it closes, and the screen
-        // under it stays as it was.
+        // The picker and the list of keys each take every key until they
+        // close, and the screen under them stays as it was.
+        if ctrl && key.code == KeyCode::Char('g') && !self.keys_open {
+            self.toggle_settings();
+            return Action::None;
+        }
+        if self.picker.is_some() {
+            return self.settings_key(key);
+        }
         if !self.keys_open && ctrl && matches!(key.code, KeyCode::Char('n' | 'p')) {
             self.cycle(key.code == KeyCode::Char('n'));
             return Action::None;
@@ -1532,9 +1563,12 @@ impl App {
             self.keys_scroll.set(0);
             return Action::None;
         }
-        if key.code == KeyCode::Esc && !self.notices.is_empty() {
-            self.notices.clear();
-            return Action::None;
+        if key.code == KeyCode::Esc {
+            let dismissed = self.dismiss_refused();
+            if dismissed || !self.notices.is_empty() {
+                self.notices.clear();
+                return Action::None;
+            }
         }
         if key.code == KeyCode::Esc && self.tab.is_some() {
             self.show(None);
@@ -1905,7 +1939,7 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) -> Action {
-        if self.keys_open {
+        if self.keys_open || self.picker.is_some() {
             return Action::None;
         }
         match mouse.kind {
@@ -2249,6 +2283,11 @@ where
                     app.login_sent();
                     if let Err(reason) = host.login(method_id).await {
                         app.login_refused(&reason);
+                    }
+                }
+                Action::Choose { option_id, value } => {
+                    if let Err(reason) = host.choose(option_id, value).await {
+                        app.failed(&reason);
                     }
                 }
                 Action::Cancel => host.cancel().await,

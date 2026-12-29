@@ -253,7 +253,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     rule 11). The user sees the thread in Needs attention (031 rule 17).
 17. `create_task` takes an optional `host`: `local` or the `name` of a `ready` host.
     The tool sends it as `CreateTaskRequest.host` (001 rule 17). A call with no `host`
-    sends none, so the daemon places the task (037 rules 128 to 134). The daemon refuses
+    sends none, so the daemon places the task when it can start (037 rules 128 to 134),
+    and the answer gives no host name until then. The daemon refuses
     a named host that cannot run the task (037 rule 95), and a create that no host can
     run (037 rule 132). The tool gives that refusal.
 18. For legacy mirrors, the daemon routes `update_task`, `retry_task`, `cancel_task` and

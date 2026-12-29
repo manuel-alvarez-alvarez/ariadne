@@ -74,7 +74,7 @@ pub(super) struct CreateTaskReq {
     pub depends_on: Option<Vec<String>>,
     /// Repository id. Pass it only where the goal works in several.
     pub repo_id: Option<String>,
-    /// Omit it to let the daemon pick the host. Pass `local` or the `name`
+    /// Omit it to let the daemon pick the host when the task can start. Pass `local` or the `name`
     /// of a `ready` host only where the task must run there.
     pub host: Option<String>,
 }
@@ -524,7 +524,7 @@ impl AriadneMcp {
     // ---- orchestrator ----
 
     #[tool(
-        description = "Create one task in the goal, staffed with one agent per column. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing."
+        description = "Create one task in the goal, staffed with one agent per column. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing. A null `host` is chosen when the task starts."
     )]
     async fn create_task(
         &self,
@@ -547,7 +547,11 @@ impl AriadneMcp {
             )
             .await?;
         let mut ack = task_staffing_ack(&task);
-        ack["host"] = task["host"].clone();
+        // A task that names no host gets one when it can start.
+        ack["host"] = match task["host_pending"].as_bool() {
+            Some(true) => serde_json::Value::Null,
+            _ => task["host"].clone(),
+        };
         json_result(ack)
     }
 
@@ -2947,6 +2951,28 @@ mod tests {
             &text_of(created).await,
             r#"{"agents":[{"model":"codex-acp:m","skills":["coding"],"step":"develop"}],"host":"far","id":"01TASK","status":"pending"}"#,
         );
+
+        // A task whose host the daemon has still to choose names none.
+        let waiting = TASK.replace(r#""host":"far""#, r#""host":"local","host_pending":true"#);
+        let (endpoint, _) = recording_daemon_answering(waiting.leak()).await;
+        let created = orchestrator_at(&endpoint)
+            .create_task(Parameters(CreateTaskReq {
+                title: "T".into(),
+                description: "D".into(),
+                repo_id: None,
+                agents: vec![AgentReq {
+                    step: "develop".into(),
+                    skills: None,
+                    model: "codex-acp:m".into(),
+                    effort: None,
+                    brief: None,
+                }],
+                depends_on: None,
+                host: None,
+            }))
+            .await
+            .expect("create");
+        assert!(!text_of(created).await.contains("local"));
     }
 
     /// Every other write on a task answers its `id`, `status` and `step`

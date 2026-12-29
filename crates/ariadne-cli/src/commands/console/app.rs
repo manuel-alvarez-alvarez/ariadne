@@ -30,7 +30,7 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
     AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, ConsoleLoginRequest,
-    QuestionDto, SessionDto,
+    QuestionDto, SessionDto, SetSessionConfigRequest,
 };
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
@@ -297,6 +297,17 @@ impl Host for Posts<'_> {
                 http::Method::POST,
                 &format!("/v1/sessions/{}/console/login", self.id),
                 Some(&ConsoleLoginRequest { method_id }),
+            )
+            .await
+            .map_err(|e| e.human())
+    }
+
+    async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
+        self.client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/config", self.id),
+                Some(&SetSessionConfigRequest { option_id, value }),
             )
             .await
             .map_err(|e| e.human())

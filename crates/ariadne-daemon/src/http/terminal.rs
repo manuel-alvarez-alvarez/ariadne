@@ -25,7 +25,8 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, RawQuery, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use base64::Engine;
 use crossterm::event::{
@@ -51,14 +52,20 @@ use ariadne_console::app::{
 };
 use ariadne_console::trajectory::Printer;
 use ariadne_console::{AnsiBackend, Window};
-use ariadne_core::{Seat, SessionStatus};
+use ariadne_core::{Actor, Seat, SessionStatus};
 
 use super::AppState;
+use super::caller::call_ctx;
 use super::console;
 use super::error::{ApiResult, Json};
 use super::trajectory::{self, Subscription};
 use crate::http::convert::session_dto_of;
 use crate::trajectory::step_id;
+
+/// The query pair the source of a far task adds where an agent opens the
+/// terminal (037): the call here carries no session header, and it must not
+/// pass as the user's.
+pub(super) const FOR_AGENT: &str = "for_agent=true";
 
 /// How many turns the console's snapshot carries: the most a hub gives.
 const TURNS: usize = 50;
@@ -75,7 +82,9 @@ const STEP_PAGE: u32 = 200;
 /// bytes that draw the console, plus a text frame carrying the session's
 /// status as the socket opens and as it ends (`TerminalServerMessage`).
 /// Closing the socket ends the console and leaves the session running; the
-/// session ending, Ctrl-C twice or Ctrl-D close the socket.
+/// session ending, Ctrl-C twice or Ctrl-D close the socket. Only the user may
+/// change the mode or a config option here: the console refuses an agent's
+/// choice.
 #[utoipa::path(get, path = "/v1/sessions/{id}/console/terminal", tag = "sessions",
     operation_id = "console_terminal",
     params(("id" = String, Path, description = "session id")),
@@ -89,20 +98,24 @@ const STEP_PAGE: u32 = 200;
 pub(super) async fn terminal(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
+    let for_agent = query.is_some_and(|query| query.split('&').any(|pair| pair == FOR_AGENT));
+    let user = call_ctx(&state.store, &headers).await?.actor == Actor::User && !for_agent;
     // A session that does not exist is a 404 before the upgrade, in the
     // envelope every other handler answers with.
     state.store.get_session(&id).await?;
     Ok(ws.on_upgrade(move |socket| async move {
-        if let Err(error) = run(state, id.clone(), socket).await {
+        if let Err(error) = run(state, id.clone(), user, socket).await {
             tracing::warn!(session = %id, error = %format!("{error:#}"), "terminal console ended");
         }
     }))
 }
 
 /// Run the console on the socket until one end closes it.
-async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
+async fn run(state: AppState, id: String, user: bool, socket: WebSocket) -> Result<()> {
     let (outbound, inbound) = socket.split();
     let window = Window::new(0, 0);
     let mut keys = Box::pin(events(inbound, window.clone()));
@@ -135,6 +148,7 @@ async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
     let mut posts = Posts {
         state: state.clone(),
         id: id.clone(),
+        user,
         bytes: bytes.clone(),
     };
     let outcome = drive(
@@ -375,6 +389,8 @@ fn key_modifiers(modifiers: &[TerminalModifier]) -> KeyModifiers {
 struct Posts {
     state: AppState,
     id: String,
+    /// Whether the user opened the socket, and not an agent.
+    user: bool,
     /// The socket's frames, which the clipboard is written to.
     bytes: mpsc::UnboundedSender<Message>,
 }
@@ -416,6 +432,18 @@ impl Host for Posts {
         .await
         .map_err(|error| error.body.error.message)?;
         Ok(login_report(&events.0))
+    }
+
+    async fn choose(&self, option_id: Option<String>, value: String) -> Result<(), String> {
+        if !self.user {
+            return Err("only the user may change a session's mode or config options".into());
+        }
+        self.state
+            .launcher
+            .acp
+            .choose(&self.id, option_id, value)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     async fn cancel(&self) {

@@ -18,6 +18,7 @@ use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -1088,4 +1089,51 @@ async fn the_terminal_logs_the_agent_in_with_the_picked_method() {
             !screen.lines().any(|row| row.contains("2. Browser"))
         })
         .await;
+}
+
+/// An agent that opens the terminal of its own session cannot change its mode
+/// with the keys of the picker: only the user may (021, rule 27).
+#[tokio::test]
+async fn an_agent_cannot_choose_a_mode_through_the_terminal() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["modes"] = json!({
+        "currentModeId": "code",
+        "availableModes": [{"id": "code", "name": "Code"}, {"id": "yolo", "name": "Yolo"}],
+    });
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+    let mut request = format!("ws://{address}/v1/sessions/{}/console/terminal", session.id)
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut client = Client {
+        socket,
+        parser: vt100::Parser::new(nonzero(40), nonzero(100), 200),
+        statuses: Vec::new(),
+        raw: Vec::new(),
+    };
+    client.resize(100, 40).await;
+    client
+        .read_until("the console", |screen| screen.contains("? keys"))
+        .await;
+
+    client.ctrl('g').await;
+    client
+        .read_until("the picker", |screen| screen.contains("Session settings"))
+        .await;
+    client.key(TerminalKey::Enter).await;
+    client.key(TerminalKey::Down).await;
+    client.key(TerminalKey::Enter).await;
+
+    client
+        .read_until("the refusal", |screen| screen.contains("only the user"))
+        .await;
+    assert!(stub.calls_of("session/set_mode").is_empty());
 }

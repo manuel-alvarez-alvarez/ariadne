@@ -485,7 +485,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The tail of each row is in one column at the right edge: the permission mark (rule 56), the diff counts, then the duration.
 60. The right side of row 1 shows `? keys`, which ends in the last column. It drops after the cost, the model and the context where row 1 shows them, and before the count of the subagents, the clock, the state word and the mark.
     `reconnecting` and `ctrl-c again to leave` replace the left side of row 1 while they apply, and `? keys` drops after them.
-61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a login (rule 71), a question, the transcript, the tabs, and the keys of every zone.
+61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a login (rule 72), a question, the transcript, the tabs, and the keys of every zone.
     It opens in the transcript zone and in an empty input box. `?` in a box that holds text types the character.
     Ctrl-B does nothing, and the overlay does not list it.
     The first row names the close and all keyboard scroll keys. Up, Down, `j`, `k`, PgUp, PgDn, Home and End scroll the list where it is taller than the screen, so every key shows on a 60 by 24 terminal.
@@ -596,8 +596,19 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `esc` keeps its meaning: in `main` it cancels the running turn, and in a subagent tab it goes back to `main`.
     Proof: `ariadne-console::app::tests::ctrl_x_in_a_subagent_tab_cancels_that_subagent_only`, `::ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel`, `::ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn`, `::ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel`, `::help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel`.
     The daemon terminal console sends the same cancel: `crates/ariadne-daemon/tests/it/acp_terminal.rs::ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal`.
+71. `Ctrl-G` opens a picker of the mode and the config options of the session
+    (021, rule 27), over the screen.
+    - It lists the mode first, then each option that has values, each with
+      its current value. The mode takes its values from the option of
+      category `mode`, else from the ACP session modes. A boolean option
+      takes the values On and Off.
+    - `↑↓` and `j k` move. Enter opens the values of a setting, and Enter on a
+      value chooses it and closes the picker. Escape goes back, then closes.
+    - A row above the input shows each pending choice, and each refused one
+      with its reason and the value that stays. Escape puts a refused one away.
+    - A value shows as current when the agent confirms it.
 
-71. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
+72. While the session state holds a `login` (021 rule 26), the console shows the login view at the end of the transcript, in `main` and in a subagent tab.
     Its top rule has the mark `◇` and the label `login`. Under it: `The agent needs you to log in.`, then the reason of the newest `session.login_required` event of the session.
     The console reads the reason from `GET /v1/events` (012) about each second while the view shows.
     Each terminal method shows its name, its description, the host of the session and its whole command. No key and no click runs it.
@@ -725,9 +736,12 @@ Number selection and question navigation use
 
 55. Rule 69: `crates/ariadne-daemon/tests/it/explanations.rs::a_session_that_dies_fails_the_explanation_and_is_not_resumed`.
 
-56. Rule 71: the tests that the rule names.
+57. Rule 72: the tests that the rule names.
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::ctrl_b_does_nothing_and_the_key_list_does_not_name_it`, `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
+56. Rule 71: `ariadne-console::app::tests::ctrl_g_lists_the_modes_and_sets_the_picked_one`,
+    `::ctrl_g_lists_each_option_with_its_values_and_sets_the_picked_one` and
+    `::an_unconfirmed_choice_shows_pending_and_a_refused_one_its_reason`.
 
 ## Sources
 

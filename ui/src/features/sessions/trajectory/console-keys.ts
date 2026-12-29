@@ -80,6 +80,7 @@ export const CONSOLE_KEYS: readonly KeyGroup[] = [
       { keys: "Tab", what: "the browser's focus order, never trapped" },
       { keys: "⌘Esc", what: "leave the console for the pane around it" },
       { keys: "Ctrl+F", what: "find text in the console" },
+      { keys: "Ctrl+G", what: "pick the mode and the options" },
       { keys: "?", what: "open this list, from the transcript or an empty box" },
     ],
   },
