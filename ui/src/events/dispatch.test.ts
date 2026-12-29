@@ -304,33 +304,45 @@ describe("invalidateEverything", () => {
 })
 
 describe("pull request session events", () => {
-  /** A client holding a pull request list and its detail, as its screen and panel do. */
+  /** A client holding a pull request list, its detail and the reads below it, as its panel does. */
   function withPullRequest(): QueryClient {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(qk.pullRequests.list("local"), [])
     queryClient.setQueryData(qk.pullRequests.detail("local", "pull-42"), {})
-    queryClient.setQueryData(qk.pullRequests.tree("local", "pull-42"), { entries: [] })
-    queryClient.setQueryData(qk.pullRequests.file("local", "pull-42", "a.ts"), { text: "a" })
-    queryClient.setQueryData(qk.pullRequests.diff("local", "pull-42", "a.ts"), "")
+    queryClient.setQueryData(qk.pullRequests.explanation("local", "pull-42"), null)
+    for (const key of worktreeReads()) queryClient.setQueryData(key, "")
     return queryClient
   }
 
-  it("refetches the request a session watches when that session starts or moves, for its session_id", () => {
-    for (const event of ["session_created", "session_updated"] as const) {
+  /** The reads of the request's worktree, which only its head and base move. */
+  function worktreeReads() {
+    return [
+      qk.pullRequests.tree("local", "pull-42"),
+      qk.pullRequests.stat("local", "pull-42"),
+      qk.pullRequests.diff("local", "pull-42"),
+      qk.pullRequests.diff("local", "pull-42", "a.ts"),
+      qk.pullRequests.file("local", "pull-42", "a.ts"),
+    ]
+  }
+
+  const invalidated = (queryClient: QueryClient) =>
+    worktreeReads().filter((key) => stale(queryClient, key))
+
+  it.each(["session_created", "session_updated"] as const)(
+    "reads the request and the lists again on %s, and not its worktree",
+    (event) => {
       const queryClient = withPullRequest()
 
       dispatch(queryClient, { event, data: aSession({ pull_request_id: "pull-42" }) })
 
       expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
       expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
-      // The change it browses is read again: a session that starts is what ends its 409.
-      expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
-      expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
-      expect(stale(queryClient, qk.pullRequests.diff("local", "pull-42", "a.ts"))).toBe(true)
-    }
-  })
+      expect(stale(queryClient, qk.pullRequests.explanation("local", "pull-42"))).toBe(true)
+      expect(invalidated(queryClient)).toEqual([])
+    },
+  )
 
-  it("reads every request again on pull_requests_changed, which carries none", () => {
+  it("reads every request again on pull_requests_changed, and no worktree", () => {
     const queryClient = withPullRequest()
     queryClient.setQueryData(qk.pullRequests.detail("local", "repo:42"), {})
 
@@ -339,8 +351,25 @@ describe("pull request session events", () => {
     expect(stale(queryClient, qk.pullRequests.list("local"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "pull-42"))).toBe(true)
     expect(stale(queryClient, qk.pullRequests.detail("local", "repo:42"))).toBe(true)
-    expect(stale(queryClient, qk.pullRequests.tree("local", "pull-42"))).toBe(true)
-    expect(stale(queryClient, qk.pullRequests.file("local", "pull-42", "a.ts"))).toBe(true)
+    expect(stale(queryClient, qk.pullRequests.explanation("local", "pull-42"))).toBe(true)
+    expect(invalidated(queryClient)).toEqual([])
+  })
+
+  // The daemon answers `409` while no session holds a worktree: a session that starts ends it.
+  it("reads again a worktree read that failed", async () => {
+    const queryClient = withPullRequest()
+    const key = qk.pullRequests.tree("local", "pull-7")
+    await queryClient.prefetchQuery({
+      queryKey: key,
+      queryFn: () => Promise.reject(new Error("no worktree")),
+    })
+
+    dispatch(queryClient, {
+      event: "session_created",
+      data: aSession({ pull_request_id: "pull-7" }),
+    })
+
+    expect(stale(queryClient, key)).toBe(true)
   })
 
   it("leaves the pull requests alone for a session that watches none", () => {
