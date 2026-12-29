@@ -557,7 +557,9 @@ Out: the daemon endpoints themselves (012).
     `::names the send-now button after %s during a turn, and sends now on a click`,
     `::shows no send-now button between turns, and Control+Enter then sends as Enter does`,
     `::sends nothing now from an empty draft, and never a queued message again`,
-    `::answers a pending permission on Control+Enter as on Enter`).
+    `::answers a pending permission on Control+Enter as on Enter`,
+    `::completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing`,
+    `::queues the Retry of a refused message that was sent now`).
 22h. A message sent into the running turn (021, rule 28) shows as a `User`
     message at its place in the turn, where the agent took it, and never as
     the agent's. Its queued block leaves once that message holds its text; a
@@ -565,6 +567,7 @@ Out: the daemon endpoints themselves (012).
     input's prompt history holds it
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a steered message as the user's where the agent took it, and drops its queued block`,
     `::keeps the queued block of a message sent now until its own echo, not an older one`,
+    `::leaves a steered message with no text out of the prompt history`,
     `::keeps the answer of a turn of no segments that holds a steered message`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores

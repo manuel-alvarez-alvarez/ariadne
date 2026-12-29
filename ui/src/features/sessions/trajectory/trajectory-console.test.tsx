@@ -12,6 +12,7 @@ import { BanIcon, CircleCheckIcon, CircleXIcon, ClockIcon, LoaderCircleIcon } fr
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { QuestionDto, StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
+import { shortcutLabel } from "@/lib/shortcuts"
 import { drawnColours } from "@/test/colours"
 import { FakeEventSource, latestSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
@@ -604,7 +605,9 @@ it.each([
     renderRunning(sendNow)
 
     fireEvent.change(input(), { target: { value: "use tabs" } })
-    fireEvent.click(screen.getByRole("button", { name: label }))
+    const button = screen.getByRole("button", { name: label })
+    expect(button.title).toContain(shortcutLabel({ key: "Enter" }))
+    fireEvent.click(button)
 
     await waitFor(() => expect(sentBodies()).toEqual([{ text: "use tabs", delivery: "now" }]))
   },
@@ -697,7 +700,7 @@ it("shows a steered message as the user's where the agent took it, and drops its
 it("keeps the queued block of a message sent now until its own echo, not an older one", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const earlier = aMessageStep(turn.id, { content: text("go on"), source: "console" })
-  renderRunning("steer", {
+  const { source } = renderRunning("steer", {
     ...turn,
     steps: [earlier],
     segments: [{ type: "message", id: earlier.id }],
@@ -705,8 +708,51 @@ it("keeps the queued block of a message sent now until its own echo, not an olde
 
   fireEvent.change(input(), { target: { value: "go on" } })
   fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+  const other = aMessageStep(turn.id, { content: text("Working.") })
+  act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: other }])))
 
   within(transcript()).getByText("queued")
+
+  const echo = aMessageStep(turn.id, { content: text("go on"), source: "console" })
+  act(() => source.emit("update", anUpdate(3, [{ op: "item_upsert", step: echo }])))
+
+  expect(within(transcript()).queryByText("queued")).toBeNull()
+})
+
+it("completes a suggested command on Control+Enter during a turn, as on Enter, and sends nothing", () => {
+  const snapshot = aSnapshot([aTurn({ state: "running" })])
+  snapshot.session.commands = [{ name: "review", description: "Review the change" }]
+  renderConsole(snapshot, "running")
+
+  fireEvent.change(input(), { target: { value: "/rev", selectionStart: 4 } })
+  screen.getByRole("listbox", { name: "Slash commands" })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+
+  expect(input()).toHaveProperty("value", "/review ")
+  expect(sentBodies()).toEqual([])
+})
+
+it("queues the Retry of a refused message that was sent now", async () => {
+  reply("POST", "/console/input", errorResponse(409, "conflict", "the agent is busy"))
+  renderRunning("steer")
+
+  fireEvent.change(input(), { target: { value: "use tabs" } })
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true })
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+
+  await waitFor(() =>
+    expect(sentBodies()).toEqual([{ text: "use tabs", delivery: "now" }, { text: "use tabs" }]),
+  )
+})
+
+it("leaves a steered message with no text out of the prompt history", () => {
+  const turn = aTurn()
+  const empty = aMessageStep(turn.id, { content: [], source: "console" })
+  renderConsole(aSnapshot([{ ...turn, steps: [empty] }]))
+
+  fireEvent.keyDown(input(), { key: "ArrowUp" })
+
+  expect(input()).toHaveProperty("value", "Fix the bug")
 })
 
 it("keeps the answer of a turn of no segments that holds a steered message", () => {

@@ -17,7 +17,10 @@ export function typedPrompts(turns: readonly TurnDto[]): string[] {
       const text = promptText(prompt)
       if (text.length > 0) prompts.push(text)
     }
-    prompts.push(...sentIntoTurn(turn).map((message) => contentText(message.content)))
+    for (const message of sentIntoTurn(turn)) {
+      const text = contentText(message.content)
+      if (text.length > 0) prompts.push(text)
+    }
   }
   return prompts
 }
