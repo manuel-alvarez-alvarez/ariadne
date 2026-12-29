@@ -5,6 +5,7 @@ updated: 2026-12-29
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
+  - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-daemon/tests/it/acp_recovery.rs
   - crates/ariadne-daemon/tests/it/place.rs
   - crates/ariadne-daemon/tests/it/doctor.rs
@@ -20,6 +21,7 @@ tests:
   - crates/ariadne-daemon/src/acp_subagents.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
+  - crates/ariadne-daemon/tests/it/agent_install.rs
   - crates/ariadne-daemon/src/acp.rs
   - crates/ariadne-daemon/src/http/console.rs
   - crates/ariadne-daemon/tests/it/transcript_usage.rs
@@ -731,6 +733,30 @@ it leaves nothing to delete.
       reconnect repeats the setup that the relay recorded.
     - No other agent gets this call.
 
+26. The runtime keeps the login methods from `initialize.authMethods`.
+    A call refused with ACP error `-32000` waits for login and keeps the
+    session live. The trajectory's session state carries
+    `login: {methods: [{id, name, description, kind, command}]}` during
+    the wait. Outside the wait, `login` is null.
+    Discovery leaves the agent available if its catalog request needs login.
+    The runtime raises the attention item described in 031 rule 11b.
+    `POST /v1/sessions/{id}/console/login` accepts `{method_id}` and
+    returns `204` when the request is queued. It returns `404` for a
+    missing session and `409` when no login can start with that request.
+    An agent method sends ACP `authenticate` with that method id. A
+    successful answer retries the blocked call. A failed answer records its
+    reason in `session.login_required` and keeps the session waiting.
+    A terminal method shows the command for the user to run on the
+    session's host. The command of an ACP `terminal` method carries the
+    environment of the agent's registry entry. The method's own value wins
+    over the same name. For these methods the route returns `409`.
+    The daemon runs no login command. A null method id retries the blocked
+    call after the user logs in. Retrying a prompt keeps its text and turn.
+    Console input and a model switch on the same agent are refused with
+    `409` during the wait.
+    The source forwards the login request and trajectory state for a
+    worker session.
+
 ## Acceptance criteria
 
 - `initialize` advertises plans, notices and compaction
@@ -1217,6 +1243,19 @@ it leaves nothing to delete.
   `::cancelling_an_ended_subagent_is_refused`,
   `::cancelling_a_subagent_that_does_not_advertise_cancel_is_refused`,
   `ariadne-daemon::acp_subagents::tests::a_child_may_be_cancelled_only_while_running_and_advertising_it`).
+
+- Rule 26: `acp_console::login_holds_setup_for_attention_and_retries_after_authentication`
+  proves discovery, the advertised methods, the wait, the refused switch,
+  the failed login reason, and the same setup request after
+  authentication.
+  `acp_console::terminal_login_retries_the_same_prompt_without_running_a_command`
+  proves terminal refusal, the command, and the same prompt after a null
+  retry.
+  `agent_install::a_terminal_login_command_carries_the_environment_of_the_entry`
+  proves the environment of the command.
+  `far_tasks::source_references::source_console_reads_and_answers_the_worker_login`
+  proves that the worker's login state and the source's request cross the
+  daemon link.
 
 ## Known gap
 

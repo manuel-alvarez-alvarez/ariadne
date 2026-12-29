@@ -23,6 +23,13 @@ use serde_json::Value;
 #[serde(transparent)]
 pub(crate) struct PromptTurn(pub(crate) Value);
 
+/// The agent asks the user to authenticate before retrying the call.
+pub(crate) fn auth_required(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<agent_client_protocol::Error>()
+        .is_some_and(|error| i32::from(error.code) == -32000)
+}
+
 /// Send `request` and wait for its answer.
 ///
 /// `method` names the call in the error: the SDK's carries the JSON-RPC code

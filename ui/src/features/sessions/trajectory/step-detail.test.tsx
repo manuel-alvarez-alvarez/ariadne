@@ -1239,64 +1239,68 @@ it("matches an answer to a call of a later turn only by its permission id, where
   expect(mark(again)).toBeNull()
 })
 
-it("keeps the answer of a subagent's permission when a page read before the answer lands after it", async () => {
-  const user = userEvent.setup({ delay: null })
-  const asks = subagentAsks({ segments: [], activity: { ...aTurn().activity, steps: 9 } })
-  subagentSteps[asks.lane] = [asks.call]
-  // The main steps of the turn, read while the permission still waited, answer late.
-  mainSteps[asks.turn.id] = [asks.subagent, asks.permission]
-  let release = () => {}
-  mainHeld = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
-  const source = latestSource()
-  act(() => {
-    source.succeed()
-    source.emit(
-      "snapshot",
-      aSnapshot([{ ...asks.turn, steps: [asks.subagent], attention: [asks.permission] }], {
-        subagents: [asks.subagent],
-      }),
-    )
-  })
-  await user.click(within(transcript()).getByRole("button", { name: "9 steps" }))
-  act(() =>
-    source.emit(
-      "update",
-      anUpdate(2, [
-        { op: "item_upsert", step: asks.answered },
-        {
-          op: "turn_upsert",
-          turn: { ...asks.turn, steps: [asks.subagent, asks.answered], attention: [] },
-        },
-      ]),
-    ),
-  )
-  await act(async () => release())
-  await waitFor(() =>
-    expect(
-      requests.some(
-        (one) => one.path.endsWith(`/turns/${asks.turn.id}/steps`) && !one.query.get("subagent"),
+it.each(["pending", "answered"] as const)(
+  "keeps the answer of a subagent's permission when a page read before the answer, with the step %s, lands after it",
+  async (state) => {
+    const user = userEvent.setup({ delay: null })
+    const asks = subagentAsks({ segments: [], activity: { ...aTurn().activity, steps: 9 } })
+    subagentSteps[asks.lane] = [asks.call]
+    // The main steps of the turn, read before the reply, answer late. The daemon's
+    // own answer reads `answered` with no answer until its reply.
+    mainSteps[asks.turn.id] = [asks.subagent, { ...asks.permission, state }]
+    let release = () => {}
+    mainHeld = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+    const source = latestSource()
+    act(() => {
+      source.succeed()
+      source.emit(
+        "snapshot",
+        aSnapshot([{ ...asks.turn, steps: [asks.subagent], attention: [asks.permission] }], {
+          subagents: [asks.subagent],
+        }),
+      )
+    })
+    await user.click(within(transcript()).getByRole("button", { name: "9 steps" }))
+    act(() =>
+      source.emit(
+        "update",
+        anUpdate(2, [
+          { op: "item_upsert", step: asks.answered },
+          {
+            op: "turn_upsert",
+            turn: { ...asks.turn, steps: [asks.subagent, asks.answered], attention: [] },
+          },
+        ]),
       ),
-    ).toBe(true),
-  )
+    )
+    await act(async () => release())
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (one) => one.path.endsWith(`/turns/${asks.turn.id}/steps`) && !one.query.get("subagent"),
+        ),
+      ).toBe(true),
+    )
 
-  await user.click(
-    screen.getAllByRole("button", {
-      name: `Open subagent ${asks.subagent.title}`,
-    })[0] as HTMLElement,
-  )
-  const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await waitFor(() => {
-    openRuns()
-    expect(
-      box
-        .querySelector(`button[data-step-id="${asks.call.id}"]`)
-        ?.querySelector("[data-permission-mark]")?.textContent,
-    ).toBe("✗ Reject · you")
-  })
-})
+    await user.click(
+      screen.getAllByRole("button", {
+        name: `Open subagent ${asks.subagent.title}`,
+      })[0] as HTMLElement,
+    )
+    const box = await screen.findByRole("log", { name: "Subagent transcript" })
+    await waitFor(() => {
+      openRuns()
+      expect(
+        box
+          .querySelector(`button[data-step-id="${asks.call.id}"]`)
+          ?.querySelector("[data-permission-mark]")?.textContent,
+      ).toBe("✗ Reject · you")
+    })
+  },
+)
 
 /** A run segment of one step, from that step. */
 function aRunOf(step: StepDto): Extract<TurnDto["segments"][number], { type: "run" }> {

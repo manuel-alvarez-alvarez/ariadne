@@ -1332,6 +1332,42 @@ async fn the_environment_of_the_entry_reaches_the_agent() {
     }
 }
 
+/// The login command runs outside the daemon, so it carries what the launch
+/// of the agent sets. The method's own value wins over the same name.
+#[tokio::test]
+async fn a_terminal_login_command_carries_the_environment_of_the_entry() {
+    let mut scripted = script();
+    scripted["auth_required_at"] = json!("session/new");
+    scripted["auth_methods"] = json!([
+        {"id": "terminal", "name": "Terminal", "type": "terminal", "args": ["--login"],
+         "env": {"MODE": "login"}}
+    ]);
+    let (_dir, stub) = stub(scripted);
+    let archives = Archives::of(URL, archive(&stub));
+    let mut entry = binary("goose", "1.0.0", URL);
+    entry["distribution"]["binary"][PLATFORM]["env"] =
+        json!({"FROM_THE_INDEX": "yes", "MODE": "agent"});
+    let h = with(entry, &archives).await;
+    install(&h, "goose").await;
+    let session = launch(&h, "goose").await.unwrap();
+    let trajectory = format!("/v1/sessions/{}/trajectory", session.id);
+    eventually(TIMEOUT, "the login methods", || async {
+        let snapshot: serde_json::Value = h.get(&trajectory).await;
+        snapshot["session"]["login"].is_object()
+    })
+    .await;
+    let snapshot: serde_json::Value = h.get(&trajectory).await;
+    let command = snapshot["session"]["login"]["methods"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        command.starts_with("env -- 'FROM_THE_INDEX=yes' 'MODE=login' '"),
+        "{command}"
+    );
+    assert!(command.ends_with(" '--login'"), "{command}");
+    assert!(!command.contains("ARIADNE"), "{command}");
+}
+
 #[tokio::test]
 async fn a_launch_of_an_agent_that_is_not_installed_names_the_command() {
     let h = with(binary("goose", "1.0.0", URL), &Arc::default()).await;

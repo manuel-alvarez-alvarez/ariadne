@@ -266,9 +266,10 @@ place:
 Press Enter on the row to open the tab of the subagent. The tab shows the
 task of the subagent and a row for each of its steps, the same rows as an
 open turn shows. Press Ctrl-N for the next tab and Ctrl-P for the tab
-before. Press Escape in a subagent tab to go back to `main`. Each tab keeps
-its own scroll and its own cursor. The input box sends to the session from
-every tab.
+before. Press Escape in a subagent tab to go back to `main`. Press Ctrl-X in
+a subagent tab to cancel that subagent, while it runs and permits cancel; the
+turn of the session keeps running. Each tab keeps its own scroll and its own
+cursor. The input box sends to the session from every tab.
 
 Open one of those steps to see its detail. A permission from a subagent
 shows above the input with the name of the subagent:
@@ -398,6 +399,7 @@ cursor.
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
+| Ctrl-X | In a subagent tab, cancels that subagent while it runs and permits cancel; the turn of the session keeps running |
 | Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again |
 
 Pasting puts the text into the input box where the cursor is, line breaks
@@ -716,16 +718,21 @@ output as formatted JSON. Only a permission decision writes a row, so there is n
 mode: see [Permission modes](permissions.md#the-ai-permission-model) for how to
 choose it and what each setting does.
 
+The mode asks the [default decision
+model](ai-gateways.md#choose-the-default-decision-model). `--gateway` and
+`--model` override it, and `--use-default` clears the override.
+
 ```sh
 ariadne permissions ai set --gateway omlx --model d3-ultra-27B-MLX-8bit
+ariadne permissions ai set --use-default       # back to the default model
 ariadne permissions ai enable                  # refused when the model cannot answer
-ariadne permissions ai show                    # gateway, model, thresholds, state and reason
+ariadne permissions ai show                    # model in use, its source, thresholds, state
 ariadne permissions ai set --allow-threshold 0.2 --deny-threshold 0.8
 ariadne permissions ai disable                 # keeps the settings
 ```
 
-`set` takes one or more of `--gateway`, `--model`, `--allow-threshold` and
-`--deny-threshold`, and changes only what you name. Each threshold must be
+`set` takes one or more of `--gateway`, `--model`, `--use-default`,
+`--allow-threshold` and `--deny-threshold`, and changes only what you name. Each threshold must be
 from 0 to 1, and the allow threshold must be lower than the deny threshold.
 The daemon refuses an invalid pair without changing either setting.
 

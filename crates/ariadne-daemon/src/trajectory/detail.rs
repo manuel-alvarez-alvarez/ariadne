@@ -115,7 +115,9 @@ pub(crate) fn call_events(
         }
         match head.kind.as_str() {
             "permission_request" => {
-                asked.push(facts(head).call);
+                // One the daemon answers itself holds no call.
+                let request = facts(head);
+                asked.push(request.call.filter(|_| !request.automatic));
                 continue;
             }
             "permission.replied" => {
@@ -1020,6 +1022,15 @@ mod tests {
         assert!(run(vec![opener.clone()]));
         assert!(!run(vec![opener.clone(), ask.clone()]));
         assert!(run(vec![opener.clone(), ask.clone(), reply]));
+        let automatic = head(
+            "0002",
+            "permission_request",
+            json!({"call": "c-1", "automatic": true}),
+        );
+        assert!(
+            run(vec![opener.clone(), automatic]),
+            "a request the daemon answers itself holds no call"
+        );
         assert!(!run(vec![opener.clone(), stop]));
         assert!(
             !call_events(std::slice::from_ref(&opener), "0001", 500, false)

@@ -162,6 +162,9 @@ pub const CONTEXT_USED: &str = "▰";
 pub const CONTEXT_FREE: &str = "▱";
 /// A boundary between turns in the transcript.
 pub const TURN_DIVIDER: &str = "─";
+/// A completed turn that stopped for a reason other than `end_turn`, such as
+/// a refusal or the token limit.
+pub const STOP_NOTE: &str = "⚠";
 
 /// One glyph per ACP kind of call, so the eye tells a command from a read from
 /// an edit before reading a word, and the glyph of a kind that is none of
@@ -230,6 +233,7 @@ mod tests {
             (CALL_RUNNING, "in progress"),
             (CALL_PENDING, "pending"),
             (CANCELLED, "cancelled"),
+            (STOP_NOTE, "a turn that stopped for a reason"),
             (FOLDED, "closed"),
             (UNFOLDED, "open"),
             (TURN_DIVIDER, "a boundary"),

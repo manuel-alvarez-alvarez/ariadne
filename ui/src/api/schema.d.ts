@@ -2965,6 +2965,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/console/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an agent login or retry the action blocked on login. */
+        post: operations["sessions_console_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/console/terminal": {
         parameters: {
             query?: never;
@@ -3398,7 +3415,8 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, on the pin of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the pin
+         *     of the task's first column.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -3981,6 +3999,19 @@ export interface components {
         AiGatewayModelsResponse: {
             items: components["schemas"]["AiGatewayModelDto"][];
         };
+        /** @description The model that the AI permission mode asks. */
+        AiModelInUseDto: {
+            /** @description The name of the AI gateway. */
+            gateway: string;
+            /** @description The id of the model on that gateway. */
+            model: string;
+            source: components["schemas"]["AiModelSource"];
+        };
+        /**
+         * @description Where the model that the AI permission mode asks comes from.
+         * @enum {string}
+         */
+        AiModelSource: "own" | "default";
         /**
          * @description Whether the AI permission model can answer a request.
          * @enum {string}
@@ -4002,9 +4033,10 @@ export interface components {
             deny_threshold: number;
             /** @description Whether the model answers permission requests at all. */
             enabled: boolean;
-            /** @description The name of the AI gateway to ask; null where none is selected. */
+            /** @description The AI gateway of the own selection; null where none is selected. */
             gateway: string | null;
-            /** @description The id of the model to ask on that gateway; null where none is selected. */
+            in_use: components["schemas"]["AiModelInUseDto"] | null;
+            /** @description The model id of the own selection; null where none is selected. */
             model: string | null;
             state: components["schemas"]["AiPermissionsState"];
             /** @description Why the model cannot answer; null unless `state` is `unavailable`. */
@@ -4395,6 +4427,11 @@ export interface components {
          */
         ConsoleInputRequest: {
             text: string;
+        };
+        /** @description Body of `POST /v1/sessions/{id}/console/login`. */
+        ConsoleLoginRequest: {
+            /** @description Null retries the blocked action after an external login. */
+            method_id: string | null;
         };
         /**
          * @description One ACP content block. A block with bytes carries a `blob` URL, never
@@ -5645,6 +5682,16 @@ export interface components {
         LogSnapshotResponse: {
             lines: components["schemas"]["LogLineDto"][];
         };
+        LoginMethodDto: {
+            /** @description The command for the user to run on the session's host. */
+            command: string | null;
+            description: string | null;
+            id: string;
+            kind: components["schemas"]["LoginMethodKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        LoginMethodKind: "agent" | "terminal";
         /** @description The worker's explicit maintenance hold and drain state. */
         MaintenanceDto: {
             active: boolean;
@@ -6593,6 +6640,10 @@ export interface components {
             /** @description The worktree, or the recorded working directory. */
             working_directory?: string | null;
         };
+        /** @description Login methods available to a blocked ACP session. */
+        SessionLoginDto: {
+            methods: components["schemas"]["LoginMethodDto"][];
+        };
         /** @description One page of `GET /v1/sessions`, newest activity first. */
         SessionPageDto: {
             /** @description The `cursor` that continues after this page; null on the last one. */
@@ -6626,6 +6677,7 @@ export interface components {
              *     with no task, else the host name of the task (`GET /v1/hosts`).
              */
             host: string;
+            login: components["schemas"]["SessionLoginDto"] | null;
             mode?: components["schemas"]["ModeStateDto"] | null;
             /** @description The current value of the model config option, else the stored model. */
             model: string | null;
@@ -11815,6 +11867,43 @@ export interface operations {
             };
         };
     };
+    sessions_console_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Login or retry accepted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     sessions_console_terminal: {
         parameters: {
             query?: never;
@@ -12681,7 +12770,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or there is no change, worktree or model */
+            /** @description one runs already, there is no change or model, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;
