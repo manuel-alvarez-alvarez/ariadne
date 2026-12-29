@@ -265,10 +265,15 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     fetched from the remote first (rule 4), so the diff matches the forge's
     base. A checkout with no such remote uses the tracking ref it holds, else
     the local base branch. Where the remote exists and the fetch fails, the
-    existing tracking ref stands, and the call fails where there is none.
+    existing tracking ref stands. Where there is none, the call of a session fails:
+    `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
+    A call with no session then reads as with no live session.
     With no live session, the read fetches nothing: the base is the tracking ref
     that the repository holds, else the local base branch. Only a repository that
-    holds neither fetches the base. The base of a merged request is the
+    holds neither fetches the base. Where that fetch fails, or the forge does not
+    answer, the base branch of the repository (002) stands in, and with none the empty tree:
+    `pull_request_reviews.rs::a_base_the_repository_lacks_is_fetched_and_its_absence_refuses_nothing`.
+    The base of a merged request is the
     first parent of its merge commit, where the repository holds that commit:
     `pull_request_reviews.rs::a_merged_request_is_read_against_what_its_merge_landed_on`.
     A `since` that is
@@ -287,15 +292,25 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     - The worktree that an ended session of the same kind left on disk, the
       reviewer's first:
       `pull_request_reviews.rs::an_ended_session_with_its_worktree_left_is_read`.
-    - The commits of the request in the repository: the forge's head, else a head
-      that a session was told of or reviewed. For an open request
-      that is not from a fork, the tracking ref of its head branch is the last one. No head is fetched:
+    - The first of these commits that the repository holds. No head is fetched:
       `pull_request_reviews.rs::a_request_with_no_worktree_is_read_from_its_commits`.
+      - The forge's head.
+      - The merge commit, against its first parent:
+        `pull_request_reviews.rs::a_squashed_request_whose_head_is_gone_is_read_from_its_merge`.
+      - A head that a session was told of or reviewed.
+      - The branch of the task that opened the request.
+
+    Where the forge does not answer, the commits that Ariadne kept are read:
+    `pull_request_reviews.rs::a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head`.
+    With no kept commit, the read answers the error of the forge.
+    A tracking ref with the name of the head branch is not read: another change can have used that name.
 
     A repository that holds none of these commits answers 409 with
     `the repository holds no commit of pull request <id>`:
     `pull_request_reviews.rs::a_request_the_repository_holds_no_commit_of_is_refused`.
     A session that names the request reads its own worktree, else the commits.
+    A session of another request gets 403:
+    `pull_request_reviews.rs::a_session_of_another_request_reads_none_of_the_change`.
     An explainer (044) lends no worktree to these reads:
     `explanations.rs::an_explainer_lends_no_worktree_to_the_reads_of_its_request`.
     There is no copy of the task's reads: `head_sha` is the head read, and the base is the

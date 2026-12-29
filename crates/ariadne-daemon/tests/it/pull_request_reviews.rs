@@ -20,7 +20,10 @@ use ariadne_api::SESSION_HEADER;
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::forge::poll::Mode;
-use ariadne_store::{AgentSession, NewPullRequest, NewSession, PullRequestRow, SessionFilter};
+use ariadne_daemon::forge::pulls::ForgePullRequest;
+use ariadne_store::{
+    AgentSession, NewPullRequest, NewSession, PullRequestRow, SessionFilter, SetForgeIntegration,
+};
 
 pub(crate) const PIN: &str = "stub:review-model";
 
@@ -3003,6 +3006,7 @@ async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it()
 /// `b.txt`, and no scheduler to start a session on it.
 struct Unkept {
     h: Harness,
+    /// Kept for as long as the daemon can call it.
     _stub: StubForgeCli,
     path: PathBuf,
     first: String,
@@ -3056,6 +3060,13 @@ impl Unkept {
                 comments: Vec::new(),
             },
         );
+    }
+
+    /// Change what the last read of the forge found.
+    fn reads(&self, change: impl FnOnce(&mut ForgePullRequest)) {
+        let mut live = self.h.launcher.live.get(&self.pull.id).unwrap();
+        change(&mut live.pull);
+        self.h.launcher.live.set(&self.pull.id, live);
     }
 
     /// A session of the request in a worktree of its own at `rev`.
@@ -3168,10 +3179,10 @@ async fn a_merged_request_is_read_against_what_its_merge_landed_on() {
         &u.path,
         "git -c user.email=t@t -c user.name=t merge -q --no-ff -m land fix",
     );
-    let mut live = u.h.launcher.live.get(&u.pull.id).unwrap();
-    live.pull.state = "merged".into();
-    live.pull.merge_sha = Some(sh(&u.path, "git rev-parse main"));
-    u.h.launcher.live.set(&u.pull.id, live);
+    u.reads(|pull| {
+        pull.state = "merged".into();
+        pull.merge_sha = Some(sh(&u.path, "git rev-parse main"));
+    });
 
     let tree: Value = u.h.get(&u.uri("tree")).await;
     assert_eq!(tree["head_sha"], u.second);
@@ -3179,28 +3190,159 @@ async fn a_merged_request_is_read_against_what_its_merge_landed_on() {
     assert!(u.diff("").await.contains("+++ b/b.txt"));
 }
 
-/// A head the repository lacks leaves the older commits it holds to read.
-/// With none of them, the reads are refused, and say why.
+/// A squash merge can leave the merge commit alone in the repository: it is
+/// the change of the request, against its parent.
+#[tokio::test]
+async fn a_squashed_request_whose_head_is_gone_is_read_from_its_merge() {
+    let u = Unkept::new().await;
+    let base = sh(&u.path, "git rev-parse main");
+    sh(
+        &u.path,
+        "git merge -q --squash fix && git -c user.email=t@t -c user.name=t commit -qm land",
+    );
+    let merge = sh(&u.path, "git rev-parse main");
+    u.reads(|pull| {
+        pull.state = "merged".into();
+        pull.head_sha = "d".repeat(40);
+        pull.merge_sha = Some(merge.clone());
+    });
+
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["head_sha"], merge);
+    assert_eq!(tree["base_sha"], base);
+    let diff = u.diff("").await;
+    assert!(
+        diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
+        "{diff}"
+    );
+}
+
+/// A head the repository lacks leaves the older ones a session was told of.
+/// With none of them the reads are refused, and say why: a branch of the
+/// same name can hold another change.
 #[tokio::test]
 async fn a_request_the_repository_holds_no_commit_of_is_refused() {
     let u = Unkept::new().await;
     u.shows(&"d".repeat(40));
+    sh(
+        &u.path,
+        &format!("git update-ref refs/remotes/origin/fix {}", u.first),
+    );
     for rest in ["tree", "files?path=a.txt", "diff"] {
         let refusal = u.h.error(get(&u.uri(rest)), StatusCode::CONFLICT).await;
         let why = refusal.error.message;
         assert!(why.contains("holds no commit"), "{why}");
     }
 
-    sh(
-        &u.path,
-        &format!("git update-ref refs/remotes/origin/fix {}", u.first),
-    );
-    assert_eq!(u.head().await, u.first);
     u.h.store
         .set_pull_request_told_head(&u.pull.id, &u.second)
         .await
         .unwrap();
     assert_eq!(u.head().await, u.second);
+}
+
+/// A daemon that holds no read of the request, on a repository whose
+/// integration is off, reads the head it kept.
+#[tokio::test]
+async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
+    let u = Unkept::new().await;
+    u.h.store
+        .set_pull_request_told_head(&u.pull.id, &u.second)
+        .await
+        .unwrap();
+    let repo =
+        u.h.store
+            .get_repository(&u.pull.repository_id)
+            .await
+            .unwrap();
+    let forge = repo.forge.unwrap();
+    u.h.store
+        .set_forge_integration(SetForgeIntegration {
+            repository_id: repo.id,
+            kind: forge.kind(),
+            host: forge.host,
+            owner: forge.owner,
+            name: forge.name,
+            remote: forge.remote,
+            enabled: false,
+            login: forge.login,
+            webhook_enabled: forge.webhook_enabled,
+            poll_interval_minutes: forge.poll_interval_minutes,
+        })
+        .await
+        .unwrap();
+    u.h.launcher.live.remove(&u.pull.id);
+
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["head_sha"], u.second);
+    assert_eq!(tree["base_sha"], sh(&u.path, "git merge-base main fix"));
+    assert_eq!(u.head().await, u.second);
+    assert!(u.diff("").await.contains("+++ b/b.txt"));
+}
+
+/// A repository with no copy of the base branch fetches it. Where it cannot,
+/// the head is still read, against the repository's own base branch, also in
+/// the worktree of a live session.
+#[tokio::test]
+async fn a_base_the_repository_lacks_is_fetched_and_its_absence_refuses_nothing() {
+    let u = Unkept::new().await;
+    let bare = u.h.at("widgets-origin.git");
+    sh(
+        &u.path,
+        &format!(
+            "git -C '{}' update-ref refs/heads/release {}",
+            bare.display(),
+            u.first
+        ),
+    );
+    u.reads(|pull| pull.base_branch = "release".into());
+    let tree: Value = u.h.get(&u.uri("tree")).await;
+    assert_eq!(tree["base_sha"], u.first);
+    assert_eq!(
+        sh(&u.path, "git rev-parse refs/remotes/origin/release"),
+        u.first
+    );
+
+    sh(
+        &u.path,
+        "git update-ref -d refs/remotes/origin/release && \
+         mv ../widgets-origin.git ../widgets-origin.gone",
+    );
+    let main = sh(&u.path, "git merge-base main fix");
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let tree: Value = u.h.get(&u.uri("tree")).await;
+        assert_eq!(tree["head_sha"], u.second);
+        assert_eq!(tree["base_sha"], main);
+        assert!(u.diff("").await.contains("+++ b/a.txt"));
+    }
+}
+
+/// A session reads its own request alone, whatever worktrees there are.
+#[tokio::test]
+async fn a_session_of_another_request_reads_none_of_the_change() {
+    let u = Unkept::new().await;
+    let own = u.session(Seat::Reviewer, &u.first).await;
+    let (other, _) =
+        u.h.store
+            .upsert_pull_request(NewPullRequest {
+                repository_id: u.pull.repository_id.clone(),
+                number: 3,
+                url: "https://github.com/acme/widgets/pull/3".into(),
+                role: "reviewer".into(),
+                origin_task_id: None,
+            })
+            .await
+            .unwrap();
+    for rest in ["tree", "files?path=a.txt", "diff"] {
+        let uri = format!("/v1/pull-requests/{}/{rest}", other.id);
+        u.h.error(get_as(&uri, &own.id), StatusCode::FORBIDDEN)
+            .await;
+        let (status, _) = u.h.send(get_as(&u.uri(rest), &own.id)).await;
+        assert_eq!(status, StatusCode::OK, "{rest}");
+    }
 }
 
 /// The current column's agent of the task that opened a request keeps it

@@ -18,7 +18,7 @@ use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
 use super::explanations::pinned_diff;
-use super::pull_requests::{diff_path, read_change, read_held};
+use super::pull_requests::{diff_path, read_change};
 use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
 /// The largest file whose text is served.
@@ -86,10 +86,7 @@ async fn pull_subject(
     let row = state.store.get_pull_request(id).await?;
     let read = read_change(state, headers, &row).await?;
     let base = match with_base {
-        true => {
-            let pull = read_held(state, row).await?;
-            read.base(state, &pull).await?
-        }
+        true => read.base(state, &row).await?,
         false => String::new(),
     };
     Ok(Subject {

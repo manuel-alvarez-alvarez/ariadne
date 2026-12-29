@@ -12,7 +12,7 @@ use super::{
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
-use crate::gitwt::DiffView;
+use crate::gitwt::{DiffView, EMPTY_TREE};
 use ariadne_api::browse::DiffQuery;
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
@@ -1035,8 +1035,7 @@ pub(super) async fn diff(
             .await
             .map_err(failed);
     }
-    let pull = read_held(&state, row).await?;
-    let base = read.base(&state, &pull).await?;
+    let base = read.base(&state, &row).await?;
     git.diff_view(&read.dir, &base, &read.head, view)
         .await
         .map_err(failed)
@@ -1049,16 +1048,29 @@ pub(super) struct ReadAt {
     pub(super) head: String,
     /// Whether a live session works in `dir`: its base is fetched first.
     live: bool,
+    /// Whether a session reads. One that works on the request is refused
+    /// rather than shown the change against a base that is not the forge's.
+    by_session: bool,
 }
 
 impl ReadAt {
     /// The base the change is read against: brought current from the remote
     /// for a live session, else the one the repository holds.
-    pub(super) async fn base(&self, state: &AppState, pull: &PullRequest) -> ApiResult<String> {
-        match self.live {
-            true => change_base(state, &self.dir, pull).await,
-            false => held_base(state, &self.dir, pull).await,
+    pub(super) async fn base(&self, state: &AppState, row: &PullRequestRow) -> ApiResult<String> {
+        let pull = match read_held(state, row.clone()).await {
+            Ok(pull) => Some(pull),
+            Err(error) if self.live && self.by_session => return Err(error),
+            Err(_) => None,
+        };
+        if self.live
+            && let Some(pull) = &pull
+        {
+            match change_base(state, &self.dir, pull).await {
+                Err(_) if !self.by_session => {}
+                current => return current,
+            }
         }
+        held_base(state, &self.dir, row, pull.as_ref()).await
     }
 }
 
@@ -1073,23 +1085,32 @@ pub(super) async fn read_change(
     row: &PullRequestRow,
 ) -> ApiResult<ReadAt> {
     refuse_other_sessions(state, headers, row).await?;
-    let sessions = match call_ctx(&state.store, headers).await?.session {
+    let caller = call_ctx(&state.store, headers).await?.session;
+    let by_session = caller.is_some();
+    let sessions = match caller {
         Some(session) => vec![session],
         None => request_sessions(state, row).await?,
     };
     let found = sessions
         .iter()
         .find_map(|session| Some((session_worktree(session)?, session.status().is_live())));
-    let Some((dir, live)) = found else {
-        return held_commits(state, row).await;
+    let git = &state.launcher.git;
+    let (dir, head, live) = match found {
+        Some((dir, live)) => {
+            let head = git.checkout_head(&dir).await.map_err(unresolved)?;
+            (dir, head, live)
+        }
+        None => {
+            let (dir, head) = held_commits(state, row).await?;
+            (dir, head, false)
+        }
     };
-    let head = state
-        .launcher
-        .git
-        .checkout_head(&dir)
-        .await
-        .map_err(unresolved)?;
-    Ok(ReadAt { dir, head, live })
+    Ok(ReadAt {
+        dir,
+        head,
+        live,
+        by_session,
+    })
 }
 
 /// The sessions whose worktree shows the request's change, the first one to
@@ -1135,62 +1156,42 @@ async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<V
     Ok(sessions)
 }
 
-/// The newest commit of the request that the repository holds: its head, else
-/// a head a session was told of or reviewed, else the remote's copy of its
-/// branch. Nothing is fetched. With none of them the read answers 409.
-async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<ReadAt> {
+/// The repository of the request and the newest commit of it held there: its
+/// head, else its merge commit, else a head a session was told of or
+/// reviewed, else the branch of the task that opened it. Nothing is fetched,
+/// and a branch name alone proves no commit of the request: another change
+/// can have used it. The forge need not answer where Ariadne kept a commit.
+async fn held_commits(state: &AppState, row: &PullRequestRow) -> ApiResult<(PathBuf, String)> {
     let repo = state.store.get_repository(&row.repository_id).await?;
     let dir = PathBuf::from(&repo.path);
-    let pull = read_held(state, row.clone()).await?;
-    let mut heads = vec![pull.head_sha.clone()];
-    heads.extend(
-        [
-            &row.told_head_sha,
-            &row.told_keeper_head_sha,
-            &row.reviewed_sha,
-        ]
-        .into_iter()
-        .flatten()
-        .cloned(),
-    );
-    // A closed request can leave its branch name to another change, and the
-    // branch of a fork is not the remote's branch of the same name.
-    if pull.state == "open"
-        && let Some(forge) = &repo.forge
-        && pull
-            .head_repo
-            .as_deref()
-            .is_none_or(|head| forge_holds(forge, head))
-    {
-        heads.push(format!(
-            "refs/remotes/{}/{}",
-            forge.remote, pull.head_branch
-        ));
-    }
+    let pull = read_held(state, row.clone()).await;
+    let task = match &row.origin_task_id {
+        Some(id) => Some(state.store.get_task(id).await?),
+        None => None,
+    };
+    let held = pull.as_ref().ok();
+    let heads = [
+        held.map(|pull| pull.head_sha.clone()),
+        held.and_then(|pull| pull.merge_sha.clone()),
+        task.as_ref().and_then(|task| task.merge_commit.clone()),
+        row.told_head_sha.clone(),
+        row.told_keeper_head_sha.clone(),
+        row.reviewed_sha.clone(),
+        task.map(|task| format!("refs/heads/{}", task.branch)),
+    ];
     let git = &state.launcher.git;
-    for head in heads {
+    for head in heads.into_iter().flatten() {
         if git.has_commit(&dir, &head).await.map_err(unresolved)? {
             let head = git.commit_id(&dir, &head).await.map_err(unresolved)?;
-            return Ok(ReadAt {
-                dir,
-                head,
-                live: false,
-            });
+            return Ok((dir, head));
         }
     }
+    // With no answer of the forge, its reason is why no commit is known.
+    pull?;
     Err(ApiError::conflict(format!(
         "the repository holds no commit of pull request {}",
         row.id
     )))
-}
-
-/// Whether the clone URL `head` names the repository of `forge`.
-fn forge_holds(forge: &ForgeIntegration, head: &str) -> bool {
-    crate::forge::Remote::parse(head).is_some_and(|head| {
-        head.host.eq_ignore_ascii_case(&forge.host)
-            && head.owner.eq_ignore_ascii_case(&forge.owner)
-            && head.name.eq_ignore_ascii_case(&forge.name)
-    })
 }
 
 /// The `path` of a diff query, where it is a path inside the repository:
@@ -1235,17 +1236,6 @@ async fn change_diff(
         .map_err(failed)
 }
 
-/// The remote-tracking ref of the base branch of `pull`, and its remote. The
-/// full ref: a local branch named `<remote>/<base>` would win the short name.
-async fn tracking_base(state: &AppState, pull: &PullRequest) -> ApiResult<(String, String)> {
-    let repo = state.store.get_repository(&pull.repository_id).await?;
-    let remote = repo
-        .forge
-        .map_or_else(|| "origin".to_string(), |forge| forge.remote);
-    let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    Ok((tracking, remote))
-}
-
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
 /// branch.
@@ -1256,7 +1246,13 @@ pub(super) async fn change_base(
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
-    let (tracking, remote) = tracking_base(state, pull).await?;
+    let repo = state.store.get_repository(&pull.repository_id).await?;
+    let remote = repo
+        .forge
+        .as_ref()
+        .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
+    // The full ref: a local branch named `<remote>/<base>` would win the short name.
+    let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
     Ok(
         match git
             .fetch_remote_base(worktree, &remote, &pull.base_branch)
@@ -1275,29 +1271,59 @@ pub(super) async fn change_base(
     )
 }
 
-/// The base of [`change_base`] as the repository at `dir` holds it, with no
-/// fetch. A base branch that holds the merge of the request holds its head
-/// too, so a merged request is read against what its merge landed on. A
-/// repository with no copy of the base branch has to fetch one.
+/// The base of the request as the repository at `dir` holds it. A base branch
+/// that holds the merge of the request holds its head too, so a merged
+/// request is read against what its merge landed on. Only a repository with
+/// no copy of the base branch fetches one. Where that fails, or the forge did
+/// not answer what the base is, the repository's own base branch stands in,
+/// and with none the empty tree: a change with a head held is always read.
 pub(super) async fn held_base(
     state: &AppState,
     dir: &std::path::Path,
-    pull: &PullRequest,
+    row: &PullRequestRow,
+    pull: Option<&PullRequest>,
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
-    if let Some(merge) = &pull.merge_sha
-        && git.has_commit(dir, merge).await.map_err(unresolved)?
+    let repo = state.store.get_repository(&row.repository_id).await?;
+    let merge = match (pull, &row.origin_task_id) {
+        (Some(pull), _) => pull.merge_sha.clone(),
+        (None, Some(id)) => state.store.get_task(id).await?.merge_commit,
+        (None, None) => None,
+    };
+    if let Some(merge) = merge
+        && git.has_commit(dir, &merge).await.map_err(unresolved)?
     {
-        return Ok(git.first_parent(dir, merge).await);
+        return Ok(git.first_parent(dir, &merge).await);
     }
-    let (tracking, _) = tracking_base(state, pull).await?;
-    let local = format!("refs/heads/{}", pull.base_branch);
-    for base in [tracking, local] {
-        if git.has_commit(dir, &base).await.map_err(unresolved)? {
+    let remote = repo
+        .forge
+        .map_or_else(|| "origin".to_string(), |forge| forge.remote);
+    let held = async |branch: &str| -> ApiResult<Option<String>> {
+        for base in [
+            format!("refs/remotes/{remote}/{branch}"),
+            format!("refs/heads/{branch}"),
+        ] {
+            if git.has_commit(dir, &base).await.map_err(unresolved)? {
+                return Ok(Some(base));
+            }
+        }
+        Ok(None)
+    };
+    if let Some(pull) = pull {
+        if let Some(base) = held(&pull.base_branch).await? {
             return Ok(base);
         }
+        match git.fetch_remote_base(dir, &remote, &pull.base_branch).await {
+            Ok(Some(base)) => return Ok(base),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(pull_request = %row.id, %error, "cannot fetch the base branch");
+            }
+        }
     }
-    change_base(state, dir, pull).await
+    Ok(held(&repo.base_branch)
+        .await?
+        .unwrap_or_else(|| EMPTY_TREE.to_string()))
 }
 
 /// Post one round of a review of a request, in the user's name (029): only

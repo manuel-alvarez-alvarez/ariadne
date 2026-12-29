@@ -11,7 +11,8 @@ use ariadne_api::browse::DiffQuery;
 use ariadne_api::explanations::{AnchorDto, ExplanationDto, StepDto, SubmitExplanationRequest};
 use ariadne_core::Seat;
 use ariadne_store::{
-    AgentPin, Explanation, ExplanationSubject, NewExplanation, PullRequest, StoreError, Task,
+    AgentPin, Explanation, ExplanationSubject, NewExplanation, PullRequest, SessionFilter,
+    StoreError, Task,
 };
 
 use super::AppState;
@@ -68,7 +69,7 @@ pub(super) async fn start_of_pull_request(
 ) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
     only_the_user(&state, &headers).await?;
     let row = state.store.get_pull_request(&id).await?;
-    let pull = read_held(&state, row).await?;
+    let pull = read_held(&state, row.clone()).await?;
     let origin = match &pull.origin_task_id {
         Some(task_id) => match state.store.get_task(task_id).await {
             Ok(task) => Some(task),
@@ -102,7 +103,7 @@ pub(super) async fn start_of_pull_request(
                 .map_err(no_cut)?;
             let dir = PathBuf::from(&repo.path);
             Subject {
-                base: held_base(&state, &dir, &pull).await?,
+                base: held_base(&state, &dir, &row, Some(&pull)).await?,
                 head: pull.head_sha.clone(),
                 dir,
             }
@@ -335,7 +336,7 @@ async fn first_column_pin(state: &AppState, task: &Task) -> ApiResult<Option<Age
 }
 
 /// The pin of the task that opened the request, or, with none, the pin of
-/// the request's review.
+/// the request's review: the one asked, else the one its last review ran on.
 async fn pull_request_pin(
     state: &AppState,
     pull: &PullRequest,
@@ -351,7 +352,20 @@ async fn pull_request_pin(
             model: model.to_string(),
             effort: pull.review_effort.clone(),
         }),
-        None => Err(no_model("the request has no task and no review")),
+        None => state
+            .store
+            .list_sessions(SessionFilter {
+                pull_request_id: Some(pull.id.clone()),
+                ..Default::default()
+            })
+            .await?
+            .into_iter()
+            .rfind(|session| session.seat() == Some(Seat::Reviewer))
+            .map(|session| AgentPin {
+                model: session.model,
+                effort: session.effort,
+            })
+            .ok_or_else(|| no_model("the request has no task and no review")),
     }
 }
 

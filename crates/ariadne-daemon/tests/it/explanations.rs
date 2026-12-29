@@ -187,11 +187,10 @@ async fn ended(h: &Harness, session: &AgentSession) {
     .await;
 }
 
-async fn removed(h: &Harness, cut: &Path) {
-    let repo = h.at("repo");
+async fn removed(repo: &Path, cut: &Path) {
     eventually(TIMEOUT, "the cut worktree to go", async || {
         !cut.exists()
-            && !sh(&repo, "git worktree list --porcelain").contains(&cut.display().to_string())
+            && !sh(repo, "git worktree list --porcelain").contains(&cut.display().to_string())
     })
     .await;
 }
@@ -379,7 +378,7 @@ async fn a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     assert_eq!(done["status"], "done");
     release(&t.h);
     ended(&t.h, &session).await;
-    removed(&t.h, &cut).await;
+    removed(&t.h.at("repo"), &cut).await;
     assert_eq!(t.newest().await.status, ExplanationStatus::Done);
 }
 
@@ -392,7 +391,7 @@ async fn a_cut_worktree_goes_when_its_explanation_fails() {
     assert!(cut.exists());
     release(&t.h);
     failed(&t.h, &t.uri("explanation")).await;
-    removed(&t.h, &cut).await;
+    removed(&t.h.at("repo"), &cut).await;
 }
 
 #[tokio::test]
@@ -422,7 +421,7 @@ async fn a_start_that_fails_leaves_no_cut_worktree() {
 
     release(&t.h);
     failed(&t.h, &t.uri("explanation")).await;
-    removed(&t.h, &cut).await;
+    removed(&t.h.at("repo"), &cut).await;
 
     // Git adds the worktree, then its hook fails the command.
     sh(
@@ -919,6 +918,7 @@ async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
     assert_eq!(t.cuts(), vec![cut.clone()]);
     assert_eq!(explanation.head_sha, head);
+    assert_eq!(session.model, "stub:develop-model");
     assert_eq!(sh(&cut, "git rev-parse HEAD"), head);
     assert_eq!(sh(&cut, "git rev-parse --abbrev-ref HEAD"), "HEAD");
     let briefing = t.h.prompted(&session);
@@ -928,6 +928,8 @@ async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     // A second start is refused, and leaves the one cut that runs.
     t.h.error(post(&uri), StatusCode::CONFLICT).await;
     assert_eq!(t.cuts(), vec![cut.clone()]);
+    let listed = sh(&t.h.at("repo"), "git worktree list --porcelain");
+    assert_eq!(listed.matches("explain-").count(), 1, "{listed}");
 
     let steps = json!([step(json!([anchor("new.txt", 1, 4, "new")]))]);
     t.h.json::<Value>(
@@ -937,7 +939,7 @@ async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     .await;
     release(&t.h);
     ended(&t.h, &session).await;
-    removed(&t.h, &cut).await;
+    removed(&t.h.at("repo"), &cut).await;
 }
 
 /// The head of a request that only the remote holds is fetched for the cut.
@@ -955,6 +957,8 @@ async fn a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none() {
         assert!(message.contains("cannot cut a worktree"), "{message}");
         assert!(message.contains(why), "{message}");
         assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+        let listed = sh(&t.h.at("repo"), "git worktree list --porcelain");
+        assert!(!listed.contains("explain-"), "{listed}");
     };
     refused("fetching the head").await;
 
@@ -986,6 +990,78 @@ async fn a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none() {
 
     let (explanation, _) = started(&t.h, &uri).await;
     assert_eq!(explanation.head_sha, head);
+}
+
+/// The cut of a request goes when its explanation fails.
+#[tokio::test]
+async fn the_cut_of_a_request_goes_when_its_explanation_fails() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().scheduler().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    t.remove_worktree();
+    let (_, session) = started(&t.h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert!(cut.exists());
+    release(&t.h);
+    failed(&t.h, &format!("/v1/pull-requests/{id}/explanation")).await;
+    removed(&t.h.at("repo"), &cut).await;
+}
+
+/// Ask for the review of request 1 to stop, and wait until its worktree went.
+async fn stop_review(h: &Harness, repo: &str, reviewer: &AgentSession) {
+    let route = format!("/v1/repositories/{repo}/pull-requests/1/ariadne-review");
+    h.json::<Value>(
+        crate::common::put_json(&route, json!({"asked": false})),
+        StatusCode::OK,
+    )
+    .await;
+    let worktree = PathBuf::from(reviewer.worktree_path.as_deref().unwrap());
+    eventually(TIMEOUT, "the review's worktree to go", async || {
+        !worktree.exists()
+    })
+    .await;
+}
+
+/// A request of another author is explained after its review stopped, on the
+/// pin that review ran on. The cut outlives the cleanup of a review, and
+/// goes with the row of the request.
+#[tokio::test]
+async fn a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row() {
+    let (h, _stub, path, repo, id) = a_request().await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let reviewer = idle_session(&h, &id).await;
+    stop_review(&h, &repo, &reviewer).await;
+
+    h.agent.reprogram(held(&h));
+    let (_, session) = started(&h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    assert_eq!(session.model, PIN);
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert_eq!(
+        sh(&cut, "git rev-parse HEAD"),
+        sh(&path, "git rev-parse fix")
+    );
+
+    h.agent.reprogram(acp::script());
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let reviewer = idle_session(&h, &id).await;
+    stop_review(&h, &repo, &reviewer).await;
+    assert!(cut.exists());
+    assert!(h.agent_is_running(&session));
+
+    let row = h.store.get_pull_request(&id).await.unwrap();
+    h.store
+        .delete_pull_request_unless_asked_since(&id, &PullRequestAsks::from(&row))
+        .await
+        .unwrap()
+        .expect("the row is removed");
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(ariadne_daemon::scheduler::SchedEvent::FullReconcile)
+        .unwrap();
+    ended(&h, &session).await;
+    removed(&path, &cut).await;
 }
 
 /// The session-less reads of a request never take an explainer's worktree
