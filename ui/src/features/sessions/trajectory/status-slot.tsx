@@ -24,7 +24,7 @@
  * where row 2 does not show; here each of them is a fact of row 2, so row 1
  * never shows them.
  *
- * Row 2 starts with the menu of the mode and the options (015, rule 135),
+ * Row 2 starts with the menu of the mode and the options (015, rule 136),
  * and each choice that the agent has not confirmed has a line under it.
  *
  * The subtitle is the title the agent gave the session, and nothing else: the
@@ -86,7 +86,7 @@ export function TrajectoryStatus({
   session?: SessionState
   /** Open the list of keys: `? keys` at the right edge of row 1. */
   onKeys: () => void
-  /** The menu of the mode and the options (015, rule 135); none once the session ended. */
+  /** The menu of the mode and the options (015, rule 136); none once the session ended. */
   settings?: {
     open: boolean
     onOpenChange: (open: boolean) => void

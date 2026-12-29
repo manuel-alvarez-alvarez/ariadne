@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** The mode and the options in the status rows of the console (015, rule 135). */
+/** The mode and the options in the status rows of the console (015, rule 136). */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"

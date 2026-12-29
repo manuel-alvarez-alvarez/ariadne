@@ -53,6 +53,7 @@ mod linked_goals;
 mod logs;
 mod managers;
 mod metrics;
+mod model_ranking;
 mod models;
 mod pins;
 mod plan_finalize;

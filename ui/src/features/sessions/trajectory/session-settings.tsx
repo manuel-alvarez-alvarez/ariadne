@@ -1,6 +1,6 @@
 /**
  * The mode and the config options of a session in its status rows (015, rule
- * 135): the menu that changes them, and one line for each choice the agent has
+ * 136): the menu that changes them, and one line for each choice the agent has
  * not confirmed. The session state holds the current values and the choices,
  * so a choice from another console shows here too.
  */

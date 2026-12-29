@@ -660,12 +660,15 @@ Out: the daemon endpoints themselves (012).
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
     named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
-    calls `POST /v1/acp-agents/refresh` once on each selected host and on
-    `local`, which downloads the index and probes the agents again (043 rule
+    calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
+    `local`, so that its ranking reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
-    control shows a pending state while the call runs, and a failed call is
-    toasted, leaving the screen as it was. Its tooltip also says how many
+    control shows a pending state until every host has answered, and only then
+    are the three reloaded, so the ranks that `local` gives (011, rule 17a)
+    show without a reload, also where a call failed. A failed call is toasted. Its tooltip says that the
+    refresh ranks each unranked model when a default decision model is set.
+    It also says how many
     models are turned off, over the selected hosts and once every one has
     answered; each tab keeps its own model count, one for each model `id`.
 30a. A tab's header lists what each selected host's discovery made of the
@@ -2628,7 +2631,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     turn (040). It reads no page of steps to find them. A compaction line
     says it runs, ended, or failed with its error. An info note is a row of
     the open activity fold alone: it is not a line of the turn, nor one of
-    the last rows of a running turn (`trajectory/notices.tsx`)
+    the last rows of a running turn (`trajectory/notices.tsx`). A finished
+    compaction with a summary opens it from its line (rule 135)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 99c1. Where `notices_more` is above zero, one row gives the count, open fold
@@ -3370,7 +3374,15 @@ content blocks that are not text.
      changes. Unselected models of other types have no action. The actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
-135. The status rows of the console change the mode and the config options of a
+135. A finished compaction with a summary opens it from its line. The line
+    keeps its text, `Compacted the context`, and `aria-expanded` opens the
+    summary under it. The line is a row that opens a block, as rule 112a
+    draws it: one chevron, a hover state and a focus ring. The summary is the Markdown of its text, under a
+    section named `summary`, and its other blocks show as rule 104 says. A
+    compaction with no summary text and no other block keeps its plain line,
+    with no button. A failed compaction shows its error as before, and no
+    summary takes its place.
+136. The status rows of the console change the mode and the config options of a
      live session (021, rule 26).
      - A button at the start of row 2 opens a menu: the mode first, then each
        option that has values, each value as a radio item. `Ctrl+G` opens it
@@ -3381,6 +3393,14 @@ content blocks that are not text.
      - An ended session has no button.
 
 ## Acceptance criteria
+
+- Rule 135: `ui/src/features/sessions/trajectory/console-state.test.tsx::opens the summary of a finished compaction from its line, and keeps a line with no summary plain`,
+  `::keeps the line of a compaction with no summary plain, with no button`,
+  `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws the summary of a finished compaction as Markdown`,
+  `::shows nothing for a summary of empty text, as before`,
+  `::shows the error of a failed compaction, and no summary beside it`,
+  `::draws the picture in the summary of a compaction, with no text section`,
+  and `::shows no summary for a compaction that has none, as before`.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
@@ -3878,9 +3898,16 @@ content blocks that are not text.
   one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
+- Refresh calls the hosts first and then `local`, and shows the ranks of
+  `local` where a host's refresh failed
+  (`ui/src/features/agents/agents-hosts.test.tsx::refreshes local after the
+  hosts, and shows its ranks where a host's refresh failed`), and the
+  tooltip names the ranking
+  (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
+  and puts the turned-off count in its hint`).
 - Refresh calls the reprobe endpoint once, reloads the agent configs, the ACP
   agents and the models, shows a pending state while it runs, and a failed
-  call leaves every tab as it was
+  call is toasted over tabs that keep what the daemons last listed
   (`ui/src/features/agents/agents-page.test.tsx::posts to the refresh
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,
@@ -4751,7 +4778,7 @@ Stepper acceptance for rule 22f:
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
 older run retains a late tool while the newest run receives a new tool.
-- Rule 135: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
+- Rule 136: `ui/src/features/sessions/trajectory/session-settings.test.tsx::lists the modes and each option with its values, and posts
   the picked one`, `::opens with Ctrl+G and picks a mode by keyboard`,
   `::shows a choice as pending until the agent confirms it` and
   `::shows why a choice was refused beside the value that stays`.
