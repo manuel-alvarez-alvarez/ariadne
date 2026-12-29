@@ -86,6 +86,29 @@ export function useDeleteAiGateway() {
   })
 }
 
+/**
+ * Writes the whole list of the coding models of gateway `name`. The answer goes
+ * into the cached list at once, so the next write starts from it.
+ */
+export function useSetCodingModels(name: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (models: string[]): Promise<AiGatewayDto> =>
+      unwrap(
+        api(LOCAL_HOST).PUT("/v1/ai-gateways/{name}/coding-models", {
+          params: { path: { name } },
+          body: { models },
+        }),
+      ),
+    onSuccess: (gateway) => {
+      queryClient.setQueryData<AiGatewayDto[]>(qk.aiGateways.list(LOCAL_HOST), (rows) =>
+        rows?.map((row) => (row.name === gateway.name ? gateway : row)),
+      )
+      cacheRow(queryClient, qk.aiGateways, LOCAL_HOST, gateway)
+    },
+  })
+}
+
 export function decisionModelQueryOptions() {
   return queryOptions({
     queryKey: qk.aiGateways.defaultModel(LOCAL_HOST),

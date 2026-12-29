@@ -458,3 +458,49 @@ describe("editing the selected rows", () => {
     expect(rowCheckbox(ALPHA).getAttribute("aria-checked")).toBe("true")
   })
 })
+
+describe("gateway rows", () => {
+  const GATEWAY = "claude-agent-acp:omlx/qwen"
+  const rows: HostRow<ModelDto>[] = [
+    ...CATALOG,
+    { ...aModel({ id: GATEWAY, rank: "local", gateway: "omlx" }), host: "local" },
+  ]
+
+  it("shows the rank local on a locked control, with the reason", () => {
+    table({ models: rows })
+
+    const rank = screen.getByRole("combobox", { name: `${GATEWAY} rank` })
+    expect(rank.querySelector('[data-slot="select-value"]')?.textContent).toBe("Local")
+    expect((rank as HTMLButtonElement).disabled).toBe(true)
+    const reason = document.getElementById(rank.getAttribute("aria-describedby") ?? "")
+    expect(reason?.textContent).toBe("A gateway model is always local")
+    const other = screen.getByRole("combobox", { name: `${ALPHA} rank` })
+    expect((other as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("leaves gateway rows out of a bulk rank edit", async () => {
+    table({ models: rows })
+    await user().click(headerCheckbox())
+
+    await user().click(screen.getByRole("combobox", { name: "Rank" }))
+    await user().click(await screen.findByRole("option", { name: "Fast" }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.body).toEqual({
+      models: [ALPHA, BETA, GAMMA, DELTA].map((id) => ({ id, rank: "fast" })),
+    })
+  })
+
+  it("offers no bulk rank for gateway rows alone, and keeps their switch", async () => {
+    table({ models: rows })
+    await user().click(rowCheckbox(GATEWAY))
+
+    const bulk = screen.getByRole("toolbar", { name: "Bulk actions" })
+    const rank = within(bulk).getByRole("combobox", { name: "Rank" })
+    expect((rank as HTMLButtonElement).disabled).toBe(true)
+    await user().click(within(bulk).getByRole("button", { name: "Turn off" }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]?.body).toEqual({ models: [{ id: GATEWAY, enabled: false }] })
+  })
+})

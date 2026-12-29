@@ -520,6 +520,77 @@
         }
       }
     },
+    "/v1/ai-gateways/{name}/coding-models": {
+      "put": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "summary": "Write the whole list of the coding models of a gateway.",
+        "operationId": "set_coding_models",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCodingModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a model that is not a chat model of the gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "unknown AI gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "the gateway does not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ai-gateways/{name}/models": {
       "get": {
         "tags": [
@@ -3590,6 +3661,9 @@
           },
           "404": {
             "description": "no such model on this daemon or any ready host"
+          },
+          "409": {
+            "description": "`model_rank_fixed`: the rank of a gateway row is fixed"
           },
           "422": {
             "description": "rank must be frontier, balanced, fast or local"
@@ -8267,6 +8341,7 @@
           "name",
           "base_url",
           "api_key_set",
+          "coding_models",
           "created_at",
           "updated_at"
         ],
@@ -8278,6 +8353,13 @@
           "base_url": {
             "type": "string",
             "description": "The address the API paths are added to, with no trailing slash."
+          },
+          "coding_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the models selected for coding, in stored order."
           },
           "created_at": {
             "type": "string"
@@ -12962,6 +13044,13 @@
             "type": "boolean",
             "description": "Whether an agent can be staffed on this entry. Every model is enabled\nuntil the user turns it off; a disabled one stays in the catalog,\nwhere it is shown as off and refused as a pin."
           },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The AI gateway of a gateway row, absent on every other row."
+          },
           "id": {
             "type": "string",
             "example": "claude-acp:claude-opus-5"
@@ -15504,6 +15593,21 @@
           "exited",
           "failed"
         ]
+      },
+      "SetCodingModelsRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/ai-gateways/{name}/coding-models`: the whole list.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "SetModelEnabledRequest": {
         "type": "object",
