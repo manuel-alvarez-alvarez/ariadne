@@ -13,3 +13,6 @@ Conventions for changing one are in [`AGENTS.md`](AGENTS.md).
   elapsed-time audit, its reconciliation rules, aggregate artifacts, and
   ranked candidates for separately approved work.
 - [`build-test-latency/`](build-test-latency/README.md) — baseline build and check latency, CI evidence, and proposed investigation boundaries.
+- [`performance-review/`](performance-review/README.md) — ranked performance
+  problems of the daemon and the UI, with the scripts that repeat them on an
+  isolated daemon.
