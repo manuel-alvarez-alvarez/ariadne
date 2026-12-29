@@ -271,7 +271,9 @@ export const TurnView = memo(function TurnView({
               open: folds[`prompt:${turn.id}`] === true,
               onToggle: () => onToggle(`prompt:${turn.id}`),
             }}
-          />
+          >
+            <MediaBlocks host={host} blocks={prompt.content} />
+          </MessageBox>
         </div>
       ) : null}
       {unread || (derived && (open || page !== undefined)) ? (

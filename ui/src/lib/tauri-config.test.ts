@@ -3,7 +3,7 @@ import configText from "../../src-tauri/tauri.conf.json?raw"
 
 const config = JSON.parse(configText) as {
   app: {
-    windows: Array<{ acceptFirstMouse?: boolean }>
+    windows: Array<{ acceptFirstMouse?: boolean; dragDropEnabled?: boolean }>
     security: { csp: string }
   }
 }
@@ -12,6 +12,10 @@ describe("Tauri window configuration", () => {
   it("lets the first click operate a control on an inactive window", () => {
     expect(config.app.windows).toHaveLength(1)
     expect(config.app.windows[0]?.acceptFirstMouse).toBe(true)
+  })
+
+  it("lets the webview take a dropped file, which the shell would else keep", () => {
+    expect(config.app.windows[0]?.dragDropEnabled).toBe(false)
   })
 
   it("carries a restrictive content security policy", () => {

@@ -22,6 +22,8 @@
 
 import type { Host, StepDto } from "@/api"
 
+import type { DraftAttachment } from "./attachments"
+
 /** A message the daemon refused, kept so it can be sent again or edited. */
 export type FailedSend = {
   id: string
@@ -31,6 +33,10 @@ export type FailedSend = {
 
 type ConsoleViewState = {
   draft: string
+  /** What goes with the draft. */
+  attachments: DraftAttachment[]
+  /** Why the last input was refused, where the composer says it. */
+  refusal: string | null
   /** The scroll box's offset, held where no block holds the place. */
   scrollTop: number
   /** The oldest turn id the console had loaded; a pane mounted again loads back to it. */
@@ -69,6 +75,8 @@ type ConsoleViewState = {
 
 const initial: ConsoleViewState = {
   draft: "",
+  attachments: [],
+  refusal: null,
   scrollTop: 0,
   oldest: undefined,
   following: true,

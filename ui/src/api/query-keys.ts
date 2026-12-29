@@ -161,6 +161,9 @@ export const qk = {
      */
     login: (host: Host, id: string, since: string | null) =>
       [host, "sessions", "detail", id, "login", { since }] as const,
+    /** The paths that match an `@` query (`GET /v1/sessions/{id}/console/files`). */
+    files: (host: Host, id: string, query: string) =>
+      [host, "sessions", "detail", id, "files", { query }] as const,
     /** The post that answers a permission of the session: one key for every view of it. */
     permissionAnswer: (host: Host, id: string) =>
       [host, "sessions", "detail", id, "permission-answer"] as const,

@@ -17,6 +17,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { EventStreamProvider } from "@/events/provider"
+import { useIgnoreFileDrops } from "@/hooks/use-ignore-file-drops"
 import { useOpenExternalLinks } from "@/hooks/use-open-external-links"
 import { router } from "@/routes/router"
 import { TelemetryProvider } from "@/telemetry/provider"
@@ -24,6 +25,7 @@ import { TelemetryProvider } from "@/telemetry/provider"
 export default function App() {
   const [queryClient] = useState(createQueryClient)
   useOpenExternalLinks()
+  useIgnoreFileDrops()
 
   return (
     <ThemeProvider>

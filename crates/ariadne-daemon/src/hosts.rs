@@ -381,7 +381,7 @@ impl Hosts {
     fn local(&self) -> HostDto {
         let (stats, pressure) = self.0.cfg.load.latest();
         let mut local = HostDto {
-            color: None,
+            color: self.0.colors.lock().unwrap().get("local").copied(),
             name: "local".into(),
             kind: HostKind::Local,
             endpoint: Some(match self.0.cfg.tcp_listen {

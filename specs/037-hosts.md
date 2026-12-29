@@ -540,6 +540,7 @@ picker, the Hosts screen and one stream per host — is spec
 
 56. `HostColor` has snake_case values `red`, `orange`, `amber`, `green`, `teal`, `blue`, `violet`, and `pink`.
     `HostDto.color` is the selected value or null. Null means no override; the daemon computes no default.
+    Every `host_updated` event carries it, the events of a load sample of `local` included.
 57. `POST /v1/hosts` accepts `{name, endpoint, remote?, color?}` and returns 201 with the full `HostDto`.
     The daemon persists and starts the host immediately. Invalid names or addresses return 400 with the field named.
     An existing name returns 409.
@@ -1589,6 +1590,7 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts.rs::worker_setup_and_status_show_each_completed_step_and_failure` proves CLI selection and progress.
 
 - Rules 1 and 56, persistence: `crates/ariadne-store/tests/store.rs::host_rows_survive_reopening_and_keep_local_color`.
+- Rule 56, the event of a load sample: `host_load.rs::a_sample_publishes_the_local_host_with_its_color`.
 - Rules 1–3, 6, and 56–60: `hosts.rs::host_routes_persist_nullable_overrides_and_publish_full_rows`,
   `::host_routes_refuse_invalid_fields_duplicates_and_unknown_names`,
   `::local_rejects_an_endpoint_even_when_null`.
