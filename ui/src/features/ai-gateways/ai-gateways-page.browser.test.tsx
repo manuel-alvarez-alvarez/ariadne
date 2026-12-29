@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it } from "vitest"
 import { page } from "vitest/browser"
@@ -202,8 +202,8 @@ it("focuses Add gateway when the first gateway replaces the empty state that add
   const empty = (await screen.findByText("No AI gateways")).parentElement as HTMLElement
   await user.click(within(empty).getByRole("button", { name: "Add gateway" }))
   const dialog = await screen.findByRole("dialog")
-  await user.type(within(dialog).getByLabelText("Name"), "omlx")
-  await user.type(within(dialog).getByLabelText("Base URL"), "http://omlx")
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "omlx" } })
+  fireEvent.change(within(dialog).getByLabelText("Base URL"), { target: { value: "http://omlx" } })
   await user.click(within(dialog).getByRole("button", { name: "Add gateway" }))
 
   await screen.findByRole("region", { name: "omlx" })
