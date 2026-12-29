@@ -15,6 +15,7 @@ use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
 use ariadne_api::sessions::{AnswerQuestionRequest, InputDelivery, QuestionAction, QuestionDto};
+use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{StepDto, ToolCallDetailDto, TrajectorySnapshotDto};
 
 use super::*;
@@ -250,9 +251,23 @@ struct Stub {
     sent_now: Arc<Mutex<Vec<String>>>,
     /// Whether a read that asks for raw fails.
     raw_fails: bool,
+    /// The queue the session holds.
+    queue: Arc<Mutex<Vec<QueuedMessageDto>>>,
 }
 
 impl Host for Stub {
+    async fn remove_queued(&self, id: &str) -> Result<QueuedMessageDto, String> {
+        let mut queue = self.queue.lock().unwrap();
+        match queue.iter().position(|message| message.id == id) {
+            Some(at) => Ok(queue.remove(at)),
+            None => Err("the message is not queued any more".into()),
+        }
+    }
+
+    async fn queued(&self) -> Result<Vec<QueuedMessageDto>, String> {
+        Ok(self.queue.lock().unwrap().clone())
+    }
+
     async fn send(&self, text: String, delivery: InputDelivery) -> Result<(), String> {
         if delivery == InputDelivery::Now {
             self.sent_now.lock().unwrap().push(text.clone());
@@ -657,8 +672,8 @@ fn the_daemons_queue_shows_queued_to_a_console_that_did_not_send_it() {
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
 
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ Second"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  Second"), 1, "{screen:#?}");
 }
 
 #[test]
@@ -675,8 +690,8 @@ fn a_sent_prompt_that_the_daemon_queues_shows_once() {
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
 
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "▎ Second"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "○ queued"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ Second"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  Second"), 1, "{screen:#?}");
 }
 
 /// A session with a running turn `t1`, which takes a message sent now as
@@ -706,19 +721,193 @@ fn ctrl_s_sends_the_draft_now_and_enter_queues_it() {
     assert_ne!(empty, Action::SendNow(String::new()));
 }
 
+/// A console on a running turn, with the messages of `texts` queued behind
+/// it as `q1`, `q2` and so on.
+fn queueing(texts: &[&str]) -> App {
+    let mut app = App::new("s1");
+    app.frame(queueing_frame(texts));
+    app
+}
+
+fn queueing_frame(texts: &[&str]) -> Frame {
+    let mut snapshot = snapshot(1, vec![running("t1", "Work", vec![])]);
+    snapshot.session.running_turn_id = Some("t1".into());
+    snapshot.session.queued = queued_messages(texts);
+    Frame::Snapshot(Box::new(snapshot), None)
+}
+
+fn queued_messages(texts: &[&str]) -> Vec<QueuedMessageDto> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(at, text)| QueuedMessageDto {
+            id: format!("q{}", at + 1),
+            text: (*text).into(),
+        })
+        .collect()
+}
+
 #[test]
-fn ctrl_s_on_an_empty_box_does_nothing_and_never_sends_a_queued_message_again() {
+fn the_queued_messages_stand_above_the_input_box_in_order() {
+    let app = queueing(&["first", "second"]);
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+
+    let at = |text: &str| {
+        screen
+            .iter()
+            .position(|row| row.contains(text))
+            .unwrap_or_else(|| panic!("{text}: {screen:#?}"))
+    };
+    assert!(
+        at("○ queued  first") < at("○ queued  second"),
+        "{screen:#?}"
+    );
+    assert!(at("○ queued  second") < at("❯"), "{screen:#?}");
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_sends_the_first_queued_message() {
     for send_now in ["steer", "interrupt"] {
-        let mut app = busy(send_now);
-        typed(&mut app, "one");
-        app.event(key(KeyCode::Enter));
+        let mut app = queueing(&["first", "second"]);
+        let mut session = app.view.as_ref().unwrap().session().clone();
+        session.send_now = serde_json::from_value(json!(send_now)).unwrap();
+        app.frame(Frame::Update(update(
+            2,
+            json!([{"op": "session_patch", "session": session}]),
+        )));
 
-        let sent = app.event(ctrl('s'));
-        let screen = draw(&app, WIDTH, HEIGHT);
-
-        assert_eq!(sent, Action::None, "{send_now}");
-        assert_eq!(count(&screen, "○ queued"), 1, "{send_now}: {screen:#?}");
+        assert_eq!(app.event(ctrl('s')), Action::SendQueued("q1".into()));
     }
+}
+
+#[test]
+fn ctrl_s_sends_no_queued_message_while_a_question_or_a_permission_waits() {
+    let waiting = |frame: Frame| {
+        let Frame::Snapshot(mut snapshot, place) = frame else {
+            panic!("a snapshot opens the console");
+        };
+        snapshot.session.queued = vec![QueuedMessageDto {
+            id: "q1".into(),
+            text: "first".into(),
+        }];
+        let mut app = App::new("s1");
+        app.frame(Frame::Snapshot(snapshot, place));
+        app
+    };
+
+    let mut unread = waiting(asking());
+    assert_eq!(unread.event(ctrl('s')), Action::None);
+
+    let mut blank = waiting(asking());
+    blank.questions_read(vec![form()]);
+    blank.input.pull("  ");
+    assert_eq!(blank.event(ctrl('s')), Action::None);
+
+    let turn = running("t1", "Work", vec![permission()]);
+    let asked = Frame::Snapshot(Box::new(snapshot(1, vec![turn])), None);
+    assert_eq!(waiting(asked).event(ctrl('s')), Action::None);
+}
+
+#[test]
+fn ctrl_s_on_an_empty_box_with_no_queued_message_sends_nothing() {
+    let mut app = queueing(&[]);
+
+    assert_eq!(app.event(ctrl('s')), Action::None);
+}
+
+#[test]
+fn ctrl_q_gives_the_queue_the_keys_to_edit_remove_move_and_send() {
+    let mut app = queueing(&["first", "second"]);
+    app.event(ctrl('q'));
+    app.event(key(KeyCode::Down));
+
+    assert_eq!(app.zone(), Zone::Queue);
+    assert_eq!(
+        app.event(TermEvent::Key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::SHIFT
+        ))),
+        Action::MoveQueued {
+            id: "q2".into(),
+            position: 0
+        }
+    );
+    assert_eq!(
+        app.event(TermEvent::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT
+        ))),
+        Action::None,
+        "the last message goes no further down"
+    );
+    assert_eq!(app.event(ctrl('s')), Action::SendQueued("q2".into()));
+    assert_eq!(
+        app.event(key(KeyCode::Char('d'))),
+        Action::RemoveQueued("q2".into())
+    );
+    assert_eq!(
+        app.event(key(KeyCode::Enter)),
+        Action::EditQueued("q2".into())
+    );
+    assert_eq!(app.zone(), Zone::Input);
+    app.event(ctrl('q'));
+    app.event(key(KeyCode::Esc));
+    assert_eq!(app.zone(), Zone::Input);
+}
+
+#[test]
+fn ctrl_q_with_an_empty_queue_leaves_the_keys_in_the_box() {
+    let mut app = queueing(&[]);
+
+    app.event(ctrl('q'));
+
+    assert_eq!(app.zone(), Zone::Input);
+}
+
+#[tokio::test]
+async fn a_message_edited_from_the_queue_goes_back_to_the_box_ahead_of_the_draft() {
+    let mut app = queueing(&["first"]);
+    typed(&mut app, "draft");
+    let mut stub = Stub {
+        queue: Arc::new(Mutex::new(queued_messages(&["first"]))),
+        ..Stub::default()
+    };
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![queueing_frame(&["first"])],
+        vec![ctrl('q'), key(KeyCode::Enter)],
+    )
+    .await;
+
+    assert_eq!(app.input.joined(), "first\ndraft");
+    assert!(stub.queue.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_change_is_said_and_the_queue_is_read_again() {
+    let mut app = queueing(&["gone", "kept"]);
+    let mut stub = Stub {
+        queue: Arc::new(Mutex::new(vec![
+            queued_messages(&["gone", "kept"]).remove(1),
+        ])),
+        ..Stub::default()
+    };
+
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![queueing_frame(&["gone", "kept"])],
+        vec![ctrl('q'), key(KeyCode::Char('d'))],
+    )
+    .await;
+
+    assert_eq!(count(&screen, "not queued any more"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  gone"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "○ queued  kept"), 1, "{screen:#?}");
+    assert!(app.input.is_empty());
 }
 
 #[test]
@@ -4807,7 +4996,7 @@ fn untrusted_prompts_and_answers_show_highlights_and_a_help_legend() {
     );
     let mut app = app_with(vec![]);
     app.event(key(KeyCode::Char('?')));
-    let drawn = buffer(&app, 80, 80);
+    let drawn = buffer(&app, 80, 90);
     assert!(
         rows(&drawn)
             .iter()

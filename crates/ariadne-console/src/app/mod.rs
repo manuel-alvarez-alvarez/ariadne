@@ -58,6 +58,7 @@ mod form;
 mod history;
 mod input;
 mod login;
+mod queue;
 mod reads;
 mod runs;
 mod scroll;
@@ -115,6 +116,36 @@ pub trait Host {
         text: String,
         delivery: InputDelivery,
     ) -> impl Future<Output = Result<(), String>> + Send;
+
+    /// Take the queued message `id` out of the queue, and give it back.
+    fn remove_queued(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<QueuedMessageDto, String>> + Send {
+        let _ = id;
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// Move the queued message `id` to `position` in the queue.
+    fn move_queued(
+        &self,
+        id: &str,
+        position: usize,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (id, position);
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// Send the queued message `id` now.
+    fn send_queued(&self, id: &str) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = id;
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
+
+    /// The queue as the session holds it now, for a refused change.
+    fn queued(&self) -> impl Future<Output = Result<Vec<QueuedMessageDto>, String>> + Send {
+        std::future::ready(Err(NO_QUEUE.to_string()))
+    }
 
     /// Answer the agent's question `question_id` (021).
     fn answer(
@@ -239,6 +270,9 @@ pub trait Host {
     fn copy(&self, text: String);
 }
 
+/// What a host that holds no queue says to a change of it.
+const NO_QUEUE: &str = "this console changes no queue";
+
 /// What a key or a click asked the console to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -249,6 +283,14 @@ pub enum Action {
     Send(String),
     /// Post this typed prompt for the turn that runs to take now.
     SendNow(String),
+    /// Send the queued message of this id now.
+    SendQueued(String),
+    /// Take the queued message of this id out of the queue.
+    RemoveQueued(String),
+    /// Take the queued message of this id back into the input box.
+    EditQueued(String),
+    /// Move a queued message to this position in the queue.
+    MoveQueued { id: String, position: usize },
     /// Answer the agent's question of this id (021).
     Answer {
         question_id: String,
@@ -277,6 +319,8 @@ pub enum Action {
 pub enum Zone {
     Input,
     Transcript,
+    /// The queued messages above the input box.
+    Queue,
 }
 
 /// One item of the transcript: a turn, or one step or group of steps of an
@@ -570,6 +614,8 @@ pub struct App {
     /// The entries of the daemon's queue seen: each takes one pending prompt
     /// away, once.
     adopted: HashSet<String>,
+    /// The selected queued message: its id, and where it stood.
+    queue_pick: Option<(String, usize)>,
     /// The turns the console has seen: only a turn new to it takes a pending
     /// prompt away.
     known: HashSet<String>,
@@ -658,6 +704,7 @@ impl App {
             question_failures: 0,
             pending: VecDeque::new(),
             adopted: HashSet::new(),
+            queue_pick: None,
             known: HashSet::new(),
             notices: Vec::new(),
             shown: BTreeMap::new(),
@@ -783,13 +830,6 @@ impl App {
         self.shown.insert(turn.id.clone(), turn);
     }
 
-    /// The messages that wait behind a turn, as the daemon lists them.
-    fn queued(&self) -> &[QueuedMessageDto] {
-        self.view
-            .as_ref()
-            .map_or(&[], |view| &view.session().queued)
-    }
-
     /// Let the daemon's queue stand for each prompt it lists, so that the
     /// prompt shows once.
     fn adopt_queued(&mut self) {
@@ -824,6 +864,7 @@ impl App {
     /// an item gone goes to the nearest item drawn, and an open turn with no
     /// steps to show asks the host for them.
     fn settle(&mut self) {
+        self.settle_queue();
         self.settle_runs();
         self.settle_login();
         // The tab of a subagent the session no longer lists goes back to
@@ -1627,6 +1668,16 @@ impl App {
             self.show(None);
             return Action::None;
         }
+        if queue::opens_queue(key) {
+            match self.zone {
+                Zone::Queue => self.zone = Zone::Input,
+                _ => self.focus_queue(),
+            }
+            return Action::None;
+        }
+        if self.zone == Zone::Queue {
+            return self.queue_key(key);
+        }
         // The key that sends now is the same in both zones.
         if sends_now(key) {
             return self.input_key(key);
@@ -1659,7 +1710,7 @@ impl App {
             return Action::CancelSubagent(subagent_id);
         }
         match self.zone {
-            Zone::Input => self.input_key(key),
+            Zone::Input | Zone::Queue => self.input_key(key),
             Zone::Transcript => {
                 let action = self.transcript_key(key);
                 self.activate_item();
@@ -1766,6 +1817,7 @@ impl App {
                         false => Action::Send(text),
                     }
                 }
+                None if now && self.login().is_none() => self.send_first_queued(),
                 None => Action::None,
             },
             _ => {
@@ -2331,6 +2383,18 @@ where
                 Action::Quit => return Ok(()),
                 Action::Send(text) => post(app, host, text, InputDelivery::Queue).await,
                 Action::SendNow(text) => post(app, host, text, InputDelivery::Now).await,
+                Action::SendQueued(id) => {
+                    if let Err(reason) = host.send_queued(&id).await {
+                        queue::refused(app, host, &reason).await;
+                    }
+                }
+                Action::RemoveQueued(id) => queue::remove(app, host, &id, false).await,
+                Action::EditQueued(id) => queue::remove(app, host, &id, true).await,
+                Action::MoveQueued { id, position } => {
+                    if let Err(reason) = host.move_queued(&id, position).await {
+                        queue::refused(app, host, &reason).await;
+                    }
+                }
                 Action::Answer {
                     question_id,
                     answer,

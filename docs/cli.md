@@ -384,7 +384,8 @@ cursor.
 | Key, in the input | What it does |
 | --- | --- |
 | Enter | Sends what you typed, or answers the permission question on screen. During a turn, the prompt waits in the queue |
-| Ctrl-S | Sends what you typed now. It does the same as Enter between turns and for a permission or a question |
+| Ctrl-S | Sends what you typed now. It does the same as Enter between turns and for a permission or a question. From an empty box, sends the first queued message |
+| Ctrl-Q | Gives the keys to the queued messages, and back |
 | Shift+Enter, Alt+Enter, Ctrl-J | Starts a new line without sending. Shift+Enter needs a terminal that reports it through the kitty keyboard protocol; Alt+Enter and Ctrl-J work in every terminal |
 | `\` then Enter | Removes the final backslash and starts a new line without sending |
 | ↑, ↓ | Moves by a wrapped row; at the first or last row, moves through prompt history |
@@ -411,12 +412,11 @@ Moving down past the newest history entry restores the draft you were typing.
 History includes prompts typed at a console, never prompts sent by the
 daemon.
 
-A typed prompt shows with its bar straight away. Until a turn holds it, it
-carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
-turn to end. Press Ctrl-S instead of Enter to send it now. The bottom rule of
-the input box then names what happens: `ctrl-s steer` puts the message into the
-running turn, and `ctrl-s interrupt and send` cancels the turn first. With an
-empty box, Ctrl-S does nothing. A prompt the daemon refuses leaves the queue, and the reason
+A typed prompt shows with its bar straight away. A prompt typed while a turn
+runs waits for that turn to end. Press Ctrl-S instead of Enter to send it now.
+The bottom rule of the input box then names what happens: `ctrl-s steer` puts
+the message into the running turn, and `ctrl-s interrupt and send` cancels the
+turn first. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
 is shown twice.
@@ -426,6 +426,24 @@ showed, folded, as `ariadne session logs` prints them: the newest 20 at
 most, and then the command that prints every turn with its steps. When the
 session ends, the console closes and says how to revive the session with
 `ariadne session resume`.
+
+### Queued messages
+
+Each message that waits shows as a `○ queued` row above the input box, in the
+order the agent gets them. With an empty box, Ctrl-S sends the first one now.
+Press Ctrl-Q to change the queue.
+
+| Key, in the queue | What it does |
+| --- | --- |
+| ↑, ↓, `j`, `k` | Selects a message |
+| Shift+↑, Shift+↓, `K`, `J` | Moves the message |
+| Enter, `e` | Takes the message back into the input box, to edit it |
+| `d`, Delete, Backspace | Removes the message; the agent never gets it |
+| Ctrl-S | Sends the message now |
+| Escape, Tab, Ctrl-Q | Gives the keys back to the input box |
+
+The console refuses a change to a message that already went out, and reads the
+queue again.
 
 ### Agent slash commands
 
@@ -455,6 +473,18 @@ An agent that supports steering takes the text into its turn and goes on. The
 turn of any other agent is cancelled, and the text is its next prompt, before
 each queued message. `send_now` in the `session` of
 `GET /v1/sessions/{id}/trajectory` tells which: `steer` or `interrupt`.
+
+### Change the queue over HTTP
+
+`queued` in the same `session` lists each message that waits, as `{id, text}`.
+
+| Request | What it does |
+| --- | --- |
+| `DELETE /v1/sessions/{id}/console/queue/{message_id}` | Removes the message and answers it |
+| `POST .../queue/{message_id}/move` with `{"position": 0}` | Moves the message, from 0 |
+| `POST .../queue/{message_id}/send` | Sends the message now |
+
+A message that already went out answers `409`.
 
 ### Attach images and files over HTTP
 

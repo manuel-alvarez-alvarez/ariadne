@@ -80,6 +80,12 @@ impl View {
         &self.session
     }
 
+    /// Take the queue as a read of the daemon holds it, ahead of the
+    /// update that carries it.
+    pub(crate) fn set_queued(&mut self, queued: Vec<ariadne_api::trajectory::QueuedMessageDto>) {
+        self.session.queued = queued;
+    }
+
     /// Oldest first.
     pub fn turns(&self) -> &[TurnDto] {
         &self.turns

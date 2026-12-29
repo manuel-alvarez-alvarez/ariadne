@@ -542,7 +542,14 @@ pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> b
         session.choices = serde_json::from_value(choices.clone()).unwrap_or_default();
     }
     if let Some(queued) = display.get("queued") {
-        session.queued = serde_json::from_value(queued.clone()).unwrap_or_default();
+        // A message the user sent now is no longer a queued one.
+        session.queued = queued
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|message| message["sent_now"] != true)
+            .filter_map(|message| serde_json::from_value(message.clone()).ok())
+            .collect();
     }
     if let Some(title) = display.get("title") {
         session.title = title.as_str().map(str::to_string);
