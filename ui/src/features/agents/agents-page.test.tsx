@@ -242,6 +242,7 @@ describe("AgentsPage", () => {
 
     await user.hover(refresh)
     expect(await screen.findByText(/1 model turned off/)).toBeDefined()
+    expect(screen.getByText(/it ranks each unranked model/)).toBeDefined()
   })
 
   it("shows only concrete model ids in the agent tables", async () => {

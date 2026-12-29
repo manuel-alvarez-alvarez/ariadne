@@ -75,6 +75,12 @@ The Agents page of the desktop app does the same. **Add agent** installs an
 agent. The tab of an agent has **Upgrade** and **Uninstall**, and **Refresh**
 reads the newest registry.
 
+With a [default decision model](ai-gateways.md#choose-the-default-decision-model),
+a refresh on `local` also ranks each model that has no rank. It ranks the
+models of `local` and of each ready host as `fast`, `balanced` or `frontier`.
+It never changes a rank that a model has, and you can change each new rank.
+The AI permission mode does not need to be on.
+
 These three commands run on `local`. Each host then gets [the same
 agents](hosts.md#the-agents-of-a-host). The complete rules are in
 [Agent install](../specs/043-agent-install.md).

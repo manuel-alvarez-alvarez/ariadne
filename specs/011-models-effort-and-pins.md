@@ -1,13 +1,14 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-core/src/models.rs
   - crates/ariadne-daemon/tests/it/models.rs
+  - crates/ariadne-daemon/tests/it/model_ranking.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
   - crates/ariadne-daemon/tests/it/pins.rs
   - crates/ariadne-daemon/tests/it/resume.rs
@@ -111,8 +112,24 @@ orchestrator decides (003).
     An unknown rank is refused with the four allowed words.
     The store keeps ranks separately from discovery and the enabled flag.
     Turning a model off and on preserves its rank. A newly discovered model
-    arrives unranked. Rank does not change how the orchestrator chooses models.
+    arrives unranked, until a refresh ranks it (rule 17a). Rank does not
+    change how the orchestrator chooses models.
     An agent discovery has not accepted offers no model. No agent is listed bare.
+17a. A `POST /v1/acp-agents/refresh` on `local` ranks after its probe, when a
+    default decision model is set (spec 042). It asks that model about each
+    model with no rank, of `local` and of each `ready` host. A rank that
+    `local` or a host already has stays, also one that the user sets while the
+    ranking runs. Each question is a `choice` of `fast`, `balanced` or
+    `frontier`, never `local`, about the model id, its agent and its
+    description. The questions go out together. A failed call or an invalid
+    answer leaves that model unranked. A host that is not `ready`, or does not
+    answer, adds no model. The refresh answers when the ranking ends or its one
+    time limit passes (`Timeouts::model_ranking`, 10 seconds), and succeeds
+    either way. The host reads get at most half of that time. `local` then
+    pushes the new ranks as it pushes a user rank (rule 25). With no default
+    decision model, a refresh ranks nothing and calls no gateway. A host that
+    a source manages (043, rule 60) ranks nothing, and so does a daemon start.
+    The switch of the `ai` permission mode has no effect on the ranking.
 18. Each entry of the catalog can be turned off, and every model is on until
     it is. What is stored is the subtraction from discovery, so a model an
     agent gains arrives usable.
@@ -173,8 +190,27 @@ orchestrator decides (003).
   (`models.rs::an_unknown_rank_is_refused_with_the_four_allowed_words`).
 - A rank survives turning a model off and on; setting rank preserves enabled
   (`models.rs::a_rank_survives_turning_a_model_off_and_on`).
-- A model gained on refresh arrives unranked; existing ranks survive refresh
-  (`models.rs::a_model_gained_on_refresh_arrives_unranked`).
+- Rule 17a: a model gained on refresh gets a rank from the default decision
+  model, with the AI permission mode off; existing ranks survive refresh
+  (`model_ranking.rs::a_model_gained_on_refresh_gets_a_rank_from_the_decision_model`).
+- Rule 17a: with no default decision model, a gained model arrives unranked
+  and no gateway is asked
+  (`models.rs::with_no_decision_model_a_model_gained_on_refresh_arrives_unranked`,
+  `model_ranking.rs::a_refresh_with_no_default_decision_model_ranks_nothing`).
+- Rule 17a: a failed call, `local` and any other invalid answer leave the
+  model unranked, and the refresh succeeds
+  (`model_ranking.rs::a_failed_or_invalid_answer_leaves_the_model_unranked`).
+- Rule 17a: the questions go out together
+  (`model_ranking.rs::the_questions_of_a_refresh_go_out_together`), and the
+  refresh answers at the time limit with the ranks it has
+  (`model_ranking.rs::the_ranking_ends_at_its_time_limit_and_keeps_the_answers_it_has`).
+- Rule 17a: the models of ready hosts are ranked and pushed, a rank a host has
+  stays, and a silent or down host does not fail the refresh
+  (`model_ranking.rs::a_refresh_ranks_the_models_of_ready_hosts_and_pushes_the_ranks`).
+- Rule 17a: a rank the user sets during the ranking stays
+  (`model_ranking.rs::a_rank_the_user_sets_during_the_ranking_stays`), and a
+  managed host ranks nothing
+  (`model_ranking.rs::a_refresh_on_a_managed_host_ranks_nothing`).
 - OpenAPI describes the rank endpoint, nullable fields and four rank words
   (`models.rs::the_rank_contract_is_in_the_openapi_document`).
 - Stored ranks survive reopening and clear independently of enabled

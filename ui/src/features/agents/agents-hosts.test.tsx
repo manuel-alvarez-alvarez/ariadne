@@ -496,3 +496,39 @@ it("toasts a model switched, and a rank the daemon refuses", async () => {
   await user().click(await screen.findByRole("option", { name: /^Fast/ }))
   await waitFor(() => expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank"))
 })
+
+it("shows the ranks of local's refresh even where a host's refresh failed first", async () => {
+  let rank: "fast" | null = null
+  let release: () => void = () => {}
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": () => jsonResponse([aModel({ id: MODEL, rank })]),
+      "/v1/acp-agents/refresh": () =>
+        new Promise<Response>((resolve) => {
+          release = () => {
+            rank = "fast"
+            resolve(jsonResponse([]))
+          }
+        }),
+    },
+    box: { ...answers("--on-box", true), "/v1/acp-agents/refresh": broken },
+  })
+  const failed = vi.spyOn(toast, "error")
+  renderScreen(<AgentsPage />)
+  expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
+    "Unranked",
+  )
+
+  const button = screen.getByRole("button", { name: "Refresh" })
+  await user().click(button)
+  // The host has answered; local still ranks.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(button.getAttribute("aria-busy")).toBe("true")
+  release()
+
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: `${MODEL} rank` }).textContent).toContain("Fast"),
+  )
+  expect(failed).toHaveBeenCalled()
+})
