@@ -4805,6 +4805,13 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
 /// longer than any wait of a test: only a wake-up can reach the host in time.
 async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDir, tempfile::TempDir)
 {
+    far_agent_and_slow_local("remote-only").await
+}
+
+/// [`far_with_models_and_slow_local`], with the agent of the host named.
+async fn far_agent_and_slow_local(
+    agent: &str,
+) -> (Harness, Harness, tempfile::TempDir, tempfile::TempDir) {
     let stub_dir = tempfile::tempdir().unwrap();
     let mut offer = crate::common::acp::script();
     offer["config_options"] = json!([{
@@ -4817,10 +4824,10 @@ async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDi
     }]);
     let stub = crate::common::acp::stub_acp_agent(stub_dir.path(), offer);
     let far = harness()
-        .home(crate::common::acp::registry_home_as(&stub, "remote-only"))
+        .home(crate::common::acp::registry_home_as(&stub, agent))
         .discover_agents()
         .await;
-    crate::common::acp::discovery_accepted(&far, &stub, "remote-only").await;
+    crate::common::acp::discovery_accepted(&far, &stub, agent).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     serve(&far, listener);
@@ -4902,6 +4909,62 @@ async fn a_model_only_a_ready_host_carries_is_written_and_synced_at_once() {
             .any(|m| m.id == model && m.enabled && m.rank.is_some_and(|r| r.as_str() == "fast"))
     })
     .await;
+}
+
+/// A gateway that only the host has gives rows that only the host lists. Their
+/// rank is fixed here too, and the switch works.
+#[tokio::test]
+async fn a_gateway_row_that_only_a_ready_host_lists_takes_no_rank() {
+    let (far, local, _dir, _stub) = far_agent_and_slow_local("claude-acp").await;
+    let gateway = Listing::start().await;
+    gateway::register(&far, &gateway.base_url).await;
+    let _: serde_json::Value = far
+        .json(
+            put_json(
+                "/v1/ai-gateways/stub/coding-models",
+                json!({"models": [gateway::CHAT_MODEL]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    let row = "claude-acp:stub/chat-stub";
+    for request in [
+        put_json("/v1/models/rank", json!({"id": row, "rank": "fast"})),
+        put_json(
+            "/v1/models/batch",
+            json!({"models": [{"id": "claude-acp:remote-model", "rank": "fast"},
+                              {"id": row, "rank": "fast"}]}),
+        ),
+        put_json(
+            "/v1/models/batch",
+            json!({"models": [{"id": row, "rank": null}]}),
+        ),
+    ] {
+        let error = local.error(request, StatusCode::CONFLICT).await;
+        assert_eq!(error.error.code, "model_rank_fixed");
+    }
+    let ranks = local.store.model_ranks().await.unwrap();
+    assert!(!ranks.contains_key(row), "{ranks:?}");
+    assert!(!ranks.contains_key("claude-acp:remote-model"), "{ranks:?}");
+    let answer: serde_json::Value = local
+        .json(
+            put_json(
+                "/v1/models/batch",
+                json!({"models": [{"id": row, "enabled": false}]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        answer["models"],
+        json!([{"id": row, "enabled": false, "rank": "local"}])
+    );
 }
 
 /// Neither `local` nor a ready host carries the model or the agent: 404 and

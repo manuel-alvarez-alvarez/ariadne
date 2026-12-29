@@ -113,7 +113,8 @@ orchestrator decides (003).
     its pin takes none. It replaces a row of the agent with the same id.
     Its rank is always `local`: a stored rank has no effect, and a rank write
     for it is `409` with the code `model_rank_fixed`. A batch (rule 24) that
-    ranks one is refused whole. `PUT /v1/models/sync` (rule 23) still stores
+    ranks one is refused whole. Both hold for a row that only a `ready` host
+    lists, because the gateway is only there. `PUT /v1/models/sync` (rule 23) still stores
     the rank it is given. The ranking of rule 17a never asks about the row, and
     no automatic switch moves a session to it or from it. Its enabled switch
     works as on any row.
@@ -217,7 +218,8 @@ orchestrator decides (003).
 - Rule 16a: the row, its fields and its absence where the gateway does not list the model
   (`coding_models.rs::a_refresh_lists_a_row_for_each_selected_model_the_gateway_lists`),
   the fixed rank and the switch
-  (`coding_models.rs::a_gateway_row_keeps_the_rank_local_and_takes_the_switch`),
+  (`coding_models.rs::a_gateway_row_keeps_the_rank_local_and_takes_the_switch`,
+  `host_sync.rs::a_gateway_row_that_only_a_ready_host_lists_takes_no_rank`),
   the effort (`coding_models.rs::a_gateway_model_takes_no_effort`), the
   ranking (`model_ranking.rs::the_decision_model_is_never_asked_about_a_model_of_a_gateway`)
   and the automatic switch

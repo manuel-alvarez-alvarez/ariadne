@@ -605,7 +605,6 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<BatchUpdateModelsRequest>,
     ) -> ApiResult<Json<BatchUpdateModelsResponse>> {
-        let _write = MODEL_WRITES.lock().await;
         if req.models.is_empty() {
             return Err(ApiError::bad_request(
                 "`models` must name at least one model",
@@ -620,6 +619,17 @@ pub(super) mod models {
                 return Err(rank_fixed(&entry.id));
             }
         }
+        // A host can have a gateway that this daemon does not have. The hosts
+        // are read before the lock, so a slow one holds up no other write.
+        let remote = remote_gateway_rows(&state, &req.models).await;
+        if let Some(entry) = req
+            .models
+            .iter()
+            .find(|entry| entry.rank.is_some() && remote.contains(&entry.id))
+        {
+            return Err(rank_fixed(&entry.id));
+        }
+        let _write = MODEL_WRITES.lock().await;
         let catalog = catalog(&state).await;
         let mut off = state.store.disabled_models().await?;
         let mut ranks = state.store.model_ranks().await?;
@@ -659,10 +669,11 @@ pub(super) mod models {
                 .map(|entry| UpdatedModelDto {
                     id: entry.id.clone(),
                     enabled: !off.contains(&entry.id),
-                    rank: catalog.iter().find(|held| held.id == entry.id).map_or_else(
-                        || ranks.get(&entry.id).copied(),
-                        |held| rank_of(held, &ranks),
-                    ),
+                    rank: match catalog.iter().find(|held| held.id == entry.id) {
+                        Some(held) => rank_of(held, &ranks),
+                        None if remote.contains(&entry.id) => Some(ModelRank::Local),
+                        None => ranks.get(&entry.id).copied(),
+                    },
                 })
                 .collect(),
         }))
@@ -780,6 +791,37 @@ pub(super) mod models {
             }
         }
         None
+    }
+
+    /// The ids of `asked` that this daemon does not list and that a `ready`
+    /// host lists as a model of an AI gateway. Each host is read once, and
+    /// one that does not answer names none.
+    async fn remote_gateway_rows(
+        state: &AppState,
+        asked: &[ariadne_api::models::SyncModelEntry],
+    ) -> std::collections::BTreeSet<String> {
+        let local = catalog(state).await;
+        let unlisted: Vec<&str> = asked
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .filter(|id| local.iter().all(|held| held.id != *id))
+            .collect();
+        if unlisted.is_empty() {
+            return Default::default();
+        }
+        let reads = state.hosts.list().into_iter().filter_map(|host| {
+            let endpoint = crate::hosts::ready_endpoint(&host)?;
+            let client = state.hosts.client(&host.name, &endpoint);
+            Some(async move { client.get_json::<Vec<ModelDto>>("/v1/models").await })
+        });
+        futures_util::future::join_all(reads)
+            .await
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.gateway.is_some() && unlisted.contains(&entry.id.as_str()))
+            .map(|entry| entry.id)
+            .collect()
     }
 
     /// The catalog as discovery found it, before anything the user turned

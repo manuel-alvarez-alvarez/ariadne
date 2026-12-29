@@ -1048,7 +1048,8 @@ impl Launcher {
     }
 
     /// Switch a session onto another pin. Keep its conversation when the
-    /// registry agent stays the same and neither pin is on an AI gateway, and tell an idle agent there to go on.
+    /// registry agent stays the same and neither pin is on an AI gateway, and
+    /// tell an idle agent there to go on.
     ///
     /// The old agent is cancelled, killed and reaped before anything new
     /// starts, so two agents never work on one seat. The old row is marked

@@ -191,8 +191,13 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     cannot change. The daemon reads the new gateway before it stops the old
     agent, so a refused switch leaves the session as it is.
 43. The agent has the key in its environment. The daemon puts `[key]` in its
-    place in the events, the live updates, the session title and the log lines
-    of a session on a gateway.
+    place in all that a session on a gateway gives out: the events, the live
+    updates, the snapshot of a running turn, the title, the commands and the
+    login of the session, its open questions, and the log lines. A permission
+    request is cleaned before the daemon judges it. The learned choice, its
+    event and its push to the hosts therefore have `[key]` too, and a later
+    request of the same call still matches the choice. The decision model
+    gets the cleaned text of a permission request and of a session error.
 
 ## Known gap
 
@@ -217,8 +222,11 @@ not replaced in those chunks. The stored message has `[key]`.
 - Rule 41: `coding_models.rs::a_launch_the_gateway_cannot_serve_fails_with_the_reason`.
 - Rule 42: `coding_models.rs::a_switch_to_and_from_a_gateway_row_lands_on_the_new_model`
   and `::a_switch_to_a_gateway_that_is_down_leaves_the_session_as_it_is`.
-- Rule 43: `coding_models.rs::no_event_answer_or_log_carries_the_key_the_agent_prints`
-  and `::the_error_of_a_failed_session_carries_no_key`.
+- Rule 43: `coding_models.rs::no_event_answer_or_log_carries_the_key_the_agent_prints`,
+  `::the_error_of_a_failed_session_carries_no_key`,
+  `::a_permission_choice_carries_no_key_and_still_matches`,
+  `::the_snapshot_of_a_running_turn_carries_no_key`
+  and `::an_open_question_carries_no_key`.
 
 - Rule 27: `store.rs::the_default_decision_model_is_one_persistent_pair`
   and `ai_gateways.rs::the_default_can_be_set_and_cleared_even_after_gateway_deletion`.

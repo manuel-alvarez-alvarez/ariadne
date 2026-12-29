@@ -11,8 +11,8 @@ use ariadne_api::models::ModelDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::models::ModelRank;
-use ariadne_core::{SessionStatus, TaskStatus};
-use ariadne_store::AgentSession;
+use ariadne_core::{AttentionReason, PermissionMode, SessionStatus, TaskStatus};
+use ariadne_store::{AgentPin, AgentSession, Task};
 
 use crate::common::acp::{registry_home_as, script, stub_acp_agent};
 use crate::common::{
@@ -614,6 +614,176 @@ async fn the_error_of_a_failed_session_carries_no_key() {
     assert!(!payload.contains(KEY), "{payload}");
     assert!(logs.text().contains("ACP agent failed"), "{}", logs.text());
     assert!(!logs.text().contains(KEY), "{}", logs.text());
+}
+
+/// A daemon whose Claude Code runs `turns` on the gateway row [`ROW`].
+async fn scripted(turns: Value) -> (Harness, Gateway, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["prompts"] = turns;
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness().home(registry_home_as(&stub, CLAUDE)).await;
+    let gateway = Gateway::start().await;
+    gateway.register(&h, Some(KEY)).await;
+    select(&h, &[QWEN]).await;
+    h.git_repo("repo");
+    (h, gateway, dir)
+}
+
+/// The agent of `task`'s develop column, with its first prompt sent.
+async fn prompted(h: &Harness, task: &Task) -> AgentSession {
+    h.advance(task, TaskStatus::InProgress).await;
+    let session = h.start_agent(task, "develop").await;
+    h.launcher
+        .acp
+        .send_prompt(&session.id, "go".into())
+        .unwrap();
+    session
+}
+
+/// The choice is stored, listed, published and pushed to the hosts. The next
+/// request of the same call still finds it.
+#[tokio::test]
+async fn a_permission_choice_carries_no_key_and_still_matches() {
+    let logs = Capture::default();
+    let _guard = logs.install();
+    // With no tool name, the title is the name in the row and in the log.
+    let (h, _gateway, _dir) = scripted(json!([{
+        "permission": {
+            "toolCall": {"toolCallId": "call-1", "title": format!("curl {KEY}"),
+                         "kind": "execute",
+                         "rawInput": {"command": format!("curl -H 'x: {KEY}' http://a")}},
+            "options": [{"optionId": "no", "name": "Reject", "kind": "reject_once"},
+                        {"optionId": "yes", "name": format!("Allow {KEY}"), "kind": "allow_once"}],
+        },
+        "updates": [],
+    }]))
+    .await;
+    let cast = h.cast_pinned(ROW).await;
+    h.set_permission_mode(&cast.repo, PermissionMode::Ai).await;
+    h.activate(&cast.goal).await;
+    let mut events = h.bus.subscribe();
+    let asked = prompted(&h, &cast.task).await;
+    eventually(TIMEOUT, "the permission attention", || async {
+        h.attention(&asked).await == Some(AttentionReason::WaitingPermission)
+    })
+    .await;
+    let (status, _) = h
+        .send(post_json(
+            &format!("/v1/sessions/{}/console/input", asked.id),
+            json!({"text": "command"}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let created = next_event(&mut events, |event| {
+        matches!(event.event, DomainEvent::LearnedPermissionCreated(_))
+    })
+    .await
+    .event
+    .payload()
+    .to_string();
+    idle(&h, &asked.id).await;
+    let listed: Value = h.get("/v1/permissions/learned").await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    for text in [created, listed.to_string()] {
+        assert!(text.contains("curl -H 'x: [key]'"), "{text}");
+        assert!(!text.contains(KEY), "{text}");
+    }
+
+    let again = h
+        .task_on(
+            &cast.goal,
+            &cast.repo,
+            "again",
+            AgentPin {
+                model: ROW.into(),
+                effort: None,
+            },
+        )
+        .await;
+    let remembered = prompted(&h, &again).await;
+    idle(&h, &remembered.id).await;
+    let events = h.store.list_session_events(&remembered.id).await.unwrap();
+    let reply = events
+        .iter()
+        .find(|event| event.kind == "permission.replied")
+        .unwrap();
+    assert!(
+        reply.payload.contains(r#""decided_by":"learned""#),
+        "{reply:?}"
+    );
+    let logs = logs.text();
+    assert!(logs.contains("AI permission decision"), "{logs}");
+    assert!(logs.contains("curl [key]"), "{logs}");
+    assert!(!logs.contains(KEY), "{logs}");
+}
+
+/// The snapshot of a running turn is built from what the turn holds in
+/// memory, not from the stored events.
+#[tokio::test]
+async fn the_snapshot_of_a_running_turn_carries_no_key() {
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    let (h, _gateway, _dir) = scripted(json!([{
+        "updates": [
+            {"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "env", "description": format!("prints {KEY}")}]},
+            {"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": format!("curl {KEY}"),
+             "kind": "execute", "status": "in_progress",
+             "rawInput": {"command": format!("curl -H 'x: {KEY}'")}},
+            {"sessionUpdate": "agent_message_chunk",
+             "content": {"type": "text", "text": format!("the key is {KEY}")}},
+        ],
+        "wait_for": release.display().to_string(),
+    }]))
+    .await;
+    let cast = h.cast_pinned(ROW).await;
+    h.activate(&cast.goal).await;
+    let session = prompted(&h, &cast.task).await;
+    let path = format!("/v1/sessions/{}/trajectory", session.id);
+    eventually(TIMEOUT, "the open text in the snapshot", || async {
+        h.get::<Value>(&path)
+            .await
+            .to_string()
+            .contains("the key is")
+    })
+    .await;
+    for path in [path, format!("/v1/sessions/{}", session.id)] {
+        let answer = h.get::<Value>(&path).await.to_string();
+        assert!(!answer.contains(KEY), "{path}: {answer}");
+    }
+    let path = format!("/v1/sessions/{}/trajectory", session.id);
+    let snapshot = h.get::<Value>(&path).await.to_string();
+    assert!(snapshot.contains("the key is [key]"), "{snapshot}");
+    assert!(snapshot.contains("curl [key]"), "{snapshot}");
+    std::fs::write(&release, "go").unwrap();
+    idle(&h, &session.id).await;
+}
+
+#[tokio::test]
+async fn an_open_question_carries_no_key() {
+    let (h, _gateway, _dir) = scripted(json!([{
+        "elicitation": {
+            "message": format!("Use {KEY}?"),
+            "requestedSchema": {"type": "object", "properties": {
+                "note": {"type": "string", "title": format!("Not {KEY}?")}}},
+        },
+        "updates": [],
+    }]))
+    .await;
+    let cast = h.cast_pinned(ROW).await;
+    h.activate(&cast.goal).await;
+    let session = prompted(&h, &cast.task).await;
+    let path = format!("/v1/sessions/{}/questions", session.id);
+    eventually(TIMEOUT, "the open question", || async {
+        h.get::<Value>(&path).await[0].is_object()
+    })
+    .await;
+    for path in [path.as_str(), "/v1/attention"] {
+        let answer = h.get::<Value>(path).await.to_string();
+        assert!(answer.contains("Use [key]?"), "{path}: {answer}");
+        assert!(!answer.contains(KEY), "{path}: {answer}");
+    }
 }
 
 #[tokio::test]

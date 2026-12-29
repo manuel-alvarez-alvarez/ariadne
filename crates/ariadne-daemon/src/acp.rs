@@ -2318,7 +2318,14 @@ impl AcpRuntime {
         };
         let turn = turn.lock().await;
         let rx = self.console_of(session_id).subscribe();
-        (rx, turn.so_far(session_id, &task_id))
+        let mut events = turn.so_far(session_id, &task_id);
+        if let Some(key) = self.gateway_key(session_id) {
+            for event in &mut events {
+                crate::ai_gateways::hide_in_event(&key, &mut event.payload);
+                event.summary = summarize(&event.kind, &event.payload);
+            }
+        }
+        (rx, events)
     }
 
     /// The session's live console channel, made on first use — by a launch
@@ -3313,13 +3320,19 @@ impl AcpRuntime {
             // own error is recorded and published (024): it never holds
             // this up, and runs as its own bounded task from here on.
             if let Some(failure_diagnosis) = &self.inner.failure_diagnosis {
+                // The model that reads the error can be on another gateway.
+                let message = sink.without_key(message);
+                let mut data = protocol.and_then(|error| error.data.clone());
+                if let Some(data) = &mut data {
+                    sink.hide_key(data);
+                }
                 failure_diagnosis
                     .consider(
                         launch.session_id.clone(),
                         launch.launch_id.clone(),
                         error_event_id,
                         message,
-                        protocol.and_then(|error| error.data.clone()),
+                        data,
                     )
                     .await;
             }
@@ -3722,8 +3735,12 @@ impl EventSink {
             .store
             .update_session_display_state(&self.session_id, &self.launch_id, |state| {
                 change(state);
-                if let (Some(key), Some(title)) = (&key, &mut state.title) {
+                let Some(key) = &key else { return };
+                if let Some(title) = &mut state.title {
                     *title = crate::ai_gateways::hide(key, title);
+                }
+                for shown in state.commands.iter_mut().chain(&mut state.login) {
+                    crate::ai_gateways::hide_in_event(key, shown);
                 }
             })
             .await
@@ -4900,6 +4917,12 @@ impl RuntimeIncoming {
     /// sent and the result the daemon replies — the connection wraps it.
     async fn handle_permission(&mut self, params: &Value) -> Result<Value> {
         let requested_at = Instant::now();
+        // The choice is stored, synced and logged, and the model that judges
+        // it can be on another gateway. The learned key is made of the same
+        // text, so a stored row still matches.
+        let mut params = params.clone();
+        self.sink.hide_key(&mut params);
+        let params = &params;
         let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
         let mut payload = tagged(
             tool_payload(session_id.clone(), &params["toolCall"]),
