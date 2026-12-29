@@ -1597,7 +1597,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     stale. `session_created` and `session_updated` patch the row into every
     cached sessions list it belongs in, newest activity first, and refetch
     none of them. A list whose read is still under way is refetched instead.
-    The
+    `task_updated` writes the task into each cached task list whose `goal`
+    and `status` filters hold it, in id order, and takes it out of each one
+    whose filter it left. It reads no task list for that. A list in a read, or
+    marked stale, is read again instead. The
     connection banner and status stay about `local`; a named host's state is
     its row in the host picker.
 54. Every query key starts with its host: `[host, entity, "list" | "detail",
@@ -1749,6 +1752,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     trajectory is read again after each change of the host's attention list.
     The board, the popover and the drawer show the same buttons
     (`ui/src/features/goals/attention-permissions.test.tsx::draws the same buttons in the popover and in the drawer`). An attention
+    attention items, their loading state and their errors come from each host's
+    `GET /v1/attention` alone. They read no goal, task or session list, so a
+    screen that shows no task list reads none
+    (`ui/src/components/app-shell.test.tsx::reads no task, goal or session list on a screen that shows none`).
+    Retry reads the failed host's attention list again
+    (`ui/src/features/goals/attention-header.test.tsx::shows a failed attention read with a Retry that reads it again`). An attention
     error of one host follows rule 75: it names that host and has Retry; the items of the other
     hosts stay and their toasts continue. The first answer of a host raises no
     toast, also for a host that answers late, becomes listed, or comes back: a
@@ -4947,6 +4956,12 @@ content blocks that are not text.
   `::moves a session between status lists and leaves another goal's list alone`,
   `::adds a new session to the lists it belongs in`,
   `::refetches a list whose read is still under way, which a patch would lose to`);
+  a task event patches the task lists without reading them
+  (`ui/src/events/dispatch.test.ts::starts no read of /v1/tasks for a task_updated when the lists are in the cache`,
+  `::takes a task out of the lists whose filter it left, and adds it to the others by id`,
+  `::reads again a task list in its %s`,
+  `::leaves a read that no screen waits for marked, so the older row does not stay`,
+  `::leaves a stale list that no screen shows marked for its next read`);
   `?host=` (`ui/src/routes/paths.test.ts::writes ?host= beside a named host's panel param`,
   `::leaves ?host= out for local, and drops the one a named host's panel left`,
   `::resolves a link without ?host= to local`); `useHostLists`
