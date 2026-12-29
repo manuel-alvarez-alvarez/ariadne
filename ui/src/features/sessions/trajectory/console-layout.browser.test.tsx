@@ -25,6 +25,15 @@ import {
 import { latestSource } from "@/test/event-source"
 import { aSnapshot, aTurn } from "@/test/trajectory"
 
+/**
+ * Wait until a closed menu left the page. It leaves after its exit animation,
+ * and WebKit draws the frames of that late on a busy CI runner: there it took
+ * more than the default second.
+ */
+async function menuGone() {
+  await expect.poll(() => screen.queryByRole("menu"), { timeout: 5000 }).toBeNull()
+}
+
 /** The regions of the console, from top to bottom. */
 function regions(): HTMLElement[] {
   return [
@@ -239,12 +248,12 @@ it("gives the input the keyboard after a pick in the send options, and the butto
   const menu = await screen.findByRole("menu")
   await expect.poll(() => menu.contains(document.activeElement)).toBe(true)
   await userEvent.keyboard("{Escape}")
-  await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+  await menuGone()
   await expect.poll(() => document.activeElement).toBe(send)
 
   await userEvent.click(send)
   await userEvent.click(await screen.findByRole("menuitem", { name: "Queue" }))
-  await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+  await menuGone()
   await expect.poll(() => document.activeElement).toBe(field)
   expect(field).toHaveProperty("value", "")
 })
@@ -266,7 +275,7 @@ it.each([
     await expect.poll(() => screen.queryByRole("menuitem", { name: "Send" })).not.toBeNull()
     await userEvent.keyboard("{Escape}")
 
-    await expect.poll(() => screen.queryByRole("menu")).toBeNull()
+    await menuGone()
     await frames(5)
     expect(document.activeElement?.getAttribute("aria-label")).toBe(name)
   },
