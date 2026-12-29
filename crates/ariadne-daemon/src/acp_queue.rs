@@ -66,11 +66,6 @@ impl<T: Queued> QueueSender<T> {
         Ok(())
     }
 
-    /// Whether the listed item `id` still waits.
-    pub(crate) fn contains(&self, id: &str) -> bool {
-        lock(&self.items).iter().any(|item| item.id() == Some(id))
-    }
-
     /// Take the listed item `id` out. None where it has left already.
     pub(crate) fn remove(&self, id: &str) -> Option<T> {
         let mut items = lock(&self.items);
@@ -78,22 +73,29 @@ impl<T: Queued> QueueSender<T> {
         items.remove(at)
     }
 
-    /// Put the listed items that `order` names into that order, in the places
-    /// they hold now. Every other item keeps its place.
-    pub(crate) fn reorder(&self, order: &[String]) {
+    /// Move the listed item `id` to `position` among the listed ones, the
+    /// last one where `position` is past the end. An item with no id keeps
+    /// its place. Gives the listed ids in their new order, or None where
+    /// `id` has left.
+    pub(crate) fn move_to(&self, id: &str, position: usize) -> Option<Vec<String>> {
         let mut items = lock(&self.items);
-        let rank = |item: &T| order.iter().position(|id| item.id() == Some(id));
         let slots: Vec<usize> = (0..items.len())
-            .filter(|at| rank(&items[*at]).is_some())
+            .filter(|at| items[*at].id().is_some())
             .collect();
-        let mut sorted = slots.clone();
-        sorted.sort_by_key(|at| rank(&items[*at]));
-        let mut taken: Vec<Option<T>> = items.drain(..).map(Some).collect();
-        let moved: Vec<Option<T>> = sorted.iter().map(|at| taken[*at].take()).collect();
-        for (at, item) in slots.into_iter().zip(moved) {
-            taken[at] = item;
+        let from = slots.iter().position(|at| items[*at].id() == Some(id))?;
+        let to = position.min(slots.len() - 1);
+        // One swap at a time between neighbouring listed slots.
+        if from < to {
+            for at in from..to {
+                items.swap(slots[at], slots[at + 1]);
+            }
+        } else {
+            for at in (to..from).rev() {
+                items.swap(slots[at], slots[at + 1]);
+            }
         }
-        items.extend(taken.into_iter().flatten());
+        let ids = slots.iter().filter_map(|at| items[*at].id());
+        Some(ids.map(str::to_string).collect())
     }
 }
 
@@ -148,17 +150,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_order_moves_the_named_items_and_leaves_the_others_in_place() {
+    async fn a_move_reorders_the_listed_items_and_leaves_the_others_in_place() {
         let (sender, receiver) = queue();
         for id in [Some("a"), None, Some("b"), Some("c")] {
             assert!(sender.send(Item(id)).is_ok());
         }
-        sender.reorder(&["c".into(), "gone".into(), "b".into(), "a".into()]);
+        assert_eq!(sender.move_to("c", 0).unwrap(), ["c", "a", "b"]);
+        assert_eq!(sender.move_to("a", 9).unwrap(), ["c", "b", "a"]);
         drop(sender);
         assert_eq!(
             order(receiver).await,
             [Some("c"), None, Some("b"), Some("a")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_move_of_an_item_that_was_received_is_refused() {
+        let (sender, mut receiver) = queue();
+        assert!(sender.send(Item(Some("a"))).is_ok());
+        assert!(sender.send(Item(Some("b"))).is_ok());
+        assert!(receiver.recv().await.is_some());
+        assert!(sender.move_to("a", 1).is_none());
+        assert_eq!(sender.move_to("b", 0).unwrap(), ["b"]);
     }
 
     #[tokio::test]
@@ -171,6 +184,6 @@ mod tests {
         let other = sender.clone();
         drop(receiver);
         assert!(sender.send(Item(None)).is_err());
-        assert!(!other.contains("b"));
+        assert!(other.move_to("b", 0).is_none());
     }
 }

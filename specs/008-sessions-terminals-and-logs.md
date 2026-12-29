@@ -22,7 +22,6 @@ tests:
   - crates/ariadne-console/src/trajectory/print.rs
   - crates/ariadne-console/src/app/tests.rs
   - crates/ariadne-console/src/app/history.rs
-  - crates/ariadne-console/src/app/queue.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-cli/src/commands/console/app.rs
   - crates/ariadne-cli/src/commands/console/terminal.rs

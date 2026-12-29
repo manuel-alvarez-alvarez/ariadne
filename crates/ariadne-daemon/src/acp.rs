@@ -364,7 +364,7 @@ impl PromptSource {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Prompt {
     text: String,
-    /// The images and files of console input, after the text (021, rule 31).
+    /// The images and files of console input, after the text (021, rule 29).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<v1::ContentBlock>,
     source: PromptSource,
@@ -1892,7 +1892,8 @@ impl AcpRuntime {
         let message = ariadne_store::SessionQueuedMessage {
             id: new_id(),
             text: text.clone(),
-            sent_now: false,
+            // The running turn takes it: no console lists it (rule 31).
+            sent_now: to_turn,
         };
         let prompt = QueuedPrompt {
             prompt: Prompt {
@@ -1997,29 +1998,29 @@ impl AcpRuntime {
     ) -> Result<()> {
         let queue = self.queue_of(session_id)?;
         let turn = queue.turn.lock().await;
-        if !queue.prompts.contains(message_id) {
-            return Err(not_queued());
-        }
-        let mut order = Vec::new();
+        // In one step, so that the driver cannot take a message of the old
+        // order while the list is written.
+        let order = queue
+            .prompts
+            .move_to(message_id, position)
+            .ok_or_else(not_queued)?;
         queue
             .sink
             .update_display(&json!(turn.agent_session), &["queued"], |state| {
+                // The listed entries take the order of the queue, in the
+                // places they hold now.
+                let rank = |id: &str| order.iter().position(|one| one == id);
                 let slots: Vec<usize> = (0..state.queued.len())
-                    .filter(|at| !state.queued[*at].sent_now)
+                    .filter(|at| rank(&state.queued[*at].id).is_some())
                     .collect();
                 let mut waiting: Vec<_> =
                     slots.iter().map(|at| state.queued[*at].clone()).collect();
-                if let Some(from) = waiting.iter().position(|one| one.id == message_id) {
-                    let moved = waiting.remove(from);
-                    waiting.insert(position.min(waiting.len()), moved);
-                }
-                order = waiting.iter().map(|one| one.id.clone()).collect();
+                waiting.sort_by_key(|one| rank(&one.id));
                 for (at, message) in slots.into_iter().zip(waiting) {
                     state.queued[at] = message;
                 }
             })
             .await;
-        queue.prompts.reorder(&order);
         Ok(())
     }
 

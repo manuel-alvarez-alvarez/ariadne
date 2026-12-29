@@ -970,6 +970,17 @@ async fn a_queued_message_sent_now_that_the_session_loses_is_reported() {
 }
 
 #[tokio::test]
+async fn a_message_sent_now_into_a_running_turn_is_not_listed() {
+    // A steering request with no answer, so the message has not gone out.
+    let held = Held::start(steering(json!([{}]))).await;
+    held.queue("waits").await;
+    held.now("steered").await;
+    held.steers(1).await;
+
+    assert_eq!(held.queued_texts().await, ["waits"]);
+}
+
+#[tokio::test]
 async fn a_change_to_a_message_that_went_out_is_refused() {
     let held = Held::start(script()).await;
     held.queue("gone").await;

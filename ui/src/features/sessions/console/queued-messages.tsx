@@ -28,9 +28,13 @@ export function QueuedMessages({
   const moved = useRef<string | null>(null)
 
   useLayoutEffect(() => {
-    if (moved.current === null || !queued.length) return
-    const row = list.current?.querySelector<HTMLElement>(`[data-queued="${moved.current}"]`)
-    row?.focus()
+    const id = moved.current
+    moved.current = null
+    if (id === null || queued.length === 0) return
+    // Never take the keyboard from another control, such as the composer.
+    const active = document.activeElement
+    if (active !== document.body && !list.current?.contains(active)) return
+    list.current?.querySelector<HTMLElement>(`[data-queued="${id}"]`)?.focus()
   }, [queued])
 
   if (queued.length === 0) return null
@@ -74,9 +78,6 @@ export function QueuedMessages({
           tabIndex={0}
           aria-label={`Queued message: ${message.text}`}
           onKeyDown={(event) => onKey(event, message.id, at)}
-          onFocus={() => {
-            moved.current = null
-          }}
           className="flex items-center gap-2 rounded-md border border-dashed px-2 py-1 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <span className="shrink-0 text-muted-foreground">

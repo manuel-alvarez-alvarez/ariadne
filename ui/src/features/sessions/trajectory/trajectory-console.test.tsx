@@ -1753,6 +1753,20 @@ it("removes, moves and sends a queued message from the keyboard", async () => {
   expect(posts("/console/input")).toEqual([])
 })
 
+it("leaves the keyboard in the composer when the queue changes after a move", async () => {
+  const user = userEvent.setup({ delay: null })
+  const { source } = renderQueue("first", "second")
+
+  act(() => row("first").focus())
+  await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+  act(() => input().focus())
+  const session = aSnapshot([]).session
+  session.queued = [{ id: "q1", text: "first" }]
+  act(() => source.emit("update", anUpdate(2, [{ op: "session_patch", session }])))
+
+  expect(document.activeElement).toBe(input())
+})
+
 it("takes a queued message back into the composer ahead of the draft", async () => {
   const user = userEvent.setup({ delay: null })
   reply("DELETE", "/console/queue/q1", Response.json({ id: "q1", text: "first" }))

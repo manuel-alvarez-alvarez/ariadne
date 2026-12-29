@@ -581,14 +581,16 @@ Out: the daemon endpoints themselves (012).
     On a row, Enter takes the message back into the composer, ahead of a
     draft. Delete or Backspace removes it, Alt+Up and Alt+Down move it, and
     ⌘Enter or Ctrl+Enter sends it now. A moved row keeps the focus. A refused
-    change shows a toast, and the console reads the queue again
+    change shows a toast, and the console reads the queue again. A later change
+    of the queue takes no focus from another control
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
     `::removes, moves and sends a queued message from the keyboard`,
     `::takes a queued message back into the composer ahead of the draft`,
     `::sends the first queued message on Ctrl+Enter from an empty composer`,
     `::sends the draft now on Ctrl+Enter, and leaves the queue as it is`,
     `::shows a prompt typed during a turn only where the daemon lists it`,
-    `::reads the queue again when a change is refused`).
+    `::reads the queue again when a change is refused`,
+    `::leaves the keyboard in the composer when the queue changes after a move`).
 23. The console uses the app's own tokens, in both themes. An Expand control
     opens it in a near-fullscreen modal, and its Collapse control restores
     it to the panel; each move mounts a new pane, which opens a new stream

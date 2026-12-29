@@ -379,7 +379,7 @@ impl Resync {
 /// runs takes the text at once where the agent steers; elsewhere the turn is
 /// cancelled and the text goes out before each queued prompt (021, rule 28).
 ///
-/// `attachments` go with the text, wherever it goes (021, rule 31). A
+/// `attachments` go with the text, wherever it goes (021, rule 29). A
 /// pending permission request takes none, so it refuses the input.
 ///
 /// Both halves of "live" matter: the row's status, because a finished
