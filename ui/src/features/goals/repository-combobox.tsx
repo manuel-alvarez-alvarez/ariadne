@@ -39,6 +39,7 @@ export function RepositoryCombobox({
   repositories,
   value,
   onChange,
+  missing = [],
   invalid,
   single = false,
   disabled = false,
@@ -50,6 +51,8 @@ export function RepositoryCombobox({
   /** Picked ids, in pick order. */
   value: string[]
   onChange: (ids: string[]) => void
+  /** Picks the list does not have, drawn as chips after the others that can only be removed. */
+  missing?: { key: string; path: string; onRemove: () => void }[]
   invalid?: boolean
   single?: boolean
   disabled?: boolean
@@ -105,6 +108,19 @@ export function RepositoryCombobox({
             ) : null}
           </Badge>
         ))}
+        {missing.map(({ key, path, onRemove }) => (
+          <Badge key={key} variant="destructive" className="max-w-full gap-1 pr-1 font-mono">
+            <span className="truncate">{path}</span>
+            <button
+              type="button"
+              aria-label={`Remove ${path}`}
+              onClick={onRemove}
+              className="rounded-full opacity-60 transition-opacity outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <XIcon />
+            </button>
+          </Badge>
+        ))}
         <Popover.Trigger
           id={id}
           disabled={disabled}
@@ -119,7 +135,7 @@ export function RepositoryCombobox({
             ? picked.length
               ? ""
               : "Select a repository…"
-            : picked.length > 0
+            : picked.length + missing.length > 0
               ? "Add another…"
               : "Select repositories…"}
           <ChevronsUpDownIcon className="size-4 shrink-0 opacity-50" />
