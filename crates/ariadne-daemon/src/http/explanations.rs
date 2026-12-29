@@ -21,7 +21,7 @@ use super::caller::call_ctx;
 use super::channel::unresolved;
 use super::convert::explanation_dto;
 use super::error::{ApiError, ApiResult, Json};
-use super::pull_requests::{change_base, held_base, read_held};
+use super::pull_requests::{change_base, held_base, read_held, readable_head};
 use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
 
@@ -79,20 +79,23 @@ pub(super) async fn start_of_pull_request(
         None => None,
     };
     let pin = pull_request_pin(&state, &pull, origin.as_ref()).await?;
-    let worktree = state
-        .launcher
-        .pull_request_worktree(&pull.id)
-        .or_else(|| origin.as_ref().and_then(task_worktree));
-    let change = match &worktree {
-        Some(worktree) => Subject {
-            base: change_base(&state, worktree, &pull).await?,
-            head: state
-                .launcher
-                .git
-                .commit_id(worktree, "HEAD")
-                .await
-                .map_err(unresolved)?,
-            dir: worktree.clone(),
+    let on_disk = [
+        state.launcher.pull_request_worktree(&pull.id),
+        origin.as_ref().and_then(task_worktree),
+    ];
+    let mut found = None;
+    for dir in on_disk.into_iter().flatten() {
+        if let Some(head) = readable_head(&state, &dir).await {
+            found = Some((dir, head));
+            break;
+        }
+    }
+    let worktree = found.as_ref().map(|(dir, _)| dir.clone());
+    let change = match found {
+        Some((dir, head)) => Subject {
+            base: change_base(&state, &dir, &pull).await?,
+            head,
+            dir,
         },
         None => {
             let repo = state.store.get_repository(&pull.repository_id).await?;

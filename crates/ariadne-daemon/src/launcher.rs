@@ -1654,6 +1654,27 @@ impl Launcher {
         format!("ariadne/keep-{pull_request_id}")
     }
 
+    /// Bring the head of a merged request into the checkout, where only its
+    /// merge is there. The merge alone does not say how many commits landed.
+    pub(crate) async fn fetch_merged_head(
+        &self,
+        pull: &PullRequest,
+        repo: &Repository,
+    ) -> Result<()> {
+        let repo_path = PathBuf::from(&repo.path);
+        let remote = repo
+            .forge
+            .as_ref()
+            .map_or("origin", |forge| forge.remote.as_str());
+        self.git
+            .fetch_pull_head(&repo_path, remote, pull.number)
+            .await?;
+        if !self.git.has_commit(&repo_path, &pull.head_sha).await? {
+            anyhow::bail!("{remote} does not hold the head {}", pull.head_sha);
+        }
+        Ok(())
+    }
+
     /// Bring the commits of a request into the checkout. A head the checkout
     /// lacks is fetched into `FETCH_HEAD` alone, from the head repository of
     /// a fork, else from the repository's own remote: the head branch may
@@ -1673,6 +1694,13 @@ impl Launcher {
             .await
         {
             tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the base branch");
+        }
+        // The head branch of a merged request is often gone.
+        if pull.merge_sha.is_some()
+            && !self.git.has_commit(&repo_path, &pull.head_sha).await?
+            && let Err(e) = self.fetch_merged_head(pull, repo).await
+        {
+            tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the head of the merged request");
         }
         if !self.git.has_commit(&repo_path, &pull.head_sha).await? {
             let from = pull.head_repo.clone().unwrap_or_else(|| {

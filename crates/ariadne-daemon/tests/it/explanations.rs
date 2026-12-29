@@ -992,6 +992,64 @@ async fn a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none() {
     assert_eq!(explanation.head_sha, head);
 }
 
+/// A directory that is no checkout any more holds no change to explain.
+#[tokio::test]
+async fn a_request_whose_worktree_lost_its_checkout_is_explained_in_a_cut() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    std::fs::remove_file(t.worktree.join(".git")).unwrap();
+    let (explanation, session) =
+        started(&t.h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    assert_eq!(explanation.head_sha, head);
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    assert_eq!(t.cuts(), vec![cut]);
+}
+
+/// A base that cannot be had leaves no range to pin: nothing starts, and no
+/// other base stands in.
+#[tokio::test]
+async fn a_request_whose_base_cannot_be_had_is_not_explained() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    t.remove_worktree();
+    t.h.get::<Value>(&format!("/v1/pull-requests/{id}/tree"))
+        .await;
+    let mut live = t.h.launcher.live.get(&id).unwrap();
+    live.pull.base_branch = "release".into();
+    t.h.launcher.live.set(&id, live);
+
+    let uri = format!("/v1/pull-requests/{id}/explanations");
+    let refusal = t.h.error(post(&uri), StatusCode::CONFLICT).await;
+    let why = refusal.error.message;
+    assert!(why.contains("does not hold the base release"), "{why}");
+    assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+    t.h.error(
+        get(&format!("/v1/pull-requests/{id}/explanation")),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
+/// Where the forge does not answer and no session was told of a head, the
+/// request of a task is the task's branch, against the base it opens on.
+#[tokio::test]
+async fn a_request_of_a_task_is_read_from_the_branch_of_the_task() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let id = opened(&t, &stub, &head).await;
+    t.remove_worktree();
+    stub.reprogram(json!([]));
+    t.h.launcher.live.remove(&id);
+    let tree: Value = t.h.get(&format!("/v1/pull-requests/{id}/tree")).await;
+    assert_eq!(tree["head_sha"], head);
+    assert_eq!(tree["base_sha"], sh(&t.h.at("repo"), "git rev-parse main"));
+}
+
 /// The cut of a request goes when its explanation fails.
 #[tokio::test]
 async fn the_cut_of_a_request_goes_when_its_explanation_fails() {

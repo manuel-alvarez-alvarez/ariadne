@@ -3069,6 +3069,20 @@ impl Unkept {
         self.h.launcher.live.set(&self.pull.id, live);
     }
 
+    /// The refusal of the tree and of the diff, which say the same.
+    async fn refused(&self) -> String {
+        let tree = self
+            .h
+            .error(get(&self.uri("tree")), StatusCode::CONFLICT)
+            .await;
+        let diff = self
+            .h
+            .error(get(&self.uri("diff")), StatusCode::CONFLICT)
+            .await;
+        assert_eq!(tree.error.message, diff.error.message);
+        tree.error.message
+    }
+
     /// A session of the request in a worktree of its own at `rev`.
     async fn session(&self, seat: Seat, rev: &str) -> AgentSession {
         let worktree = self.h.at(seat.as_str());
@@ -3190,31 +3204,78 @@ async fn a_merged_request_is_read_against_what_its_merge_landed_on() {
     assert!(u.diff("").await.contains("+++ b/b.txt"));
 }
 
-/// A squash merge can leave the merge commit alone in the repository: it is
-/// the change of the request, against its parent.
+/// A rebase merge can leave its landed commits alone in the repository, and
+/// the last one is not the change. The head the forge keeps for the request
+/// is fetched. Where it cannot be, the reads say that the range is not known.
 #[tokio::test]
-async fn a_squashed_request_whose_head_is_gone_is_read_from_its_merge() {
+async fn a_merged_request_whose_head_is_gone_is_read_whole_or_refused() {
     let u = Unkept::new().await;
     let base = sh(&u.path, "git rev-parse main");
+    let commit = "git -c user.email=t@t -c user.name=t";
+    // The head as the forge alone holds it: `fix` with one more commit.
+    let far = sh(
+        &u.path,
+        &format!(
+            "git -C ../widgets-origin.git fetch -q '{}' fix && \
+             cd ../widgets-origin.git && \
+             {commit} commit-tree 'FETCH_HEAD^{{tree}}' -p FETCH_HEAD -m far",
+            u.path.display()
+        ),
+    );
+    // The base moved on, so each landed commit is another one than its own.
     sh(
         &u.path,
-        "git merge -q --squash fix && git -c user.email=t@t -c user.name=t commit -qm land",
+        &format!("{commit} commit -q --allow-empty -m moved && {commit} cherry-pick {base}..fix"),
     );
-    let merge = sh(&u.path, "git rev-parse main");
+    let landed = sh(&u.path, "git rev-parse main");
     u.reads(|pull| {
         pull.state = "merged".into();
-        pull.head_sha = "d".repeat(40);
-        pull.merge_sha = Some(merge.clone());
+        pull.head_sha = far.clone();
+        pull.merge_sha = Some(landed);
     });
 
+    let why = u.refused().await;
+    assert!(
+        why.contains("the commits that landed are not known"),
+        "{why}"
+    );
+
+    sh(
+        &u.path,
+        &format!("git -C ../widgets-origin.git update-ref refs/pull/2/head {far}"),
+    );
     let tree: Value = u.h.get(&u.uri("tree")).await;
-    assert_eq!(tree["head_sha"], merge);
+    assert_eq!(tree["head_sha"], far);
     assert_eq!(tree["base_sha"], base);
     let diff = u.diff("").await;
     assert!(
         diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
         "{diff}"
     );
+}
+
+/// A directory that is no checkout any more is passed over: the next
+/// worktree is read, else the commits.
+#[tokio::test]
+async fn a_worktree_that_lost_its_checkout_is_passed_over() {
+    let u = Unkept::new().await;
+    let reviewer = u.session(Seat::Reviewer, &u.first).await;
+    let keeper = u.session(Seat::Keeper, &u.first).await;
+    for session in [&reviewer, &keeper] {
+        u.h.store
+            .set_session_status(&session.id, SessionStatus::Exited)
+            .await
+            .unwrap();
+    }
+    let dir = |session: &AgentSession| PathBuf::from(session.worktree_path.as_deref().unwrap());
+
+    std::fs::remove_file(dir(&reviewer).join(".git")).unwrap();
+    assert_eq!(u.head().await, u.first);
+    // The registration goes, and the directory still names it.
+    sh(&u.path, "rm -r .git/worktrees/keeper");
+    assert!(dir(&keeper).join(".git").exists());
+    assert_eq!(u.head().await, u.second);
+    assert!(u.diff("").await.contains("+++ b/b.txt"));
 }
 
 /// A head the repository lacks leaves the older ones a session was told of.
@@ -3242,7 +3303,8 @@ async fn a_request_the_repository_holds_no_commit_of_is_refused() {
 }
 
 /// A daemon that holds no read of the request, on a repository whose
-/// integration is off, reads the head it kept.
+/// integration is off, reads a file at the head it kept. It does not know the
+/// base, and says so.
 #[tokio::test]
 async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
     let u = Unkept::new().await;
@@ -3273,18 +3335,17 @@ async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
         .unwrap();
     u.h.launcher.live.remove(&u.pull.id);
 
-    let tree: Value = u.h.get(&u.uri("tree")).await;
-    assert_eq!(tree["head_sha"], u.second);
-    assert_eq!(tree["base_sha"], sh(&u.path, "git merge-base main fix"));
-    assert_eq!(u.head().await, u.second);
-    assert!(u.diff("").await.contains("+++ b/b.txt"));
+    let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+    assert_eq!(file["head_sha"], u.second);
+    let why = u.refused().await;
+    assert!(why.contains("the forge does not answer"), "{why}");
 }
 
 /// A repository with no copy of the base branch fetches it. Where it cannot,
-/// the head is still read, against the repository's own base branch, also in
-/// the worktree of a live session.
+/// no other base stands in: the reads of the change say why, also in the
+/// worktree of a live session, and a file is still read.
 #[tokio::test]
-async fn a_base_the_repository_lacks_is_fetched_and_its_absence_refuses_nothing() {
+async fn a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it() {
     let u = Unkept::new().await;
     let bare = u.h.at("widgets-origin.git");
     sh(
@@ -3298,9 +3359,10 @@ async fn a_base_the_repository_lacks_is_fetched_and_its_absence_refuses_nothing(
     u.reads(|pull| pull.base_branch = "release".into());
     let tree: Value = u.h.get(&u.uri("tree")).await;
     assert_eq!(tree["base_sha"], u.first);
-    assert_eq!(
-        sh(&u.path, "git rev-parse refs/remotes/origin/release"),
-        u.first
+    let diff = u.diff("").await;
+    assert!(
+        diff.contains("+++ b/b.txt") && !diff.contains("a.txt"),
+        "{diff}"
     );
 
     sh(
@@ -3308,15 +3370,14 @@ async fn a_base_the_repository_lacks_is_fetched_and_its_absence_refuses_nothing(
         "git update-ref -d refs/remotes/origin/release && \
          mv ../widgets-origin.git ../widgets-origin.gone",
     );
-    let main = sh(&u.path, "git merge-base main fix");
     for live in [false, true] {
         if live {
             u.session(Seat::Reviewer, &u.second).await;
         }
-        let tree: Value = u.h.get(&u.uri("tree")).await;
-        assert_eq!(tree["head_sha"], u.second);
-        assert_eq!(tree["base_sha"], main);
-        assert!(u.diff("").await.contains("+++ b/a.txt"));
+        let why = u.refused().await;
+        assert!(why.contains("does not hold the base release"), "{why}");
+        let file: Value = u.h.get(&u.uri("files?path=b.txt")).await;
+        assert_eq!(file["head_sha"], u.second);
     }
 }
 

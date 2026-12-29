@@ -847,6 +847,20 @@ impl GitManager {
         Ok(())
     }
 
+    /// Fetch the head of request `number` from `remote` into `FETCH_HEAD`
+    /// alone. GitHub keeps that ref after the head branch is gone (029).
+    pub(crate) async fn fetch_pull_head(
+        &self,
+        repo: &Path,
+        remote: &str,
+        number: i64,
+    ) -> Result<()> {
+        let head = format!("refs/pull/{number}/head");
+        self.git(repo, &["fetch", "--end-of-options", remote, &head])
+            .await?;
+        Ok(())
+    }
+
     /// Fetch `branch` from `from` into its remote-tracking ref: the base a
     /// merge column verifies before it completes (030).
     pub(crate) async fn fetch_branch(&self, repo: &Path, from: &str, branch: &str) -> Result<()> {
