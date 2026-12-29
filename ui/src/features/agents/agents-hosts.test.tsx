@@ -15,6 +15,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { aModel, anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { openRowMenu } from "@/test/row-menu"
 import { byContent, contentOf } from "@/test/text-content"
 import { AgentsPage } from "./agents-page"
 
@@ -40,12 +41,25 @@ const user = () => userEvent.setup({ delay: null })
 const localPuts = (seen: ReturnType<typeof stubHosts>) =>
   seen.filter((request) => request.method === "PUT" && request.origin === "http://127.0.0.1:7676")
 
+async function modelRow(id = MODEL) {
+  return within((await screen.findByText(id, { exact: true })).closest("tr") as HTMLElement)
+}
+
+async function chooseFast() {
+  const menu = await openRowMenu(MODEL)
+  menu.getByRole("menuitem", { name: "Rank" }).focus()
+  await user().keyboard("{ArrowRight}")
+  await user().click(await screen.findByRole("menuitemradio", { name: "Fast" }))
+}
+
 it("makes one tab and one row of an agent and a model two hosts share, with no switcher chips", async () => {
   stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
   renderScreen(<AgentsPage />)
 
   expect(await screen.findAllByRole("tab", { name: /claude-agent-acp/ })).toHaveLength(1)
-  expect(await screen.findAllByRole("switch")).toHaveLength(1)
+  expect(
+    await screen.findAllByRole("button", { name: /^Actions for claude-agent-acp:/ }),
+  ).toHaveLength(1)
   expect(screen.queryByRole("group", { name: "Host" })).toBeNull()
   expect(screen.queryByRole("button", { name: "box" })).toBeNull()
   // The flags shown are local's, with no note of the host whose flags differ.
@@ -81,7 +95,7 @@ it("writes a switch to local, whichever host the row came from", async () => {
   renderScreen(<AgentsPage />)
 
   await user().click(
-    await screen.findByRole("switch", { name: "claude-agent-acp:only-box available" }),
+    (await openRowMenu("claude-agent-acp:only-box")).getByRole("menuitem", { name: "Turn off" }),
   )
 
   await waitFor(() => expect(seen.some((request) => request.method === "PUT")).toBe(true))
@@ -107,14 +121,9 @@ it("keeps the rank of a model only a remote host offers where it was picked, wit
   })
   renderScreen(<AgentsPage />)
 
-  await user().click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
-  await user().click(await screen.findByRole("option", { name: /^Fast/ }))
+  await chooseFast()
 
-  await waitFor(async () =>
-    expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
-      "Fast",
-    ),
-  )
+  expect(await (await modelRow()).findByRole("cell", { name: "Fast" })).toBeTruthy()
 })
 
 it("reads local beside the picked host, and shows local's rank and switch", async () => {
@@ -128,9 +137,7 @@ it("reads local beside the picked host, and shows local's rank and switch", asyn
   })
   renderScreen(<AgentsPage />)
 
-  expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
-    "Frontier",
-  )
+  expect(await (await modelRow()).findByRole("cell", { name: "Frontier" })).toBeTruthy()
   expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
   expect(
     seen.some(
@@ -148,7 +155,9 @@ it("shows only local when a named host goes down", async () => {
   renderScreen(<AgentsPage />)
 
   expect(await screen.findByText("--on-local")).toBeTruthy()
-  expect(await screen.findAllByRole("switch")).toHaveLength(1)
+  expect(
+    await screen.findAllByRole("button", { name: /^Actions for claude-agent-acp:/ }),
+  ).toHaveLength(1)
   expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
 })
 
@@ -244,7 +253,7 @@ it("keeps the rows that arrived and appends a loading row while another host's m
   })
   renderScreen(<AgentsPage />)
 
-  expect(await screen.findByRole("switch")).toBeTruthy()
+  expect(await screen.findByRole("button", { name: `Actions for ${MODEL}` })).toBeTruthy()
   expect(skeletons()).toBeGreaterThan(0)
 })
 
@@ -276,7 +285,7 @@ it("shows the error of a host's models in the table, with its name and Retry", a
   failing = false
   const retries = screen.getAllByRole("button", { name: "Retry" })
   await user().click(retries[retries.length - 1] as HTMLElement)
-  expect(await screen.findByRole("switch")).toBeTruthy()
+  expect(await screen.findByRole("button", { name: `Actions for ${MODEL}` })).toBeTruthy()
   expect(screen.queryByText(/Could not load the models on box/)).toBeNull()
 })
 
@@ -318,13 +327,12 @@ it("holds back a host's rank and switch until local's catalog answers", async ()
 
   expect(await screen.findByLabelText(`Loading ${MODEL} rank`)).toBeTruthy()
   expect(screen.getByLabelText(`Loading ${MODEL} available`)).toBeTruthy()
-  expect(screen.queryByRole("switch")).toBeNull()
-  expect(screen.queryByRole("combobox", { name: `${MODEL} rank` })).toBeNull()
+  expect(screen.queryByRole("button", { name: `Actions for ${MODEL}` })).toBeNull()
 
   release(jsonResponse([aModel({ id: MODEL, rank: "frontier", enabled: true })]))
-  const rank = await screen.findByRole("combobox", { name: `${MODEL} rank` })
-  expect(rank.textContent).toContain("Frontier")
-  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true")
+  const row = await modelRow()
+  expect(await row.findByRole("cell", { name: "Frontier" })).toBeTruthy()
+  expect(row.getByRole("cell", { name: "Available" })).toBeTruthy()
 })
 
 it("holds back a host's flags until local's agents answer, and offers no edit meanwhile", async () => {
@@ -490,11 +498,10 @@ it("toasts a model switched, and a rank the daemon refuses", async () => {
   })
   renderScreen(<AgentsPage />)
 
-  await user().click(await screen.findByRole("switch"))
+  await user().click((await openRowMenu(MODEL)).getByRole("menuitem", { name: "Turn off" }))
   await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Model turned off"))
 
-  await user().click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
-  await user().click(await screen.findByRole("option", { name: /^Fast/ }))
+  await chooseFast()
   await waitFor(() => expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank"))
 })
 
@@ -524,9 +531,7 @@ it("refreshes local after the hosts, and shows its ranks where a host's refresh 
   })
   const failed = vi.spyOn(toast, "error")
   renderScreen(<AgentsPage />)
-  expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
-    "Unranked",
-  )
+  expect(await (await modelRow()).findByRole("cell", { name: "Unranked" })).toBeTruthy()
   const refreshes = () =>
     seen.filter((request) => request.url.pathname === "/v1/acp-agents/refresh")
 
@@ -540,9 +545,7 @@ it("refreshes local after the hosts, and shows its ranks where a host's refresh 
   expect(button.getAttribute("aria-busy")).toBe("true")
   answerLocal()
 
-  await waitFor(() =>
-    expect(screen.getByRole("combobox", { name: `${MODEL} rank` }).textContent).toContain("Fast"),
-  )
+  expect(await (await modelRow()).findByRole("cell", { name: "Fast" })).toBeTruthy()
   expect(failed).toHaveBeenCalled()
 })
 

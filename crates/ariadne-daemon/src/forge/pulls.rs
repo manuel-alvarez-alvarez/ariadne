@@ -375,7 +375,7 @@ pub(crate) fn split_slug(slug: &str) -> Result<(&str, &str, &str), String> {
     Ok((host, owner, name))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct ForgePullRequest {
     pub number: i64,
     pub url: String,

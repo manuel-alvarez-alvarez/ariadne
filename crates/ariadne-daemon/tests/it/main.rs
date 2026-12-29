@@ -8,6 +8,7 @@
 //!
 //! A new file under this directory is a test only when it is named here.
 
+mod coding_models;
 mod common;
 
 mod acp_console;
@@ -83,6 +84,7 @@ mod switch;
 mod task_branches;
 mod task_browse;
 mod task_failure;
+mod task_list;
 mod task_moves;
 mod telemetry_query;
 mod trajectory;
@@ -97,6 +99,7 @@ mod pull_request_base_fetch;
 mod pull_request_detail_skip;
 mod pull_request_keep_retry;
 mod pull_request_lists;
+mod pull_request_panel;
 mod pull_request_reviews;
 mod pull_requests;
 mod questions;

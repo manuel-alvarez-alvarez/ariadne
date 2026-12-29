@@ -35,7 +35,9 @@ import {
   rememberHosts,
   type SessionDto,
   type TaskDto,
+  type TaskStatus,
 } from "@/api"
+import { taskListQueryOptions } from "@/features/tasks/queries"
 import {
   aDashboard,
   aGoal,
@@ -46,6 +48,7 @@ import {
   aTask,
   aWorkflow,
 } from "@/test/fixtures"
+import { daemonFetch, jsonResponse } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL } from "@/test/hosts"
 import { dispatchDomainEvent, invalidateEverything } from "./dispatch"
 
@@ -252,6 +255,149 @@ describe("task events", () => {
   })
 })
 
+describe("task lists", () => {
+  type Filters = { goal?: string; status?: TaskStatus }
+
+  function moved(client: QueryClient, task: TaskDto): void {
+    dispatch(client, { event: "task_updated", data: { task, transition: null } })
+  }
+
+  /** The ids a cached task list holds, in order. */
+  function ids(client: QueryClient, filters: Filters = {}): string[] {
+    const rows = client.getQueryData<TaskDto[]>(qk.tasks.list("local", filters))
+    return (rows ?? []).map((row) => row.id)
+  }
+
+  /** A task list on a screen, answered by `queryFn`. */
+  function show(client: QueryClient, queryFn: () => Promise<TaskDto[]>): void {
+    const options = { queryKey: qk.tasks.list("local"), queryFn, retry: false }
+    new QueryObserver(client, options).subscribe(() => {})
+  }
+
+  /** A read of the daemon that the test answers. */
+  function held() {
+    let answer: (rows: TaskDto[]) => void = () => {}
+    const promise = new Promise<TaskDto[]>((resolve) => {
+      answer = resolve
+    })
+    return { promise, answer }
+  }
+
+  it("starts no read of /v1/tasks for a task_updated when the lists are in the cache", async () => {
+    daemonFetch.mockImplementation(() => Promise.resolve(jsonResponse([TASK])))
+    const client = createQueryClient()
+    const lists: Filters[] = [{}, { goal: TASK.goal_id as string }, { status: TASK.status }]
+    for (const filters of lists) {
+      new QueryObserver(client, taskListQueryOptions("local", filters)).subscribe(() => {})
+    }
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(daemonFetch).toHaveBeenCalledTimes(lists.length)
+    daemonFetch.mockClear()
+
+    moved(client, { ...TASK, title: "Renamed" })
+
+    expect(client.isFetching()).toBe(0)
+    expect(daemonFetch).not.toHaveBeenCalled()
+    for (const filters of lists) {
+      const rows = client.getQueryData<TaskDto[]>(qk.tasks.list("local", filters))
+      expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
+    }
+    client.clear()
+  })
+
+  it("takes a task out of the lists whose filter it left, and adds it to the others by id", () => {
+    const client = new QueryClient()
+    const first = aTask({ id: "01A", goal_id: "old", status: "ready" })
+    const task = aTask({ id: "01B", goal_id: "old", status: "ready" })
+    const last = aTask({ id: "01C", goal_id: "new", status: "in_progress" })
+    client.setQueryData(qk.tasks.list("local", {}), [first, task, last])
+    client.setQueryData(qk.tasks.list("local", { goal: "old" }), [first, task])
+    client.setQueryData(qk.tasks.list("local", { status: "ready" }), [first, task])
+    client.setQueryData(qk.tasks.list("local", { goal: "new" }), [last])
+    client.setQueryData(qk.tasks.list("local", { status: "in_progress" }), [last])
+    const elsewhere = [aTask({ id: "01D", goal_id: "other" })]
+    client.setQueryData(qk.tasks.list("local", { goal: "other" }), elsewhere)
+
+    moved(client, { ...task, goal_id: "new", status: "in_progress" })
+
+    expect(ids(client)).toEqual(["01A", "01B", "01C"])
+    expect(ids(client, { goal: "old" })).toEqual(["01A"])
+    expect(ids(client, { status: "ready" })).toEqual(["01A"])
+    expect(ids(client, { goal: "new" })).toEqual(["01B", "01C"])
+    expect(ids(client, { status: "in_progress" })).toEqual(["01B", "01C"])
+    expect(client.getQueryData(qk.tasks.list("local", { goal: "other" }))).toBe(elsewhere)
+  })
+
+  /** Runs every pending promise step, as the gap between two events does. */
+  async function betweenEvents(): Promise<void> {
+    for (let step = 0; step < 20; step++) await Promise.resolve()
+  }
+
+  it.each(["first read", "read again", "retry of a failed read"])(
+    "reads again a task list in its %s",
+    async (read) => {
+      const client = createQueryClient()
+      const key = qk.tasks.list("local")
+      if (read !== "first read") client.setQueryData(key, [TASK])
+      const older = held()
+      const queryFn = vi.fn<() => Promise<TaskDto[]>>()
+      if (read === "retry of a failed read") queryFn.mockRejectedValueOnce(new Error("down"))
+      queryFn.mockReturnValueOnce(older.promise).mockResolvedValue([{ ...TASK, title: "Renamed" }])
+      show(client, queryFn)
+      if (read === "read again") void client.invalidateQueries({ queryKey: key })
+      if (read === "retry of a failed read") {
+        await client.invalidateQueries({ queryKey: key })
+        queryFn.mockClear()
+      }
+
+      for (let event = 0; event < 5; event++) {
+        moved(client, { ...TASK, title: "Renamed" })
+        await betweenEvents()
+      }
+      // No event cancels the read under way, so it can land.
+      expect(queryFn).toHaveBeenCalledTimes(1)
+      older.answer([TASK])
+
+      await vi.waitFor(() => {
+        const rows = client.getQueryData<TaskDto[]>(key)
+        expect(rows?.map((row) => row.title)).toEqual(["Renamed"])
+        expect(client.isFetching()).toBe(0)
+      })
+      // One more read follows it for all the events together.
+      expect(queryFn).toHaveBeenCalledTimes(2)
+      client.clear()
+    },
+  )
+
+  it("leaves a read that no screen waits for marked, so the older row does not stay", async () => {
+    const client = createQueryClient()
+    const older = held()
+    const key = qk.tasks.list("local")
+    client.setQueryData(key, [TASK])
+    const reading = client.fetchQuery({ queryKey: key, queryFn: () => older.promise, staleTime: 0 })
+
+    moved(client, { ...TASK, title: "Renamed" })
+    await vi.waitFor(() => expect(stale(client, key)).toBe(true))
+    older.answer([TASK])
+    await reading.catch(() => {})
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+
+    expect(stale(client, key)).toBe(true)
+    client.clear()
+  })
+
+  it("leaves a stale list that no screen shows marked for its next read", async () => {
+    const client = createQueryClient()
+    client.setQueryData(qk.tasks.list("local"), [TASK])
+    // As after a gap in the stream: the list misses what happened in it.
+    await client.invalidateQueries({ queryKey: qk.tasks.lists("local") })
+
+    moved(client, { ...TASK, title: "Renamed" })
+
+    expect(stale(client, qk.tasks.list("local"))).toBe(true)
+  })
+})
+
 describe("invalidateEverything", () => {
   it("refetches what is on screen after a gap in the stream", async () => {
     const queryClient = createQueryClient()
@@ -379,6 +525,21 @@ describe("pull request session events", () => {
       expect(read, event.event).toHaveBeenCalledTimes(2)
       unsubscribe()
     }
+  })
+
+  it("reads the forge comments again on pull_requests_changed, and not for each move of a session", () => {
+    const queryClient = withPullRequest()
+    const comments = qk.pullRequests.comments("local", "pull-42")
+    queryClient.setQueryData(comments, [])
+
+    dispatch(queryClient, {
+      event: "session_updated",
+      data: aSession({ pull_request_id: "pull-42" }),
+    })
+    expect(stale(queryClient, comments)).toBe(false)
+
+    dispatch(queryClient, { event: "pull_requests_changed", data: { repository_id: "repo" } })
+    expect(stale(queryClient, comments)).toBe(true)
   })
 
   it("leaves the pull requests alone for a session that watches none", () => {
@@ -686,6 +847,7 @@ describe("AI gateway events", () => {
       name: "omlx",
       base_url: "http://127.0.0.1:8000/v1",
       api_key_set: true,
+      coding_models: [],
       created_at: "2026-12-28T00:00:00Z",
       updated_at: "2026-12-28T00:00:00Z",
     }
@@ -693,8 +855,10 @@ describe("AI gateway events", () => {
     queryClient.setQueryData(qk.aiGateways.models("local", "omlx"), [])
 
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
 
     dispatch(queryClient, { event: "ai_gateway_updated", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toEqual(gateway)
     expect(stale(queryClient, qk.aiGateways.list("local"))).toBe(true)
@@ -702,7 +866,9 @@ describe("AI gateway events", () => {
 
     queryClient.setQueryData(qk.aiGateways.list("local"), [gateway])
     queryClient.setQueryData(qk.permissions.ai("local"), anAiPermissionsStatus())
+    queryClient.setQueryData(qk.models.list("local"), [])
     dispatch(queryClient, { event: "ai_gateway_deleted", data: gateway })
+    expect(stale(queryClient, qk.models.list("local"))).toBe(true)
     expect(stale(queryClient, qk.permissions.ai("local"))).toBe(true)
     expect(queryClient.getQueryData(qk.aiGateways.detail("local", "omlx"))).toBeUndefined()
     expect(queryClient.getQueryData(qk.aiGateways.models("local", "omlx"))).toBeUndefined()

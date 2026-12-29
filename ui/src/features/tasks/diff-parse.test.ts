@@ -137,16 +137,9 @@ Binary files a/logo.png and b/logo.png differ
 })
 
 describe("buildDiffDocuments", () => {
-  it("stitches the hunks into an old and a new document", () => {
+  it("stitches the hunks into a document, with the deleted lines between its lines", () => {
     const docs = buildDiffDocuments(fileAt(parseUnifiedDiff(MULTI_FILE), 0))
 
-    expect(docs.original.split("\n")).toEqual([
-      "//! crate docs",
-      "pub fn old() {}",
-      "",
-      "    #[test]",
-      "    fn a() {}",
-    ])
     expect(docs.doc.split("\n")).toEqual([
       "//! crate docs",
       "pub fn renamed() {}",
@@ -155,13 +148,19 @@ describe("buildDiffDocuments", () => {
       "    #[test]",
       "    fn b() {}",
     ])
+    const changes = docs.inserts.filter((insert) => insert.kind === "change")
+    expect(changes).toEqual([
+      { kind: "change", line: 1, deleted: [{ number: 2, text: "pub fn old() {}" }], added: 2 },
+      { kind: "change", line: 5, deleted: [{ number: 21, text: "    fn a() {}" }], added: 1 },
+    ])
   })
 
   it("carries the new-file line numbers, which the document cannot imply", () => {
     const docs = buildDiffDocuments(fileAt(parseUnifiedDiff(MULTI_FILE), 0))
 
     expect(docs.lineNumbers).toEqual([1, 2, 3, 4, 21, 22])
-    expect(docs.hunkStarts.map((hunk) => hunk.line)).toEqual([0, 4])
+    const hunks = docs.inserts.filter((insert) => insert.kind === "hunk")
+    expect(hunks.map((hunk) => hunk.line)).toEqual([0, 4])
     expect(docs.lineCount).toBe(6)
   })
 
@@ -171,23 +170,24 @@ describe("buildDiffDocuments", () => {
     // The gutter's left column: a context line is the same line on both sides,
     // and the two added ones are on neither of the old file's.
     expect(docs.oldLineNumbers).toEqual([1, null, null, 3, 20, null])
-    // The deleted lines are not in `doc` at all, so their numbers are counted
-    // down the old document instead — which is what the deleted chunks the
-    // merge view draws are numbered from.
-    expect(docs.originalLineNumbers).toEqual([1, 2, 3, 20, 21])
+    expect(docs.lastOldLine).toBe(21)
   })
 
-  it("numbers a file that only deletes, whose new side is empty", () => {
+  it("leaves the new document empty for a deleted file, and numbers its lines", () => {
     const docs = buildDiffDocuments(fileAt(parseUnifiedDiff(MULTI_FILE), 2))
 
     expect(docs.doc).toBe("")
-    expect(docs.originalLineNumbers).toEqual([1, 2])
-  })
-
-  it("leaves the new document empty for a deleted file", () => {
-    const docs = buildDiffDocuments(fileAt(parseUnifiedDiff(MULTI_FILE), 2))
-
-    expect(docs.doc).toBe("")
-    expect(docs.original).toBe("gone\nalso gone")
+    expect(docs.lineCount).toBe(0)
+    expect(docs.inserts.slice(1)).toEqual([
+      {
+        kind: "change",
+        line: 0,
+        deleted: [
+          { number: 1, text: "gone" },
+          { number: 2, text: "also gone" },
+        ],
+        added: 0,
+      },
+    ])
   })
 })

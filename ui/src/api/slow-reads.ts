@@ -28,6 +28,7 @@ const SLOW_READS: ReadonlySet<string> = new Set<keyof paths>([
   "/v1/tasks/{id}/files",
   "/v1/tasks/{id}/tree",
   // Reads that reach the forge.
+  "/v1/pull-requests/{id}/comments",
   "/v1/repositories/{id}/issues",
   "/v1/repositories/{id}/pull-requests/{number}",
 ])

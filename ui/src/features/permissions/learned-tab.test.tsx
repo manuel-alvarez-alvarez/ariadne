@@ -17,13 +17,13 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { beforeEach, describe, expect, it } from "vitest"
-
 import type { LearnedPermissionDto, RepositoryDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { shortId } from "@/lib/format"
 import { aLearnedPermission, aRepository } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { openRowMenu } from "@/test/row-menu"
 import { LearnedPermissionsTab } from "./learned-tab"
 
 const REPO_A: RepositoryDto = aRepository({
@@ -240,14 +240,15 @@ describe("the table", () => {
     expect(screen.queryByRole("button", { name: /edit/i })).toBeNull()
   })
 
-  it("pins the actions cell to the trailing edge", async () => {
+  it("opens a learned permission from the first item of its row menu", async () => {
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
-    await screen.findByText("Bash")
 
-    const actionsCell = screen.getByRole("button", { name: "Remove Bash" }).closest("td")
-    expect(actionsCell).not.toBeNull()
-    expect(actionsCell?.className).toContain("sticky")
-    expect(actionsCell?.className).toContain("right-0")
+    const menu = await openRowMenu("Bash (Learn)")
+    const items = menu.getAllByRole("menuitem")
+    expect(items.map((item) => item.textContent)).toEqual(["Open", "Remove"])
+    await user.click(menu.getByRole("menuitem", { name: "Open" }))
+    expect(await screen.findByText(/"command": "ls"/)).toBeDefined()
   })
 
   it("opens a row's detail with the keyboard", async () => {
@@ -298,7 +299,7 @@ describe("removing a row", () => {
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
-    await user.click(screen.getByRole("button", { name: "Remove Bash" }))
+    await user.click((await openRowMenu("Bash (Learn)")).getByRole("menuitem", { name: "Remove" }))
     expect(screen.getByText("Bash")).toBeDefined()
     await user.click(await screen.findByRole("button", { name: "Remove row" }))
 
@@ -311,7 +312,7 @@ describe("removing a row", () => {
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
-    await user.click(screen.getByRole("button", { name: "Remove Bash" }))
+    await user.click((await openRowMenu("Bash (Learn)")).getByRole("menuitem", { name: "Remove" }))
 
     expect(await screen.findByText(/in ariadne\?/)).toBeDefined()
     expect(screen.getByText(/“ls”/)).toBeDefined()
@@ -332,7 +333,7 @@ describe("removing a row", () => {
     )
     await screen.findByText("Bash")
 
-    await user.click(screen.getByRole("button", { name: "Remove Bash" }))
+    await user.click((await openRowMenu("Bash (Learn)")).getByRole("menuitem", { name: "Remove" }))
     await user.click(await screen.findByRole("button", { name: "Remove row" }))
 
     expect(await screen.findByText(/already removed/)).toBeDefined()

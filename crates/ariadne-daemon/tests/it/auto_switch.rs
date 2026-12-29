@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use ariadne_core::models::ModelRank;
@@ -6,7 +7,8 @@ use ariadne_daemon::scheduler::{self, SPAWN_RETRY_BUDGET, SchedEvent};
 use ariadne_store::{AgentPin, AgentSession, SessionFilter, Task};
 
 use crate::common::acp::{StubAcpAgent, discovery_accepted, option, script, stub_acp_agent};
-use crate::common::{Harness, TIMEOUT, eventually, eventually_some, harness};
+use crate::common::gateway::{self, Listing};
+use crate::common::{Harness, TIMEOUT, eventually, eventually_some, harness, put_json};
 
 /// Start the agent of the task's first column and hand it a first prompt, the
 /// way the scheduler briefs a column's agent once it is up: the launch itself
@@ -360,6 +362,44 @@ async fn disabled_auto_switch_stays_exhausted() {
         world.h.store.auto_retry_due_at(task_id).await.unwrap(),
         None
     );
+}
+
+/// A rank stored before the selection does not make a model of a gateway a
+/// target: its rank is always `local` (011 rule 16a).
+#[tokio::test]
+async fn an_exhausted_model_never_switches_to_a_model_of_a_gateway() {
+    let world = world(codex_error(), true, &["claude-acp"]).await;
+    let gateway = Listing::start().await;
+    gateway::register(&world.h, &gateway.base_url).await;
+    let _: Value = world
+        .h
+        .json(
+            put_json(
+                "/v1/ai-gateways/stub/coding-models",
+                json!({"models": [gateway::CHAT_MODEL]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let row = "claude-acp:stub/chat-stub";
+    let models: Vec<Value> = world.h.get("/v1/models").await;
+    assert!(models.iter().any(|model| model["id"] == row));
+    rank(
+        &world.h,
+        &[
+            ("codex:old", ModelRank::Balanced),
+            (row, ModelRank::Balanced),
+        ],
+    )
+    .await;
+    let _scheduler = start_scheduler(&world);
+    let task_id = world.agent.task_id.clone().unwrap();
+    eventually(TIMEOUT, "the task to fail for the exhaustion", || async {
+        world.h.status(&task_id).await == ariadne_core::TaskStatus::Failed
+    })
+    .await;
+    let successor = world.h.store.switched_successor(&world.agent.id).await;
+    assert!(successor.unwrap().is_none());
 }
 
 /// An unranked model has no model to switch to, so the exhausted task fails

@@ -244,8 +244,11 @@ src/
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
-                   file's diff or contents beside it, and the walkthrough of an
-                   explanation (`walkthrough.tsx`)
+                   file's diff or contents beside it. The steps of an
+                   explanation (`walkthrough.tsx`) and the forge's review
+                   threads (`review-threads.tsx`) are inline blocks of the diff
+                   (`InlineBlock` in `diff-editor.tsx`), and `keep-place.tsx`
+                   keeps the reader's place as one arrives
     dashboard/     the Dashboards screen's data layer: the dashboard picker's list,
                    and the reset mutation — the iframe itself is `ui/dashboard/`
                    (see "The dashboard package")
@@ -333,7 +336,7 @@ the dispatcher on `host_updated`. A screen that is not host-aware yet passes
 
 A new read that reaches `git` or the forge, or reads a full list, goes into
 `src/api/slow-reads.ts`, and its query passes `signal` to the call (spec 015,
-rule 139).
+rule 140).
 
 Paths, query parameters, bodies and responses are all typed from the generated
 schema. `unwrap` returns the response body and throws an `ApiError` carrying the
@@ -403,6 +406,7 @@ the host first; below, the host is left out of each key for brevity:
 ["issues",       "list", repository, { assigned }]
 ["pull-requests", "list", filters]  ["pull-requests", "detail", id | "repository:number"]
 ["pull-requests", "search", { repo, q }]
+["pull-requests", "comments", id]
 ["pull-requests", "detail", id, "diff" | "tree" | "file" | "explanation"]  ["pull-requests", "detail", id, "diff" | "file", { path }]
 ["learned-permissions", "list", filters] ["learned-permissions", "detail", id]
 ["dashboards",   "list", {}]       ["dashboards", "detail", name]
@@ -419,9 +423,12 @@ cache. Ids are a daemon's own, so two hosts never share an entry.
 daemon's. `qk.hosts.list(host)` is what a named host's daemon lists
 (`useDaemonHosts`), for a request that names one of its hosts.
 
-`workflows.parse` and `pullRequests.search` are the two keys outside the
-`list`/`detail` convention: each caches one derived read — a parsed document,
-a repository's matching requests — that is neither a list nor a detail.
+`workflows.parse`, `pullRequests.search` and `pullRequests.comments` are the
+keys outside the `list`/`detail` convention. The first two each cache one
+derived read — a parsed document, a repository's matching requests — that is
+neither a list nor a detail. The comments stay out of the request's detail
+because each read asks the forge, and each move of a session invalidates the
+detail.
 
 `dashboards` is keyed by name rather than id, the same as `skills` and
 `workflows`: `DashboardDto` carries no id of its own.
@@ -467,15 +474,15 @@ Which host a screen reads follows who owns what it shows:
   the forge name (`features/forge/forge-hosts.ts`). `usePullRequestLists`
   merges one infinite query per host.
 - The agents screen is both. A tab is one agent over every selected host, with
-  `local` read beside them, because the agents' flags, ranks and switches are
+  `local` read beside them, because the agents' flags, ranks and availability are
   `local`'s and are pushed (037). `ModelTable` merges each model into one row
   (`features/models/merge-models.ts`): `local`'s `rank` and `enabled` where
   `local` lists the model, else the host's, with the Efforts and Hosts columns
-  and a filter bar over the rows. The checkboxes select rows for a bulk rank or
-  switch. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
+  and a filter bar over the rows. The Rank and Available cells show values,
+  and the row menu changes them. The checkboxes select rows for a bulk change. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
-  rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
+  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
@@ -516,11 +523,11 @@ which its row in the header's host picker and the Hosts screen's table read.
 - **invalidate the lists** with `qk.<entity>.lists(host)`, because list
   responses are filtered and paginated and cannot be patched blind.
 
-The sessions lists are the one exception. Each holds every session the host
-ever ran, and sessions move several times a second while agents work, so a
-refetch on each move kept the daemon re-reading the whole history. Their
-filters are fields on the row itself, so `patchSessionLists` writes the
-event's row into each cached list it belongs in, newest activity first.
+The sessions lists and `task_updated` are the exceptions. Their lists are
+large, and their rows move often while agents work. Their filters are fields
+on the row itself, so `patchSessionLists` (newest activity first) and
+`patchTaskLists` (by id) write the event's row into each cached list it belongs
+in, and take it out of each list whose filter it left.
 
 | event | effect |
 |---|---|
@@ -528,7 +535,7 @@ event's row into each cached list it belongs in, newest activity first.
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, invalidate `tasks.lists` and `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the row into every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
@@ -553,8 +560,8 @@ event's row into each cached list it belongs in, newest activity first.
 | `acp_agent_updated` | patch the agent into `acpAgents.list` (refetch one whose read is under way; drop one `not_installed` with no `index_version`); with no `operation`, also invalidate `agents.lists` and `models.lists` |
 | `decision_model_updated` | patch `aiGateways.defaultModel(host)` with the gateway and model pair |
 | `model_ranking_updated` | patch `models.ranking(host)` whole, and invalidate `models.lists`: each answer stores a rank |
-| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models` and `permissions.ai()`, whose state is what the gateway answers |
-| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists` and `permissions.ai()` |
+| `ai_gateway_updated` | patch `aiGateways.detail`, invalidate `aiGateways.lists`, `aiGateways.models`, `models.lists` and `permissions.ai()`, whose state is what the gateway answers |
+| `ai_gateway_deleted` | remove `aiGateways.detail` with its models, invalidate `aiGateways.lists`, `models.lists` and `permissions.ai()` |
 | `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. Where its `sync.last_in_sync_at` moved, also invalidate `models.lists` of that host: the push of `local`'s ranks and switches landed. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
 | `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
@@ -996,6 +1003,16 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
+Hosts, AI Gateways, expanded gateway models, Repositories, Learned
+permissions, agent models and both sessions tables use horizontal scrolling
+with `pinnedEnd`.
+A gateway expands through **Show models** in its menu. An interactive detail
+row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
+is **Open**. A model's Rank and Available cells show values. Its menu changes
+availability or opens the Rank submenu, and the select-all checkbox, row
+checkboxes and bulk actions keep their places.
+Both sessions tables use `SessionRowMenu`. The table holds its
+`SessionRowDialogs`, so a dialog stays open when its row leaves the list.
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

@@ -103,7 +103,9 @@ it leaves nothing to delete.
    The runtime keeps the configuration options and the ACP session modes
    that the answer carries, for the pins of rule 3 and the plan mode of
    rule 22.
-3. The model is set through `session/set_config_option` on the option of
+3. A session on a model of an AI gateway takes its model from its environment,
+   and gets neither option of this rule (042, rule 40). For every other
+   session, the model is set through `session/set_config_option` on the option of
    category `model`, or, where no option has that category, on the option
    whose id or name is `model`. The effort is set the same way, on category
    `thought_level` with `effort`, `reasoning` and `thought_level` as the

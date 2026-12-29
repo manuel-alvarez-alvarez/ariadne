@@ -1,6 +1,6 @@
 /**
  * The calls of the worktree browser: the files of a change, one file's diff
- * or contents, the whole diff, and the change's explanation. A task and a pull
+ * or contents, the change's explanation, and the forge comments of its request. A task and a pull
  * request answer the same routes under their own prefix, so one subject names
  * which.
  *
@@ -12,7 +12,7 @@
  * branch does not exist, a request with no review or babysit session.
  */
 
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { ApiError, api, cacheExplanation, type ExplanationDto, type Host, qk, unwrap } from "@/api"
 
@@ -81,14 +81,14 @@ export function worktreeStatQueryOptions({ kind, id, host }: WorktreeSubject) {
 }
 
 /**
- * The diff as `git diff` prints it, narrowed to `path` or whole.
+ * The diff of one file as `git diff` prints it.
  *
  * `text/plain`, so the client is told not to parse it as JSON; an empty diff
  * comes back with no body at all, hence the `?? ""`. It is refetched on
  * `task_branch_updated`, the daemon's word that a commit landed on the branch,
  * and on the transition that lands the task.
  */
-export function worktreeDiffQueryOptions({ kind, id, host }: WorktreeSubject, path?: string) {
+export function worktreeDiffQueryOptions({ kind, id, host }: WorktreeSubject, path: string) {
   return queryOptions({
     queryKey:
       kind === "task" ? qk.tasks.diff(host, id, path) : qk.pullRequests.diff(host, id, path),
@@ -156,4 +156,44 @@ export function useExplain(subject: WorktreeSubject) {
       cacheExplanation(queryClient, host, started)
     },
   })
+}
+
+/** The request a task opened, by Ariadne's id; `null` where it opened none. */
+function taskRequestQueryOptions(host: Host, task: string) {
+  return queryOptions({
+    queryKey: qk.pullRequests.list(host, { task }),
+    queryFn: () => unwrap(api(host).GET("/v1/pull-requests", { params: { query: { task } } })),
+    select: (page) => page.pull_requests[0]?.id ?? null,
+  })
+}
+
+function commentsQueryOptions(host: Host, id: string) {
+  return queryOptions({
+    queryKey: qk.pullRequests.comments(host, id),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api(host).GET("/v1/pull-requests/{id}/comments", { params: { path: { id } }, signal }),
+      ),
+  })
+}
+
+/**
+ * The forge comments of the change: a request's own, or those of the request a
+ * task opened. A task with no request has none, and asks the forge nothing.
+ */
+export function useWorktreeComments({ kind, id, host }: WorktreeSubject, enabled: boolean) {
+  const ofTask = kind === "task"
+  const request = useQuery({ ...taskRequestQueryOptions(host, id), enabled: enabled && ofTask })
+  const requestId = ofTask ? request.data : id
+  const comments = useQuery({
+    ...commentsQueryOptions(host, requestId ?? ""),
+    enabled: enabled && !!requestId,
+  })
+  const read = ofTask && !requestId ? request : comments
+  return {
+    comments: comments.data,
+    error: read.error,
+    pending: read.isPending,
+    retry: () => void read.refetch(),
+  }
 }

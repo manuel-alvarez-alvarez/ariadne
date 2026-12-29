@@ -783,7 +783,9 @@ The ranks are a ladder of capability and cost:
 
 The orchestrator reads this meaning with each model when it lists them, and
 staffs the lowest rank that covers the task. Give `flagship` to one model of a
-vendor at most: only you can set it, as only you can set `local`. A task can change its model before it starts:
+vendor at most: only you can set it, as only you can set `local`. A [model of an AI
+gateway](ai-gateways.md#run-claude-code-on-a-model) always has the rank `local`,
+and refuses another one. A task can change its model before it starts:
 
 ```sh
 ariadne task update <task-id> --model codex-acp:<model-id> --effort high
@@ -910,9 +912,10 @@ yours, and the `ariadne` column says whether Ariadne keeps it for a task,
 reviews it, babysits it by hand, both of the last two together, or does
 nothing with it; `branches` reads `head → base`, and `session` links the
 request's newest session.
-`ariadne pr inspect <repo> <number>` prints every field of one request,
-read off the forge now, as a key-value block in a fixed reading order, the
-body last after a `---` line. `ariadne pr search` searches an enabled
+`ariadne pr inspect <repo> <number>` prints every field of one request as a
+key-value block in a fixed reading order, the body last after a `---` line.
+Where the daemon holds a read of the request, it prints that read and reads
+the forge again in the background. Else it reads the forge first. `ariadne pr search` searches an enabled
 repository's last fetched open requests, by number, title or author, your
 own left out. `ariadne pr refresh` requests an immediate fetch for one
 repository, or every enabled one. It returns after it wakes the fetch, not
@@ -1016,7 +1019,7 @@ ariadne dashboard rm mine
 
 ## AI gateways
 
-`ariadne ai-gateway` manages the OpenAI-compatible APIs that the daemon knows. Use `ls`, `add`, `edit`, `rm`, `models`, and `default`.
+`ariadne ai-gateway` manages the OpenAI-compatible APIs that the daemon knows. Use `ls`, `add`, `edit`, `rm`, `models`, `coding`, and `default`.
 
 ```sh
 ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1
@@ -1024,6 +1027,9 @@ ariadne ai-gateway models omlx
 ariadne ai-gateway default omlx d3-ultra
 ariadne ai-gateway default
 ariadne ai-gateway default --clear
+ariadne ai-gateway coding add omlx qwen3-coder
+ariadne ai-gateway coding ls omlx
+ariadne ai-gateway coding rm omlx qwen3-coder
 ariadne ai-gateway edit omlx --api-key "$KEY"
 ariadne ai-gateway rm omlx
 ```
@@ -1031,6 +1037,10 @@ ariadne ai-gateway rm omlx
 Use `default GATEWAY MODEL` to select a decision model, `default` to show the
 selection, and `default --clear` to clear it. `models NAME` marks the selected
 model. Set or clear the default on `local`.
+
+`coding` shows, adds and removes the models that [Claude Code runs
+on](ai-gateways.md#run-claude-code-on-a-model). `coding add` and `coding rm`
+take one or more model IDs. All three run on `local` only.
 
 See [AI gateways](ai-gateways.md) for the key, the decision models, and other hosts.
 
@@ -1486,7 +1496,7 @@ On a named host, these commands write the host's own settings:
 
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
-- `models rank`, `models enable`, `models disable`, `dashboard set`, `dashboard rm`, `dashboard reset`, `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm`, `ai-gateway default GATEWAY MODEL`, `ai-gateway default --clear` and `forge tunnel on|off`. `local` writes these settings and syncs them to every host.
+- `models rank`, `models enable`, `models disable`, `dashboard set`, `dashboard rm`, `dashboard reset`, `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm`, `ai-gateway coding ls`, `ai-gateway coding add`, `ai-gateway coding rm`, `ai-gateway default GATEWAY MODEL`, `ai-gateway default --clear` and `forge tunnel on|off`. `local` writes these settings and syncs them to every host.
 - `agent install`, `agent upgrade` and `agent uninstall`. Agents are installed on `local`.
 - `host ls`, `host setup`, `host setup-status`, `host setups`, `host discard`, `host update`, and `host update-status`, which use the local daemon.
 - `daemon start`, `daemon stop` and `daemon restart`. `daemon status` and `daemon logs` accept a host name.
@@ -1519,7 +1529,7 @@ the built-in help screen.
 | `daemon` | `start`, `stop [--timeout SECONDS]`, `restart [--timeout SECONDS]`, `status`, and `logs [-f]`; each accepts `--home PATH`. |
 | `agent` | `ls [--available]`, `install AGENT`, `upgrade AGENT`, `uninstall AGENT`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
 | `models` | `ls`, `show MODEL`, `enable MODEL`, `disable MODEL`, `rank MODEL RANK\|--clear`. |
-| `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`. |
+| `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`, `coding ls NAME`, `coding add NAME MODEL...`, `coding rm NAME MODEL...`, `default [GATEWAY MODEL\|--clear]`. |
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |

@@ -243,6 +243,8 @@ async fn a_fetch_after_ariadne_posts_a_comment_runs_the_detail_read() {
             body: "Looks good".into(),
             path: None,
             line: None,
+            side: None,
+            outdated: false,
             in_reply_to: None,
             created_at: "2026-10-03T00:00:00Z".into(),
             resolved: false,

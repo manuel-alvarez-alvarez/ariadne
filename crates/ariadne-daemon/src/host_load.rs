@@ -77,31 +77,47 @@ pub(crate) enum Pace {
 /// How much of the latest CPU use a CPU hold starts on.
 const CPU_WINDOW: Duration = Duration::from_secs(30);
 
-/// The CPU use of each sample of the last [`CPU_WINDOW`], with when it was
-/// recorded.
+/// The time the first sample of a daemon stands for: one sample interval.
+/// Its own reading is far shorter, but with that six samples cover less
+/// than [`CPU_WINDOW`].
+const CPU_FIRST_SPAN: Duration = Duration::from_secs(5);
+
+/// One CPU sample of the window.
+struct CpuSample {
+    at: Instant,
+    /// The time since the sample before it, which its use is measured over.
+    span: Duration,
+    percent: f64,
+}
+
+/// The CPU samples of the last [`CPU_WINDOW`].
 #[derive(Default)]
-struct CpuWindow(VecDeque<(Instant, f64)>);
+struct CpuWindow(VecDeque<CpuSample>);
 
 impl CpuWindow {
     /// Add the sample of `now`. Answers the mean of the window, or `None`
     /// while it cannot start a hold: the samples do not cover it yet, or
     /// this one is alone in it.
     fn push(&mut self, now: Instant, percent: f64) -> Option<f64> {
-        let previous = self.0.back().map(|&(at, _)| at);
-        self.0.push_back((now, percent));
+        let span = self
+            .0
+            .back()
+            .map_or(CPU_FIRST_SPAN, |last| now.duration_since(last.at));
+        self.0.push_back(CpuSample {
+            at: now,
+            span,
+            percent,
+        });
         while self
             .0
             .front()
-            .is_some_and(|&(at, _)| now.duration_since(at) >= CPU_WINDOW)
+            .is_some_and(|sample| now.duration_since(sample.at) >= CPU_WINDOW)
         {
             self.0.pop_front();
         }
-        let (oldest, previous) = (self.0.front()?.0, previous?);
-        // A sample is the use since the one before it, so the oldest covers
-        // one more interval than the ages show.
-        let covered = now.duration_since(oldest) + now.duration_since(previous);
+        let covered: Duration = self.0.iter().map(|sample| sample.span).sum();
         (self.0.len() > 1 && covered >= CPU_WINDOW)
-            .then(|| self.0.iter().map(|&(_, cpu)| cpu).sum::<f64>() / self.0.len() as f64)
+            .then(|| self.0.iter().map(|sample| sample.percent).sum::<f64>() / self.0.len() as f64)
     }
 }
 
@@ -690,6 +706,37 @@ mod tests {
         assert_eq!(load.held_reason(), None);
     }
 
+    /// The 30 s are covered by the time each sample itself stands for, not
+    /// by the latest interval: two samples 15 s apart cover 20 s, and five
+    /// samples over 31 s cover them with one late sample among them.
+    #[test]
+    fn uneven_samples_cover_30_seconds_by_their_own_intervals() {
+        let held_after = |samples: &[(u64, f64)]| {
+            let load = HostLoad::default();
+            let start = Instant::now();
+            for &(secs, cpu) in samples {
+                load.record(
+                    stats(50.0, cpu, 100, 0),
+                    &HostLimitsDto::default(),
+                    Duration::from_secs(60),
+                    start + Duration::from_secs(secs),
+                );
+            }
+            load.held_reason()
+        };
+        assert_eq!(held_after(&[(0, 95.0), (15, 95.0)]), None);
+        let late = [
+            (0, 20.0),
+            (5, 20.0),
+            (16, 100.0),
+            (21, 100.0),
+            (26, 100.0),
+            (31, 100.0),
+            (36, 100.0),
+        ];
+        assert_eq!(held_after(&late).as_deref(), Some("cpu 100 %"));
+    }
+
     /// The next start waits for the interval, then for a sample newer than
     /// the last start. A machine that nothing samples paces nothing.
     #[test]
@@ -766,7 +813,7 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let load = HostLoad::default();
             let start = Instant::now();
-            let samples = [93.0, 93.0, 93.0, 93.0, 93.0, 93.0, 95.0, 41.0, 40.0];
+            let samples = [96.0, 96.0, 96.0, 96.0, 96.0, 84.0, 95.0, 41.0, 40.0];
             for (index, cpu) in (0..).zip(samples) {
                 load.record(
                     stats(50.0, cpu, 100, 0),
@@ -780,7 +827,7 @@ mod tests {
         let logged: Vec<&str> = logged.lines().collect();
         assert_eq!(logged.len(), 2, "{logged:?}");
         assert!(logged[0].contains("the host hold started"), "{logged:?}");
-        assert!(logged[0].contains("metric=\"cpu_percent\" value=93"));
+        assert!(logged[0].contains("metric=\"cpu_percent\" value=94"));
         assert!(logged[1].contains("the host hold lifted"), "{logged:?}");
         assert!(logged[1].contains("metric=\"cpu_percent\" value=41"));
     }

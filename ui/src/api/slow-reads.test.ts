@@ -4,7 +4,9 @@
  * How many slow reads of one host are on the wire at a time, and what waits.
  */
 
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { renderHook } from "@testing-library/react"
+import { createElement, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { goalsQueryOptions } from "@/features/goals/queries"
@@ -12,6 +14,7 @@ import { pullRequestByKeyQueryOptions } from "@/features/pull-requests/queries"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { taskListQueryOptions } from "@/features/tasks/queries"
 import {
+  useWorktreeComments,
   worktreeDiffQueryOptions,
   worktreeFileQueryOptions,
   worktreeStatQueryOptions,
@@ -188,7 +191,7 @@ describe("the slow reads of a host", () => {
     ["a file tree", worktreeTreeQueryOptions(task), "/v1/tasks/t/tree"],
     ["a file", worktreeFileQueryOptions(task, "a.rs"), "/v1/tasks/t/files"],
     ["the diff counts", worktreeStatQueryOptions(task), "/v1/tasks/t/diff"],
-    ["a diff", worktreeDiffQueryOptions(task), "/v1/tasks/t/diff"],
+    ["a diff", worktreeDiffQueryOptions(task, "a.rs"), "/v1/tasks/t/diff"],
     [
       "a pull request",
       pullRequestByKeyQueryOptions("local", "r:1"),
@@ -211,5 +214,27 @@ describe("the slow reads of a host", () => {
 
     await vi.waitFor(() => expect(daemon.paths()).toContain(diffPath("last")))
     expect(daemon.paths()).not.toContain(path)
+  })
+
+  it("never sends the review comments that close while they wait", async () => {
+    const daemon = heldDaemon()
+    for (const id of ["1", "2"]) void diff(id)
+    await daemon.fastRead()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queries }, children)
+    const panel = renderHook(
+      () => useWorktreeComments({ kind: "pull_request", id: "p", host: "local" }, true),
+      { wrapper },
+    )
+
+    await daemon.fastRead()
+    expect(daemon.paths()).not.toContain("/v1/pull-requests/p/comments")
+
+    panel.unmount()
+    for (const request of daemon.sent) request.answer()
+    void diff("last")
+    await vi.waitFor(() => expect(daemon.paths()).toContain(diffPath("last")))
+    expect(daemon.paths()).not.toContain("/v1/pull-requests/p/comments")
   })
 })

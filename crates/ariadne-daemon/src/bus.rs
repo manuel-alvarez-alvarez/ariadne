@@ -220,8 +220,8 @@ impl EventBus {
     }
 
     /// Publish that the requests of a repository moved on its forge (026):
-    /// they are read live, so the fetch that read them is the only one that
-    /// knows.
+    /// nothing stores them, so the read that found the move, a fetch's or a
+    /// route's, is the only one that knows.
     pub fn pull_requests_changed(&self, repository_id: &str) {
         self.publish(unscoped(DomainEvent::PullRequestsChanged(
             ariadne_api::stream::PullRequestsChangedDto {

@@ -1,5 +1,6 @@
 //! Timer fallback and explicit repository wakes. Each repository has one worker.
-use super::live::{Details, Live, LivePulls};
+use super::live::{self, Details, Live, LivePulls};
+use super::reads::ReadKey;
 use super::{ForgeClient, Refusal, pulls};
 use crate::{
     bus::EventBus, config::Config, scheduler::SchedEvent, timeouts::Timeouts, webhooks::Public,
@@ -925,10 +926,25 @@ async fn keep_read(
         handoff.live.set_pull(&row.id, read, requested);
         return Ok(());
     }
-    match client
-        .details(slug, row.number, handoff.details, login)
-        .await
-    {
+    // Shared with the routes' reads of this request. Only a read that begins
+    // now is taken: a fetch runs because something may have changed.
+    let key = ReadKey {
+        repository: slug.to_string(),
+        number: row.number,
+        login: login.to_string(),
+    };
+    let turn = handoff
+        .live
+        .read_details(
+            client.clone(),
+            key,
+            handoff.details,
+            Some(&row.id),
+            handoff.live.reads.later(),
+        )
+        .await;
+    let since = since.min(turn.since);
+    match turn.details.clone() {
         Ok(details) if details.pull.number == row.number => {
             let head_sha = details.pull.head_sha.clone();
             handoff.live.set_details(
@@ -1012,7 +1028,7 @@ fn pulls_moved(
     let mut requested: Vec<_> = requested.iter().collect();
     requested.sort();
     requested.hash(&mut hasher);
-    for pull in listed.iter().chain(held.iter().map(|l| &l.pull)) {
+    for pull in listed {
         (
             pull.number,
             &pull.state,
@@ -1026,19 +1042,10 @@ fn pulls_moved(
         )
             .hash(&mut hasher);
     }
+    // All that is held of each row, a failed detail read included, so what
+    // a route shares of this fetch's own reads is announced here (026).
     for live in held {
-        // `evidence_ok` is hashed on its own: a failed detail refresh at
-        // the same head otherwise leaves every other hashed field
-        // unchanged (the old `details` is exactly what is still held),
-        // and a client watching only those fields would miss exactly the
-        // transition a `pull_request` readiness item depends on (031).
-        live.evidence_ok.hash(&mut hasher);
-        if let Some(details) = &live.details {
-            (details.behind_base, details.failed_checks.len()).hash(&mut hasher);
-            for comment in &details.comments {
-                (&comment.forge_id, &comment.body, comment.resolved).hash(&mut hasher);
-            }
-        }
+        live::fingerprint(live).hash(&mut hasher);
     }
     let seen = hasher.finish();
     let moved = handoff

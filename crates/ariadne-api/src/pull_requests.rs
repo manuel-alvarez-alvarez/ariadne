@@ -139,6 +139,14 @@ pub struct PullRequestCommentDto {
     pub body: String,
     pub path: Option<String>,
     pub line: Option<i64>,
+    /// The side of the change `line` is of, `old` or `new`; null where the
+    /// forge names none.
+    #[serde(default)]
+    pub side: Option<crate::explanations::AnchorSide>,
+    /// A review comment the forge no longer places on a line of the change:
+    /// `line` is then the one it was written on.
+    #[serde(default)]
+    pub outdated: bool,
     pub in_reply_to: Option<String>,
     pub created_at: String,
     /// A later comment in the thread is by the integration login.

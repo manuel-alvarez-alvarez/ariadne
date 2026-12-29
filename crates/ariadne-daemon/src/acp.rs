@@ -123,12 +123,79 @@ fn codex_config(given: Option<&str>) -> String {
     config.to_string()
 }
 
+/// The smallest context window that Claude Code works in, as oMLX sets it.
+const CLAUDE_LEAST_CONTEXT_WINDOW: u64 = 48 * 1024;
+
+/// The context windows that Claude Code takes as its compaction window.
+const CLAUDE_COMPACT_WINDOWS: std::ops::RangeInclusive<u64> = 100_000..=1_000_000;
+
+/// The token for a gateway with no key. With none at all, Claude Code uses the
+/// user's own login.
+const NO_GATEWAY_KEY: &str = "ariadne";
+
+/// The smallest context window `agent_id` works in, where it has one.
+pub(crate) fn least_context_window(agent_id: &str) -> Option<u64> {
+    (agent_id == CLAUDE_AGENT_ID).then_some(CLAUDE_LEAST_CONTEXT_WINDOW)
+}
+
+/// The model of an AI gateway that a launch runs on (042). It holds the key,
+/// so it has no `Debug`.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct GatewayModel {
+    /// The address of the OpenAI API of the gateway, as the user gave it.
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub model: String,
+    /// In tokens, where the gateway gives it.
+    pub context_window: Option<u64>,
+}
+
+/// The environment that points Claude Code at `gateway`: what `omlx launch
+/// claude` sets. Every model tier and the subagents run on the one model.
+fn claude_gateway_environment(gateway: &GatewayModel) -> Vec<(&'static str, String)> {
+    // Claude Code adds `/v1/messages` itself.
+    let base_url = gateway.base_url.trim_end_matches('/');
+    let base_url = base_url.strip_suffix("/v1").unwrap_or(base_url);
+    let token = gateway.api_key.as_deref().unwrap_or(NO_GATEWAY_KEY);
+    let mut env = vec![
+        ("ANTHROPIC_BASE_URL", base_url.to_owned()),
+        ("ANTHROPIC_AUTH_TOKEN", token.to_owned()),
+        ("ANTHROPIC_API_KEY", String::new()),
+        // A local model can take minutes to load and to read a prompt.
+        ("API_TIMEOUT_MS", "3000000".to_owned()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".to_owned()),
+    ];
+    env.extend(
+        [
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        ]
+        .map(|name| (name, gateway.model.clone())),
+    );
+    if let Some(window) = gateway.context_window {
+        env.push(("CLAUDE_CODE_MAX_CONTEXT_TOKENS", window.to_string()));
+        if CLAUDE_COMPACT_WINDOWS.contains(&window) {
+            env.push(("CLAUDE_CODE_AUTO_COMPACT_WINDOW", window.to_string()));
+        }
+    }
+    env
+}
+
 /// Apply the environment Ariadne owns for one registry agent process.
 pub(crate) fn apply_agent_launch_environment(
     command: &mut Command,
     agent_id: &str,
     config: Option<&LaunchConfig>,
+    gateway: Option<&GatewayModel>,
 ) {
+    if agent_id == CLAUDE_AGENT_ID
+        && let Some(gateway) = gateway
+    {
+        command.envs(claude_gateway_environment(gateway));
+    }
     if agent_id == CODEX_AGENT_ID {
         command.env("INITIAL_AGENT_MODE", CODEX_INITIAL_AGENT_MODE);
         command.env(
@@ -201,6 +268,10 @@ pub struct AcpLaunch {
     /// a setup without that call, and a reconnect has to repeat the same one.
     #[serde(default)]
     pub default_mode: bool,
+    /// The AI gateway model the agent runs on, or none for a model of its own
+    /// (042). The environment carries it, so no option call pins it.
+    #[serde(default)]
+    pub gateway: Option<GatewayModel>,
 }
 
 /// The daemon-owned ACP agents, one child process per live session.
@@ -266,6 +337,9 @@ struct Inner {
     /// whose killed agent process is not reaped yet
     /// ([`AcpRuntime::hold_kill`]).
     held_kills: Mutex<HashSet<String>>,
+    /// The key, or none, of the AI gateway of each session whose last launch
+    /// runs on one (042).
+    gateways: Mutex<HashMap<String, Option<String>>>,
     /// Agents taken down whose driver has not reaped them yet, by Ariadne
     /// session id, each beside its launch id. A launch waits on these as
     /// well as on the agent it takes down itself: a kill followed by a
@@ -1049,6 +1123,7 @@ impl AcpRuntime {
                 running: Mutex::new(HashMap::new()),
                 user_resumed: Mutex::default(),
                 held_kills: Mutex::default(),
+                gateways: Mutex::default(),
                 ending: Mutex::new(HashMap::new()),
                 branches: Mutex::default(),
                 scheduler: OnceLock::new(),
@@ -1572,6 +1647,7 @@ impl AcpRuntime {
         let Some(mode) = plan.mode_after() else {
             return;
         };
+        let runtime = self.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {
             let sent = match &plan.switch {
@@ -1594,7 +1670,9 @@ impl AcpRuntime {
                     .map(|_| ()),
             };
             if let Err(error) = sent {
-                tracing::warn!(session = %session_id, mode, error = %format!("{error:#}"), "the session stayed in plan mode after the plan was finalized");
+                let key = runtime.gateway_key(&session_id);
+                let error = without_key(key.as_deref(), format!("{error:#}"));
+                tracing::warn!(session = %session_id, mode, %error, "the session stayed in plan mode after the plan was finalized");
             }
         });
     }
@@ -2240,7 +2318,14 @@ impl AcpRuntime {
         };
         let turn = turn.lock().await;
         let rx = self.console_of(session_id).subscribe();
-        (rx, turn.so_far(session_id, &task_id))
+        let mut events = turn.so_far(session_id, &task_id);
+        if let Some(key) = self.gateway_key(session_id) {
+            for event in &mut events {
+                crate::ai_gateways::hide_in_event(&key, &mut event.payload);
+                event.summary = summarize(&event.kind, &event.payload);
+            }
+        }
+        (rx, events)
     }
 
     /// The session's live console channel, made on first use — by a launch
@@ -2282,6 +2367,20 @@ impl AcpRuntime {
         self.launch_inner(launch, false).await
     }
 
+    /// Whether the last launch of the session runs on an AI gateway.
+    pub(crate) fn is_on_gateway(&self, session_id: &str) -> bool {
+        self.gateways().contains_key(session_id)
+    }
+
+    /// The key of the AI gateway that the session runs on, where it has one.
+    fn gateway_key(&self, session_id: &str) -> Option<String> {
+        self.gateways().get(session_id).cloned().flatten()
+    }
+
+    fn gateways(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.inner.gateways.lock().expect("session gateways lock")
+    }
+
     async fn launch_inner(&self, launch: AcpLaunch, reconnect: bool) -> Result<()> {
         if !reconnect {
             self.take_down(&launch.session_id);
@@ -2289,6 +2388,13 @@ impl AcpRuntime {
         for reaped in self.ending_for(&launch.session_id) {
             let _ = reaped.await;
         }
+        // The agent before is gone, so nothing reports under its key any more.
+        match &launch.gateway {
+            Some(on) => self
+                .gateways()
+                .insert(launch.session_id.clone(), on.api_key.clone()),
+            None => self.gateways().remove(&launch.session_id),
+        };
         let session = self.inner.store.get_session(&launch.session_id).await?;
         let place = if reconnect {
             let settings = self
@@ -2334,7 +2440,12 @@ impl AcpRuntime {
                 .stderr(Stdio::piped())
                 .process_group(0)
                 .kill_on_drop(true);
-            apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
+            apply_agent_launch_environment(
+                &mut command,
+                &launch.agent_id,
+                Some(&launch.config),
+                launch.gateway.as_ref(),
+            );
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
@@ -2356,9 +2467,11 @@ impl AcpRuntime {
                 .context("opening the ACP agent's stdout")?;
             if let Some(stderr) = child.stderr.take() {
                 let session = launch.session_id.clone();
+                let key = launch.gateway.as_ref().and_then(|on| on.api_key.clone());
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(stderr).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        let line = without_key(key.as_deref(), line);
                         tracing::debug!(session = %session, "acp agent stderr: {line}");
                     }
                 });
@@ -2503,7 +2616,12 @@ impl AcpRuntime {
         }
         let mut command = Command::new(&launch.program);
         command.envs(launch.env.iter().cloned());
-        apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
+        apply_agent_launch_environment(
+            &mut command,
+            &launch.agent_id,
+            Some(&launch.config),
+            launch.gateway.as_ref(),
+        );
         let env = command
             .as_std()
             .get_envs()
@@ -2630,6 +2748,7 @@ impl AcpRuntime {
             launch.session_id.clone(),
             effects.clone(),
             recovery.clone(),
+            launch.gateway.as_ref().and_then(|on| on.api_key.clone()),
         ));
         Ok((
             Box::new(stdin),
@@ -2987,6 +3106,7 @@ impl AcpRuntime {
                     rpc.effects = effects.clone();
                     rpc.reconnected = recovery.is_some();
                     rpc.default_mode = launch.default_mode;
+                    rpc.on_gateway = launch.gateway.is_some();
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
                     rpc.in_flight = in_flight.clone();
@@ -3138,7 +3258,7 @@ impl AcpRuntime {
         sink.report_unsent(&sink.agent_session_id(&launch.config), &[])
             .await;
         if let Some(Err(error)) = &outcome {
-            tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            tracing::warn!(session = %launch.session_id, error = %sink.without_key(format!("{error:#}")), "ACP agent failed");
             let protocol = error
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<agent_client_protocol::Error>());
@@ -3150,6 +3270,7 @@ impl AcpRuntime {
                 }),
                 None => json!({"data": {"message": format!("{error:#}")}}),
             };
+            sink.hide_key(&mut reported);
             if let Some(protocol) = protocol
                 && let Some(data) = protocol.data.as_ref()
                 && reported
@@ -3199,13 +3320,19 @@ impl AcpRuntime {
             // own error is recorded and published (024): it never holds
             // this up, and runs as its own bounded task from here on.
             if let Some(failure_diagnosis) = &self.inner.failure_diagnosis {
+                // The model that reads the error can be on another gateway.
+                let message = sink.without_key(message);
+                let mut data = protocol.and_then(|error| error.data.clone());
+                if let Some(data) = &mut data {
+                    sink.hide_key(data);
+                }
                 failure_diagnosis
                     .consider(
                         launch.session_id.clone(),
                         launch.launch_id.clone(),
                         error_event_id,
                         message,
-                        protocol.and_then(|error| error.data.clone()),
+                        data,
                     )
                     .await;
             }
@@ -3440,10 +3567,34 @@ fn live_event(
     }
 }
 
+/// `text` with the key of the session's gateway replaced.
+fn without_key(key: Option<&str>, text: String) -> String {
+    match key {
+        Some(key) => crate::ai_gateways::hide(key, &text),
+        None => text,
+    }
+}
+
 impl EventSink {
+    /// Replace the key of the session's gateway in what the agent reported:
+    /// the agent has it in its environment, and can print it (042).
+    fn without_key(&self, text: String) -> String {
+        without_key(self.runtime.gateway_key(&self.session_id).as_deref(), text)
+    }
+
+    fn hide_key(&self, payload: &mut Value) {
+        if let Some(key) = self.runtime.gateway_key(&self.session_id) {
+            crate::ai_gateways::hide_in_event(&key, payload);
+        }
+    }
+
     /// Publish a live-only event to the trajectory. Nothing is stored,
     /// nothing wakes the scheduler, and nobody listening costs nothing.
-    async fn emit_live(&self, kind: &str, payload: Value) {
+    async fn emit_live(&self, kind: &str, mut payload: Value) {
+        // The client sends the values of a display state back, so they stay.
+        if kind != "display_state_update" {
+            self.hide_key(&mut payload);
+        }
         // The id is taken and the event sent under the store's event lock,
         // the one a stored event holds from its id to its publication: a live
         // event cannot pass a stored event with a lower id, nor the other way
@@ -3505,9 +3656,10 @@ impl EventSink {
     async fn record(
         &self,
         kind: &str,
-        payload: Value,
+        mut payload: Value,
         once: Option<(String, u64)>,
     ) -> Result<Option<ariadne_store::AgentEvent>, ()> {
+        self.hide_key(&mut payload);
         let request = IngestEventRequest {
             session_id: self.session_id.clone(),
             launch: Some(self.launch_id.clone()),
@@ -3576,11 +3728,21 @@ impl EventSink {
         fields: &[&str],
         change: impl FnOnce(&mut ariadne_store::SessionDisplayState),
     ) {
+        let key = self.runtime.gateway_key(&self.session_id);
         let state = match self
             .runtime
             .inner
             .store
-            .update_session_display_state(&self.session_id, &self.launch_id, change)
+            .update_session_display_state(&self.session_id, &self.launch_id, |state| {
+                change(state);
+                let Some(key) = &key else { return };
+                if let Some(title) = &mut state.title {
+                    *title = crate::ai_gateways::hide(key, title);
+                }
+                for shown in state.commands.iter_mut().chain(&mut state.login) {
+                    crate::ai_gateways::hide_in_event(key, shown);
+                }
+            })
             .await
         {
             Ok(Some(state)) => state,
@@ -3692,6 +3854,9 @@ impl CallEnds for EventSink {
 }
 
 struct Rpc {
+    /// Whether the agent runs on a model of an AI gateway, which its
+    /// environment pins (042).
+    on_gateway: bool,
     active_turn: Option<PersistedTurn>,
     effects: Option<Arc<crate::acp_recovery::RelayEffects>>,
     /// The live connection to the agent, for everything this launch sends.
@@ -3796,6 +3961,7 @@ impl Rpc {
             after_cancel: false,
             reconnected: false,
             default_mode: false,
+            on_gateway: false,
             permission_mode: PermissionMode::Auto,
             answered_options: None,
             login_methods: Arc::new(SessionLoginDto {
@@ -4751,6 +4917,12 @@ impl RuntimeIncoming {
     /// sent and the result the daemon replies — the connection wraps it.
     async fn handle_permission(&mut self, params: &Value) -> Result<Value> {
         let requested_at = Instant::now();
+        // The choice is stored, synced and logged, and the model that judges
+        // it can be on another gateway. The learned key is made of the same
+        // text, so a stored row still matches.
+        let mut params = params.clone();
+        self.sink.hide_key(&mut params);
+        let params = &params;
         let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
         let mut payload = tagged(
             tool_payload(session_id.clone(), &params["toolCall"]),
@@ -5285,17 +5457,22 @@ async fn run_protocol(
         .ok()
         .map(|transcript| Arc::new(Mutex::new(transcript)));
     }
-    let mut options = pin_or_fall_back(
-        rpc,
-        &session_id,
-        setup.config_options,
-        &["model"],
-        &["model"],
-        "model",
-        &config.model,
-    )
-    .await;
-    if let Some(effort) = &config.effort {
+    let mut options = setup.config_options;
+    if !rpc.on_gateway {
+        options = pin_or_fall_back(
+            rpc,
+            &session_id,
+            options,
+            &["model"],
+            &["model"],
+            "model",
+            &config.model,
+        )
+        .await;
+    }
+    if let Some(effort) = &config.effort
+        && !rpc.on_gateway
+    {
         options = pin_or_fall_back(
             rpc,
             &session_id,
@@ -5646,7 +5823,7 @@ async fn apply_choice(
                         if let Some(held) =
                             state.choices.iter_mut().find(|held| held.id == choice.id)
                         {
-                            held.error = Some(format!("{error:#}"));
+                            held.error = Some(rpc.sink.without_key(format!("{error:#}")));
                         }
                     }
                 }
@@ -5993,7 +6170,7 @@ async fn pin_or_fall_back(
     let running = find_config_option(&options, categories, names)
         .and_then(current_value)
         .map(str::to_string);
-    let error = format!("{error:#}");
+    let error = rpc.sink.without_key(format!("{error:#}"));
     tracing::warn!(session = %rpc.sink.session_id, label, value, ?running, %error, "a pin did not land, running on the agent's own");
     rpc.sink
         .emit(
@@ -6323,7 +6500,7 @@ async fn set_offered_mode(
     let Some(error) = error else {
         return (options, true);
     };
-    let error = format!("{error:#}");
+    let error = rpc.sink.without_key(format!("{error:#}"));
     tracing::warn!(session = %rpc.sink.session_id, mode, %error, "the mode did not land, running in the agent's own mode");
     rpc.sink
         .emit(
@@ -7193,6 +7370,8 @@ async fn relay_bridge(
     session: String,
     effects: Arc<crate::acp_recovery::RelayEffects>,
     recovery: Option<crate::acp_recovery::RecoveryHistory>,
+    // The key of the AI gateway the agent runs on, which no log shows.
+    key: Option<String>,
 ) {
     use tokio::io::AsyncWriteExt;
     let (reader, mut writer) = tokio::io::split(stream);
@@ -7296,7 +7475,10 @@ async fn relay_bridge(
                         }
                         effects.track(&frame, &message)?;
                         writer.write_all(format!("{message}\n").as_bytes()).await?;
-                    } else { tracing::debug!(%session, "acp agent stderr: {data}"); }
+                    } else {
+                        let data = without_key(key.as_deref(), data.to_owned());
+                        tracing::debug!(%session, "acp agent stderr: {data}");
+                    }
                 }
             }
         }
@@ -7617,7 +7799,7 @@ mod tests {
             .unwrap();
             let server = &launch["mcpServers"][0];
             let mut command = tokio::process::Command::new("ignored");
-            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config));
+            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config), None);
             let content = command
                 .as_std()
                 .get_envs()
@@ -7650,7 +7832,7 @@ mod tests {
         }
 
         let mut command = tokio::process::Command::new("ignored");
-        apply_agent_launch_environment(&mut command, "stub", None);
+        apply_agent_launch_environment(&mut command, "stub", None, None);
         assert!(
             command
                 .as_std()
@@ -7862,6 +8044,7 @@ mod tests {
                     permission_mode: ariadne_core::PermissionMode::Auto,
                     orchestrated_goal: None,
                     default_mode: false,
+                    gateway: None,
                 })
                 .await
         });
@@ -8020,6 +8203,7 @@ mod tests {
             permission_mode: ariadne_core::PermissionMode::Ask,
             orchestrated_goal: None,
             default_mode: true,
+            gateway: None,
         })
         .unwrap();
         let read = |launch: &Value| {

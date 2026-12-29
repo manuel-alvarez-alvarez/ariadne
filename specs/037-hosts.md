@@ -335,6 +335,7 @@ picker, the Hosts screen and one stream per host — is spec
 126. The CLI refuses `models rank`, `models enable`, `models disable`,
     `dashboard set`, `dashboard rm`, `dashboard reset`,
     `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm`,
+    `ai-gateway coding ls|add|rm`,
     `ai-gateway default GATEWAY MODEL`, `ai-gateway default --clear` and
     `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
     them and syncs them (spec 014, rule 45).
@@ -355,6 +356,12 @@ picker, the Hosts screen and one stream per host — is spec
     that only the host has stays. The gateways go after the tunnel switch and
     before the AI permission settings. A host with no gateway route is a failed
     push whose reason says to update the host.
+145a. After the push of a gateway, the source reads `coding_models` in the
+    answer. Where it differs, it sends `PUT
+    /v1/ai-gateways/{name}/coding-models` with the list and `synced: true`. The
+    host stores the list with no read of its own gateway, because the address
+    can mean another machine there. A 404 from an older host skips this write,
+    and the other pushes continue.
 146. The source sends `PUT /v1/decision-model` after the gateway pushes on
     initial sync, and sends the current pair on `decision_model_updated`.
     The digest covers the pair and the clear value (041, rule 33).
@@ -956,17 +963,17 @@ picker, the Hosts screen and one stream per host — is spec
 115. `HostPressureDto` gives `cpu`, `load`, `memory`, `swap` and `disk`, each
      `ok`, `warn` or `hold`, and `level`, the worst of them. A CPU hold starts
      when the mean `cpu_percent` of the samples of the last 30 seconds reaches
-     its hold level. Those samples must cover 30 seconds, and be more than
-     one. A sample covers the time since the sample before it. So one high
-     sample among low ones starts no hold, and neither do the first samples
-     of a daemon. Each other hold starts on one sample, and `warn` follows the
-     latest sample. A metric at `hold`
-     stays at `hold` until it has been below its hold level for
+     its hold level. Those samples must cover 30 seconds, and be more than one.
+     A sample covers the time since the sample before it. The first sample of a
+     daemon covers 5 seconds, one sample interval. So one high sample among low
+     ones starts no hold, and neither do the first samples of a daemon. Each
+     other hold starts on one sample, and `warn` follows the latest sample. A
+     metric at `hold` stays at `hold` until it has been below its hold level for
      `Timeouts::host_hold_settle` (60 seconds). A return to its hold level
-     starts that wait again, for the CPU too: the latest sample decides, not
-     the mean. The daemon logs each start and each lift of a hold, with the
-     settings key of the metric, its value and its hold level. The value of a
-     CPU start is the mean.
+     starts that wait again, for the CPU too: the latest sample decides, not the
+     mean. The daemon logs each start and each lift of a hold, with the settings
+     key of the metric, its value and its hold level. The value of a CPU start
+     is the mean.
 116. `HostDto.stats` and `HostDto.pressure` are what the host reported last:
      for `local` the latest sample, and for another host the `stats` and
      `pressure` of its last good health answer (rule 30). Both are null for
@@ -1136,6 +1143,7 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
   The CPU mean: `host_load::tests::a_cpu_hold_starts_on_the_mean_of_30_seconds_not_on_one_sample`
+  `::uneven_samples_cover_30_seconds_by_their_own_intervals`
   and `::a_sample_after_a_gap_starts_no_cpu_hold`.
   The log: `host_load::tests::each_start_and_lift_of_a_hold_is_logged_with_its_metric_and_value`.
 - Rule 147: `host_load::tests::the_default_agent_limit_is_half_of_the_cores_and_at_least_2`,
@@ -1708,6 +1716,8 @@ picker, the Hosts screen and one stream per host — is spec
   and `::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 145: `host_sync.rs::ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones`
   and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
+- Rule 145a: `host_sync.rs::the_coding_models_reach_the_host_and_the_digest_repairs_their_drift`
+  and `::a_host_that_lacks_the_coding_models_route_takes_the_other_settings`.
 - Rule 125: the host opens its own channel and registers its own hook and secret,
   and the payload holds the switch alone
   (`tunnel.rs::a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook`).

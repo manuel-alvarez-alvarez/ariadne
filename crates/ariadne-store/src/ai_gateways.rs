@@ -7,6 +7,9 @@ pub struct StoredAiGateway {
     /// With no trailing slash.
     pub base_url: String,
     pub api_key: Option<String>,
+    /// The models the user selected as coding models, in order.
+    #[sqlx(json)]
+    pub coding_models: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -50,8 +53,9 @@ impl Store {
             })
     }
 
-    /// Write the whole row, and add it where it is absent. `None` keeps the
-    /// stored key, and an empty key clears it.
+    /// Write the address and the key, and add the row where it is absent.
+    /// `None` keeps the stored key, and an empty key clears it. The coding
+    /// models stay.
     pub async fn update_ai_gateway(
         &self,
         name: &str,
@@ -66,6 +70,23 @@ impl Store {
             .bind(&ts)
             .fetch_one(self.w())
             .await?)
+    }
+
+    /// Replace the coding models of a gateway, in this order.
+    pub async fn set_ai_gateway_coding_models(
+        &self,
+        name: &str,
+        models: &[String],
+    ) -> Result<StoredAiGateway> {
+        sqlx::query_as(
+            "UPDATE ai_gateways SET coding_models=?, updated_at=? WHERE name=? RETURNING *",
+        )
+        .bind(serde_json::json!(models).to_string())
+        .bind(now())
+        .bind(name)
+        .fetch_optional(self.w())
+        .await?
+        .ok_or_else(|| not_found("AI gateway", name))
     }
 
     /// Remove a gateway, and answer the row that is gone.

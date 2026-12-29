@@ -393,8 +393,8 @@ Out: the daemon endpoints themselves (012).
     the seat a session holds as a badge, the goal it is under and the task
     under that, each of which narrows the table to its sessions when picked —
     the agent, the age and the tokens. It reads `GET /v1/sessions` whole,
-    ended sessions included, and every row shows its working directory under
-    its title. A filter bar above the table narrows the listing by agent —
+    ended sessions included, and every row shows its short id and its working
+    directory under its title. A filter bar above the table narrows the listing by agent —
     the registry of `GET /v1/acp-agents` — status, seat, directory, a since
     day, an until day, and a search over the titles; `?goal=` and `?task=`
     narrow it further, as a chip above the table. The search leads the bar,
@@ -776,8 +776,8 @@ Out: the daemon endpoints themselves (012).
     on any of them, the configs first in the daemons' order. 043 rule 50 says
     which agents have no tab. A tab is every
     selected host at once, with no switcher chip per host, and `local` is read
-    beside the selected hosts, since it owns the flags, the rank and the switch
-    of every agent (037). Each tab holds the agent's extra flags and the
+    beside the selected hosts, since it owns the flags, the rank and the
+    availability of every model (037). Each tab holds the agent's extra flags and the
     models of the catalog whose `agent_id` is that agent, one row for each
     model `id`. The flags shown are `local`'s where it lists the agent, else
     the first selected host's, and a Skeleton stands for them, and disables
@@ -813,8 +813,8 @@ Out: the daemon endpoints themselves (012).
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
     does. Until `local`'s catalog answers, a row shows a Skeleton for both, is
-    not muted for a switch that is off, and the Rank and Available filters are
-    disabled (rule 113). An Efforts column lists the efforts of every host that offers the
+    not muted for a model that is off, offers no row menu, and the Rank and
+    Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
@@ -839,13 +839,15 @@ Out: the daemon endpoints themselves (012).
     Rank control (Flagship, Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
     off for Available, and Clear. The bar writes one
     `PUT /v1/models/batch` to `local` with an entry for each selected model in
-    row order: `rank` as its lowercase word or `null`, or `enabled`. A single
-    row's switch and rank write `PUT /v1/models/enabled` and
-    `PUT /v1/models/rank` to `local` the same way, for a model only a remote
-    host offers too. Each answer is written into the cached model list of every
+    row order: `rank` as its lowercase word or `null`, or `enabled`. Rank
+    and Available show the saved values. A row menu offers Turn on or Turn
+    off and a Rank submenu. The submenu shows each rank's meaning, Unranked
+    and a check on the current rank. The menu writes `PUT /v1/models/enabled`
+    and `PUT /v1/models/rank` to `local`, including for a model only a remote
+    host offers. Each answer is written into the cached model list of every
     host read, so a control does not flicker back, and only `local`'s list is
     refetched. An outcome is toasted, and a refusal is toasted with the
-    daemon's message, `409` for a switch that would leave no model on
+    daemon's message, `409` for a Turn off that would leave no model on
     included, and leaves the selection as it was.
     Tests in `ui/src/features/agents/agents-hosts.test.tsx`:
     “makes one tab and one row of an agent and a model two hosts share, with no switcher chips”,
@@ -894,6 +896,11 @@ Out: the daemon endpoints themselves (012).
     page over a batch in `ui/src/features/agents/agents-page.test.tsx`:
     “turns the selected models off through one batch write, and shows the answer in the rows” and
     “says the daemon's refusal of a batch, and leaves the rows selected”.
+30f. A gateway row is a model with a `gateway`. Its rank is fixed. A bulk
+     rank leaves gateway rows out of its batch, and the Rank control of the bulk
+     bar is disabled where only gateway rows are selected. The bar then says
+     that the rank of a gateway model stays local. Turn on and Turn off still
+     write every selected row.
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
@@ -905,18 +912,24 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
-33. Beside each model's switch, a picker shows its `rank` from `GET
-    /v1/models`: `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
-    is `null`. Picking one of the five, or Unranked to clear it, sends `PUT
+33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
+    `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
+    is `null`.
+    The Available cell beside it shows a badge. The Rank submenu of the row
+    menu marks the current rank. A pick of one of the five there, or of
+    Unranked to clear it, sends `PUT
     /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
-    `:` and, for opencode's, `/`. The picker's own list says what each rank
+    `:` and, for opencode's, `/`. The submenu says what each rank
     means, in one line apiece: the orchestrator staffs the smallest ranked
     model a task earns, with `local` off that ladder — staffed only where a
     task names it — and an unranked model still usable. A write patches the
-    row from the daemon's answer through the same `models` query key a switch
-    write uses, and a refusal is toasted rather than swallowed, springing the
-    picker back to what the daemon still says.
+    row from the daemon's answer through the same `models` query key that Turn on
+    and Turn off use, and a refusal is toasted rather than swallowed, and the
+    cell keeps what the daemon still says.
+33a. The Rank cell of a gateway row shows `local`. Its menu has a disabled
+     Rank item with the reason "A gateway model is always local", in place of
+     the submenu.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
     the enabled switch, and "Test a request" as an icon-only button,
@@ -954,8 +967,8 @@ Out: the daemon endpoints themselves (012).
     moment it is made, there is no Save button, and a handle sends once, on
     release, never on every drag step — and a refusal is toasted with the
     daemon's own message and puts the control back to the row the daemon
-    still holds, the same as the agents screen's flag editor and rank
-    picker. The `ai_permissions_updated` event (012, 022) patches the same
+    still holds, the same as the agents screen's flag editor and Rank
+    submenu. The `ai_permissions_updated` event (012, 022) patches the same
     query key any of those writes does, since the row has no list beside it. An
     AI gateway event reads the status again, since its state is what the
     gateway answers
@@ -975,8 +988,8 @@ Out: the daemon endpoints themselves (012).
     daemon's own CLI-flavoured words.
 35. The Permissions screen's Learned tab lists every learned approval
     (`GET /v1/permissions/learned`, filtered by `?repository=` when the URL
-    carries one), its actions column pinned to the trailing edge the way
-    `models/model-table.tsx`'s Available column is: the repository by its
+    carries one), its actions column pinned to the trailing edge (rule 138):
+    the repository by its
     folder name — the last path segment, a `title` of the full path on the
     cell — the tool name and the kind each cut with an ellipsis and a `title`
     of the full value, a Request column after Kind reading the `command` of a
@@ -996,15 +1009,11 @@ Out: the daemon endpoints themselves (012).
     than the trigger's own width, and a `?repository=` id the registry does
     not carry still shows a readable label instead of an empty trigger. A
     filtered empty state offers Clear filter, which drops `?repository=`. The
-    tab shows no row count above the table. Add
-    approval opens a form for the repository, the tool name and the kind
-    (`POST /v1/permissions/learned`), whose own repository picker follows the
-    same folder-name-with-path convention; each row's Edit changes the tool
-    name and the kind (`PUT .../{id}`) and Delete removes it
-    (`DELETE .../{id}`) after a confirm naming the repository's folder and the
-    row's own request rather than only the tool name, and a refusal from any
-    of the three is toasted with the daemon's own message rather than held on
-    the dialog. A row opens a detail panel with every field, the repository's
+    tab shows no row count above the table. The row menu's Open shows the
+    detail, and its Remove removes the row (`DELETE .../{id}`) after a confirm
+    naming the repository's folder and the row's own request rather than only
+    the tool name. A refusal is toasted with the daemon's own message rather
+    than held on the dialog. A row opens a detail panel with every field, the repository's
     full path as a `title` on its cut fact, its level, family, normalized key,
     risk tags and scope, the stored `tool_call` and
     `options` pretty-printed for a console row (a manual row says none was
@@ -1429,11 +1438,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 52. The Hosts screen, at `#/hosts` and titled "Hosts", lists each host's `name`,
     `kind`, `status`, `endpoint` and `error`, the facts `ariadne host ls`
     prints, live through `host_updated`. Hosts come from setup or the settings daemon's `config.toml`. It stays with `local` alone.
-    Each named host's row has a reconnect button, named "Reconnect" and the
-    host name, in each status. A click sends `POST /v1/hosts/{name}/reconnect`
-    to the settings daemon and the button is disabled while that request
-    runs. A request that fails shows its error in a toast. The row shows each
-    new status through `host_updated`. `local` has no button. The Status
+    Each named host's row menu offers **Reconnect** in each status. It sends
+    `POST /v1/hosts/{name}/reconnect` to the settings daemon and is disabled
+    while the request runs. A request that fails shows its error in a toast.
+    The row shows each new status through `host_updated`. The Status
     column shows the app's reach of the host, in the words of rule 55, and
     the Error column its reason. For a host that the app reaches, the Error
     column shows `error`, else `sync.error`: the last failure of the sync, or
@@ -1445,16 +1453,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     A Sync column, after Status, shows the state line of rule 55
     (`HostSyncState`) for each named host, live through `host_updated`. The
     row of `local` and the row of a saved setup show "-".
-    Each named host's row has a "Sync now" button, named "Sync now" and the
-    host name. A click sends `POST /v1/hosts/{name}/sync`, with no body, to
-    the settings daemon, which starts a full sync (037). The button shows
-    progress and is disabled while that request runs. A request that fails
-    shows its error in a toast. While the host's `status` is not `ready`, the
-    button is disabled and its tooltip and description say "Sync now needs a
-    ready host." with the status; it stays focusable. `local` has no button.
-    Each host row, `local` included, has a "View logs" button, named "View
-    logs of" and the host name. It opens the daemon logs drawer (rule 71)
-    with that host picked.
+    The menu's **Sync now** sends `POST /v1/hosts/{name}/sync`, with no body,
+    to the settings daemon, which starts a full sync (037). The menu trigger
+    shows progress and the item is disabled while the request runs. A request
+    that fails shows its error in a toast. While the host's status is anything
+    other than `ready`, the item is disabled and says "Sync now needs a
+    ready host." with the status. **View logs** opens the daemon logs drawer
+    (rule 71) with the row's host picked, including `local`.
     The actions column stays at the table's trailing edge, so every row action
     is in view in the narrowest window while the other columns scroll.
     The screen reads the hosts of `local` only, so the header host picker
@@ -1597,7 +1602,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     stale. `session_created` and `session_updated` patch the row into every
     cached sessions list it belongs in, newest activity first, and refetch
     none of them. A list whose read is still under way is refetched instead.
-    The
+    `task_updated` writes the task into each cached task list whose `goal`
+    and `status` filters hold it, in id order, and takes it out of each one
+    whose filter it left. It reads no task list for that. A list in a read, or
+    marked stale, is read again instead. A read that a screen waits for is not
+    cancelled: it lands, and one more read follows it for all the events that
+    arrived in it. The
     connection banner and status stay about `local`; a named host's state is
     its row in the host picker.
 54. Every query key starts with its host: `[host, entity, "list" | "detail",
@@ -1748,7 +1758,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     pending permission shows no button and keeps the console link. The
     trajectory is read again after each change of the host's attention list.
     The board, the popover and the drawer show the same buttons
-    (`ui/src/features/goals/attention-permissions.test.tsx::draws the same buttons in the popover and in the drawer`). An attention
+    (`ui/src/features/goals/attention-permissions.test.tsx::draws the same buttons in the popover and in the drawer`). Attention
+    items, their loading state and their errors come from each host's
+    `GET /v1/attention` alone. They read no goal, task or session list, so a
+    screen that shows no task list reads none
+    (`ui/src/components/app-shell.test.tsx::reads no task, goal or session list on a screen that shows none`).
+    Retry reads again each attention list that failed or is incomplete
+    (`ui/src/features/goals/attention-header.test.tsx::shows a failed attention read with a Retry that reads it again`,
+    `::reads an incomplete attention list again on Retry`). An attention
     error of one host follows rule 75: it names that host and has Retry; the items of the other
     hosts stay and their toasts continue. The first answer of a host raises no
     toast, also for a host that answers late, becomes listed, or comes back: a
@@ -1843,7 +1860,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     flags are not `local`'s yet (rule 65); the ACP status of rule 30a shows
     discovery, not sync.
     While a selected host's models load, the table keeps the rows that arrived
-    and appends a loading row, or shows loading rows alone while none has
+    and appends loading rows, or shows loading rows alone while none has
     arrived, and says "No models" only once every host answered none. If they
     failed and no row is left, the table shows each error with the host name and
     Retry. A tab count waits until every selected host has answered, and the
@@ -3473,26 +3490,49 @@ content blocks that are not text.
        editor. A deleted file opens its diff. An unchanged file opens its
        contents from `GET …/files?path=`, highlighted by its extension with
        `CodeBlock` and `languageForPath`. A binary or a truncated file says
-       so and shows no text. Wrap, Raw and Expand stay: Raw shows the whole
-       diff exactly as the daemon sent it, with no tree, and Expand lifts the
+       so and shows no text. The toolbar has Wrap and Expand, and no Raw
+       toggle: the browser never reads the whole diff. Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
        picked. The dialog has the size of the expanded console, whatever the
        length of the file, so a move between files does not resize it. A
        request with no changed file shows the empty state and cannot be
        expanded.
+     - A changed file of more than 3000 lines says so, and shows its diff as
+       plain text behind its "Show anyway" button. Text that the parser
+       cannot read as a file diff shows as plain text above the file. A
+       response with such text and no hunk shows whole.
+     - The diff editor draws the rows of the hunks as git wrote them, also
+       among repeated lines, and compares the two sides no second time. So
+       each line that a hunk holds has one row, on its side, with its number.
+       The deleted lines at the end of a hunk stand above the next header.
+     - A card of the app can stand between two lines of a diff, above or below
+       its line. It stays in view under a sideways scroll, as wide as the part
+       of the diff that shows. A card of a deleted line stands between that
+       line and the one beside it, also inside a run of deleted lines, and
+       each number stays beside its line. A side of one blank line is a side.
+       A card that arrives late does not move the lines that the reader
+       reads. The cards of a file whose diff
+       does not show their line, or that has no diff, stand above the file.
+       Rules 133 and 139 draw such cards.
      - The file on show stays on show when the toggle changes, and a change
-       that empties leaves Raw and keeps the expanded dialog open with its
+       that empties keeps the expanded dialog open with its
        Collapse button. Another task or request opens in its own default view.
      - The browser opens a path at a line range on a side when a caller asks,
        marks the range and scrolls it into view: the diff editor marks the
        lines of the new or the old side, and a file's contents tint the
        lines. A new ask opens the file again, the same range of it included.
-       The walkthrough of rule 133 uses this hook.
+       The steps of rule 133 use this hook, with a card to scroll to.
      - With a `409` from the daemon, a task shows the daemon's own words, the
        empty state of a branch that does not exist yet. A pull request shows
-       that the change shows while a review or babysit session runs, with the
-       panel's Start review action beside it, and reads nothing for a request
-       Ariadne holds no row of. Until the tree answers, a Skeleton shows.
+       "The repository holds no commit of this request", with the panel's
+       Start review action beside it:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.
+       Any other refusal, as the range error of 029 rule 12, shows the daemon's reason with a retry:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::shows the daemon's reason for a range it cannot tell, not that no commit is held`.
+       The browser reads nothing for a request Ariadne holds no row of, and
+       says that the change shows after a review or babysit session starts:
+       `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads no change of a request Ariadne does not work on, and says why`.
+       Until the tree answers, a Skeleton shows.
      - `task_branch_updated` and a `task_updated` that carries a transition
        refresh the tree, the open file's diff and the files read of a task.
      - A pull request reads its tree, stat, diff and files again when its tab
@@ -3509,38 +3549,43 @@ content blocks that are not text.
        `POST /v1/pull-requests/{id}/explanations` on the panel's host. A
        Skeleton stands in for it until the explanation is read. A refused start
        shows the daemon's sentence.
-     - While an explanation runs, the action is disabled. The walkthrough pane
-       says that the change is being explained, and links the panel of the
-       explainer's session.
+     - While an explanation runs, the action is disabled. A notice under the
+       toolbar says that the change is being explained, and links the panel of
+       the explainer's session.
      - The browser reads `GET …/explanation` under `tasks.explanation` or
        `pullRequests.explanation`, under the subject's detail key. A `404`
-       means no explanation, and no pane shows. `explanation_updated` writes
+       means no explanation, and no notice shows. `explanation_updated` writes
        the event's explanation into that key with no refetch. A read under way
        is started again instead. A failed read shows its error with a retry.
-     - The pane stands beside the browser where the panel is at least 48rem
-       wide, and in the expanded view. It stands above the browser otherwise.
-     - For a `done` explanation, the pane lists its steps in order: the title,
-       the body through `Markdown`, and the anchors. A step opens the file of
-       its first anchor at its lines, on its side, through the open-at-range
-       hook of rule 132. An anchor opens its own file and lines. Previous and
-       Next move from step to step, and stop at each end.
+     - No pane holds the steps. Each step of a `done` explanation is a card
+       above the first line of each of its anchors, in the diff of that file.
+       The card has the title, and the body through `Markdown`. An anchor on a
+       line that the diff does not show, or in a file with no diff, shows its
+       card above the file, one for each step. A step with no anchor in the
+       tree shows above the file on show while the step bar is on it.
+     - A step bar in the toolbar shows the position, as "Step 2 of 7", or the
+       count of the steps before the first. Previous and Next open the file of
+       the first anchor of the step, mark its lines and scroll to its card.
+       They stop at each end.
      - An anchor or a reference that names the old path of a renamed file opens
        the renamed file.
      - An inline `path:line` or `path:first-last` in a body opens that file at
        those lines, where the path is in the tree. Other text stays text.
      - A `failed` explanation shows its reason and offers Explain again.
-     - Where `head_sha` is not the head that the tree answers, the pane says
+     - Where `head_sha` is not the head that the tree answers, the notice says
        that the change moved, and offers Explain again. A running explanation
        offers no second start.
 
 134. The AI Gateways models table reads the default decision model from
-     `local` when a gateway opens (042, rule 28). A Skeleton stands in for
-     the decision model actions while the read is pending. A decision model
-     has a **Set as default** action. The row matching both selection fields
-     shows a `default` badge and **Clear default**, even if its model type
-     changes. Unselected models of other types have no action. The actions
+     `local` when a gateway opens (042, rule 28). Each row opens its detail
+     by pointer, Enter, Space or its first menu item, **Open**. Once the
+     selection loads, a decision model offers **Set as default**. The row
+     matching both selection fields shows a `default` badge and **Clear
+     default**, even if its model type changes. The default actions
      write the pair or two nulls to `local`. The desktop updates the selection
      on `decision_model_updated` (042, rule 30).
+134a. The same table, by its row menu, selects the coding models of a gateway (042, rules 25a
+      and 25b).
 135. A finished compaction with a summary opens it from its line. The line
     keeps its text, `Compacted the context`, and `aria-expanded` opens the
     summary under it. The line is a row that opens a block, as rule 112a
@@ -3574,7 +3619,6 @@ content blocks that are not text.
       that it asked a question. It does so on each tab of the session.
     - The attention list shows the console item of 031 rule 11b, with a link to
       the console.
-
 138. Application tables use the shared `DataTable` for the rounded border,
     small muted column headings, base text size, cell spacing, top alignment,
     row hover, and loading, empty and error states. Screens supply the columns
@@ -3595,8 +3639,54 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
+    - Hosts, AI Gateways and gateway models scroll sideways with the menu
+      pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
+      now, View logs, Edit and Remove where applicable. Saved setups and
+      updates offer their Continue action and, for a stopped setup, Discard
+      setup. A gateway menu offers Show models or Hide models, Edit and Remove.
+      The models open in a table below the gateway's row. When the first read
+      of the hosts fails, the Hosts table says "Could not load the hosts" with
+      the reason and a Retry, and keeps the row of `local` and the saved
+      setups. Rows that mount do not read the hosts again after that failure.
+      When a later read fails, it shows the refresh warning of rule 20.
+    - Repositories, Learned permissions and agent models also scroll sideways
+      with their menus pinned. Repository menus offer Edit and Remove. Learned
+      permission menus offer Open and Remove. A pointer click, Enter or Space
+      on a learned permission row still opens its detail. The model checkboxes
+      and bulk controls keep their places (rule 30d–30e).
+    - The Sessions screen and the sessions table of a panel scroll sideways
+      with their menus pinned. A session menu offers **Open**, the copy and
+      console entries of the session, Switch, then Resume or Kill. Switch,
+      Resume and Kill show under the conditions of the session panel, and act
+      on the host of the session. Switch waits for the goal status, which the
+      first menu opening loads. Kill asks for confirmation. Its dialog stays
+      open with its progress or its error when a filter hides the row. The
+      session id is plain text, whole in its title. A click, Enter or Space on
+      a row opens the session. Closing a panel opened from the menu returns
+      focus to the trigger.
 
-139. The app has no more than 2 slow reads of one host in flight at a time.
+139. Review comments. The worktree browser of rule 132 shows the forge comments
+    of its change, the same for a task and for a pull request.
+    - A request shows the comments of `GET /v1/pull-requests/{id}/comments`. A
+      task shows those of the request it opened, which
+      `GET /v1/pull-requests?task=` names. A task with no request shows none.
+    - The key is `pullRequests.comments`, which is not under the detail key:
+      each read asks the forge, and each move of a session refreshes the
+      detail. `pull_requests_changed` reads the comments again.
+    - Each thread is a card below its line. Each comment has its author, its
+      time and its body through `Markdown`, the oldest first. The line is of
+      the `side` of the comment (026 rule 10). With no side, it is of the new
+      one, and of the old one in a deleted file.
+    - A resolved thread shows collapsed, and opens on a click.
+    - A thread with a path and no shown line stands above its file. An
+      `outdated` thread stands there too, and names the line it was written
+      on. A comment with no path, or on a path that the tree does not have,
+      does not show.
+    - A comment has no reply action and no resolve action.
+    - A Skeleton shows in the toolbar until the comments are read. A failed
+      read shows its error with a retry.
+
+140. The app has no more than 2 slow reads of one host in flight at a time.
     The webview opens at most 6 connections to a host, and each stream holds
     one, so a fast read always finds a free one. A slow read reaches `git` or
     the forge, or reads a full list. `ui/src/api/slow-reads.ts` alone names
@@ -3604,7 +3694,8 @@ content blocks that are not text.
     - full lists: `/v1/goals`, `/v1/sessions` (each page) and `/v1/tasks`;
     - `git`: `diff`, `files` and `tree` of a task and of a pull request, and
       `/v1/sessions/{id}/console/files`;
-    - forge: `/v1/repositories/{id}/issues` and
+    - forge: `/v1/pull-requests/{id}/comments`,
+      `/v1/repositories/{id}/issues` and
       `/v1/repositories/{id}/pull-requests/{number}`.
 
     Only a `GET` counts. The other slow reads wait, and start in the order
@@ -3615,12 +3706,40 @@ content blocks that are not text.
 
 ## Acceptance criteria
 
-- Rule 139: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
+- Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
   `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
   `::frees the place of a read that fails`, `::drops a read that is cancelled while it waits`,
-  `::frees the place of a read that is cancelled in flight` and
-  `::never sends %s whose query is cancelled while it waits`.
+  `::frees the place of a read that is cancelled in flight`,
+  `::never sends %s whose query is cancelled while it waits` and
+  `::never sends the review comments that close while they wait`.
+- Rule 139, the threads:
+  `ui/src/features/tasks/review-threads.test.tsx::shows a thread of $of below its line, with each comment in order`,
+  `::shows none for a task with no request, and asks the forge nothing`,
+  `::shows a resolved thread collapsed, and opens it on a click`,
+  `::lists a comment with no shown line above its file, and none that is on no file`,
+  `::shows a thread of a deleted file below its line`,
+  `::shows a thread of line 11 of the $side side below that line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
+  `ui/src/features/tasks/review-threads.test.tsx::lists an outdated thread above its file, though the diff shows a line of its number`,
+  `::keeps a resolved thread open when a newer comment arrives`.
+- Rule 139, the read:
+  `ui/src/features/tasks/review-threads.test.tsx::says why the comments could not be read, and reads them again`,
+  `ui/src/events/dispatch.test.ts::reads the forge comments again on pull_requests_changed, and not for each move of a session`.
 - Rule 138:
+  `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
+  `::keeps the hosts it read under a warning when a refresh fails`,
+  `ui/src/components/data-table.browser.test.tsx::draws the pinned cell of a selected row in the color of the row`,
+  `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
+  `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
+  `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
+  `::keeps the confirmed Kill and its error visible when the live row disappears`,
+  `::resumes an ended session on the host of the panel list and offers no Switch for a cancelled goal`,
+  `ui/src/features/sessions/sessions-tables.browser.test.tsx::pins the row menu of %s while it scrolls sideways`,
+  `::returns focus to the row menu from a session panel opened by %s with the %s`,
+  `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
+  `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
+  `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -3643,6 +3762,13 @@ content blocks that are not text.
   `::draws the picture in the summary of a compaction, with no text section`,
   and `::shows no summary for a compaction that has none, as before`.
 
+- Rules 30f and 33a, in `ui/src/features/models/model-table.test.tsx`:
+  `shows the rank local on a locked control, with the reason`,
+  `leaves gateway rows out of a bulk rank edit` and
+  `offers no bulk rank for gateway rows alone, and keeps their switch`.
+
+- Rule 134a: the criteria of 042, rules 25a and 25b.
+
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
   and `::updates the matching gateway row when decision_model_updated arrives`.
@@ -3654,20 +3780,26 @@ content blocks that are not text.
   `::shows a skeleton in place of the action until the explanation is read`.
 - Rule 133, the read and the event:
   `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
-  `::shows no pane for a change with no explanation`,
+  `::shows neither a notice nor a step bar for a change with no explanation`,
   `ui/src/events/dispatch.test.ts::patches the explanation of a %s with no refetch`,
   `::reads again an explanation whose read is under way, which would undo the patch`.
-- Rule 133, the pane and its place:
-  `ui/src/features/tasks/walkthrough.test.tsx::lists each step with its title, its Markdown body and its anchors`,
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::stands the walkthrough $place the browser at $width px`.
+- Rule 133, the cards and their place:
+  `ui/src/features/tasks/walkthrough.test.tsx::shows a step of $of as a card above its first line, with no pane of steps`,
+  `::shows the card of a step at each of its anchors`,
+  `::shows the card above the file for a line the diff leaves out and a file with no diff`,
+  `::shows a step of no file above the file on show while the bar is on it`,
+  `::moves to a step on the one blank line that replaced the text of a file`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::shows no walkthrough around the browser, in the panel and in the expanded view`,
+  `::puts the card of a line that no hunk holds above the file, and brings it into view`,
+  `::puts a card between two deleted lines, each beside its number, with wrap $wrap`.
 - Rule 133, the navigation:
-  `ui/src/features/tasks/walkthrough.test.tsx::opens the first anchor of a step at its lines, and a renamed file by its old path`,
-  `::moves from step to step with Previous and Next, stopping at each end`,
-  `::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
+  `ui/src/features/tasks/walkthrough.test.tsx::moves from step to step with Previous and Next, stopping at each end`,
+  `::counts one step in the singular`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the card of each step to the top of the box that scrolls`,
+  `ui/src/features/tasks/walkthrough.test.tsx::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
 - Rule 133, the failed and the stale states:
   `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and explains again`,
-  `::says the change moved where the head is not the one explained, and explains again`,
-  `::shows neither a notice nor a pane it has no reason for`.
+  `::says the change moved where the head is not the one explained, and explains again`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
@@ -4135,8 +4267,8 @@ content blocks that are not text.
   The webview's `img-src` allows `'self'`, `blob:`, and
   `https://cdn.agentclientprotocol.com` and no other host
   (`ui/src/lib/tauri-config.test.ts::lets images load from the app, proxied blobs, and the ACP registry CDN alone`).
-- Each model has a switch, and the screen says why where the daemon refuses
-  one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
+- Each model's row menu turns it on or off, and the screen says why where the
+  daemon refuses (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of
   011 read from the surface that acts on it.
 - Refresh calls the hosts first and then `local`, and shows the ranks of
@@ -4161,14 +4293,14 @@ content blocks that are not text.
   endpoint once, and reloads the configs, the ACP agents and the models`,
   `::shows a pending state while the call is running`,
   `::shows an error on a failed call, and keeps the screen as it was`).
-- Each model's rank picker shows its rank or Unranked, names what each of the
-  ranks means in its own list, sends each pick as its lowercase word and
+- Each model’s Rank cell shows its rank or Unranked, names what each of the
+  ranks means in the Rank submenu, sends each pick as its lowercase word and
   a clear as `null` with the model's id in the body, refreshes through the
   models query key, and the screen says why where the daemon refuses a change
   (`ui/src/features/agents/agents-page.test.tsx::shows the rank of a ranked
   model, and an unranked model as unranked`,
-  `::says what each rank means, in the picker's own list`,
-  `::sends each rank as its lowercase word, with the id in the body`,
+  `::says what each rank means, in the Rank submenu`,
+  `::sends %s as its lowercase word, with the id in the body`,
   `::sends null to clear a rank back to unranked`,
   `::refreshes the catalog through the models query key after a change`,
   `::says why, where the daemon refuses to rank a model`).
@@ -4712,12 +4844,36 @@ content blocks that are not text.
   `::says a truncated file is too large and shows no text`,
   `ui/src/lib/highlight.test.ts::names the language of a file by its path`).
 - It shows the changed files by default and the whole tree on a toggle, and
-  Raw shows the whole diff with no tree
+  has no Raw toggle
   (`ui/src/features/tasks/worktree-browser.test.tsx::shows the changed files by default and the whole tree on a toggle`,
-  `::shows the whole diff exactly as sent behind Raw, with no tree`,
+  `::has no Raw toggle, and never reads the whole diff`,
   `::keeps an open unchanged file on show when the toggle goes back to Changed only`,
-  `::leaves Raw when the change empties, and shows its empty state`,
+  `::shows its empty state when the change empties`,
   `::opens another task in its own default view`).
+- A file of more than 3000 lines and text that is no file diff show as plain
+  text
+  (`ui/src/features/tasks/worktree-browser.test.tsx::holds back a file of more than 3000 lines, and shows it as plain text on Show anyway`,
+  `::shows text that is no file diff as plain text, above the file where there is one`,
+  `::shows a response of $what as plain text, whole`,
+  `::shows the text after a hunk that is no part of it, above the lines of the file`).
+- The diff editor draws the rows that git wrote, each with its number
+  (`ui/src/features/tasks/diff-editor.test.tsx::draws the rows of the hunks among repeated lines, with each block at its own`,
+  `::draws the deleted lines at the end of a hunk above the header of the next one`,
+  `::draws each hunk of deleted lines alone under its own header`,
+  `::keeps one row for each line that ends in a carriage return`,
+  `::marks what changed within the lines of one change`,
+  `::numbers both sides, and leaves the added lines out of the old one`).
+- A card stands at its line of the diff, as wide as the part that shows, and a
+  new one leaves the editor and the reader's place as they are
+  (`ui/src/features/tasks/diff-editor.test.tsx::draws a block above or below its line, on either side, and under the header of its hunk`,
+  `::draws a block between two lines of a deleted file`,
+  `::takes new blocks in the editor it has`,
+  `::moves and removes the blocks among deleted lines, and leaves the lines`,
+  `::draws a block at a deleted line with nothing after it`,
+  `::keeps both sides of a change to or from one blank line`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::puts a step and a thread at the deleted line of the hunk among repeated lines`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the reader's place when a comment arrives late $where`,
+  `::keeps a card as wide as the diff that shows, at $width px with wrap $wrap`).
 - It opens a path at a line range on a side, marks it and scrolls it into
   view in the box that scrolls, and opens again for a new ask
   (`ui/src/features/tasks/worktree-browser.test.tsx::opens a changed file at a line range of the new side and marks it`,
@@ -4759,24 +4915,23 @@ content blocks that are not text.
   `::reads the tree, stat, diff and files again when the %s moves`,
   `::reads the change again when its tab opens again`).
 - The expanded diff carries the tree beside the file, with the filter, each
-  file's counts and the Previous and Next buttons, keeps the file picked, offers no tree in the
-  raw view, and one that becomes empty while expanded stays in the dialog
+  file's counts and the Previous and Next buttons, keeps the file picked, and one that becomes empty while expanded stays in the dialog
   with its empty state and no tree; nothing is marked as viewed
   (`ui/src/features/tasks/task-diff.test.tsx::filters the expanded diff's tree by name and shows each file's counts`,
   `::keeps the picked file when the diff moves into the expanded view`,
   `::steps to the next file, wrapping to the first from the last`,
   `::steps to the previous file, wrapping to the last from the start`,
-  `::offers no tree in the raw view`,
   `::shows the empty state without a tree when the open expanded diff becomes empty`,
   `::shows the tree beside the file in the compact view too`).
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request,
-  says the change shows while a session runs with Start review beside it,
-  and reads nothing for a request Ariadne holds no row of
+- The pull request panel's Changes tab mounts the browser on the request. On
+  a `409` it says that the repository holds no commit of the request, with Start
+  review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
-  `::says the change shows while a session runs, with Start review beside it`,
+  `::says that the repository holds no commit of the request, with Start review beside it`,
+  `::shows the daemon's reason for a range it cannot tell, not that no commit is held`,
   `::reads no change of a request Ariadne does not work on, and says why`).
 - The Terminal setting starts what the user picked and nothing else, with each
   argument whole
@@ -4914,11 +5069,11 @@ content blocks that are not text.
   narrowest window and the narrowest board
   (`ui/src/features/hosts/hosts-page.browser.test.tsx::keeps every row action in view and usable at the narrowest window`,
   `::keeps every row action in view and usable at the narrowest board`);
-  each named host has a reconnect button in its Hosts row, and `local` has
+  each named host has Reconnect in its Hosts row menu, and `local` has
   none
   (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,
   `::shows the error of a reconnect that fails`,
-  `::shows no reconnect button while the daemon lists local alone`);
+  `::shows neither Reconnect nor Sync now in the local menu`);
   the Hosts table shows the reach of each host with its reason, and the
   daemon version and uptime
   (`ui/src/features/hosts/hosts-page.test.tsx::shows the reach of a socket-path host and its reason in the words of the picker`,
@@ -4969,6 +5124,12 @@ content blocks that are not text.
   `::moves a session between status lists and leaves another goal's list alone`,
   `::adds a new session to the lists it belongs in`,
   `::refetches a list whose read is still under way, which a patch would lose to`);
+  a task event patches the task lists without reading them
+  (`ui/src/events/dispatch.test.ts::starts no read of /v1/tasks for a task_updated when the lists are in the cache`,
+  `::takes a task out of the lists whose filter it left, and adds it to the others by id`,
+  `::reads again a task list in its %s`,
+  `::leaves a read that no screen waits for marked, so the older row does not stay`,
+  `::leaves a stale list that no screen shows marked for its next read`);
   `?host=` (`ui/src/routes/paths.test.ts::writes ?host= beside a named host's panel param`,
   `::leaves ?host= out for local, and drops the one a named host's panel left`,
   `::resolves a link without ?host= to local`); `useHostLists`

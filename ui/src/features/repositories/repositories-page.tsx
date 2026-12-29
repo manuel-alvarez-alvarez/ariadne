@@ -25,14 +25,15 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { type ForgeTunnelDto, type HostView, LOCAL_HOST, type RepositoryDto, useHosts } from "@/api"
 import { CopyableId, MiddleTruncated } from "@/components/copyable-id"
-import { DataTable, RowAction } from "@/components/data-table"
+import { DataTable } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
@@ -56,12 +57,13 @@ const COLUMNS = [
   // Wide enough to be a sentence rather than a word per line: what made the
   // rows of this table 130px tall was a description with nothing to wrap in.
   { header: "Description", className: "min-w-48" },
-  { className: "w-28 text-right" },
+  {},
 ]
 
 export function RepositoriesPage() {
   // The dialogs keep their subject after closing so the exit animation still
   // has something to render; only `open` flips on close.
+  const dialogTrigger = useRef<HTMLButtonElement>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<RepositoryDto | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -78,12 +80,14 @@ export function RepositoriesPage() {
     setFormOpen(true)
   }
 
-  function openEdit(repository: RepositoryDto) {
+  function openEdit(repository: RepositoryDto, trigger: HTMLButtonElement | null) {
+    dialogTrigger.current = trigger
     setEditing(repository)
     setFormOpen(true)
   }
 
-  function openDelete(repository: RepositoryDto) {
+  function openDelete(repository: RepositoryDto, trigger: HTMLButtonElement | null) {
+    dialogTrigger.current = trigger
     setDeleting(repository)
     setDeleteOpen(true)
   }
@@ -103,6 +107,7 @@ export function RepositoriesPage() {
       <LocalNote />
 
       <DataTable
+        pinnedEnd
         query={repositories}
         errorTitle="Could not load repositories"
         columns={
@@ -119,14 +124,20 @@ export function RepositoriesPage() {
             tunnelFailed={tunnel.isError}
             hosts={named}
             hostsPending={isPending}
-            onEdit={() => openEdit(repository)}
-            onDelete={() => openDelete(repository)}
+            onEdit={(trigger) => openEdit(repository, trigger)}
+            onDelete={(trigger) => openDelete(repository, trigger)}
           />
         )}
       />
 
-      <RepositoryFormDialog open={formOpen} onOpenChange={setFormOpen} repository={editing} />
+      <RepositoryFormDialog
+        finalFocus={editing ? dialogTrigger : undefined}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        repository={editing}
+      />
       <DeleteRepositoryDialog
+        finalFocus={dialogTrigger}
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         repository={deleting}
@@ -149,11 +160,12 @@ function RepositoryRow({
   tunnelFailed: boolean
   hostsPending: boolean
   hosts: HostView[]
-  onEdit: () => void
-  onDelete: () => void
+  onEdit: (trigger: HTMLButtonElement | null) => void
+  onDelete: (trigger: HTMLButtonElement | null) => void
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
-    <TableRow>
+    <TableRow data-table-row>
       {/* The path is what this screen is visited for: it is read here on its
           way into a terminal, so it is one click onto the clipboard rather
           than a retype, and the ellipsis goes in the middle — the checkout's
@@ -163,7 +175,7 @@ function RepositoryRow({
           the longest path there is. It is a hard cap below `lg`, where the
           full width the path would take is the width the description needs to
           be prose. */}
-      <TableCell className="max-w-36 text-xs lg:max-w-96">
+      <TableCell className="max-w-36 lg:max-w-96">
         <span className="flex flex-col gap-0.5">
           <span className="font-medium">
             <CopyableId value={repository.path} label="repository path" truncate="middle" />
@@ -177,7 +189,7 @@ function RepositoryRow({
           </span>
         </span>
       </TableCell>
-      <TableCell className="text-xs">
+      <TableCell>
         {repository.forge ? (
           <span className="flex flex-col gap-0.5" title={forgeRepositoryLabel(repository.forge)}>
             <span>
@@ -195,7 +207,7 @@ function RepositoryRow({
           <span className="text-muted-foreground">none</span>
         )}
       </TableCell>
-      <TableCell className="max-w-24 text-xs lg:max-w-56">
+      <TableCell className="max-w-24 lg:max-w-56">
         <span className="flex flex-col gap-0.5">
           <Link
             to={paths.workflow(repository.default_workflow)}
@@ -216,7 +228,7 @@ function RepositoryRow({
           <Skeleton aria-label="Loading hosts" className="h-5 w-24" />
         </TableCell>
       ) : hosts.length === 0 ? null : (
-        <TableCell className="text-xs">
+        <TableCell>
           <ul aria-label="Checkouts" className="flex flex-wrap gap-1">
             {hosts.map((host) => (
               <HostCheckout key={host.name} host={host} repository={repository} />
@@ -228,8 +240,15 @@ function RepositoryRow({
         {repository.description ?? <span className="italic">no description</span>}
       </TableCell>
       <TableCell className="text-right">
-        <RowAction icon={<PencilIcon />} label={`Edit ${repository.path}`} onClick={onEdit} />
-        <RowAction icon={<Trash2Icon />} label={`Remove ${repository.path}`} onClick={onDelete} />
+        <RowMenu name={repository.path} triggerRef={trigger}>
+          <RowMenuItem label="Edit" icon={<PencilIcon />} onClick={() => onEdit(trigger.current)} />
+          <RowMenuItem
+            label="Remove"
+            icon={<Trash2Icon />}
+            destructive
+            onClick={() => onDelete(trigger.current)}
+          />
+        </RowMenu>
       </TableCell>
     </TableRow>
   )
@@ -276,7 +295,8 @@ function NoRepositories({ onCreate }: { onCreate: () => void }) {
   return (
     <SharedNoRepositories
       // The table's own frame is the box here.
-      className="border-0 py-12"
+      emphasis="quiet"
+      className="border-0 py-10"
       // This is the screen that registers them, so the way out is the form.
       action={
         <Button variant="outline" size="sm" onClick={onCreate}>
