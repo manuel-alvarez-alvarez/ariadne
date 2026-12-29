@@ -195,10 +195,9 @@ impl App {
         ));
         let queue_rows = queued.len() as u16;
         let below = below + queue_rows;
-        let mut attached = self.attached_lines(width);
-        attached.truncate(usize::from(
-            area.height.saturating_sub(below + plan_rows + 1),
-        ));
+        let room = usize::from(area.height.saturating_sub(below + plan_rows + 1));
+        let mut attached = self.attached_lines(width, room);
+        attached.truncate(room);
         let attached_rows = attached.len() as u16;
         let below = below + attached_rows;
         let room = area

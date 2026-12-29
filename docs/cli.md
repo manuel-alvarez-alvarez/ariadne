@@ -453,7 +453,7 @@ Escape closes the list. Tab on a directory lists what it holds.
 
 To attach an image, paste its path, or drag the file onto the terminal. You can
 also type the path and press Ctrl-V. The image is a `png`, `jpg`, `gif` or
-`webp` file on the machine of your terminal. Where the agent takes no images,
+`webp` file of up to 768 KiB on the machine of your terminal. Where the agent takes no images,
 the console says so and keeps the path as text.
 
 Each attachment shows as a row above the input box. Press Ctrl-R, select a row,

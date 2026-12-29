@@ -21,6 +21,16 @@ pub(super) const NEEDS_TEXT: &str = "write a message to send with the attachment
 /// The extensions of the image files that the console attaches.
 const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
+/// `raw` less the quotes round it, where one kind of quote is at both ends
+/// and nowhere between.
+fn unquoted(raw: &str) -> Option<&str> {
+    ['\'', '"'].into_iter().find_map(|quote| {
+        raw.strip_prefix(quote)?
+            .strip_suffix(quote)
+            .filter(|inner| !inner.contains(quote))
+    })
+}
+
 /// One image or file of the draft, and the name its row shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attached {
@@ -39,13 +49,8 @@ pub(super) struct FileToken {
 /// with a backslash before each space.
 fn unescape(raw: &str) -> String {
     let raw = raw.trim();
-    for quote in ['\'', '"'] {
-        if let Some(inner) = raw
-            .strip_prefix(quote)
-            .and_then(|rest| rest.strip_suffix(quote))
-        {
-            return inner.to_string();
-        }
+    if let Some(inner) = unquoted(raw) {
+        return inner.to_string();
     }
     let mut path = String::new();
     let mut characters = raw.chars();
@@ -65,11 +70,13 @@ fn is_image(path: &str) -> bool {
         .is_some_and(|extension| IMAGES.iter().any(|one| extension.eq_ignore_ascii_case(one)))
 }
 
-/// The image path that a pasted `text` is, where it is nothing else: quoted,
-/// or with no space that lacks its backslash.
+/// The image path that a pasted `text` is, where it is nothing else: a quoted
+/// path from the root or the home, or a word with no space that lacks its
+/// backslash.
 fn pasted_path(text: &str) -> Option<String> {
     let text = text.trim();
-    let quoted = text.starts_with(['\'', '"']);
+    // Quotes round other text are prose, as a terminal quotes a whole path.
+    let quoted = unquoted(text).is_some_and(|path| path.starts_with(['/', '~']));
     let spaced = text.replace("\\ ", "").contains(char::is_whitespace);
     if text.contains(['\n', '\r']) || (spaced && !quoted) {
         return None;
@@ -86,7 +93,7 @@ impl App {
 
     /// Whether the input box takes an attachment now: the daemon refuses one
     /// while a permission waits, and a question takes text alone.
-    fn takes_attachments(&self) -> bool {
+    pub(super) fn takes_attachments(&self) -> bool {
         self.attaches && self.permission().is_none() && self.question().is_none()
     }
 
@@ -175,6 +182,15 @@ impl App {
         (self.closed_files != Some((row, start))).then_some(FileToken { row, start, query })
     }
 
+    /// Keep a list that Escape closed closed only while the cursor is on its
+    /// `@` word.
+    pub(super) fn settle_closed_files(&mut self) {
+        let (row, start, word) = self.input.word_before_cursor();
+        if !word.starts_with('@') || self.closed_files != Some((row, start)) {
+            self.closed_files = None;
+        }
+    }
+
     /// The query whose paths the host should read, once for each query.
     pub(super) fn wants_files(&mut self) -> Option<String> {
         let Some(token) = self.file_token() else {
@@ -189,11 +205,30 @@ impl App {
         Some(token.query)
     }
 
+    /// The host read the paths of `query`. An answer to a query that the box
+    /// no longer asks changes nothing.
+    pub(super) fn files_read(&mut self, query: String, paths: Result<Vec<String>, String>) {
+        if self.asked_files.as_ref() != Some(&query) {
+            return;
+        }
+        match paths {
+            Ok(paths) => {
+                self.files = Some((query, paths));
+                self.suggested = 0;
+                self.scrolled.set(0);
+            }
+            Err(reason) => self.say(&reason),
+        }
+    }
+
     /// The paths the list shows. `None` while the list is closed, or before
-    /// the host has answered.
+    /// the host has answered the query of the box.
     pub(super) fn listed_files(&self) -> Option<&[String]> {
-        self.file_token()?;
-        self.files.as_deref()
+        let token = self.file_token()?;
+        self.files
+            .as_ref()
+            .filter(|(query, _)| *query == token.query)
+            .map(|(_, paths)| paths.as_slice())
     }
 
     /// One key while the list of paths is open. `None` where the list is
@@ -268,16 +303,24 @@ impl App {
     }
 
     /// A row for each attachment of the draft, and one that says which keys
-    /// remove them.
-    pub(super) fn attached_lines(&self, width: usize) -> Vec<Line<'static>> {
+    /// remove them. Where `room` rows do not hold them all, the rows are the
+    /// ones round the selected one.
+    pub(super) fn attached_lines(&self, width: usize, room: usize) -> Vec<Line<'static>> {
         if self.attached.is_empty() {
             return Vec::new();
         }
         let focused = self.zone == Zone::Attachments;
+        let shown = room.saturating_sub(1).max(1);
+        let first = match focused {
+            true => (self.attached_pick + 1).saturating_sub(shown),
+            false => 0,
+        };
         let mut lines: Vec<_> = self
             .attached
             .iter()
             .enumerate()
+            .skip(first)
+            .take(shown)
             .map(|(at, attached)| {
                 let here = focused && at == self.attached_pick;
                 let mark = if here { OPTION_PICKED } else { OPTION_IDLE };
@@ -292,11 +335,13 @@ impl App {
                 ))
             })
             .collect();
-        let hint = match focused {
-            true => "  ↑↓ select · d remove · esc back",
-            false => "  ctrl-r to remove an attachment",
+        let more = self.attached.len() - lines.len();
+        let hint = match (focused, more) {
+            (true, _) => "  ↑↓ select · d remove · esc back".to_string(),
+            (false, 0) => "  ctrl-r to remove an attachment".to_string(),
+            (false, more) => format!("  {more} more · ctrl-r to remove an attachment"),
         };
-        lines.push(Line::styled(wrap::clip(hint, width), DIM));
+        lines.push(Line::styled(wrap::clip(&hint, width), DIM));
         lines
     }
 

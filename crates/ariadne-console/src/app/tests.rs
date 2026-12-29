@@ -261,6 +261,10 @@ struct Stub {
     files: Vec<String>,
     /// Each prompt sent with attachments.
     attached: AttachedPrompts,
+    /// The starts of the queries whose paths never come.
+    unanswered: Vec<&'static str>,
+    /// The query whose paths come only once an image is read.
+    late: Option<(&'static str, Arc<tokio::sync::Notify>)>,
 }
 
 type AttachedPrompts = Arc<Mutex<Vec<(String, Vec<InputAttachment>)>>>;
@@ -284,6 +288,12 @@ impl Host for Stub {
     }
 
     async fn files(&self, query: &str) -> Result<Vec<String>, String> {
+        if self.unanswered.iter().any(|start| query.starts_with(start)) {
+            std::future::pending::<()>().await;
+        }
+        if let Some((_, gate)) = self.late.as_ref().filter(|(held, _)| *held == query) {
+            gate.notified().await;
+        }
         Ok(self
             .files
             .iter()
@@ -294,6 +304,9 @@ impl Host for Stub {
 
     /// Each path that ends in `shot.png` is an image.
     async fn image(&self, path: &str) -> Result<InputAttachment, String> {
+        if let Some((_, gate)) = &self.late {
+            gate.notify_one();
+        }
         match path.ends_with("shot.png") {
             true => Ok(png(path)),
             false => Err(format!("cannot read {path}")),
@@ -11967,4 +11980,102 @@ async fn a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text() {
 
     assert_eq!(app.input.joined(), "@ma /tmp/shot.png");
     assert!(!shows(&screen, "src/main.rs"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn enter_before_the_paths_of_a_new_query_come_picks_no_path_of_the_old_one() {
+    let mut stub = Stub {
+        unanswered: vec!["src/"],
+        ..attaching()
+    };
+    let mut events = typing("@sr");
+    events.push(key(KeyCode::Tab));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(*stub.sent.lock().unwrap(), ["@src/"]);
+    assert!(stub.attached.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn paths_that_come_after_their_word_ended_are_not_listed_for_the_next() {
+    let mut stub = Stub {
+        unanswered: vec!["R"],
+        late: Some(("ma", Arc::default())),
+        ..attaching()
+    };
+    // The image read lets the paths of `ma` come, after the space.
+    let mut events = typing("@ma ");
+    events.push(paste("/tmp/shot.png"));
+    events.extend(typing("@R"));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@ma @R".to_string(), vec![png("/tmp/shot.png")])]
+    );
+}
+
+#[tokio::test]
+async fn an_at_sign_typed_again_after_escape_opens_the_list_again() {
+    let mut stub = attaching();
+    let mut events = typing("read @ma");
+    events.push(key(KeyCode::Esc));
+    events.extend([KeyCode::Backspace; 3].map(key));
+    events.extend(typing("@RE"));
+
+    let (_, screen) = attach_run(&mut stub, true, events).await;
+
+    assert!(shows(&screen, "❯ README.md"), "{screen:#?}");
+}
+
+#[tokio::test]
+async fn pasted_text_with_quotes_that_is_no_path_is_text() {
+    for text in [
+        "'hello' see shot.png",
+        "'/tmp/a.png' '/tmp/b.png'",
+        "'see shot.png'",
+    ] {
+        let mut stub = attaching();
+
+        let (app, screen) = attach_run(&mut stub, false, vec![paste(text)]).await;
+
+        assert_eq!(app.input.joined(), text);
+        assert!(!shows(&screen, "takes no images"), "{screen:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_short_screen_keeps_the_selected_attachment_in_sight() {
+    let mut app = App::new("s1");
+    app.attaches = true;
+    app.frame(capable(true));
+    for at in 1..=8 {
+        app.image_read("x", false, png("x"));
+        app.attached[at - 1].name = format!("{at}.png");
+        app.attached[at - 1].attachment = png(&format!("{at}"));
+    }
+    app.event(ctrl('r'));
+    for _ in 0..7 {
+        app.event(key(KeyCode::Down));
+    }
+
+    let screen = draw(&app, WIDTH, 10);
+
+    assert!(shows(&screen, "❯ image  8.png"), "{screen:#?}");
+}
+
+#[test]
+fn ctrl_v_attaches_nothing_while_a_permission_waits() {
+    let mut app = App::new("s1");
+    app.attaches = true;
+    let mut snapshot = snapshot(1, vec![running("t1", "Go", vec![permission()])]);
+    snapshot.session.prompt_capabilities.image = true;
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    typed(&mut app, "/tmp/shot.png");
+
+    assert_eq!(app.event(ctrl('v')), Action::None);
 }

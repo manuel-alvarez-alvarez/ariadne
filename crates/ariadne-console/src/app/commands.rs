@@ -202,8 +202,8 @@ impl App {
         self.scrolled.set(0);
         if self.input.is_empty() {
             self.dismissed = false;
-            self.closed_files = None;
         }
+        self.settle_closed_files();
     }
 }
 

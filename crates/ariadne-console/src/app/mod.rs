@@ -695,8 +695,8 @@ pub struct App {
     attached: Vec<Attached>,
     /// The attachment at the cursor of their list.
     attached_pick: usize,
-    /// The paths the host gave for the `@` word at the cursor.
-    files: Option<Vec<String>>,
+    /// The query the host answered last, and its paths.
+    files: Option<(String, Vec<String>)>,
     /// The query the host was asked about last.
     asked_files: Option<String>,
     /// The `@` word whose list Escape closed: its row and its start.
@@ -1866,7 +1866,7 @@ impl App {
             return action;
         }
 
-        if ctrl && key.code == KeyCode::Char('v') && self.attaches {
+        if ctrl && key.code == KeyCode::Char('v') && self.takes_attachments() {
             return self.attach_typed();
         }
 

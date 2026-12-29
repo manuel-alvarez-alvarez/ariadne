@@ -20,8 +20,8 @@ pub(super) enum Read {
     Lane(Lane, Result<LaneRead, String>),
     Detail(String, bool, Box<Result<ToolCallDetailDto, String>>),
     Questions(Result<Vec<QuestionDto>, String>),
-    /// The paths of the `@` completion.
-    Files(Result<Vec<String>, String>),
+    /// The query of the `@` completion, and its paths.
+    Files(String, Result<Vec<String>, String>),
     LoginReport(Result<Option<LoginReport>, String>),
 }
 
@@ -51,7 +51,7 @@ impl Read {
             Read::Lane(lane, _) => Asked::Lane(lane.clone()),
             Read::Detail(step, raw, _) => Asked::Detail(step.clone(), *raw),
             Read::Questions(_) => Asked::Questions,
-            Read::Files(_) => Asked::Files,
+            Read::Files(..) => Asked::Files,
             Read::LoginReport(_) => Asked::LoginReport,
         }
     }
@@ -125,7 +125,8 @@ impl<'a> Reads<'a> {
         }
         if let Some(query) = app.wants_files() {
             self.push(Asked::Files, async move {
-                Read::Files(host.files(&query).await)
+                let paths = host.files(&query).await;
+                Read::Files(query, paths)
             });
         }
         if app.wants_login_report() {
@@ -216,12 +217,7 @@ impl App {
             Read::Detail(step, raw, detail) => self.detail_read(step, raw, *detail),
             Read::Questions(Ok(questions)) => self.questions_read(questions),
             Read::LoginReport(report) => self.login_report_read(report),
-            Read::Files(Ok(paths)) => {
-                self.files = Some(paths);
-                self.suggested = 0;
-                self.scrolled.set(0);
-            }
-            Read::Files(Err(reason)) => self.say(&reason),
+            Read::Files(query, paths) => self.files_read(query, paths),
             Read::Questions(Err(reason)) => {
                 self.question_failures += 1;
                 self.asked_questions.clear();

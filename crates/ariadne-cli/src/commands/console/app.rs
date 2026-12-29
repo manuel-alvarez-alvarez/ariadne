@@ -522,6 +522,10 @@ impl Host for Posts<'_> {
     }
 }
 
+/// The largest image file: its base64 takes the 1 MiB the daemon accepts
+/// (008, rule 12a).
+const MAX_IMAGE: u64 = 768 * 1024;
+
 /// The image file at `path` on this machine, `~/` being the home of the user.
 async fn image(path: &str) -> Result<InputAttachment, String> {
     let unread = |error: std::io::Error| format!("cannot read {path}: {error}");
@@ -530,8 +534,12 @@ async fn image(path: &str) -> Result<InputAttachment, String> {
         _ => PathBuf::from(path),
     };
     // A pipe or a device would hold the console for as long as it gives bytes.
-    if !tokio::fs::metadata(&file).await.map_err(unread)?.is_file() {
+    let metadata = tokio::fs::metadata(&file).await.map_err(unread)?;
+    if !metadata.is_file() {
         return Err(format!("{path} is not a file"));
+    }
+    if metadata.len() > MAX_IMAGE {
+        return Err(format!("{path} is over 768 KiB, the largest image"));
     }
     let subtype = match file
         .extension()
@@ -756,6 +764,9 @@ mod tests {
         std::fs::write(&path, b"abc").unwrap();
 
         let read = image(path.to_str().unwrap()).await;
+        let large = dir.join("large.png");
+        std::fs::write(&large, vec![0; 786_433]).unwrap();
+        let large = image(large.to_str().unwrap()).await;
         let directory = image(dir.to_str().unwrap()).await;
         std::fs::remove_dir_all(&dir).unwrap();
 
@@ -767,6 +778,7 @@ mod tests {
             })
         );
         assert!(directory.is_err(), "{directory:?}");
+        assert!(large.is_err_and(|reason| reason.contains("over 768 KiB")));
     }
 
     #[tokio::test]
