@@ -983,6 +983,14 @@ render or a remount. A diff keeps its line tints and is not parsed.
 
 ### UI components
 
+Use `DataTable` in `src/components/data-table.tsx` for every application
+table and `RowMenu` in `src/components/row-menu.tsx` for its row actions.
+The table supplies the frame, typography, cell spacing, row hover and list
+states. Choose folding or horizontal scrolling for the available space.
+Omit the last column's heading to give it the screen-reader label **Actions**.
+Put all row actions inside the menu, name the row in its trigger, and use the
+trigger ref as the final focus target for dialogs opened from the menu.
+
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`
 prop, not `asChild`. Note that this style ships `field` (`Field`, `FieldLabel`,

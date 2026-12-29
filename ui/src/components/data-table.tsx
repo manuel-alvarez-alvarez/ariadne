@@ -1,31 +1,40 @@
-/**
- * The three list screens — profiles, repositories, agents — as one table.
- *
- * Each was spelling the same forty lines out for itself: the bordered frame,
- * the header row, three shimmering rows while the list loads, the empty state
- * stretched across every column, and the alert when the daemon does not answer
- * — down to the same sentence about checking the URL in settings. They had not
- * drifted; only the column headings and the alert's title ever differed, and
- * both are parameters here. Three identical copies is simply three places to
- * fix the next thing that is wrong with any of them.
- *
- * The sessions table is deliberately not one of these: its error renders
- * *above* its rows rather than instead of them, so a list that half-loaded
- * still shows what it has.
- *
- * What stays with the screen is the part that is its own: which columns, what
- * a row looks like, and what to say when there are none.
- */
-
-import { Fragment, type ReactNode } from "react"
+import { type ComponentProps, Fragment, type ReactNode } from "react"
 
 import { type Host, LOCAL_HOST } from "@/api"
+import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostErrorDescription, RefreshWarning } from "@/components/error-state"
 import { ScrollableTable } from "@/components/scroll-edge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/format"
+
+// Scope the list styles to DataTable so the table primitives can also serve
+// panels and Markdown.
+const FRAME = [
+  "rounded-xl border [&_table]:text-sm [&_tr[data-table-row]:hover]:bg-muted/50",
+  "[&_th]:h-9 [&_th]:px-3 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground",
+  "[&_tbody>tr>td]:px-3 [&_tbody>tr>td]:py-2.5 [&_tbody>tr>td]:align-top",
+  "[&_tbody>tr>td[data-table-empty]]:p-0 [&_tbody>tr>td[data-table-group]]:py-1.5",
+].join(" ")
+
+const FOLD = [
+  "@max-[60rem]/table:[&_table]:block @max-[60rem]/table:[&_tbody]:block",
+  "@max-[60rem]/table:[&_thead]:sr-only @max-[60rem]/table:[&_tbody>tr]:grid",
+  "@max-[60rem]/table:[&_tr[data-table-loading]>td:nth-child(n+3)]:hidden",
+  "@max-[60rem]/table:[&_tr[data-table-row]]:grid-cols-[minmax(0,1fr)_auto_auto]",
+  "@max-[60rem]/table:[&_tr[data-table-row]]:items-center @max-[60rem]/table:[&_tr[data-table-row]]:gap-x-3 @max-[60rem]/table:[&_tr[data-table-row]]:gap-y-2",
+  "@max-[60rem]/table:[&_tr[data-table-row]]:px-3 @max-[60rem]/table:[&_tr[data-table-row]]:py-2.5",
+  "@max-[60rem]/table:[&_tr[data-table-row]>td]:p-0",
+  "@min-[60rem]/table:[&_tr[data-table-row]>td:last-child]:w-0 @min-[60rem]/table:[&_tr[data-table-row]>td:last-child]:py-2",
+].join(" ")
+
+const PINNED_END = [
+  "[&_tr>:last-child:not([colspan])]:sticky [&_tr>:last-child:not([colspan])]:right-0",
+  "[&_tr>:last-child:not([colspan])]:z-20 [&_tr>:last-child:not([colspan])]:bg-background",
+  "[&_tbody>tr:not([data-table-loading]):hover>td:last-child:not([colspan])]:bg-[linear-gradient(var(--pinned-hover),var(--pinned-hover))]",
+  "[--pinned-hover:color-mix(in_oklab,var(--muted)_50%,transparent)]",
+].join(" ")
 
 /** Rows drawn while the list loads. Enough to read as a table, not as a page. */
 const PLACEHOLDER_ROWS = [0, 1, 2]
@@ -34,6 +43,7 @@ const PLACEHOLDER_ROWS = [0, 1, 2]
 interface DataColumn {
   /** Absent for the actions column, which is labelled for screen readers only. */
   header?: ReactNode
+  alignRight?: boolean
   className?: string
 }
 
@@ -55,6 +65,7 @@ export function DataTable<T>({
   renderRow,
   keepRowsWhilePending = false,
   pinnedEnd = false,
+  fold = false,
   host = LOCAL_HOST,
 }: {
   query: ListQuery<T>
@@ -67,15 +78,10 @@ export function DataTable<T>({
   empty: ReactNode
   rowKey: (row: T) => string
   renderRow: (row: T) => ReactNode
-  /**
-   * The last column is a row's own controls rather than more of its data, so it
-   * is pinned to the trailing edge instead of scrolling with the rest — see
-   * {@link ScrollableTable}. A row's own cell still has to carry the sticky
-   * classes itself; this only says the table's fade must not cross it, and
-   * gives the header and the loading rows the opaque background a sticky cell
-   * needs to inherit.
-   */
+  /** Keep the trailing column visible and opaque while the table scrolls sideways. */
   pinnedEnd?: boolean
+  /** Fold item rows (marked data-table-row) into a grid below 60rem. */
+  fold?: boolean
   /** The host the list is read from; its name goes on the error. */
   host?: Host
 }) {
@@ -95,15 +101,18 @@ export function DataTable<T>({
     // A screen this narrow for its columns scrolls sideways, and says so:
     // macOS draws no scrollbar until something moves, so the fade at the edge
     // is the only sign that a column is cut short.
-    <ScrollableTable className="rounded-xl border" pinnedEnd={pinnedEnd}>
+    <ScrollableTable
+      className={cn(FRAME, fold && FOLD, pinnedEnd && !fold && PINNED_END)}
+      pinnedEnd={pinnedEnd && !fold}
+    >
       <TableHeader>
-        <TableRow className={cn("hover:bg-transparent", pinnedEnd && "bg-background")}>
+        <TableRow className="hover:bg-transparent">
           {columns.map((column, index) => (
             <TableHead
               // Columns are a fixed list per screen; a heading may repeat.
               // biome-ignore lint/suspicious/noArrayIndexKey: the position is the identity
               key={index}
-              className={column.className}
+              className={cn(column.className, column.alignRight && "text-right")}
             >
               {column.header ?? <span className="sr-only">Actions</span>}
             </TableHead>
@@ -116,10 +125,7 @@ export function DataTable<T>({
           : null}
         {query.isPending ? (
           PLACEHOLDER_ROWS.map((row) => (
-            <TableRow
-              key={row}
-              className={cn("hover:bg-transparent", pinnedEnd && "bg-background")}
-            >
+            <TableRow key={row} data-table-loading className="hover:bg-transparent">
               {columns.map((_column, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells have no identity
                 <TableCell key={index}>
@@ -133,7 +139,7 @@ export function DataTable<T>({
         ) : (
           <TableRow className="hover:bg-transparent">
             {/* The table's own frame is the box around the empty state. */}
-            <TableCell colSpan={columns.length} className="p-0">
+            <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
               {empty}
             </TableCell>
           </TableRow>
@@ -142,7 +148,8 @@ export function DataTable<T>({
     </ScrollableTable>
   )
 
-  if (!stale) return table
+  const layout = fold ? <div className="@container/table">{table}</div> : table
+  if (!stale) return layout
   return (
     <div className="flex flex-col gap-3">
       <RefreshWarning
@@ -150,9 +157,16 @@ export function DataTable<T>({
         error={query.error}
         onRetry={() => void query.refetch()}
       />
-      {table}
+      {layout}
     </div>
   )
+}
+
+/** The quiet empty state inside the table frame. */
+export function TableEmpty(
+  props: Pick<ComponentProps<typeof EmptyState>, "title" | "description" | "icon">,
+) {
+  return <EmptyState {...props} emphasis="quiet" className="border-0 py-10" />
 }
 
 /** One of the ghost icon buttons at the end of a row. */

@@ -27,8 +27,8 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { BotIcon, BotOffIcon, EllipsisIcon } from "lucide-react"
-import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react"
+import { BotIcon, BotOffIcon, PanelRightOpenIcon } from "lucide-react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
 import {
@@ -48,17 +48,13 @@ import { Markdown } from "@/components/markdown"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { PrLink } from "@/components/pr-link"
+import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { StatusBadge } from "@/components/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
@@ -200,6 +196,7 @@ function PullRequestBody({
   onSessionStarted: (seat: Seat, startedOn: Host, started: PullRequestDto) => void
   onSelect: (on: HostRow<PullRequestDto>, sessionId: string) => void
 }) {
+  const showHost = usePanelShowsHost()
   const { copies, settled, errors, refetch } = useRequestCopies(pull, host)
   return (
     <>
@@ -208,6 +205,7 @@ function PullRequestBody({
         host={host}
         copies={copies}
         settled={settled}
+        showHost={showHost}
         onSessionStarted={onSessionStarted}
       />
       <PaneBody>
@@ -383,9 +381,11 @@ export function PullRequestHeader({
   copies,
   settled,
   onSessionStarted,
-  menu = false,
+  rowMenu,
+  showHost = false,
 }: {
-  menu?: boolean
+  showHost?: boolean
+  rowMenu?: { onInspect: () => void; onOpen: () => void; loaded: boolean }
   pull: PullRequestDto
   /** The host the request is on. */
   host: Host
@@ -396,7 +396,7 @@ export function PullRequestHeader({
   /** A review or a babysit was asked for in its dialog, which closed itself. */
   onSessionStarted: (seat: Seat, startedOn: Host, started: PullRequestDto) => void
 }) {
-  const showHost = usePanelShowsHost()
+  const trigger = useRef<HTMLButtonElement>(null)
   const ask = useAskReview()
   const round = useReviewRound()
   const keeperTurn = useKeeperTurn()
@@ -432,100 +432,104 @@ export function PullRequestHeader({
     repository_id: copy.repository_id,
     number: copy.number,
   })
-  const Action = menu ? MenuAction : Button
-  const controls = (
-    <div className={menu ? "flex flex-col items-stretch gap-2" : "flex items-center gap-2"}>
-      {pull.state === "open" ? (
-        <>
-          {!settled ? (
-            <Skeleton aria-label="Loading review actions" className="h-8 w-28" />
-          ) : (
-            <ButtonGroup aria-label="Review" orientation={menu ? "vertical" : "horizontal"}>
-              {reviewer ? (
-                <>
-                  <Action
-                    variant="outline"
-                    size="sm"
-                    pending={ask.isPending}
-                    onClick={() => ask.mutate({ ...target(reviewer), asked: false })}
-                  >
-                    <BotOffIcon />
-                    Stop review
-                  </Action>
-                  <Action
-                    variant="outline"
-                    size="sm"
-                    pending={round.isPending}
-                    onClick={() => round.mutate(target(reviewer))}
-                  >
-                    {menu ? "New review turn" : "New turn"}
-                  </Action>
-                </>
-              ) : (
-                <Action size="sm" disabled={!settled} onClick={() => setStarting(true)}>
-                  <BotIcon />
-                  Start review
-                </Action>
-              )}
-            </ButtonGroup>
-          )}
-          {!settled ? (
-            <Skeleton aria-label="Loading babysit actions" className="h-8 w-28" />
-          ) : (
-            <ButtonGroup aria-label="Babysit" orientation={menu ? "vertical" : "horizontal"}>
-              {!taskKeeper && babysitter ? (
-                <Action
-                  variant="outline"
-                  size="sm"
-                  pending={babysit.isPending}
-                  onClick={() => babysit.mutate({ ...target(babysitter), asked: false })}
-                >
-                  <BotOffIcon />
-                  Stop babysit
-                </Action>
-              ) : null}
-              {keeper ? (
-                <Action
-                  variant="outline"
-                  size="sm"
-                  pending={keeperTurn.isPending}
-                  onClick={() => keeperTurn.mutate(target(keeper))}
-                >
-                  {menu ? "New babysit turn" : "New turn"}
-                </Action>
-              ) : (
-                <Action size="sm" disabled={!settled} onClick={() => setBabysitting(true)}>
-                  <BotIcon />
-                  Start babysit
-                </Action>
-              )}
-            </ButtonGroup>
-          )}
-        </>
+  const reviewActions = reviewer ? (
+    <>
+      <PullAction
+        menu={!!rowMenu}
+        label="Stop review"
+        icon={<BotOffIcon />}
+        destructive
+        pending={ask.isPending}
+        onClick={() => ask.mutate({ ...target(reviewer), asked: false })}
+      />
+      <PullAction
+        menu={!!rowMenu}
+        label={rowMenu ? "New review turn" : "New turn"}
+        pending={round.isPending}
+        onClick={() => round.mutate(target(reviewer))}
+      />
+    </>
+  ) : (
+    <PullAction
+      menu={!!rowMenu}
+      label="Start review"
+      icon={<BotIcon />}
+      start
+      onClick={() => setStarting(true)}
+    />
+  )
+  const babysitActions = (
+    <>
+      {!taskKeeper && babysitter ? (
+        <PullAction
+          menu={!!rowMenu}
+          label="Stop babysit"
+          icon={<BotOffIcon />}
+          destructive
+          pending={babysit.isPending}
+          onClick={() => babysit.mutate({ ...target(babysitter), asked: false })}
+        />
       ) : null}
+      {keeper ? (
+        <PullAction
+          menu={!!rowMenu}
+          label={rowMenu ? "New babysit turn" : "New turn"}
+          pending={keeperTurn.isPending}
+          onClick={() => keeperTurn.mutate(target(keeper))}
+        />
+      ) : (
+        <PullAction
+          menu={!!rowMenu}
+          label="Start babysit"
+          icon={<BotIcon />}
+          start
+          onClick={() => setBabysitting(true)}
+        />
+      )}
+    </>
+  )
+  const controls = (
+    <div className="flex items-center gap-2">
+      {pull.state !== "open" ? null : settled ? (
+        <>
+          <ButtonGroup aria-label="Review">{reviewActions}</ButtonGroup>
+          <ButtonGroup aria-label="Babysit">{babysitActions}</ButtonGroup>
+        </>
+      ) : (
+        <>
+          <Skeleton aria-label="Loading review actions" className="h-8 w-28" />
+          <Skeleton aria-label="Loading babysit actions" className="h-8 w-28" />
+        </>
+      )}
     </div>
   )
   return (
     <>
-      {menu ? (
-        <DropdownMenu defaultOpen>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Actions for #${pull.number}`}
-                title="Actions"
-                pending={
-                  ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending
-                }
-              />
-            }
-          >
-            <EllipsisIcon />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>{controls}</DropdownMenuContent>
-        </DropdownMenu>
+      {rowMenu ? (
+        <RowMenu
+          name={`#${pull.number} ${pull.title}`}
+          triggerRef={trigger}
+          busy={ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending}
+          dialogOpen={starting || babysitting}
+          onOpenChange={(open) => {
+            if (open) rowMenu.onOpen()
+          }}
+        >
+          <RowMenuItem label="Open" icon={<PanelRightOpenIcon />} onClick={rowMenu.onInspect} />
+          {pull.state === "open" ? (
+            <>
+              <DropdownMenuSeparator />
+              {settled ? (
+                <>
+                  {reviewActions}
+                  {babysitActions}
+                </>
+              ) : (
+                <RowMenuItem label="Review and babysit" disabledReason="Loading actions…" />
+              )}
+            </>
+          ) : null}
+        </RowMenu>
       ) : (
         <PanelHeader
           title={`#${pull.number} ${pull.title}`}
@@ -584,22 +588,28 @@ export function PullRequestHeader({
           }
         />
       )}
-      <StartReviewDialog
-        pull={pull}
-        host={host}
-        open={starting && !reviewed}
-        canStart={canStartReview}
-        onOpenChange={setStarting}
-        onStarted={(startedOn, started) => onSessionStarted("reviewer", startedOn, started)}
-      />
-      <StartBabysitDialog
-        pull={pull}
-        host={host}
-        open={babysitting && !kept}
-        canStart={canStartBabysit}
-        onOpenChange={setBabysitting}
-        onStarted={(startedOn, started) => onSessionStarted("keeper", startedOn, started)}
-      />
+      {!rowMenu || rowMenu.loaded ? (
+        <>
+          <StartReviewDialog
+            finalFocus={rowMenu ? trigger : undefined}
+            pull={pull}
+            host={host}
+            open={starting && !reviewed}
+            canStart={canStartReview}
+            onOpenChange={setStarting}
+            onStarted={(startedOn, started) => onSessionStarted("reviewer", startedOn, started)}
+          />
+          <StartBabysitDialog
+            finalFocus={rowMenu ? trigger : undefined}
+            pull={pull}
+            host={host}
+            open={babysitting && !kept}
+            canStart={canStartBabysit}
+            onOpenChange={setBabysitting}
+            onStarted={(startedOn, started) => onSessionStarted("keeper", startedOn, started)}
+          />
+        </>
+      ) : null}
       {keeperTurn.error ? (
         <ErrorState title="Could not start a keeper turn" error={keeperTurn.error} />
       ) : null}
@@ -881,14 +891,35 @@ function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1)
 }
 
-function MenuAction({ children, pending, disabled, onClick }: ComponentProps<typeof Button>) {
-  return (
-    <DropdownMenuItem
-      disabled={disabled || pending}
-      aria-busy={pending || undefined}
-      onClick={onClick as ComponentProps<typeof DropdownMenuItem>["onClick"]}
-    >
-      {children}
-    </DropdownMenuItem>
+function PullAction({
+  menu,
+  label,
+  icon,
+  start,
+  pending,
+  destructive,
+  onClick,
+}: {
+  menu: boolean
+  label: string
+  icon?: ReactNode
+  start?: boolean
+  pending?: boolean
+  destructive?: boolean
+  onClick: () => void
+}) {
+  return menu ? (
+    <RowMenuItem
+      label={label}
+      icon={icon}
+      pending={pending}
+      destructive={destructive}
+      onClick={onClick}
+    />
+  ) : (
+    <Button variant={start ? "default" : "outline"} size="sm" pending={pending} onClick={onClick}>
+      {icon}
+      {label}
+    </Button>
   )
 }

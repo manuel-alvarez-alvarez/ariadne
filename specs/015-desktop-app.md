@@ -3561,7 +3561,37 @@ content blocks that are not text.
     - The attention list shows the console item of 031 rule 11b, with a link to
       the console.
 
+138. Application tables use the shared `DataTable` for the rounded border,
+    small muted column headings, base text size, cell spacing, top alignment,
+    row hover, and loading, empty and error states. Screens supply the columns
+    and their content. A folding table stacks its rows below 60rem. A scrolling
+    table can keep its last column pinned with opaque cells.
+    - The last column is named **Actions** for screen readers. A shared
+      `RowMenu` puts all row actions behind one vertical ellipsis button with
+      the accessible name “Actions for” followed by the row name.
+    - The keyboard opens the menu, moves through its items, and dismisses it.
+      Focus returns to the trigger after dismissing the menu or closing its
+      dialog. Menu and dialog interactions stay separate from row activation.
+      Items can show a disabled reason or pending state. Destructive items
+      use the destructive style.
+    - The Forge tabs fold without horizontal scrolling down to 33.9rem.
+      Pull requests open their panel from the row or the first menu item,
+      **Open**. The first menu opening loads the request's actions. The Issues
+      menu offers **Create goal** with the existing issue prefill.
+
 ## Acceptance criteria
+
+- Rule 138:
+  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
+  `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::loads request actions on first open and returns keyboard focus after the menu or its dialog`,
+  `::returns focus to the issue actions after dismissing Create goal`,
+  `ui/src/components/data-table.browser.test.tsx::pins the opaque final header, loading cells and row cells while the table scrolls`,
+  `::keeps the loading and empty rows inside the folded table frame and shows a retry on failure`,
+  `ui/src/features/pull-requests/pull-requests-page.test.tsx::opens the same request panel from the first menu item`,
+  `::shows action progress, blocks another submission, and reports errors on the row`,
+  and `ui/src/features/issues/issues-page.test.tsx::lists forge issues with their facts and fills the goal dialog from a chosen issue`.
 
 - Rule 135: `ui/src/features/sessions/trajectory/console-state.test.tsx::opens the summary of a finished compaction from its line, and keeps a line with no summary plain`,
   `::keeps the line of a compaction with no summary plain, with no button`,
