@@ -233,7 +233,16 @@ it leaves nothing to delete.
    commit is still waiting on the live channel
    (`http/console.rs::tests::a_chunk_sent_while_another_waits_for_the_pump_goes_out_below_the_next_commit`).
 7. Tool call updates are merged per `toolCallId`: every field an update sets
-   replaces the one on record, `content` included. `pre_tool_use` carries
+   replaces the one on record, `content` included. The terminal keys of
+   `_meta` are the exception. `terminal_info` and `terminal_exit` stay until
+   an update sets them again. The `data` of each `terminal_output` and
+   `terminal_output_delta` joins the output on record, under
+   `_meta.terminal_output`. That output keeps its last megabyte, and
+   `truncated` there says that some was cut. The same limit holds for the
+   output a call opens with
+   (`acp_items.rs::a_calls_terminal_output_is_kept_across_its_updates`,
+   `::a_call_that_opens_with_output_over_one_megabyte_is_stored_cut`,
+   `::terminal_output_over_one_megabyte_keeps_its_end`). `pre_tool_use` carries
    the call as it opened, including its input. The daemon stores a
    non-terminal update of a running call as `tool_call_update`
    `{session_id, tool_call_id, acp}`, with the call merged so far, when
