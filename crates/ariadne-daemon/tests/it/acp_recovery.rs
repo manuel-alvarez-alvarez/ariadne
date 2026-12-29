@@ -1,4 +1,6 @@
 //! Reconstruct ACP request ownership at the durable store boundary.
+use crate::common::daemon::Daemon;
+use crate::common::{TIMEOUT, eventually};
 use ariadne_daemon::acp_recovery::RecoveryHistory;
 use ariadne_store::{NewSession, Store};
 use serde_json::json;
@@ -539,4 +541,55 @@ async fn a_replayed_unfinished_stop_keeps_a_newer_usage_write_of_the_same_source
         store.session_usage(&session.id).await.unwrap().input_tokens,
         20
     );
+}
+
+/// A daemon that kept the processed frames of ended sessions left them in the
+/// database: the next start deletes them.
+#[tokio::test]
+async fn a_daemon_start_deletes_the_processed_frames_of_sessions_that_ended_before() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("ariadne.db");
+    let store = Store::open(&path).await.unwrap();
+    let session = store
+        .create_session(NewSession {
+            goal_id: None,
+            task_id: None,
+            seat: None,
+            task_agent_id: None,
+            model: "stub:model".into(),
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    store
+        .save_relay_output(&session.id, "launch", 1, "{}")
+        .await
+        .unwrap();
+    store
+        .mark_relay_output_processed(&session.id, "launch", 1)
+        .await
+        .unwrap();
+    // Past the store, which would delete the frame with the end.
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE agent_sessions SET status = 'exited' WHERE id = ?")
+        .bind(&session.id)
+        .execute(&raw)
+        .await
+        .unwrap();
+    raw.close().await;
+
+    let _daemon = Daemon::spawn(home.path(), &[]);
+
+    eventually(TIMEOUT, "the start to delete the frame", async || {
+        store
+            .relay_outputs(&session.id, "launch")
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
 }

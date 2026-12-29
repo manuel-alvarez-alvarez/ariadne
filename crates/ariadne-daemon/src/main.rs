@@ -237,6 +237,16 @@ async fn main() -> Result<()> {
         let (store, config) = (store.clone(), config.clone());
         async move { ariadne_daemon::forge::detect_all(&store, &config).await }
     });
+    // An earlier daemon kept the processed relay output of ended sessions
+    // (008). Deleted once, off the start: a large backlog takes a while.
+    tokio::spawn({
+        let store = store.clone();
+        async move {
+            if let Err(e) = store.delete_ended_relay_outputs().await {
+                warn!(error = %e, "cannot delete the processed relay output of ended sessions");
+            }
+        }
+    });
 
     ariadne_daemon::checkpoint::start(
         store.clone(),
