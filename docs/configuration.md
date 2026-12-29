@@ -425,8 +425,9 @@ ranks each model that has no rank:
 - A model stays unranked when the call fails or the answer is invalid.
 - The ranking stops after 10 seconds, and the refresh still succeeds.
 
-The hosts receive the new ranks. A refresh on another host and a daemon start
-rank nothing.
+The hosts receive the new ranks. A new rank replaces a host's own rank that
+`local` could not read. A refresh on another host and a daemon start rank
+nothing.
 
 Startup downloads nothing. It uses the kept index only when its fetch time
 is after the snapshot date at midnight UTC. Otherwise, it uses the shipped

@@ -78,7 +78,9 @@ reads the newest registry.
 With a [default decision model](ai-gateways.md#choose-the-default-decision-model),
 a refresh on `local` also ranks each model that has no rank. It ranks the
 models of `local` and of each ready host as `fast`, `balanced` or `frontier`.
-It never changes a rank that a model has, and you can change each new rank.
+It skips each model that has a rank on `local` or on a host that answers, and
+you can change each new rank. A new rank replaces a host's own rank that
+`local` could not read.
 The AI permission mode does not need to be on.
 
 These three commands run on `local`. Each host then gets [the same

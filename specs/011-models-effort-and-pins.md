@@ -117,9 +117,13 @@ orchestrator decides (003).
     An agent discovery has not accepted offers no model. No agent is listed bare.
 17a. A `POST /v1/acp-agents/refresh` on `local` ranks after its probe, when a
     default decision model is set (spec 042). It asks that model about each
-    model with no rank, of `local` and of each `ready` host. A rank that
-    `local` or a host already has stays, also one that the user sets while the
-    ranking runs. Each question is a `choice` of `fast`, `balanced` or
+    model with no rank, of `local` and of each `ready` host. The ranking
+    skips a model that `local` ranks, or that an answering host lists with a
+    rank. A rank that the user sets on `local` while the ranking runs stays.
+    The push of a new rank replaces a host's rank that `local` did not read,
+    as the push of a user rank does (037, rule 120): a host whose models were
+    not read, a rank that the host got after the read, or a rank of a model
+    that the host does not list. Each question is a `choice` of `fast`, `balanced` or
     `frontier`, never `local`, about the model id, its agent and its
     description. The questions go out together. A failed call or an invalid
     answer leaves that model unranked. A host that is not `ready`, or does not
