@@ -736,8 +736,8 @@ it leaves nothing to delete.
     - A choice of an option goes to the agent as
       `session/set_config_option`. A mode goes the same way to the option of
       category `mode` that offers the value. With no such option, it goes as
-      `session/set_mode`. An option or a mode that the agent no longer offers
-      when the choice goes out is refused with that reason.
+      `session/set_mode`. An option, a value or a mode that the agent no longer
+      offers when the choice goes out is refused with that reason.
     - A `config_option_update` that moves the option of category `mode` moves
       `mode.current_id` too, where the modes hold the value.
     - The choice waits in the queue of a model switch, ahead of the next
@@ -1249,7 +1249,9 @@ it leaves nothing to delete.
   during a turn is pending until the turn ends
   (`::a_choice_during_a_turn_is_pending_until_the_turn_ends`). A dropped option
   sets no mode
-  (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), and
+  (`::a_choice_of_an_option_the_agent_dropped_is_refused_and_sets_no_mode`), a
+  dropped value is not sent
+  (`::a_queued_value_the_option_no_longer_offers_is_refused`), and
   a mode option moves the shown mode
   (`::a_mode_option_the_agent_reports_moves_the_shown_mode`). A refused one
   says why (`::a_refused_choice_keeps_the_old_value_and_says_why`). Only the

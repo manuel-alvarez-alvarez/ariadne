@@ -4599,7 +4599,10 @@ async fn apply_choice(
         *options = reported;
     }
     let value = choice.value.clone();
-    let option = chosen_option(options, choice.option_id.as_deref(), &value).map(|option| {
+    let chosen = chosen_option(options, choice.option_id.as_deref(), &value);
+    // An option can change while its choice waits, its values or its type.
+    let gone = chosen.is_some_and(|option| !offered_values(option).contains(&value.as_str()));
+    let option = chosen.map(|option| {
         let asked = match option.kind {
             v1::SessionConfigKind::Boolean(_) => {
                 v1::SessionConfigOptionValue::boolean(value == "true")
@@ -4619,6 +4622,7 @@ async fn apply_choice(
     );
     let mut answered = None;
     let result = match option {
+        Some(_) if gone => Err(anyhow!("the agent no longer offers this value")),
         Some((config_id, _, asked)) => {
             let request = v1::SetSessionConfigOptionRequest::new(
                 session_id.to_string(),
