@@ -845,6 +845,61 @@ async fn ctrl_x_in_a_subagent_tab_sends_nothing_when_it_does_not_permit_cancel()
 }
 
 #[tokio::test]
+async fn ctrl_x_sends_nothing_for_a_subagent_that_has_ended_though_it_permits_cancel() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let mut explore = subagent("sub1", "t1", "Explore", "completed", "2026-11-27T10:00:00Z");
+    explore["can_cancel"] = json!(true);
+
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(
+            1,
+            vec![done("t1", "Fix it", "Fixed.")],
+            &[explore],
+        )],
+        vec![ctrl('n'), ctrl('x')],
+    )
+    .await;
+
+    assert!(stub.subagent_cancels.lock().unwrap().is_empty());
+    assert_eq!(*stub.cancels.lock().unwrap(), 0);
+}
+
+/// The help overlay, opened in the tab on the screen: `?` in an empty box.
+/// It is drawn on a screen tall enough for every group.
+async fn help_over(frames: Vec<Frame>, events: Vec<TermEvent>) -> Vec<String> {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let mut keys = events;
+    keys.push(key(KeyCode::Char('?')));
+    run(&mut app, &mut stub, frames, keys).await;
+    draw(&app, 348, 120)
+}
+
+#[tokio::test]
+async fn help_lists_ctrl_x_only_in_a_subagent_tab_whose_subagent_permits_cancel() {
+    let offered = help_over(vec![one_running_subagent(true)], vec![ctrl('n')]).await;
+    assert!(
+        offered.iter().any(|row| row.contains("cancel it")),
+        "{offered:#?}"
+    );
+
+    let refused = help_over(vec![one_running_subagent(false)], vec![ctrl('n')]).await;
+    assert!(
+        !refused.iter().any(|row| row.contains("cancel it")),
+        "{refused:#?}"
+    );
+
+    let main = help_over(vec![one_running_subagent(true)], vec![]).await;
+    assert!(
+        !main.iter().any(|row| row.contains("cancel it")),
+        "{main:#?}"
+    );
+}
+
+#[tokio::test]
 async fn ctrl_x_on_main_cancels_no_subagent_and_escape_still_cancels_the_turn() {
     let mut app = App::new("s1");
     let mut stub = Stub::default();
