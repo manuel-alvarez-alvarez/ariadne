@@ -405,6 +405,10 @@ the ACP runtime that takes a prompt (021).
     - A cleanup is complete when everything it was asked to take down is
       gone. A failed kill or a failed removal of a worktree or a branch
       records nothing, so the next pass tries again.
+    - A repository whose directory is missing has no branch to delete. The
+      daemon starts no `git` for that branch, and the cleanup is complete
+      once no worktree is left. A branch of a directory that comes back
+      stays. A worktree that the daemon cannot remove stays queued.
     - The record says what was taken down. A finished task whose worktree
       and branch were kept is queued again when the settings ask for their
       removal.
@@ -422,6 +426,7 @@ the ACP runtime that takes a prompt (021).
 - Rule 57, no `git` and no task list after the cleanup:
   `ended_tasks::a_pass_after_the_cleanup_of_ended_tasks_starts_no_git_and_reads_no_task_list`.
   A failed removal: `ended_tasks::a_failed_cleanup_stays_queued_until_it_succeeds`.
+  A missing repository: `ended_tasks::a_missing_repository_leaves_no_branch_to_delete`.
   What queues a cleaned task again:
   `ended_tasks::an_ended_task_is_queued_again_only_for_new_cleanup_work`.
 - Rule 52: `explanations::a_turn_that_ends_with_no_submission_fails_the_explanation_and_starts_nothing`,

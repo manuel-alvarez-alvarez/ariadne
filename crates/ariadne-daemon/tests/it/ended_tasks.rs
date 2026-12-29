@@ -281,6 +281,26 @@ async fn a_failed_cleanup_stays_queued_until_it_succeeds() {
     assert!(!locked_tree.exists());
 }
 
+/// Its branch went with its repository; a worktree outside it that is still
+/// there cannot be removed.
+#[tokio::test]
+async fn a_missing_repository_leaves_no_branch_to_delete() {
+    let (h, repo, path) = idle_daemon().await;
+    let (bare, bare_tree) = ended_task(&h, &repo, &path, "bare", TaskStatus::Finished).await;
+    sh(
+        &path,
+        &format!("git worktree remove '{}'", bare_tree.display()),
+    );
+    let (stuck, stuck_tree) = ended_task(&h, &repo, &path, "stuck", TaskStatus::Finished).await;
+    std::fs::remove_dir_all(&path).unwrap();
+
+    full_pass(&h).await;
+
+    assert!(!queued(&h, EVERYTHING, &bare).await);
+    assert!(stuck_tree.exists());
+    assert!(queued(&h, EVERYTHING, &stuck).await);
+}
+
 #[tokio::test]
 async fn an_ended_task_is_queued_again_only_for_new_cleanup_work() {
     let h = harness().await;

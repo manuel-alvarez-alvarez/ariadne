@@ -1599,10 +1599,12 @@ impl Launcher {
             self.git.prune_worktrees(&repo_path).await.ok();
         }
         // The base branch is never the task's own to delete. A branch that a
-        // recorded cleanup took down is not asked about again.
+        // recorded cleanup took down is not asked about again, and one whose
+        // repository directory is gone went with it.
         if delete_branch
             && task.status() == TaskStatus::Finished
             && task.branch != repo.base_branch
+            && repo_path.is_dir()
             && !self
                 .store
                 .task_cleanup(&task.id)
