@@ -840,15 +840,16 @@ it leaves nothing to delete.
     - A step briefing, a post, news and a scheduler nudge never steer.
 29. The daemon holds each console message that waits behind a turn, not
     the console that sent it. A closed console loses no message.
-    - A message waits where a turn runs or another prompt waits. It then
-      joins `queued` of the display state (rule 24), each `{id, text}`,
-      oldest first. A console shows each entry as queued.
+    - Each message that does not answer a permission joins `queued` of the
+      display state (rule 24), each `{id, text}`, oldest first. This also
+      applies while the agent starts. A console shows each entry as queued.
     - The entry leaves the list when the message goes out as a prompt, or
       when the running turn takes it (rule 28).
     - A session that ends first stores a `notice` of severity `warning` for
       each entry, titled `A queued message was not sent`, with its text.
     - A daemon that reconnects to a relay does the same for each entry. A
-      steering request of the running turn keeps its entry.
+      steering request of the running turn keeps its entry. A request that
+      the turn took has no entry, also where another message has its text.
 
 ## Acceptance criteria
 
@@ -859,7 +860,11 @@ it leaves nothing to delete.
   a session that ends
   (`send_now.rs::a_queued_message_of_a_session_that_ends_is_reported_as_not_sent`);
   a relay reconnect
-  (`::a_reconnect_reports_a_queued_message_as_not_sent`); a message the turn
+  (`::a_reconnect_reports_a_queued_message_as_not_sent`), also with the text
+  of a message the turn took
+  (`::a_reconnect_reports_a_queued_message_with_the_text_of_a_taken_one`); a
+  message sent while the agent starts
+  (`::a_message_sent_while_the_agent_starts_is_listed_and_goes_out_once`); a message the turn
   takes (`::a_steering_agent_takes_the_message_into_its_turn`).
 - Rule 28, steering: the capability, the request, one stored message in its
   place and one turn
