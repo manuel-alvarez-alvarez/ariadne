@@ -579,6 +579,8 @@ function TrajectoryPane({
     placeholderData: keepPreviousData,
     retry: false,
   })
+  // Until the paths of this query arrive, the ones shown are of an older one.
+  const reading = files.isPending || files.isPlaceholderData
   const suggestions: Suggestions | undefined = matching
     ? {
         label: "Slash commands",
@@ -596,10 +598,10 @@ function TrajectoryPane({
           label: "Files",
           empty: files.isError
             ? `could not list the files: ${describeError(files.error)}`
-            : files.data
-              ? "no matching file"
-              : "searching…",
-          waiting: files.isPending,
+            : reading
+              ? "searching…"
+              : "no matching file",
+          waiting: reading,
           items: (files.data?.paths ?? []).map((path) => ({
             key: path,
             title: path,
@@ -983,7 +985,15 @@ function TrajectoryPane({
     updateViewState(keyRef.current, { refusal: reason })
   }
 
-  /** Attach pasted, dropped or chosen images, where the agent takes them. */
+  /** Attach the images of dropped or chosen files, and say why no other file attaches. */
+  function addFiles(files: File[]) {
+    if (!live) return
+    const images = imagesOf(files)
+    addImages(images)
+    if (images.length < files.length) refuse("Only images attach here. Type @ to attach a file.")
+  }
+
+  /** Attach images, where the agent takes them. */
   function addImages(images: File[]) {
     if (!live || images.length === 0) return
     if (!sessionState?.prompt_capabilities.image) return refuse(NO_IMAGES)
@@ -1039,7 +1049,10 @@ function TrajectoryPane({
       const newer = readViewState(owner)
       updateViewState(owner, {
         draft: [text, newer.draft].filter((one) => one.length > 0).join("\n"),
-        attachments: [...attached, ...newer.attachments],
+        attachments: [
+          ...attached,
+          ...newer.attachments.filter((one) => !attached.some((other) => other.id === one.id)),
+        ],
         refusal: message,
       })
     })
@@ -1405,9 +1418,9 @@ function TrajectoryPane({
     if (event.key === "ArrowUp" && count > 0) setSuggested(Math.max(pickedSuggestion - 1, 0))
     else if (event.key === "ArrowDown" && count > 0)
       setSuggested(Math.min(pickedSuggestion + 1, count - 1))
-    else if (event.key === "Enter" && !event.shiftKey && count > 0) {
-      items[pickedSuggestion]?.pick()
-    } else if (!(event.key === "Enter" && !event.shiftKey && waiting)) return false
+    else if (event.key === "Enter" && !event.shiftKey && (waiting || count > 0)) {
+      if (!waiting) items[pickedSuggestion]?.pick()
+    } else return false
     event.preventDefault()
     return true
   }
@@ -1566,11 +1579,7 @@ function TrajectoryPane({
     const dropped = Array.from(event.dataTransfer?.files ?? [])
     if (dropped.length === 0) return
     event.preventDefault()
-    if (!live) return
-    const images = imagesOf(dropped)
-    addImages(images)
-    if (images.length < dropped.length)
-      refuse("Only images can be dropped. Type @ to attach a file.")
+    addFiles(dropped)
   }
 
   const rootKeys = useRef({ onTranscriptKey, onDrop })
@@ -1953,6 +1962,7 @@ function TrajectoryPane({
         refusal={refusal}
         takesImages={sessionState?.prompt_capabilities.image === true}
         onImages={addImages}
+        onFiles={addFiles}
         onRemoveAttachment={removeAttachment}
         onChange={edit}
         onSelect={setCursor}

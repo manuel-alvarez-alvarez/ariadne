@@ -585,7 +585,8 @@ Out: the daemon endpoints themselves (012).
     change shows a toast, and the console reads the queue again. A later change
     of the queue takes no focus from another control. A message with no text
     shows `(attachments only)`
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::names a queued message of attachments alone`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::lists the queued messages of the session in order over the composer`,
     `::removes, moves and sends a queued message from the keyboard`,
     `::takes a queued message back into the composer ahead of the draft`,
     `::sends the first queued message on Ctrl+Enter from an empty composer`,
@@ -601,30 +602,37 @@ Out: the daemon endpoints themselves (012).
     draft (rule 99g)
     (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
     `::attaches the images chosen in the file dialog, and removes one`,
+    `::keeps the attachments of the draft when the console is mounted again`,
     `ui/src/features/sessions/console/composer.test.tsx::sends with Enter and the Send control, and keeps a newline, a composition and a paste`).
 22k. While the cursor is in a word that starts with `@`, a list shows the paths
     that `GET /v1/sessions/{id}/console/files?query=` gives for the rest of the
     word, or says "no matching file". The keys and the click are those of rule
     23c. A picked path completes the word to `@path` and becomes a file
-    attachment. Removing the attachment leaves the text as it is
-    (`ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
+    attachment. Removing the attachment leaves the text as it is. While the
+    paths of the word are read, Enter picks nothing and sends nothing. A long
+    list scrolls inside itself
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::scrolls a long list of paths inside itself, and keeps the console in place`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::picks no path of an older query while the new one is read`,
+    `ui/src/features/sessions/console/composer-attachments.test.tsx::completes an @ word to a path of the working directory and attaches it`,
     `::completes a path on a click, and says where no file matches`).
 22l. An image attaches by a paste in the composer, by a drop on the console, or
     from the file dialog of the `Attach image` button, inside the message box.
-    A paste that also holds text pastes the text too. A drop of another file
-    says why it is refused. Where the session's `prompt_capabilities.image` is
+    A paste that also holds text pastes the text too. A dropped or chosen file
+    that is no image says why it is refused. Where the session's `prompt_capabilities.image` is
     false, the button is disabled with the reason "This agent takes no images.",
     and a paste or a drop says the same. The Tauri window leaves drops to the
     webview (`dragDropEnabled: false`)
     (`ui/src/features/sessions/console/composer-attachments.test.tsx::attaches a pasted image, and sends it without text`,
     `::lets the text beside a pasted image paste`,
     `::attaches a dropped image, and says why it takes no other file`,
+    `::says why a chosen file that is no image is refused`,
     `::disables the image control with a reason where the agent takes no image`,
     `ui/src/lib/tauri-config.test.ts::lets the webview take a dropped file, which the shell would else keep`).
 22m. A refused input shows its reason over the message box. It keeps the draft
     and its attachments: a refused message with attachments goes back to the
-    composer, in front of any newer draft
-    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the draft and its attachments when the input is refused, and shows the reason`).
+    composer, in front of any newer draft, with each path once
+    (`ui/src/features/sessions/console/composer-attachments.test.tsx::keeps the draft and its attachments when the input is refused, and shows the reason`,
+    `::puts a refused message in front of the newer draft, with each path once`).
 22n. The transcript shows the images and the file rows of a sent message under
     its text. In the packaged app, an image of the daemon shows from a `blob:`
     URL, since rule 46 permits no image from the daemon's address

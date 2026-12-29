@@ -57,6 +57,8 @@ export type Replies = {
   lanes: Record<string, TrajectorySnapshotDto>
   /** Each post the console made, with its path and its body. */
   posts: { path: string; body: unknown }[]
+  /** The paths that `GET /console/files` lists. */
+  files: string[]
   /** The open questions that `GET /questions` lists. */
   questions: QuestionDto[]
 }
@@ -70,6 +72,7 @@ export function stubDaemon(): Replies {
     held: {},
     lanes: {},
     posts: [],
+    files: [],
     questions: [],
   }
   stubEventSource()
@@ -113,6 +116,7 @@ export function stubDaemon(): Replies {
       const page = replies.older.shift()
       return page ? Response.json(page) : new Response(null, { status: 404 })
     }
+    if (path === "/console/files") return Response.json({ paths: replies.files })
     if (path === "/questions") return Response.json(replies.questions)
     return new Response(null, { status: 204 })
   })

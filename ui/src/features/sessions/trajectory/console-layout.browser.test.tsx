@@ -226,3 +226,22 @@ it("keeps the composer's controls inside the console during a turn, at every wid
     expect(field.getBoundingClientRect().width, `input ${at}`).toBeGreaterThanOrEqual(40)
   }
 })
+
+it("scrolls a long list of paths inside itself, and keeps the console in place", async () => {
+  const replies = stubDaemon()
+  replies.files = Array.from({ length: 50 }, (_, index) => `src/file-${index}.rs`)
+  mountConsole(aSnapshot([]))
+  await frames(2)
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Message the agent" }), "@")
+  const list = await screen.findByRole("listbox", { name: "Files" })
+  await userEvent.keyboard("{ArrowDown>30/}")
+  await frames(2)
+
+  expect(list.getBoundingClientRect().height).toBeLessThanOrEqual(160)
+  expect(list.scrollTop).toBeGreaterThan(0)
+  expect(consoleRoot().scrollTop).toBe(0)
+  const bottom = consoleRoot().getBoundingClientRect().bottom
+  const keys = screen.getByRole("button", { name: /keys/ })
+  expect(keys.getBoundingClientRect().bottom).toBeLessThanOrEqual(bottom)
+})

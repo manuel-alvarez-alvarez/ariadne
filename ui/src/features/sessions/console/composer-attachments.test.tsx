@@ -5,7 +5,7 @@
  * and chosen images, what a refusal keeps, and what the transcript shows.
  */
 
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it } from "vitest"
 
@@ -21,6 +21,10 @@ const SESSION_ID = "01JSESS0000000000000000009"
 const posts: unknown[] = []
 const queries: string[] = []
 let refusal: Response | undefined
+/** What holds the next answer of the input route back. */
+let held: Promise<void> | undefined
+/** What holds the answers of the files route back. */
+let heldFiles: Promise<void> | undefined
 
 beforeEach(() => {
   updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
@@ -32,6 +36,8 @@ beforeEach(() => {
   posts.length = 0
   queries.length = 0
   refusal = undefined
+  held = undefined
+  heldFiles = undefined
   stubEventSource()
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
@@ -39,11 +45,13 @@ beforeEach(() => {
     if (url.pathname.endsWith("/console/files")) {
       const query = url.searchParams.get("query") ?? ""
       queries.push(query)
+      await heldFiles
       const paths = ["src/", "src/main.rs"].filter((path) => path.includes(query))
       return jsonResponse({ paths })
     }
     if (url.pathname.endsWith("/console/input")) {
       posts.push(JSON.parse(await request.text()))
+      await held
       return refusal ?? new Response(null, { status: 204 })
     }
     return jsonResponse([])
@@ -140,7 +148,7 @@ it("attaches a dropped image, and says why it takes no other file", async () => 
   fireEvent.drop(input(), { dataTransfer: { files: [png(), notes], types: ["Files"] } })
 
   await waitFor(() => expect(attached()).toEqual(["shot.png"]))
-  screen.getByText("Only images can be dropped. Type @ to attach a file.")
+  screen.getByText("Only images attach here. Type @ to attach a file.")
   expect(input().value).toBe("look")
 })
 
@@ -200,4 +208,78 @@ it("shows the attachments of a sent message in the transcript", () => {
   const message = screen.getByRole("region", { name: "User message" })
   within(message).getByRole("img", { name: "Image" })
   expect(message.querySelector('[data-content-row="Resource link"]')?.textContent).toContain("src/")
+})
+
+it("picks no path of an older query while the new one is read", async () => {
+  mount()
+  type("@s")
+  await screen.findByRole("option", { name: "src/main.rs" })
+
+  heldFiles = new Promise(() => {})
+  type("@zzz")
+  await waitFor(() => expect(queries.at(-1)).toBe("zzz"))
+  fireEvent.keyDown(input(), { key: "Enter" })
+
+  expect(input().value).toBe("@zzz")
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it("says why a chosen file that is no image is refused", async () => {
+  mount()
+  const notes = new File(["a"], "notes.txt", { type: "text/plain" })
+
+  await userEvent
+    .setup({ delay: null, applyAccept: false })
+    .upload(screen.getByLabelText("Image files"), [notes])
+
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Only images attach here. Type @ to attach a file.",
+  )
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull()
+})
+
+it("keeps the attachments of the draft when the console is mounted again", async () => {
+  mount()
+  type("look")
+  paste([png()])
+  await waitFor(() => expect(attached()).toEqual(["shot.png"]))
+
+  cleanup()
+  mount()
+
+  expect(input().value).toBe("look")
+  expect(attached()).toEqual(["shot.png"])
+})
+
+it("puts a refused message in front of the newer draft, with each path once", async () => {
+  let answer = () => {}
+  held = new Promise((resolve) => {
+    answer = resolve
+  })
+  refusal = errorResponse(409, "session_not_live", "not live")
+  mount()
+  const pickMain = async (text: string) => {
+    type(text)
+    fireEvent.click(await screen.findByRole("option", { name: "src/main.rs" }))
+  }
+  await pickMain("first @main")
+  fireEvent.keyDown(input(), { key: "Enter" })
+  await pickMain("second @main")
+  paste([png("newer.png")])
+  await waitFor(() => expect(attached()).toEqual(["src/main.rs", "newer.png"]))
+
+  act(() => answer())
+
+  await screen.findByRole("alert")
+  expect(input().value).toBe("first @src/main.rs \nsecond @src/main.rs ")
+  expect(attached()).toEqual(["src/main.rs", "newer.png"])
+})
+
+it("names a queued message of attachments alone", () => {
+  const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
+  snapshot.session.queued = [{ id: "01JQUEUED0000000000000000", text: "" }]
+  mount(true, snapshot)
+
+  screen.getByRole("listitem", { name: "Queued message: (attachments only)" })
 })

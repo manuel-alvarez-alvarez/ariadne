@@ -53,7 +53,7 @@ function SuggestionList({ list, picked }: { list: Suggestions; picked: number })
     <div
       role="listbox"
       aria-label={list.label}
-      className="mt-1 space-y-0.5 rounded-md border p-1 font-mono text-xs"
+      className="mt-1 max-h-40 space-y-0.5 overflow-y-auto rounded-md border p-1 font-mono text-xs"
     >
       {list.items.map((item, index) => (
         <div
@@ -101,7 +101,7 @@ function Attachments({
 }) {
   if (attachments.length === 0) return null
   return (
-    <ul aria-label="Attachments" className="flex flex-wrap gap-1 pb-1">
+    <ul aria-label="Attachments" className="flex max-h-20 flex-wrap gap-1 overflow-y-auto pb-1">
       {attachments.map((one) => {
         const Icon = one.type === "image" ? ImageIcon : FileIcon
         return (
@@ -129,11 +129,11 @@ function Attachments({
 function AttachImage({
   disabled,
   reason,
-  onImages,
+  onFiles,
 }: {
   disabled: boolean
   reason: string | undefined
-  onImages: (files: File[]) => void
+  onFiles: (files: File[]) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const describedBy = useId()
@@ -162,7 +162,7 @@ function AttachImage({
         hidden
         aria-label="Image files"
         onChange={(event) => {
-          onImages(Array.from(event.target.files ?? []))
+          onFiles(Array.from(event.target.files ?? []))
           // The same file can be chosen again.
           event.target.value = ""
         }}
@@ -189,6 +189,7 @@ export function Composer({
   refusal,
   takesImages,
   onImages,
+  onFiles,
   onRemoveAttachment,
   onChange,
   onSelect,
@@ -213,8 +214,10 @@ export function Composer({
   refusal: string | null
   /** The agent's `prompt_capabilities.image`. */
   takesImages: boolean
-  /** Images that were pasted or chosen. */
+  /** Images that were pasted. */
   onImages: (files: File[]) => void
+  /** The files of the file dialog. */
+  onFiles: (files: File[]) => void
   onRemoveAttachment: (id: string) => void
   onChange: (text: string, at: number) => void
   onSelect: (at: number) => void
@@ -297,7 +300,7 @@ export function Composer({
           <AttachImage
             disabled={!live || !takesImages}
             reason={takesImages ? undefined : NO_IMAGES}
-            onImages={onImages}
+            onFiles={onFiles}
           />
         </div>
         {live ? null : (

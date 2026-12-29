@@ -381,6 +381,7 @@ the host first; below, the host is left out of each key for brevity:
 ["sessions",     "detail", id, "questions", { stamp }]
 ["sessions",     "detail", id, "pending-permission", { stamp }]
 ["sessions",     "detail", id, "login", { since }]
+["sessions",     "detail", id, "files", { query }]
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
 ["sessions",     "detail", id, "trajectory-steps", turnId, { subagentId, steps }]
