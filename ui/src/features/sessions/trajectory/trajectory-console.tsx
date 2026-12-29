@@ -82,6 +82,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { copyText } from "@/lib/clipboard"
 import { cn, describeError } from "@/lib/format"
+import { matchesShortcut } from "@/lib/shortcuts"
 import { useBaseUrl } from "@/stores/settings"
 
 import { PromptBox } from "../console/blocks"
@@ -121,7 +122,7 @@ import {
   requestItem,
 } from "./live-request"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
-import { caretRows, typedPrompts, withSent } from "./prompt-history"
+import { caretRows, typedPrompts } from "./prompt-history"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
@@ -193,6 +194,9 @@ function intoOptions(item: Element, view: number): number {
 }
 
 const IDLE: PageLoad = { state: "idle" }
+
+/** ⌘Enter or Ctrl+Enter sends the draft now. */
+const SEND_NOW_SHORTCUT = { key: "Enter" }
 
 const NO_PLANS: readonly Plan[] = []
 
@@ -348,8 +352,6 @@ function TrajectoryPane({
   const [menuOpen, setMenuOpen] = useState(false)
   const [keysOpen, setKeysOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** The prompts sent here: the history holds them until a turn does. */
-  const [sent, setSent] = useState<string[]>([])
   /** Where the box stands in the prompt history, and the draft that Down brings back. */
   const historyAt = useRef<number | null>(null)
   const stash = useRef("")
@@ -488,6 +490,8 @@ function TrajectoryPane({
     : status === "running"
   const runningTurn = state.turns.find((turn) => turn.state === "running")
   const startedAt = running ? runningTurn?.started_at : undefined
+  // What a send now does to the running turn; between turns there is no send now.
+  const sendNow = live && running ? sessionState?.send_now : undefined
 
   // The clock of the running turn counts on, once a second.
   useEffect(() => {
@@ -868,11 +872,11 @@ function TrajectoryPane({
   )
 
   const post = useCallback(
-    (text: string) =>
+    (text: string, now = false) =>
       unwrap(
         api(host).POST("/v1/sessions/{id}/console/input", {
           params: { path: { id: sessionId } },
-          body: { text },
+          body: now ? { text, delivery: "now" } : { text },
         }),
       ),
     [host, sessionId],
@@ -904,17 +908,16 @@ function TrajectoryPane({
   }, [draft])
 
   /** Send one prompt: it shows queued until a turn holds it, and a refusal keeps it. */
-  function dispatch(text: string) {
+  function dispatch(text: string, now = false) {
     sendCount += 1
-    setSent((now) => [...now, text])
     const id = `queued:${sendCount}`
-    setState((current) => queuePrompt(current, text, id))
+    setState((current) => queuePrompt(current, text, id, now))
     // The prompt shows at the end of main, and the tab that shows goes to its end too.
     scroll.follow("send")
     if (tabRef.current !== null) laneScroll(tabRef.current).follow("send")
     // A failure can land after the pane is gone: it goes to the retained state.
     const owner = keyRef.current
-    post(text).catch((error) => {
+    post(text, now).catch((error) => {
       setState((current) => dequeuePrompt(current, id, text))
       changeFailed(owner, (now) => [
         ...now,
@@ -941,13 +944,14 @@ function TrajectoryPane({
     return true
   }
 
-  function send() {
+  /** Send the draft; `asked` asks for it now, where a turn runs. */
+  function send(asked = false) {
     const text = draft
     if (!live || text.trim().length === 0) return
     if (heldForPermission()) return
     historyAt.current = null
     edit("", 0)
-    dispatch(text)
+    dispatch(text, asked && sendNow !== undefined)
     field.current?.focus()
   }
 
@@ -1297,7 +1301,7 @@ function TrajectoryPane({
     if (historyKey(event)) return
     if (event.key === "Enter") {
       event.preventDefault()
-      send()
+      send(matchesShortcut(event, SEND_NOW_SHORTCUT))
     }
   }
 
@@ -1476,8 +1480,12 @@ function TrajectoryPane({
   const nowIso = new Date(now).toISOString()
   const waiting = permissions.length > 0 || questionSteps.length > 0
   const shown = shownTurns(state)
-  /** The prompts typed at this console, oldest first: what Up in the box walks. */
-  const prompts = useMemo(() => withSent(typedPrompts(shown), sent), [shown, sent])
+  // What Up in the box walks, oldest first: the prompts the turns hold, then
+  // the ones sent here that no turn holds, refused or still queued.
+  const prompts = useMemo(
+    () => [...typedPrompts(shown), ...[...failed, ...state.queued].map((one) => one.text)],
+    [shown, failed, state.queued],
+  )
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
   const strip = stripSubagents(state)
@@ -1730,7 +1738,9 @@ function TrajectoryPane({
         onSelect={setCursor}
         onKeyDown={onFieldKey}
         onPick={(command) => complete(command.name)}
-        onSend={send}
+        onSend={() => send()}
+        sendNow={sendNow}
+        onSendNow={() => send(true)}
         onStop={cancel}
       />
       <TrajectoryStatus

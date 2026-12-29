@@ -22,6 +22,7 @@ import {
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
+import { aSnapshot, aTurn } from "@/test/trajectory"
 
 /** The regions of the console, from top to bottom. */
 function regions(): HTMLElement[] {
@@ -204,4 +205,24 @@ it("keeps the counts of a checklist in reach in a very short pane, and every ent
     Array.from({ length: 6 }, (_, at) => `Entry ${at + 1}`).sort(),
   )
   expectWholeInHalf()
+})
+
+it("keeps the composer's controls inside the console during a turn, at every width", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
+  const frame = consoleRoot().parentElement as HTMLElement
+
+  for (const width of [560, 360, 240]) {
+    frame.style.width = `${width}px`
+    await frames(2)
+    const at = `at ${width} px`
+    const right = consoleRoot().getBoundingClientRect().right
+    for (const name of ["Stop the turn", "interrupt and send", "Send"]) {
+      const box = screen.getByRole("button", { name }).getBoundingClientRect()
+      expect(box.right, `${name} ${at}`).toBeLessThanOrEqual(right)
+      expect(box.width, `${name} ${at}`).toBeGreaterThanOrEqual(24)
+    }
+    const field = screen.getByRole("textbox", { name: "Message the agent" })
+    expect(field.getBoundingClientRect().width, `input ${at}`).toBeGreaterThanOrEqual(40)
+  }
 })

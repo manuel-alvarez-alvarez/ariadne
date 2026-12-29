@@ -216,7 +216,9 @@ export const TurnView = memo(function TurnView({
   const prompt = turn.prompt
   // A turn of no segments and no message shows its answer as the agent's message.
   const answer =
-    derived && !steps.some((step) => step.type === "message") && turn.answer.length > 0
+    derived &&
+    !steps.some((step) => step.type === "message" && step.source !== "console") &&
+    turn.answer.length > 0
       ? turn.answer
       : []
   // Steps the console does not hold yet: one row reads them.
@@ -427,7 +429,10 @@ function TranscriptStep({
   if (step.type === "message")
     return (
       <div data-step-id={step.id} data-item={`message:${step.id}`}>
-        <MessageBox actor="Assistant" text={contentText(step.content)}>
+        <MessageBox
+          actor={step.source === "console" ? "User" : "Assistant"}
+          text={contentText(step.content)}
+        >
           <MediaBlocks host={host} blocks={step.content} />
         </MessageBox>
       </div>

@@ -2,13 +2,19 @@ import { SendIcon, SquareIcon } from "lucide-react"
 import type { KeyboardEvent, ReactNode, RefObject } from "react"
 import { useLayoutEffect } from "react"
 
+import type { TrajectorySnapshotDto } from "@/api"
 import { IconButton } from "@/components/icon-button"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/format"
+import { shortcutLabel } from "@/lib/shortcuts"
 
 import type { AgentCommand } from "./transcript"
 
 /** The most commands the suggestion list shows. */
 const SUGGESTIONS = 8
+
+/** What the send-now control says, by what the daemon does to the running turn. */
+const SEND_NOW_LABELS = { steer: "steer", interrupt: "interrupt and send" } as const
 
 /** The lines the composer grows to before it scrolls inside. */
 const COMPOSER_LINES = 6
@@ -78,8 +84,8 @@ function SuggestionList({
 }
 
 /**
- * The composer row: the menu, the message box with its suggestions, the Stop
- * and Send controls. A child's view has no input, so
+ * The composer row: the menu, the message box with its suggestions, the Stop,
+ * send-now and Send controls. A child's view has no input, so
  * there it is a line that says so.
  */
 export function Composer({
@@ -96,6 +102,8 @@ export function Composer({
   onKeyDown,
   onPick,
   onSend,
+  sendNow,
+  onSendNow,
   onStop,
 }: {
   fieldRef: RefObject<HTMLTextAreaElement | null>
@@ -113,6 +121,9 @@ export function Composer({
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   onPick: (command: AgentCommand) => void
   onSend: () => void
+  /** What a send now does to the running turn; none between turns. */
+  sendNow: TrajectorySnapshotDto["session"]["send_now"] | undefined
+  onSendNow: () => void
   onStop: () => void
 }) {
   const readOnly = child !== undefined
@@ -151,7 +162,7 @@ export function Composer({
   return (
     <div className="mx-3 my-2 flex items-end gap-1.5 rounded-lg border bg-background p-2 shadow-xs">
       {menu}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-12 flex-1">
         <textarea
           ref={fieldRef}
           aria-label="Message the agent"
@@ -183,6 +194,18 @@ export function Composer({
           onClick={onStop}
           className="shrink-0"
         />
+      ) : null}
+      {sendNow ? (
+        <Button
+          variant="outline"
+          title={`${SEND_NOW_LABELS[sendNow]}: send now (${shortcutLabel({ key: "Enter" })})`}
+          onClick={onSendNow}
+          disabled={!live || draft.trim().length === 0}
+          // In a narrow console it gives up its words, never Send its place.
+          className="min-w-0 shrink px-2"
+        >
+          <span className="truncate">{SEND_NOW_LABELS[sendNow]}</span>
+        </Button>
       ) : null}
       <IconButton
         size="icon"
