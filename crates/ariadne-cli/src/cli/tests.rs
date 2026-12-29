@@ -1829,10 +1829,10 @@ fn models_rank_takes_each_of_the_ranks_or_clears_it() {
 #[test]
 fn models_rank_refuses_an_unknown_word_and_naming_neither_rank_nor_clear() {
     let Err(err) = try_parse(&["ariadne", "models", "rank", "codex-acp:o3", "urgent"]) else {
-        panic!("not one of the four ranks");
+        panic!("not one of the ranks");
     };
     let err = err.to_string();
-    for word in ["frontier", "balanced", "fast", "local"] {
+    for word in ["flagship", "frontier", "balanced", "fast", "local"] {
         assert!(err.contains(word), "{err}");
     }
 

@@ -250,7 +250,7 @@ orchestrator decides (003).
   (`model_ranking.rs::a_rank_the_user_sets_during_the_ranking_stays`), and a
   managed host ranks nothing
   (`model_ranking.rs::a_refresh_on_a_managed_host_ranks_nothing`).
-- OpenAPI describes the rank endpoint, nullable fields and four rank words
+- OpenAPI describes the rank endpoint, nullable fields and five rank words
   (`models.rs::the_rank_contract_is_in_the_openapi_document`).
 - Stored ranks survive reopening and clear independently of enabled
   (`store.rs::model_ranks_survive_reopen_and_clear_independently_of_enabled`).

@@ -86,7 +86,7 @@ workflow develop-review-merge
    `balanced`, `frontier`, `flagship`, `local`, comma-separated, unordered, each at most
    once — a column that lists more than one lets planning staff it on any
    rank it named. `ranks:` with no word, or a word that repeats another in
-   the same list or that names none of the four, is refused naming the
+   the same list or that names no rank, is refused naming the
    line. `session: <column id>` names the earlier column whose session this
    column runs in (Running a goal, rule 15). The id must name a column above this one, and that
    column has no `session:` key of its own. A column with `session:` has no
