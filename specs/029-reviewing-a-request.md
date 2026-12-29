@@ -286,7 +286,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     The range error is 502 with code `range_unknown` and the reason. It says that the range
     of a request is not known. A 409 says that no commit of the request is held (rule 12a).
     The base of a merged request is the
-    first parent of its merge commit, where the repository holds that commit:
+    first parent of its merge commit, where the repository holds that commit, with a live session too:
     `pull_request_reviews.rs::a_merged_request_is_read_against_what_its_merge_landed_on`.
     A `since` that is
     not a hex sha of a commit in the repository, or is not an ancestor, answers
@@ -650,7 +650,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   local branch:
   `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
 - Where the fetch fails, `get_diff` reads the kept tracking ref, and answers
-  409 with none:
+  502 with code `range_unknown` where there is none:
   `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
 - The reviewer briefing fills every placeholder it names:
   `prompts.rs::tests::the_pull_request_texts_fill_every_placeholder_they_name`.

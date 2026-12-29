@@ -143,6 +143,7 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rules 4, 5 and 18, a request whose review stopped:
   `a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row`.
   Rule 4, a worktree that is no checkout: `a_request_whose_worktree_lost_its_checkout_is_explained_in_a_cut`.
+  Rule 6, a merged request (029 rule 12): `a_merged_request_is_explained_against_what_its_merge_landed_on`.
   Rules 4 and 6, a range that is not known: `a_request_whose_base_cannot_be_had_is_not_explained`,
   `a_request_with_no_common_commit_is_not_explained`.
   Rule 4, a request whose head cannot be fetched or cut: `a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none`.

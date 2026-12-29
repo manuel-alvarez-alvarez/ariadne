@@ -1034,6 +1034,43 @@ async fn a_request_whose_base_cannot_be_had_is_not_explained() {
     .await;
 }
 
+/// A merged request whose worktree is still on disk is explained from what its
+/// merge landed on: the base branch holds the head by then.
+#[tokio::test]
+async fn a_merged_request_is_explained_against_what_its_merge_landed_on() {
+    let stub = stub_forge_cli(json!([]));
+    let t = Changed::on(harness().forge_cli(&stub).await).await;
+    let repo = t.h.at("repo");
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let base = sh(&repo, "git rev-parse main");
+    let id = opened(&t, &stub, &head).await;
+    t.h.get::<Value>(&format!("/v1/pull-requests/{id}/tree"))
+        .await;
+    sh(
+        &repo,
+        &format!(
+            "git -c user.email=t@t -c user.name=t merge -q --no-ff -m land '{}' && \
+             git push -q origin main",
+            t.task.branch
+        ),
+    );
+    let mut live = t.h.launcher.live.get(&id).unwrap();
+    live.pull.state = "merged".into();
+    live.pull.merge_sha = Some(sh(&repo, "git rev-parse main"));
+    t.h.launcher.live.set(&id, live);
+
+    let (explanation, session) =
+        started(&t.h, &format!("/v1/pull-requests/{id}/explanations")).await;
+    assert_eq!(session.worktree_path, t.task.worktree_path);
+    assert_eq!(explanation.head_sha, head);
+    let briefing = t.h.prompted(&session);
+    assert!(briefing.contains(&base), "{briefing}");
+    let uri = format!("/v1/pull-requests/{id}/diff?stat=true");
+    let (status, diff) = t.h.send(get_as(&uri, &session.id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8(diff).unwrap().contains("new.txt"));
+}
+
 /// A shallow checkout that does not hold where the head and the base parted
 /// has no range to pin, in the worktree of the task or in a cut.
 #[tokio::test]

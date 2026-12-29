@@ -1313,6 +1313,23 @@ async fn change_diff(
         .map_err(failed)
 }
 
+/// What the merge commit `merge` landed on, where the repository at `dir`
+/// holds it. The base branch holds the head of a merged request too, so it
+/// is no base to read the change against.
+async fn landed_on(
+    state: &AppState,
+    dir: &std::path::Path,
+    merge: &str,
+) -> ApiResult<Option<String>> {
+    let git = &state.launcher.git;
+    Ok(
+        match git.has_commit(dir, merge).await.map_err(unresolved)? {
+            true => Some(git.first_parent(dir, merge).await),
+            false => None,
+        },
+    )
+}
+
 /// Fetch `base` from `remote` in the checkout at `dir`, or take the answer of
 /// a recent read that did (026).
 async fn shared_base_fetch(
@@ -1335,7 +1352,8 @@ async fn shared_base_fetch(
 
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
-/// branch. The remote is fetched first, unless a recent read did (026).
+/// branch. The remote is fetched first, unless a recent read did (026). A
+/// merged request is read against what its merge landed on.
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
@@ -1351,6 +1369,11 @@ pub(super) async fn change_base(
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
     let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
     let fetched = shared_base_fetch(state, worktree, &repo.id, &remote, &pull.base_branch).await;
+    if let Some(merge) = &pull.merge_sha
+        && let Some(base) = landed_on(state, worktree, merge).await?
+    {
+        return Ok(base);
+    }
     Ok(match fetched {
         Ok(Some(_)) => tracking,
         Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
@@ -1364,9 +1387,8 @@ pub(super) async fn change_base(
     })
 }
 
-/// The base of the request as the repository at `dir` holds it. A base branch
-/// that holds the merge of the request holds its head too, so a merged
-/// request is read against what its merge landed on. Only a repository with
+/// The base of the request as the repository at `dir` holds it, or what the
+/// merge of a merged one landed on. Only a repository with
 /// no copy of the base branch fetches one. With no `pull`, the forge did not
 /// answer: a task opens its request on the repository's base branch, and the
 /// base of any other is not known. No other base stands in for one that
@@ -1393,9 +1415,9 @@ pub(super) async fn held_base(
         }
     };
     if let Some(merge) = merge
-        && git.has_commit(dir, &merge).await.map_err(unresolved)?
+        && let Some(base) = landed_on(state, dir, &merge).await?
     {
-        return Ok(git.first_parent(dir, &merge).await);
+        return Ok(base);
     }
     let remote = repo
         .forge

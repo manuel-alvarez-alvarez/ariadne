@@ -3211,10 +3211,18 @@ async fn a_merged_request_is_read_against_what_its_merge_landed_on() {
         pull.merge_sha = Some(sh(&u.path, "git rev-parse main"));
     });
 
-    let tree: Value = u.h.get(&u.uri("tree")).await;
-    assert_eq!(tree["head_sha"], u.second);
-    assert_eq!(tree["base_sha"], base);
-    assert!(u.diff("").await.contains("+++ b/b.txt"));
+    // The live session's read fetches the base, which holds the merge too.
+    sh(&u.path, "git push -q origin main");
+
+    for live in [false, true] {
+        if live {
+            u.session(Seat::Reviewer, &u.second).await;
+        }
+        let tree: Value = u.h.get(&u.uri("tree")).await;
+        assert_eq!(tree["head_sha"], u.second);
+        assert_eq!(tree["base_sha"], base, "live: {live}");
+        assert!(u.diff("").await.contains("+++ b/b.txt"));
+    }
 }
 
 /// A rebase merge can leave its landed commits alone in the repository, and
