@@ -27,7 +27,9 @@ use tokio::time::{Instant, sleep_until};
 
 use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
-use ariadne_api::sessions::{AnswerQuestionRequest, ConsoleInputRequest, QuestionDto, SessionDto};
+use ariadne_api::sessions::{
+    AnswerQuestionRequest, ConsoleCancelRequest, ConsoleInputRequest, QuestionDto, SessionDto,
+};
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::{
     StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
@@ -294,6 +296,21 @@ impl Host for Posts<'_> {
                 http::Method::POST,
                 &format!("/v1/sessions/{}/console/cancel", self.id),
                 None,
+            )
+            .await;
+    }
+
+    async fn cancel_subagent(&self, subagent_id: &str) {
+        // The daemon refuses a subagent that ended or cannot be cancelled
+        // with a 409. The console shows nothing for it, as for the turn.
+        let _ = self
+            .client
+            .send_no_content(
+                http::Method::POST,
+                &format!("/v1/sessions/{}/console/cancel", self.id),
+                Some(&ConsoleCancelRequest {
+                    subagent_id: Some(subagent_id.to_string()),
+                }),
             )
             .await;
     }

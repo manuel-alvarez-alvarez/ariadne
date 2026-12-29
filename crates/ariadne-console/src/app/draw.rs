@@ -1438,6 +1438,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-p", "the tab before"),
             ("enter", "on a subagent row, open its tab"),
             ("esc", "in a subagent tab, back to main"),
+            ("ctrl-x", "in a subagent tab, cancel it"),
         ],
     ),
     (

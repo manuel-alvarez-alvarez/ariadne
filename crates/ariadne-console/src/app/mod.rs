@@ -118,6 +118,14 @@ pub trait Host {
     /// post has nothing to cancel, and that is not a failure.
     fn cancel(&self) -> impl Future<Output = ()> + Send;
 
+    /// Cancel the subagent `subagent_id` of the session, and leave the
+    /// session's own turn as it is (021). A host that cannot cancel one says
+    /// nothing, and the key does nothing.
+    fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send {
+        let _ = subagent_id;
+        std::future::ready(())
+    }
+
     /// Every step of a closed turn, oldest first: the view holds the steps
     /// of the running turn alone.
     fn steps(&self, turn_id: &str) -> impl Future<Output = Result<Vec<StepDto>, String>> + Send;
@@ -217,6 +225,8 @@ pub enum Action {
     },
     /// Cancel the running turn.
     Cancel,
+    /// Cancel the subagent of this id, which the open tab shows.
+    CancelSubagent(String),
     /// Put this text on the clipboard.
     Copy(String),
     /// Leave the console. The session stays alive.
@@ -1523,6 +1533,12 @@ impl App {
             self.follow();
             return Action::None;
         }
+        if ctrl
+            && key.code == KeyCode::Char('x')
+            && let Some(subagent_id) = self.cancellable_subagent()
+        {
+            return Action::CancelSubagent(subagent_id);
+        }
         match self.zone {
             Zone::Input => self.input_key(key),
             Zone::Transcript => {
@@ -2197,6 +2213,7 @@ where
                     }
                 }
                 Action::Cancel => host.cancel().await,
+                Action::CancelSubagent(subagent_id) => host.cancel_subagent(&subagent_id).await,
                 Action::Copy(text) => host.copy(text),
             },
             Step::Ended | Step::Closed => return Ok(()),
