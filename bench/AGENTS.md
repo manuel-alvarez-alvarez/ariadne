@@ -27,6 +27,9 @@ Experiments do not run in ordinary CI.
 - [`prompt-audit/`](prompt-audit/README.md) — a verdict for each agent-facing
   text from the sessions of one week. Only its aggregate summary enters Git;
   the full report, with session ids and session text, stays outside it.
+- [`performance-review/`](performance-review/README.md) — a ranked list of the
+  performance problems of the daemon and the UI, with the scripts that repeat
+  each measurement. Load runs only on a sandboxed daemon with a database copy.
 
 ## Checks
 
@@ -43,6 +46,9 @@ one. Today:
 - `token-usage/` — `python3 bench/token-usage/test_followup.py`.
 - `prompt-audit/` — `python3 bench/prompt-audit/check.py` and `git diff
   --check`, as in [its README](prompt-audit/README.md#checks).
+- `performance-review/` — syntax checks of its scripts, `git diff --check` and
+  relative Markdown link validation, as in
+  [its README](performance-review/README.md#report-checks).
 
 Read the experiment's own README before changing it: a benchmark's cases,
 runner and evaluators are its own convention, not a shared one.
