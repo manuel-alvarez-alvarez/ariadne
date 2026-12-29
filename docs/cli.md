@@ -412,7 +412,8 @@ A typed prompt shows with its bar straight away. Until a turn holds it, it
 carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
 turn to end. Press Ctrl-X instead of Enter to send it now. The bottom rule of
 the input box then names what happens: `ctrl-x steer` puts the message into the
-running turn, and `ctrl-x interrupt and send` cancels the turn first. A prompt the daemon refuses leaves the queue, and the reason
+running turn, and `ctrl-x interrupt and send` cancels the turn first. With an
+empty box, Ctrl-X sends the oldest queued prompt now. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
 is shown twice.
@@ -449,7 +450,8 @@ including a path such as `/tmp/x`, Enter sends it as an ordinary prompt.
 runs, the text waits for its end. Add `"delivery": "now"` to deliver it at once.
 An agent that supports steering takes the text into its turn and goes on. The
 turn of any other agent is cancelled, and the text is its next prompt, before
-each queued message. `send_now` in the `session` of
+each queued message. A `now` text that equals a queued message moves that
+message, so the agent gets it once. `send_now` in the `session` of
 `GET /v1/sessions/{id}/trajectory` tells which: `steer` or `interrupt`.
 
 ### Cancel a subagent over HTTP

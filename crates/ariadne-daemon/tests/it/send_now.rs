@@ -358,6 +358,51 @@ async fn an_agent_without_steering_is_interrupted() {
     assert_eq!(held.stored("stop").await[0]["stop_reason"], "cancelled");
 }
 
+/// A queued message that is sent now moves: the turn takes it, and it is no
+/// prompt afterwards.
+#[tokio::test]
+async fn a_queued_message_sent_now_moves_into_the_turn() {
+    let held = Held::start(steering(json!([{"result": {"outcome": "injected"}}]))).await;
+    held.queue("use tabs").await;
+    held.now("use tabs").await;
+    held.steers(1).await;
+    held.queue("after").await;
+    held.finish();
+
+    assert_eq!(held.later_prompts(1).await, ["after"]);
+}
+
+/// Without steering, the moved message goes out first, and once.
+#[tokio::test]
+async fn a_queued_message_sent_now_goes_out_first_and_once() {
+    let held = Held::start(script()).await;
+    held.queue("first queued").await;
+    held.queue("second queued").await;
+    held.now("second queued").await;
+
+    assert_eq!(
+        held.later_prompts(2).await,
+        ["second queued", "first queued"]
+    );
+}
+
+/// A message the agent refused is still queued: sent now again, it moves.
+#[tokio::test]
+async fn a_refused_message_sent_now_again_is_not_sent_twice() {
+    let held = Held::start(steering(json!([
+        {"result": {"outcome": "failed"}},
+        {"result": {"outcome": "injected"}},
+    ])))
+    .await;
+    held.now("use tabs").await;
+    held.now("use tabs").await;
+    held.steers(2).await;
+    held.queue("after").await;
+    held.finish();
+
+    assert_eq!(held.later_prompts(1).await, ["after"]);
+}
+
 /// Between turns there is no turn to steer or cancel.
 #[tokio::test]
 async fn a_message_sent_now_between_turns_is_a_normal_prompt() {
