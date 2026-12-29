@@ -75,10 +75,15 @@ fn is_image(path: &str) -> bool {
 /// backslash.
 fn pasted_path(text: &str) -> Option<String> {
     let text = text.trim();
+    if text.contains(['\n', '\r']) {
+        return None;
+    }
     // Quotes round other text are prose, as a terminal quotes a whole path.
-    let quoted = unquoted(text).is_some_and(|path| path.starts_with(['/', '~']));
-    let spaced = text.replace("\\ ", "").contains(char::is_whitespace);
-    if text.contains(['\n', '\r']) || (spaced && !quoted) {
+    if let Some(path) = unquoted(text) {
+        return Some(path.to_string())
+            .filter(|path| path.starts_with(['/', '~']) && is_image(path));
+    }
+    if text.replace("\\ ", "").contains(char::is_whitespace) {
         return None;
     }
     Some(unescape(text)).filter(|path| is_image(path))
@@ -178,7 +183,7 @@ impl App {
             return None;
         }
         let (row, start, word) = self.input.word_before_cursor();
-        let query = word.strip_prefix('@')?.to_string();
+        let query = word.strip_prefix('@')?.replace("\\ ", " ");
         (self.closed_files != Some((row, start))).then_some(FileToken { row, start, query })
     }
 
@@ -249,7 +254,9 @@ impl App {
             KeyCode::Tab => {
                 let path = picked?;
                 if path.ends_with('/') {
-                    self.input.replace_before(token.start, &format!("@{path}"));
+                    // The space of a name does not end the `@` word.
+                    let word = format!("@{}", path.replace(' ', "\\ "));
+                    self.input.replace_before(token.start, &word);
                     self.edited();
                 } else {
                     self.pick_file(token.start, path);

@@ -682,6 +682,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The list shows only the paths of the query in the box. Before they come, Enter sends the box.
     Up and Down select a path. Escape closes the list until the cursor leaves the `@` word or its `@` goes.
     Enter attaches the path as a file and writes `@<path> ` in the box. Tab does the same for a file, and writes a directory in the box to list what it holds.
+    Tab writes each space of that directory with a backslash before it, and such a space does not end the `@` word.
     A list with no path says `no matching path`, and Enter then sends the box.
     A paste that is only the path of a `png`, `jpg`, `jpeg`, `gif` or `webp` file attaches that image and writes no text.
     Such a path has a backslash before each space, or is quoted and starts with `/` or `~`, as a terminal writes a dragged file.
@@ -831,7 +832,7 @@ Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_
     Rule 75, images: `ariadne-console::app::tests::a_pasted_or_typed_image_path_goes_with_the_message_as_an_image`, `::a_session_without_images_offers_no_image_action_and_says_why`, `ariadne-cli::commands::console::app::tests::an_image_file_is_read_as_an_image_attachment`.
     Rule 75, the draft: `ariadne-console::app::tests::the_draft_shows_each_attachment_and_one_can_be_removed`, `::a_refused_message_keeps_its_text_and_attachments`, `::enter_on_attachments_without_text_asks_for_text`, `::a_message_without_attachments_is_sent_as_before`.
     Rule 75, the list: `ariadne-console::app::tests::enter_before_the_paths_of_a_new_query_come_picks_no_path_of_the_old_one`, `::paths_that_come_after_their_word_ended_are_not_listed_for_the_next`, `::an_at_sign_typed_again_after_escape_opens_the_list_again`.
-    Rule 75, pastes, keys and rows: `ariadne-console::app::tests::pasted_text_with_quotes_that_is_no_path_is_text`, `::ctrl_v_attaches_nothing_while_a_permission_waits`, `::a_short_screen_keeps_the_selected_attachment_in_sight`.
+    Rule 75, pastes, keys and rows: `ariadne-console::app::tests::pasted_text_with_quotes_that_is_no_path_is_text`, `::ctrl_v_attaches_nothing_while_a_permission_waits`, `::a_short_screen_keeps_the_selected_attachment_in_sight`, `::tab_on_a_directory_with_a_space_lists_what_it_holds`.
     Rule 75, the terminal of rule 15: `ariadne-console::app::tests::a_host_that_attaches_nothing_takes_an_at_sign_and_a_path_as_text`.
 
 ## Sources

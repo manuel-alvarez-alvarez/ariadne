@@ -12066,6 +12066,8 @@ async fn pasted_text_with_quotes_that_is_no_path_is_text() {
         "'hello' see shot.png",
         "'/tmp/a.png' '/tmp/b.png'",
         "'see shot.png'",
+        "'shot.png'",
+        "\"shot.png\"",
     ] {
         let mut stub = attaching();
 
@@ -12106,4 +12108,22 @@ fn ctrl_v_attaches_nothing_while_a_permission_waits() {
     typed(&mut app, "/tmp/shot.png");
 
     assert_eq!(app.event(ctrl('v')), Action::None);
+}
+
+#[tokio::test]
+async fn tab_on_a_directory_with_a_space_lists_what_it_holds() {
+    let mut stub = Stub {
+        files: vec!["my dir/".into(), "my dir/note.md".into()],
+        ..attaching()
+    };
+    let mut events = typing("@my");
+    events.extend([KeyCode::Tab, KeyCode::Down, KeyCode::Enter].map(key));
+    events.push(key(KeyCode::Enter));
+
+    attach_run(&mut stub, true, events).await;
+
+    assert_eq!(
+        *stub.attached.lock().unwrap(),
+        [("@my dir/note.md ".to_string(), vec![file("my dir/note.md")])]
+    );
 }

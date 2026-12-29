@@ -327,12 +327,13 @@ impl Input {
         )
     }
 
-    /// The word that ends at the cursor: its row, its start and its text.
+    /// The word that ends at the cursor: its row, its start and its text. A
+    /// space with a backslash before it is part of the word.
     pub(super) fn word_before_cursor(&self) -> (usize, usize, String) {
         let line = &self.lines[self.row][..self.column];
-        let start = line
-            .iter()
-            .rposition(|character| character.is_whitespace())
+        let start = (0..line.len())
+            .rev()
+            .find(|&at| line[at].is_whitespace() && (at == 0 || line[at - 1] != '\\'))
             .map_or(0, |at| at + 1);
         (self.row, start, line[start..].iter().collect())
     }
