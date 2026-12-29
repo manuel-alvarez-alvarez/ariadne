@@ -77,3 +77,33 @@ impl Store {
             .ok_or_else(|| not_found("AI gateway", name))
     }
 }
+
+impl Store {
+    /// The daemon's one default decision model, as (gateway name, model id).
+    pub async fn default_decision_model(&self) -> Result<Option<(String, String)>> {
+        Ok(
+            sqlx::query_as("SELECT gateway, model FROM default_decision_model WHERE id = 1")
+                .fetch_optional(self.r())
+                .await?,
+        )
+    }
+
+    /// Replace the default, or clear it. A gateway deletion leaves it intact.
+    pub async fn set_default_decision_model(&self, pair: Option<(&str, &str)>) -> Result<()> {
+        if let Some((gateway, model)) = pair {
+            sqlx::query(
+                "INSERT INTO default_decision_model (id, gateway, model) VALUES (1, ?, ?)
+                 ON CONFLICT (id) DO UPDATE SET gateway = excluded.gateway, model = excluded.model",
+            )
+            .bind(gateway)
+            .bind(model)
+            .execute(self.w())
+            .await?;
+        } else {
+            sqlx::query("DELETE FROM default_decision_model WHERE id = 1")
+                .execute(self.w())
+                .await?;
+        }
+        Ok(())
+    }
+}

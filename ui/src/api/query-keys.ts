@@ -271,6 +271,7 @@ export const qk = {
    * the gateway itself lists now, nested under its detail.
    */
   aiGateways: {
+    defaultModel: (host: Host) => [host, "ai-gateways", "default-model"] as const,
     all: (host: Host) => [host, "ai-gateways"] as const,
     lists: (host: Host) => [host, "ai-gateways", "list"] as const,
     list: (host: Host) => [host, "ai-gateways", "list", {}] as const,

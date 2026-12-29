@@ -254,6 +254,13 @@ export function dispatchDomainEvent(
       void queryClient.invalidateQueries({ queryKey: qk.dashboards.lists(host) })
       break
     }
+    case "decision_model_updated": {
+      const queryKey = qk.aiGateways.defaultModel(host)
+      // A read started before this write can still carry the previous pair.
+      void queryClient.cancelQueries({ queryKey, exact: true })
+      queryClient.setQueryData(queryKey, event.data)
+      break
+    }
     case "ai_gateway_updated": {
       queryClient.setQueryData(qk.aiGateways.detail(host, event.data.name), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.aiGateways.lists(host) })

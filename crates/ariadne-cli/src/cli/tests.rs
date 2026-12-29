@@ -186,6 +186,7 @@ const LEAVES: &[(&str, bool)] = &[
     ("agent update", true),
     ("agent upgrade", true),
     ("ai-gateway add", true),
+    ("ai-gateway default", true),
     ("ai-gateway edit", true),
     ("ai-gateway ls", true),
     ("ai-gateway models", true),

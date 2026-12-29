@@ -2277,6 +2277,15 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
 /// AI permissions, then the configuration.
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
+    full_push_settings_order(true).await;
+}
+
+#[tokio::test]
+async fn a_host_without_the_decision_model_route_takes_the_other_settings() {
+    full_push_settings_order(false).await;
+}
+
+async fn full_push_settings_order(has_decision_model: bool) {
     use ariadne_core::models::ModelRank;
     let far = harness().await;
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -2295,6 +2304,9 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
                         request.method(),
                         request.uri().path()
                     ));
+                }
+                if !has_decision_model && request.uri().path() == "/v1/decision-model" {
+                    return StatusCode::NOT_FOUND.into_response();
                 }
                 next.run(request).await
             }
@@ -2327,6 +2339,7 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         at("POST /v1/dashboards/"),
         at("PUT /v1/forge/tunnel"),
         at("PUT /v1/ai-gateways/omlx"),
+        at("PUT /v1/decision-model"),
         at("PUT /v1/acp-agents/installed"),
         at("PUT /v1/permissions/ai"),
         at("PUT /v1/config/sync"),
@@ -3800,6 +3813,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
         "model_disabled:other-model",
         "dashboard:",
         "ai_gateway:omlx",
+        "decision_model",
         "tunnel",
         "ai",
         "config",
@@ -5149,4 +5163,40 @@ async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
         host.sync
     );
     gate.release();
+}
+
+#[tokio::test]
+async fn the_default_reaches_the_host_and_the_digest_repairs_its_drift() {
+    use serde_json::Value;
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let stub = Listing::start().await;
+    gateway::register(&local, &stub.base_url).await;
+    let route = "/v1/decision-model";
+    let blank = json!({"gateway": null, "model": null});
+    let chosen = json!({"gateway": "stub", "model": gateway::MODEL});
+    let _: Value = local
+        .json(put_json(route, chosen.clone()), StatusCode::OK)
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(far.get::<Value>(route).await, chosen);
+
+    spy.forget();
+    let _: Value = far
+        .json(put_json(route, blank.clone()), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the default restored on the host", || async {
+        far.get::<Value>(route).await == chosen
+    })
+    .await;
+    assert_eq!(spy.writes(), ["PUT /v1/decision-model"]);
+
+    let _: Value = local
+        .json(put_json(route, blank.clone()), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the default cleared on the host", || async {
+        far.get::<Value>(route).await == blank
+    })
+    .await;
+    local.state.hosts.shutdown().await;
 }

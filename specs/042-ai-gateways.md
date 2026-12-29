@@ -1,7 +1,7 @@
 ---
 id: 042
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
 tests:
@@ -24,9 +24,9 @@ keeps its address and its key, lists its models, and marks the decision models.
 ## Scope
 
 In: the stored gateways, their routes and events, the read of their models,
-the sync digest item, `ariadne ai-gateway`, and the desktop app's data layer
+the default decision model, the sync digest, `ariadne ai-gateway`, and the desktop app's data layer
 and page. Out: what a decision model is used for, and the order of the host
-pushes, which is spec 037's (rules 23 and 145).
+pushes, which is spec 037's (rules 23, 145 and 146).
 
 ## Behavior
 
@@ -111,13 +111,42 @@ pushes, which is spec 037's (rules 23 and 145).
     `max_model_len`, `context_length`, `context_window` and
     `max_context_length` that is a positive number. The owner is `owned_by`.
     What the gateway does not give is `—`.
-26. A model opens in a side panel from any cell of its row, and from the
-    keyboard at its ID. The panel shows the ID, the gateway, the type, whether
+26. Click the model row or use the keyboard at its ID to open the side
+    panel. The default action works independently (015, rule 134). The panel shows the ID, the gateway, the type, whether
     it is a decision model, the context window, the owner and `created`. Every
     other field follows under the gateway's own name, with a list or an object
     as JSON. Escape closes the panel and gives the focus back to the model.
 
+### Default decision model
+
+27. The store holds one pair, a gateway name and a model ID, or no pair.
+    `Store::default_decision_model()` reads it. Gateway deletion keeps the pair.
+28. `GET /v1/decision-model` reads `{ gateway, model }`. Each field is a
+    string, or both are null. `PUT /v1/decision-model` replaces that pair
+    with the same shape. Send two nulls to clear it.
+29. A set requires a gateway that exists and an ID that the gateway lists
+    as a decision model. An unknown gateway, an ineligible model or a half
+    pair gives a 400 with a reason. A failed model listing gives a 502.
+30. Every successful write publishes `decision_model_updated` with the two
+    fields, including when a write repeats the stored choice or clears it.
+    The host pushes follow 037, rule 146.
+31. `ariadne ai-gateway default GATEWAY MODEL` sets the pair. The command
+    with `--clear` clears it. With no arguments it shows the pair or reports
+    that there is no default. Only `local` accepts CLI writes (014, rule 45).
+32. `ariadne ai-gateway models NAME` marks the row matching both fields.
+    The desktop controls follow 015, rule 134.
+
 ## Acceptance criteria
+
+- Rule 27: `store.rs::the_default_decision_model_is_one_persistent_pair`
+  and `ai_gateways.rs::the_default_can_be_set_and_cleared_even_after_gateway_deletion`.
+- Rules 28 and 30: `ai_gateways.rs::the_default_can_be_set_and_cleared_even_after_gateway_deletion`
+  and `::openapi_carries_the_routes_the_dtos_and_the_events`.
+- Rule 29: `ai_gateways.rs::only_a_complete_pair_from_the_gateways_decision_models_is_accepted`
+  and `::a_refusal_is_a_502_with_the_gateways_own_words`.
+- Rules 31 and 32, CLI: `tests/ai_gateways.rs::default_reads_sets_and_clears_the_pair`,
+  `::default_refuses_writes_to_other_hosts` and `::models_marks_the_decision_models_and_the_default`.
+
 
 - Rules 1, 2 and 12, in the store:
   `store.rs::ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key`.

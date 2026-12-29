@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -235,7 +235,8 @@ picker, the Hosts screen and one stream per host — is spec
     (the same with the workflow routes), the repositories (rule 26), every
     learned permission (rule 27), the model ranks and disabled models
     (rule 120), every dashboard (rule 121), the tunnel switch (rule 123),
-    every AI gateway (rule 145), the set of installed agents (043, rule 58),
+    every AI gateway (rule 145), the default decision model (rule 146),
+    the set of installed agents (043, rule 58),
     the AI permission settings (rule 28) and the portable configuration
     (rule 64).
     Each item is a push of its own (rule 25). A host item with the same name
@@ -246,8 +247,9 @@ picker, the Hosts screen and one stream per host — is spec
     one with `DELETE` (a 404 counts as done), and any repository event
     with rule 26. A dashboard event is pushed as rule 121 states, and a
     `forge_settings_updated` event as rule 123, and an AI gateway event as
-    rule 145. An `acp_agent_updated` event pushes the set of installed agents
-    where the set changed (043, rule 58). Each host check reads the
+    rule 145. The default decision model follows rule 146. An
+    `acp_agent_updated` event pushes the set of installed agents when it
+    changes (043, rule 58). Each host check reads the
     model ranks and disabled models again, and pushes them where they moved
     (rule 120). The host is `pending` while a push runs. A bus that lags
     is answered with the whole push of rule 23 again.
@@ -329,7 +331,8 @@ picker, the Hosts screen and one stream per host — is spec
     stay the settings of the host.
 126. The CLI refuses `models rank`, `models enable`, `models disable`,
     `dashboard set`, `dashboard rm`, `dashboard reset`,
-    `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm` and
+    `ai-gateway add`, `ai-gateway edit`, `ai-gateway rm`,
+    `ai-gateway default GATEWAY MODEL`, `ai-gateway default --clear` and
     `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
     them and syncs them (spec 014, rule 45).
 127. `local` writes the model settings and the agent flags of a model or an
@@ -349,6 +352,11 @@ picker, the Hosts screen and one stream per host — is spec
     that only the host has stays. The gateways go after the tunnel switch and
     before the AI permission settings. A host with no gateway route is a failed
     push whose reason says to update the host.
+146. The source sends `PUT /v1/decision-model` after the gateway pushes on
+    initial sync, and sends the current pair on `decision_model_updated`.
+    The digest covers the pair and the clear value (041, rule 33).
+    A 404 from an older host skips this write. Other pushes continue.
+    A refusal from a host that has the route follows the retry rules in rule 25.
 
 43. Skill pushes include the registered document and a complete supporting-file snapshot.
     Paths stay within the destination skill directory. Nested paths and executable bits survive transfer.
@@ -1615,6 +1623,9 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::a_repository_takes_the_webhook_switch_and_the_poll_interval`).
 - Rule 123
   (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
+- Rule 146: `host_sync.rs::the_full_push_sends_the_settings_in_the_stated_order`,
+  `::a_host_without_the_decision_model_route_takes_the_other_settings`,
+  and `::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 145: `host_sync.rs::ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones`
   and `::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
 - Rule 125: the host opens its own channel and registers its own hook and secret,

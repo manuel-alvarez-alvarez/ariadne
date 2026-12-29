@@ -57,6 +57,7 @@ const DOMAIN_EVENT_KINDS_PRESENT: Record<DomainEventKind, true> = {
   dashboard_deleted: true,
   host_updated: true,
   host_deleted: true,
+  decision_model_updated: true,
   ai_gateway_updated: true,
   ai_gateway_deleted: true,
   fleet_updated: true,

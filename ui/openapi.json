@@ -830,6 +830,82 @@
         }
       }
     },
+    "/v1/decision-model": {
+      "get": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "default_model",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionModelDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ai-gateways"
+        ],
+        "operationId": "set_default_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionModelDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionModelDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the gateway or decision model is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request fields are missing or malformed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "the gateway could not list its models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/doctor": {
       "get": {
         "tags": [
@@ -9615,6 +9691,29 @@
           }
         }
       },
+      "DecisionModelDto": {
+        "type": "object",
+        "description": "Default decision model. Both fields are null when no default is set.",
+        "required": [
+          "gateway",
+          "model"
+        ],
+        "properties": {
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "DeletedDto": {
         "type": "object",
         "description": "Payload of the deletion events: the id of the gone entity.",
@@ -10317,6 +10416,24 @@
                 "type": "string",
                 "enum": [
                   "ai_gateway_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/DecisionModelDto"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "decision_model_updated"
                 ]
               }
             }

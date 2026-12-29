@@ -33,7 +33,7 @@ async fn daemon() -> (String, Seen) {
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             log.lock()
                 .unwrap()
-                .push((method.to_string(), path.clone(), body));
+                .push((method.to_string(), path.clone(), body.clone()));
             if path.ends_with("/gone") {
                 let error = json!({"error": {"code": "unknown_ai_gateway", "message": "AI gateway not found: gone"}});
                 return (StatusCode::NOT_FOUND, Json(error)).into_response();
@@ -46,6 +46,10 @@ async fn daemon() -> (String, Seen) {
                 .into_response();
             }
             match (method, path.as_str()) {
+                (Method::GET, "/v1/decision-model") => {
+                    Json(json!({"gateway": "omlx", "model": "d3-ultra"})).into_response()
+                }
+                (Method::PUT, "/v1/decision-model") => Json(body).into_response(),
                 (Method::GET, "/v1/ai-gateways") => {
                     let mut open = gateway(false);
                     open["name"] = json!("open");
@@ -102,12 +106,15 @@ async fn ls_prints_the_url_and_whether_a_key_is_set() {
 }
 
 #[tokio::test]
-async fn models_marks_only_the_decision_models() {
+async fn models_marks_the_decision_models_and_the_default() {
     let (endpoint, seen) = daemon().await;
     let (code, table, error) = run(&endpoint, &["models", "omlx"]).await;
     assert_eq!(code, Some(0), "{error}");
-    assert_eq!(cells(&table, "d3-ultra"), ["d3-ultra", "decision", "✓"]);
-    assert_eq!(cells(&table, "plain"), ["plain", "—", "—"]);
+    assert_eq!(
+        cells(&table, "d3-ultra"),
+        ["d3-ultra", "decision", "✓", "✓"]
+    );
+    assert_eq!(cells(&table, "plain"), ["plain", "—", "—", "—"]);
     assert_eq!(seen.lock().unwrap()[0].1, "/v1/ai-gateways/omlx/models");
 }
 
@@ -198,5 +205,55 @@ async fn rm_deletes_the_gateway_and_prints_its_name() {
     assert_eq!(
         (seen[0].0.as_str(), seen[0].1.as_str()),
         ("DELETE", "/v1/ai-gateways/omlx")
+    );
+}
+
+#[tokio::test]
+async fn default_reads_sets_and_clears_the_pair() {
+    let (endpoint, seen) = daemon().await;
+    for (args, expected) in [
+        (vec!["default"], "d3-ultra"),
+        (vec!["default", "omlx", "chat"], "chat"),
+        (vec!["default", "--clear"], "No default decision model"),
+    ] {
+        let (code, output, error) = run(&endpoint, &args).await;
+        assert_eq!(code, Some(0), "{error}");
+        assert!(output.contains(expected), "{output}");
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.as_slice(),
+        [
+            ("GET".into(), "/v1/decision-model".into(), Value::Null),
+            (
+                "PUT".into(),
+                "/v1/decision-model".into(),
+                json!({"gateway":"omlx","model":"chat"})
+            ),
+            (
+                "PUT".into(),
+                "/v1/decision-model".into(),
+                json!({"gateway":null,"model":null})
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn default_refuses_writes_to_other_hosts() {
+    let (endpoint, seen) = daemon().await;
+    for args in [
+        &["default", "--host", "far", "omlx", "d3-ultra"][..],
+        &["default", "--host", "all", "--clear"][..],
+    ] {
+        let (code, _, error) = run(&endpoint, args).await;
+        assert_ne!(code, Some(0));
+        assert!(error.contains("run it with --host local"), "{error}");
+    }
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(method, _, _)| method == "GET")
     );
 }

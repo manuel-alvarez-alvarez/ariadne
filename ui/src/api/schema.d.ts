@@ -337,6 +337,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/decision-model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ai-gateways_default_model"];
+        put: operations["ai-gateways_set_default_model"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/doctor": {
         parameters: {
             query?: never;
@@ -4609,6 +4625,11 @@ export interface components {
             name: string;
             updated_at: string;
         };
+        /** @description Default decision model. Both fields are null when no default is set. */
+        DecisionModelDto: {
+            gateway: string | null;
+            model: string | null;
+        };
         /** @description Payload of the deletion events: the id of the gone entity. */
         DeletedDto: {
             id: string;
@@ -4805,6 +4826,10 @@ export interface components {
             data: components["schemas"]["AiGatewayDto"];
             /** @enum {string} */
             event: "ai_gateway_updated";
+        } | {
+            data: components["schemas"]["DecisionModelDto"];
+            /** @enum {string} */
+            event: "decision_model_updated";
         } | {
             /** @description An AI gateway was removed (042): the row that is gone. */
             data: components["schemas"]["AiGatewayDto"];
@@ -8500,6 +8525,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    "ai-gateways_default_model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionModelDto"];
+                };
+            };
+        };
+    };
+    "ai-gateways_set_default_model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionModelDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionModelDto"];
+                };
+            };
+            /** @description the gateway or decision model is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the request fields are missing or malformed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the gateway could not list its models */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

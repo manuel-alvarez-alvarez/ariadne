@@ -91,6 +91,7 @@ export type TestAiPermissionResponse = Schemas["TestAiPermissionResponse"]
 export type LearnedPermissionDto = Schemas["LearnedPermissionDto"]
 export type UpdateLearnedPermissionRequest = Schemas["UpdateLearnedPermissionRequest"]
 
+export type DecisionModelDto = Schemas["DecisionModelDto"]
 export type AiGatewayDto = Schemas["AiGatewayDto"]
 export type CreateAiGatewayRequest = Schemas["CreateAiGatewayRequest"]
 export type UpdateAiGatewayRequest = Schemas["UpdateAiGatewayRequest"]

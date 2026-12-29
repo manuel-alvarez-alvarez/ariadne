@@ -58,3 +58,27 @@ pub struct AiGatewayModelDto {
 pub struct AiGatewayModelsResponse {
     pub items: Vec<AiGatewayModelDto>,
 }
+
+/// Default decision model. Both fields are null when no default is set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionModelDto {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    #[schema(required = true)]
+    pub gateway: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    #[schema(required = true)]
+    pub model: Option<String>,
+}
+
+impl From<Option<(String, String)>> for DecisionModelDto {
+    fn from(pair: Option<(String, String)>) -> Self {
+        match pair {
+            Some((gateway, model)) => Self {
+                gateway: Some(gateway),
+                model: Some(model),
+            },
+            None => Self::default(),
+        }
+    }
+}

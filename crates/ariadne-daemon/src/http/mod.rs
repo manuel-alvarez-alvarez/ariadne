@@ -181,6 +181,7 @@ impl AppState {
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
+        ai_gateways::default_model, ai_gateways::set_default_model,
         ai_gateways::list, ai_gateways::create, ai_gateways::get, ai_gateways::update, ai_gateways::delete, ai_gateways::models,
         fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::sync, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
@@ -233,7 +234,7 @@ impl AppState {
         ariadne_api::fleet::FleetStatesResponse,
         ariadne_api::ai_gateways::AiGatewayDto, ariadne_api::ai_gateways::CreateAiGatewayRequest,
         ariadne_api::ai_gateways::UpdateAiGatewayRequest, ariadne_api::ai_gateways::AiGatewayModelDto,
-        ariadne_api::ai_gateways::AiGatewayModelsResponse,
+        ariadne_api::ai_gateways::AiGatewayModelsResponse, ariadne_api::ai_gateways::DecisionModelDto,
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
@@ -455,6 +456,10 @@ pub fn router(state: AppState) -> Router {
                 .delete(ai_gateways::delete),
         )
         .route("/v1/ai-gateways/{name}/models", get(ai_gateways::models))
+        .route(
+            "/v1/decision-model",
+            get(ai_gateways::default_model).put(ai_gateways::set_default_model),
+        )
         .route(
             "/v1/dashboards",
             post(dashboards::create).get(dashboards::list),

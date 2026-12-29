@@ -1,7 +1,7 @@
 ---
 id: 041
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [api, client, daemon, store]
 commits: []
 tests:
@@ -337,6 +337,7 @@ changes them, toward a host that has the part:
       is (037 rule 121);
     - `tunnel`: the switch (037 rule 123);
     - `ai_gateway:<name>`: `base_url` and `api_key` (037 rule 145);
+    - `decision_model`: the gateway and model, or two nulls (037 rule 146);
     - `acp_agents`: the id and the version of each agent of the installed set.
       The host digests the set that it saved. A host that saved none has no
       such key (043, rules 58 and 60a);
@@ -594,6 +595,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put`,
   `sync_digest::tests::config_digest_changes_when_only_an_agent_icon_changes`
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
+- Rule 33, `decision_model`: `host_sync.rs::the_default_reaches_the_host_and_the_digest_repairs_its_drift`.
 - Rule 33, `ai_gateway`: `host_sync.rs::a_gateway_key_changed_on_the_host_is_repaired_from_the_digest`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.

@@ -173,6 +173,11 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::HostDeleted(host)));
     }
 
+    /// Publish the new default decision model (042).
+    pub fn decision_model_updated(&self, selection: ariadne_api::ai_gateways::DecisionModelDto) {
+        self.publish(unscoped(DomainEvent::DecisionModelUpdated(selection)));
+    }
+
     /// Publish an AI gateway that was added or changed (042).
     pub fn ai_gateway_updated(&self, gateway: ariadne_api::ai_gateways::AiGatewayDto) {
         self.publish(unscoped(DomainEvent::AiGatewayUpdated(gateway)));

@@ -37,7 +37,11 @@ interface Sent {
  * The daemon: the list of `gateways` on GET, and `answer` for every other
  * request. Returns each request it saw.
  */
-function stubDaemon(gateways: AiGatewayDto[], answer: (sent: Sent) => Response = () => fail()) {
+function stubDaemon(
+  gateways: AiGatewayDto[],
+  answer: (sent: Sent) => Response = () => fail(),
+  readDefault = () => jsonResponse({ gateway: null, model: null }),
+) {
   const seen: Sent[] = []
   daemonFetch.mockImplementation(async (input: Request) => {
     const raw = await input.text()
@@ -50,6 +54,9 @@ function stubDaemon(gateways: AiGatewayDto[], answer: (sent: Sent) => Response =
     }
     seen.push(sent)
     if (sent.method === "GET" && sent.path === "/v1/ai-gateways") return jsonResponse(gateways)
+    if (sent.method === "GET" && sent.path === "/v1/decision-model") {
+      return readDefault()
+    }
     return answer(sent)
   })
   return seen
@@ -353,17 +360,19 @@ it("marks the decision models of a gateway", async () => {
 
   const table = await openModels(user)
 
+  await within(table).findByRole("button", { name: "Set as default" })
   const [head, ...body] = within(table).getAllByRole("row")
   expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual([
     "Model",
     "Type",
     "Context",
     "Owner",
+    "Actions",
   ])
   expect(body.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-    ["d3-ultra", "decision", "262k", "omlx"],
-    ["qwen", "llm", "8.2k", "—"],
-    ["plain", "—", "—", "—"],
+    ["d3-ultra", "decision", "262k", "omlx", "Set as default"],
+    ["qwen", "llm", "8.2k", "—", ""],
+    ["plain", "—", "—", "—", ""],
   ])
   expect(body.map((row) => row.querySelector('[data-slot="badge"]')?.textContent ?? null)).toEqual([
     "decision",
@@ -462,4 +471,65 @@ it("says why a gateway does not answer", async () => {
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toBe("AI gateway omlx: connection refused")
   expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
+})
+
+it("sets and clears the default from the decision model row", async () => {
+  const user = userEvent.setup({ delay: null })
+  const empty = { gateway: null, model: null }
+  let selection: unknown = empty
+  const seen = stubDaemon(
+    [OMLX],
+    (sent) => {
+      if (sent.method === "PUT") {
+        selection = sent.body
+        return jsonResponse(selection)
+      }
+      return jsonResponse({ items: MODELS })
+    },
+    () => jsonResponse(selection),
+  )
+  mount()
+  const table = await openModels(user)
+  const set = await within(table).findByRole("button", { name: "Set as default" })
+  expect(within(table).getAllByRole("button", { name: "Set as default" })).toHaveLength(1)
+  await user.click(set)
+  const clear = await within(table).findByRole("button", { name: "Clear default" })
+  expect(within(table).getByText("default", { exact: true })).toBeTruthy()
+  expect(screen.queryByRole("dialog")).toBeNull()
+  await user.click(clear)
+  await within(table).findByRole("button", { name: "Set as default" })
+  expect(within(table).queryByText("default", { exact: true })).toBeNull()
+  expect(writes(seen)).toEqual([
+    { method: "PUT", path: "/v1/decision-model", body: { gateway: "omlx", model: "d3-ultra" } },
+    { method: "PUT", path: "/v1/decision-model", body: empty },
+  ])
+})
+
+it("updates the matching gateway row when decision_model_updated arrives", async () => {
+  const user = userEvent.setup({ delay: null })
+  const seen = stubDaemon([OMLX, OFFICE], () => jsonResponse({ items: MODELS }))
+  const { queryClient } = mount()
+  const omlx = await openModels(user)
+  await user.click(screen.getByRole("button", { name: "Models of office" }))
+  const office = await screen.findByRole("table", { name: "Models of office" })
+  await within(omlx).findByRole("button", { name: "Set as default" })
+  await within(office).findByRole("button", { name: "Set as default" })
+
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", {
+      event: "decision_model_updated",
+      data: { gateway: "office", model: "d3-ultra" },
+    })
+  })
+  await within(office).findByRole("button", { name: "Clear default" })
+  expect(within(omlx).queryByRole("button", { name: "Clear default" })).toBeNull()
+
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", {
+      event: "decision_model_updated",
+      data: { gateway: null, model: null },
+    })
+  })
+  await within(office).findByRole("button", { name: "Set as default" })
+  expect(writes(seen)).toEqual([])
 })
