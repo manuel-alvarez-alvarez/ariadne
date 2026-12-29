@@ -272,10 +272,15 @@ it("shows a markdown plan above the input as its text, replaces it by a later ve
   expect(screen.queryByText("Read the code first.")).toBeNull()
 
   await user.click(line)
-  expect(
-    within(section as HTMLElement).getByText("Read the code first.", { exact: false }),
-  ).toBeTruthy()
+  const text = within(section as HTMLElement).getByText("Read the code first.", { exact: false })
+  expect(text).toBeTruthy()
   expect(within(section as HTMLElement).queryByRole("list", { name: "Plan entries" })).toBeNull()
+  // The text has no scroll box of its own, is set in the prose font, and is no wider than 100 characters.
+  const body = (section as HTMLElement).querySelector("div.font-sans") as HTMLElement
+  expect(body.className).toContain("overflow-hidden")
+  expect(body.className).not.toContain("overflow-y-auto")
+  expect(body.querySelector(".max-w-\\[100ch\\]")).not.toBeNull()
+  expect(section?.className).toContain("max-h-[50%]")
 
   act(() =>
     source.emit(

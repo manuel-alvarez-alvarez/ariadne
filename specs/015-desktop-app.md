@@ -2573,6 +2573,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     half of the free height, and a longer text is cut there (rule 89a). The
     text is set in the prose font, no wider than 100 characters
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows a markdown plan above the input as its text, replaces it by a later version, and drops it when removed`).
+    The layout is proven in real browsers: `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows a long open markdown plan in half of the free height, with one scroller, the prose font and the paragraphs cut`.
 99b. Two status rows show under the input, with the facts of 008, rule 57.
     Row 1 shows, in this order: the state icon, the state word with the count
     of the running tools and the title of the newest, the clock of the running
