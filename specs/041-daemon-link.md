@@ -1,7 +1,7 @@
 ---
 id: 041
 status: current
-updated: 2026-12-28
+updated: 2026-12-29
 areas: [api, client, daemon, store]
 commits: []
 tests:
@@ -120,6 +120,7 @@ changes them, toward a host that has the part:
    - `task_created`, `task_updated` and `task_branch_updated` of a **source
      task**;
    - `session_created` and `session_updated` of a session of a source task;
+   - `explanation_updated` of an explanation of a source task (044);
    - `host_updated` and `host_deleted` whose host is `local`, which is the
      host itself;
    - `link` (rule 8).
