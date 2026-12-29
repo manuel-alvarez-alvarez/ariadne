@@ -6,7 +6,8 @@
 # Every process of a sandbox holds HOME_DIR/sandbox.lock, so a free lock means
 # that none is left.
 set -euo pipefail
-home=$(realpath "$1")
+source "$(dirname "$0")/guard.sh"
+home=$(sandbox_home "$1")
 # A held lock means that sandbox.pid names a live sandbox and not a new process.
 if ! flock -n "$home/sandbox.lock" true; then
   kill "$(cat "$home/sandbox.pid")"

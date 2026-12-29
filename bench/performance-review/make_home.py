@@ -146,8 +146,8 @@ def main():
     parser.add_argument("--telemetry", action="store_true", help="copy telemetry.db too")
     args = parser.parse_args()
     home = pathlib.Path(args.home).resolve()
-    if home == pathlib.Path(args.source).resolve() or (home / "ariadne.db").exists():
-        raise SystemExit(f"{home} already holds a database")
+    if home.exists() and any(home.iterdir()):
+        raise SystemExit(f"{home} is not empty")
     home.mkdir(parents=True, exist_ok=True)
     home.chmod(0o700)
 
@@ -187,6 +187,8 @@ def build(args, home):
         raise SystemExit(f"the copy still holds work: {left}")
     if args.telemetry:
         backup(pathlib.Path(args.source, "telemetry.db"), home / "telemetry.db").close()
+    # The other scripts work only on a home with this file.
+    (home / ".performance-review").touch()
     (home / "config.toml").write_text(
         'tcp_listen = "127.0.0.1:17676"\n'
         'gh_bin = "/sandbox/bin/gh"\n'

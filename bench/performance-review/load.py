@@ -12,8 +12,8 @@ import threading
 import time
 
 home, slow = os.path.realpath(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "/v1/tasks"
-if home == os.path.realpath(os.path.expanduser("~/.ariadne")):
-    raise SystemExit("load a sandbox, not the daemon of the user")
+if not os.path.exists(os.path.join(home, ".performance-review")):
+    raise SystemExit(f"refusing {home}: make_home.py did not make it")
 
 
 def get(path):

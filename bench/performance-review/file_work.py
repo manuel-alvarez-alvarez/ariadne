@@ -23,8 +23,8 @@ import threading
 import time
 
 mode, home = sys.argv[1], os.path.realpath(sys.argv[2])
-if home == os.path.realpath(os.path.expanduser("~/.ariadne")):
-    raise SystemExit("use a sandbox, not the daemon of the user")
+if not os.path.exists(os.path.join(home, ".performance-review")):
+    raise SystemExit(f"refusing {home}: make_home.py did not make it")
 
 
 def call(method, path, body=None):

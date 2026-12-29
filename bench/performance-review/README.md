@@ -684,6 +684,7 @@ Copies hold session text. Keep them outside Git, and delete them after the test.
 | --- | --- |
 | `make_home.py` | Makes a temporary home from a read-only copy, and adds tasks and goals |
 | `sandbox.sh`, `start.sh` | Run one daemon on that home in the sandbox. They refuse a home in use |
+| `guard.sh` | Makes those scripts refuse the real home and each home that `make_home.py` did not make |
 | `stop.sh` | Ends that daemon, and returns only when it has ended |
 | `check_sandbox.py` | Proves the isolation of a running sandbox |
 | `sample_cpu.py` | Records the CPU of a process and of the host, and replays the hold rule |
@@ -828,7 +829,7 @@ Run these checks from the repository root:
 
 ```sh
 python3 -m py_compile bench/performance-review/*.py
-for script in sandbox start stop; do bash -n bench/performance-review/$script.sh; done
+for script in guard sandbox start stop; do bash -n bench/performance-review/$script.sh; done
 node --check bench/performance-review/browser_bench.mjs
 git diff --check
 ```

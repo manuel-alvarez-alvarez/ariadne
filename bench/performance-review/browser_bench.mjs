@@ -14,7 +14,7 @@ import path from "node:path"
 
 const [mode, home, ui, engine = "webkit"] = process.argv.slice(2)
 const socketPath = path.join(path.resolve(home), "ariadne.sock")
-if (socketPath.startsWith(path.join(process.env.HOME, ".ariadne", "/"))) throw new Error("not the real daemon")
+if (!fs.existsSync(path.join(home, ".performance-review"))) throw new Error(`refusing ${home}: make_home.py did not make it`)
 const dist = path.resolve(process.env.UI_DIST ?? path.join(ui, "dist"))
 const playwright = createRequire(path.resolve(ui, "package.json"))("playwright")
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" }

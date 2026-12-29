@@ -10,8 +10,9 @@
 # stand-in for `gh` take 2 s before it fails. WORKERS=1 gives the daemon one
 # async thread, so each block of that thread delays every request.
 set -euo pipefail
-home=$(realpath "$1") binary=$(realpath "$2") seconds=${3:-1800}
-case "$home" in "$HOME/.ariadne"*) echo "refusing the real home" >&2; exit 2 ;; esac
+source "$(dirname "$0")/guard.sh"
+home=$(sandbox_home "$1")
+binary=$(realpath "$2") seconds=${3:-1800}
 # Every process below inherits this lock, so it stays held until the last ends.
 exec 9>"$home/sandbox.lock"
 flock -n 9 || { echo "a sandbox still uses $home" >&2; exit 3; }

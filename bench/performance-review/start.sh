@@ -8,7 +8,8 @@
 # of the test before it. HOME_DIR/daemon.pid is the pid of the daemon.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-home=$(realpath "$1")
+source "$here/guard.sh"
+home=$(sandbox_home "$1")
 if ! flock -n "$home/sandbox.lock" true; then
   echo "a sandbox still uses $home; run stop.sh $home first" >&2
   exit 3
