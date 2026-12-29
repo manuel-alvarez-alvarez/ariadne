@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it, vi } from "vitest"
+import { createQueryClient } from "@/api/queries"
 import { renderScreen } from "@/test/harness"
 import { TerminalSettings } from "./terminal-settings"
 
@@ -84,14 +86,44 @@ it("shows why a command was refused and keeps what was typed", async () => {
   expect(input.value).toBe("foot")
 })
 
-it("names a saved terminal that is gone and a setting it cannot read", async () => {
+it("names a saved terminal that is gone", async () => {
   state = {
     choice: { kind: "known", id: "ghostty" },
     options: [{ id: "ghostty", name: "Ghostty", installed: false }],
-    error: "The saved terminal setting is not valid.",
+    error: null,
   }
   renderScreen(<TerminalSettings />)
   const select = await picker()
   expect(select.selectedOptions[0]?.textContent).toBe("Ghostty (not installed)")
+})
+
+it("selects nothing for a setting it cannot read, so Automatic can be saved", async () => {
+  state = { ...state, error: "The saved terminal setting is not valid." }
+  renderScreen(<TerminalSettings />)
+  const select = await picker()
   expect(screen.getByText("The saved terminal setting is not valid.")).toBeTruthy()
+  expect(select.selectedOptions[0]?.textContent).toBe("Choose a terminal")
+  await userEvent.setup({ delay: null }).selectOptions(select, "Automatic")
+  await waitFor(() => expect(select.value).toBe("automatic"))
+  expect(invoke).toHaveBeenLastCalledWith("set_terminal", { choice: { kind: "automatic" } })
+  expect(screen.queryByText("The saved terminal setting is not valid.")).toBeNull()
+  expect(screen.queryByText("Choose a terminal")).toBeNull()
+})
+
+it("looks for installed terminals again each time it opens", async () => {
+  const client = createQueryClient()
+  const open = () =>
+    render(
+      <QueryClientProvider client={client}>
+        <TerminalSettings />
+      </QueryClientProvider>,
+    )
+  state = { ...state, options: options.slice(0, 1) }
+  const first = open()
+  await picker()
+  expect(screen.queryByText("Ghostty")).toBeNull()
+  first.unmount()
+  state = { ...state, options }
+  open()
+  expect(await screen.findByText("Ghostty")).toBeTruthy()
 })

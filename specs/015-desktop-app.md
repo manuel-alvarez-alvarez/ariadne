@@ -299,8 +299,11 @@ Out: the daemon endpoints themselves (012).
    never in the daemon. `open_console` reads it there and takes no program
    from its caller. A picked terminal that is gone or does not start is an
    error that names it, and no other terminal opens. A picked terminal that is
-   gone stays in the list, marked "not installed". A file that cannot be read
-   is an error in Settings and on "Open console" until a new choice is saved.
+   gone stays in the list, marked "not installed". A file that cannot be read,
+   or whose choice is not valid on this OS, is an error in Settings and on
+   "Open console" until a new choice is saved. Settings then selects no
+   terminal, so each choice, Automatic included, can be saved. Settings looks
+   for the installed terminals again each time it opens.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
    renderer aborts with `EGL_BAD_PARAMETER` on some systems; this stops that
@@ -4628,7 +4631,9 @@ content blocks that are not text.
   `::saves a known terminal as soon as it is picked`,
   `::saves a custom command on Enter without submitting the form around it`,
   `::shows why a command was refused and keeps what was typed`,
-  `::names a saved terminal that is gone and a setting it cannot read`).
+  `::names a saved terminal that is gone`,
+  `::selects nothing for a setting it cannot read, so Automatic can be saved`,
+  `::looks for installed terminals again each time it opens`).
 - The `open_console` command is registered with `id` and `host`
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the

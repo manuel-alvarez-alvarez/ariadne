@@ -359,7 +359,9 @@ fn validate(os: Os, choice: &Choice) -> Result<(), String> {
     }
 }
 
-fn read(path: &Path) -> Result<Choice, String> {
+/// The saved choice, held to the same rules as a new one: the file can be
+/// edited by hand or copied from another OS.
+fn read(os: Os, path: &Path) -> Result<Choice, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -367,9 +369,12 @@ fn read(path: &Path) -> Result<Choice, String> {
         }
         Err(error) => return Err(format!("Cannot read the terminal setting. {error}")),
     };
-    serde_json::from_str(&text).map_err(|_| {
-        "The saved terminal setting is not valid. Choose a terminal in Settings.".into()
-    })
+    serde_json::from_str(&text)
+        .ok()
+        .filter(|choice| validate(os, choice).is_ok())
+        .ok_or_else(|| {
+            "The saved terminal setting is not valid. Choose a terminal in Settings.".into()
+        })
 }
 
 /// Write beside the file and rename, so a crash never leaves half a setting.
@@ -393,7 +398,7 @@ fn setting_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn saved_choice(app: &AppHandle) -> Result<Choice, String> {
-    read(&setting_path(app)?)
+    read(Os::current(), &setting_path(app)?)
 }
 
 /// Where macOS has the app with this bundle id.
@@ -630,14 +635,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ariadne-terminal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("app/terminal.json");
-        assert_eq!(read(&path), Ok(Choice::Automatic));
+        assert_eq!(read(Os::Linux, &path), Ok(Choice::Automatic));
         for choice in [pick("ghostty"), custom("foot {command}"), Choice::Automatic] {
             write(&path, &choice).unwrap();
-            assert_eq!(read(&path), Ok(choice));
+            assert_eq!(read(Os::Linux, &path), Ok(choice));
         }
-        std::fs::write(&path, "{").unwrap();
-        assert!(read(&path).is_err());
-        assert!(settings(read(&path)).error.is_some());
+        for bad in [
+            "{",
+            r#"{"kind":"known","id":"iterm2"}"#,
+            r#"{"kind":"custom","command":"foot"}"#,
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            let saved = read(Os::Linux, &path);
+            assert!(saved.is_err(), "{bad}");
+            assert!(settings(saved).error.is_some(), "{bad}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

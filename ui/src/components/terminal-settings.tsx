@@ -49,12 +49,16 @@ function TerminalControls() {
   const settings = useQuery({
     queryKey: KEY,
     queryFn: () => call("terminal_settings"),
+    // No event tells of a terminal installed or removed, so each open asks again.
+    staleTime: 0,
     retry: false,
   })
   // The command being typed; null while the saved choice is what shows.
   const [draft, setDraft] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: (choice: TerminalChoice) => call("set_terminal", { choice }),
+    // A read still under way holds the choice from before this save.
+    onMutate: () => queryClient.cancelQueries({ queryKey: KEY }),
     onSuccess: (state) => {
       queryClient.setQueryData(KEY, state)
       setDraft(null)
@@ -66,6 +70,7 @@ function TerminalControls() {
   const saved = choice?.kind === "custom" ? choice.command : null
   const command = draft ?? saved
   const problem = save.error ?? settings.error
+  const unreadable = Boolean(settings.data?.error)
   const message = problem?.message ?? settings.data?.error
 
   function saveCommand() {
@@ -79,7 +84,9 @@ function TerminalControls() {
         id="terminal-choice"
         className="min-w-0 rounded-md border bg-background p-1 text-sm"
         disabled={!choice || save.isPending}
-        value={command !== null ? "custom" : choice ? selectValue(choice) : "automatic"}
+        value={
+          command !== null ? "custom" : unreadable ? "" : choice ? selectValue(choice) : "automatic"
+        }
         onChange={(event) => {
           const { value } = event.target
           save.reset()
@@ -94,6 +101,12 @@ function TerminalControls() {
           }
         }}
       >
+        {/* With no choice selected, picking Automatic is a change and saves it. */}
+        {unreadable && (
+          <option value="" disabled>
+            Choose a terminal
+          </option>
+        )}
         <option value="automatic">Automatic</option>
         {settings.data?.options.map((option) => (
           <option key={option.id} value={`known:${option.id}`}>
