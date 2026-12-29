@@ -689,6 +689,16 @@ pub(crate) fn ready_endpoint(host: &HostDto) -> Option<String> {
     }
 }
 
+/// A host that is not `ready` has no push under way: its sync is `pending`,
+/// with no error and no retry (037, rule 25). Its problems stay (rule 143).
+fn hold_unready(host: &mut HostDto) {
+    if host.status != HostStatus::Ready {
+        host.sync.state = SyncState::Pending;
+        host.sync.error = None;
+        host.sync.next_retry_at = None;
+    }
+}
+
 /// The host's id for each of the `local` repositories that has a checkout
 /// on the host, by the pairing of rule 26 (037). A local repository with
 /// none is not in the map.
@@ -902,6 +912,9 @@ impl Inner {
             host.status = status;
             host.endpoint = endpoint;
             host.error = error;
+            // In the same publish: no one reads this status with the sync of
+            // a `ready` host.
+            hold_unready(host);
             // A link stream of a host that left `ready` answers for nothing.
             if status != HostStatus::Ready {
                 self.links[index].send_if_modified(|beat| beat.take().is_some());
@@ -969,6 +982,8 @@ impl Inner {
             let host = &mut hosts[index];
             let before = host.sync.clone();
             change(&mut host.sync);
+            // A sync task that has not seen its host leave `ready` yet.
+            hold_unready(host);
             (host.sync != before).then(|| host.clone())
         };
         if let Some(host) = changed {
@@ -1580,6 +1595,43 @@ impl Hosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sync task can publish before it sees that its host left `ready`.
+    /// The host still reads `pending` (037, rule 25).
+    #[tokio::test]
+    async fn a_late_sync_publish_leaves_a_host_that_is_down_pending() {
+        let home = tempfile::tempdir().unwrap();
+        let mut cfg = Config::load(Some(home.path().join("home"))).unwrap();
+        cfg.hosts = vec![(
+            "far".into(),
+            HostConfig {
+                endpoint: "http://127.0.0.1:1".into(),
+                remote: None,
+            },
+        )];
+        let (store, _db) = crate::test_store::open().await;
+        let hosts = Hosts::configured(
+            Arc::new(cfg),
+            store,
+            EventBus::new(),
+            Timeouts::default(),
+            Default::default(),
+            Shared::new(),
+            false,
+        );
+
+        hosts.0.set(0, HostStatus::Down, None, Some("gone".into()));
+        hosts.0.set_sync(0, |sync| {
+            sync.state = SyncState::Failed;
+            sync.error = Some("skill shared: refused".into());
+            sync.next_retry_at = Some("2026-01-01T00:00:00.000Z".into());
+        });
+
+        let sync = hosts.list().pop().unwrap().sync;
+        assert_eq!(sync.state, SyncState::Pending);
+        assert_eq!(sync.error, None);
+        assert_eq!(sync.next_retry_at, None);
+    }
 
     /// The wait doubles after each wait that ran out, stops at the cap, and
     /// goes back to the first value at a reconnect: the next wait after one

@@ -261,8 +261,11 @@ picker, the Hosts screen and one stream per host — is spec
     round that leaves one failed, up to 60 seconds, and reset once none is.
     A later push of the same item ends its failed push, both when it is
     queued and when it runs, so no retry writes an older version over a
-    newer one. When the host leaves `ready`, the tries stop and the host is
-    `pending` with a null `error`. Its `problems` stay (rule 143). Its next
+    newer one. A skill that is deleted before its push ends is no failed
+    push: the push of its deletion follows. When the host leaves `ready`, the
+    tries stop and the host is `pending` with a null `error`. Its status and
+    its sync change in one `host_updated`, so no read shows a host that is
+    not `ready` as `failed`. Its `problems` stay (rule 143). Its next
     `ready` starts the push of rule 23 again. Queued or interrupted deletions remain pending across recovery.
     A later change of the same item supersedes its pending deletion.
 26. A local repository matches a host repository on the same forge
@@ -1698,6 +1701,11 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_refused_repository_holds_back_no_other_repository`,
   `::a_newer_push_of_an_item_ends_its_older_failed_push`,
   `ssh_forward.rs::a_forward_to_a_socket_path_comes_up_and_goes_down`).
+- Rule 25, a skill deleted before its push ends
+  (`host_sync.rs::a_skill_deleted_during_its_push_is_no_problem`).
+- Rule 25, the status and the sync of a host that leaves `ready`
+  (`host_sync.rs::the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them`,
+  `crates/ariadne-daemon/src/hosts.rs::a_late_sync_publish_leaves_a_host_that_is_down_pending`).
 - Rules 120 and 124
   (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`,
   `::a_refused_model_push_fails_the_host_and_is_tried_again`,
