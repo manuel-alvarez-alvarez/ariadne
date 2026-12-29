@@ -286,21 +286,20 @@ it("raises a toast titled for an unassigned review request, naming the request a
   await waitFor(() => expect(document.title).toBe("(1) Ariadne"))
 })
 
-it("titles a readiness item as ready to merge", async () => {
+it("titles an escalated thread of a request", async () => {
   const { queryClient } = renderAlerts("/profiles")
   await settled(queryClient)
 
   await attentionArrives(queryClient, [
     aPullRequestItem({
-      id: "pull_request:ready:pull-1",
+      id: "pull_request:escalated:pull-1:thread-1",
       reason: "unknown",
-      summary:
-        "acme/widgets#1 Fix widgets is approved, every check passes, and the forge reports it clear to merge.",
-      required_action: "Merge it yourself: Ariadne gives no approval.",
+      summary: "acme/widgets#1 Fix widgets: src/lib.rs:3 is escalated.",
+      required_action: "Answer or resolve the thread on the forge.",
     }),
   ])
 
-  expect(await screen.findByText("Ready to merge")).not.toBeNull()
+  expect(await screen.findByText("Thread escalated")).not.toBeNull()
 })
 
 // A completed automated review (a pr-reviewer session's own `waiting_user`,
@@ -322,15 +321,14 @@ it("raises no notification or badge for a session with no recovery item behind i
   await arrives(queryClient, [reviewer])
 
   await waitFor(() => expect(document.title).toBe("Ariadne Desktop"))
-  expect(screen.queryByText("Ready to merge")).toBeNull()
+  expect(screen.queryByText("Thread escalated")).toBeNull()
   expect(screen.queryByText("Review needed")).toBeNull()
 })
 
 // Repeated reads of the same still-open item — a poll, a reconnect — raise
 // no second toast; withdrawing it raises none either; and a later,
-// different readiness transition on the same request raises its own,
-// separate toast.
-it("raises one toast per readiness transition, none for a repeat, and none for a withdrawal", async () => {
+// different item on the same request raises its own, separate toast.
+it("raises one toast per item of a request, none for a repeat, and none for a withdrawal", async () => {
   const { queryClient } = renderAlerts("/profiles")
   await settled(queryClient)
 
@@ -345,16 +343,16 @@ it("raises one toast per readiness transition, none for a repeat, and none for a
   await attentionArrives(queryClient, [])
   await waitFor(() => expect(document.title).toBe("Ariadne Desktop"))
 
-  // A later, different transition — the request is now ready to merge —
+  // A later, different item — a thread of the request is escalated —
   // raises its own toast.
   await attentionArrives(queryClient, [
     aPullRequestItem({
-      id: "pull_request:ready:pull-1",
+      id: "pull_request:escalated:pull-1:thread-1",
       reason: "unknown",
-      required_action: "Merge it yourself: Ariadne gives no approval.",
+      required_action: "Answer or resolve the thread on the forge.",
     }),
   ])
-  expect(await screen.findByText("Ready to merge")).not.toBeNull()
+  expect(await screen.findByText("Thread escalated")).not.toBeNull()
 })
 
 it("announces a new occurrence without requiring an intervening empty read", async () => {

@@ -94,7 +94,7 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
                             let source = match &item.target {
                                 ariadne_api::attention::AttentionTarget::PullRequest { .. } => {
                                     // Each cause has its own revision. A keeper failure
-                                    // cannot revive a dismissed reviewer or readiness item.
+                                    // cannot revive a dismissed reviewer item.
                                     ("pull_request_cause".to_string(), item.id.clone())
                                 }
                                 _ => (kind.to_string(), subject.id.clone()),

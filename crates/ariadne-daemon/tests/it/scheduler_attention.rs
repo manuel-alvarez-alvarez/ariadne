@@ -2974,9 +2974,8 @@ async fn on_the_pr_column_with_a_kept_request(w: &World) -> (AgentSession, Strin
 /// A `pr` agent whose open request last read ready to merge raises no
 /// `waiting_user` of its own when its agent comes back (031): the bare
 /// `ready` flag says nothing of a current approval, an open comment, a
-/// failing check or an unconfirmed mergeability, so it is the
-/// `pull_request` attention producer's own call, read fresh off the
-/// forge every time, rather than this session's.
+/// failing check or an unconfirmed mergeability, and no attention item
+/// says that a request is ready (031 rule 15).
 #[tokio::test]
 async fn a_pr_agent_whose_open_request_reads_ready_raises_no_waiting_user_on_its_restart() {
     let w = World::on_pull_requests().await;

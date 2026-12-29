@@ -368,7 +368,7 @@ every other kebab-case word in it; the wire spells the same gate
     DTO's `session_id`, its tools accept that session, and an idle agent
     waits on the forge without a quiet nudge (009 rule 41) — the session
     rules of its seat say never to check the request on its own instead
-    (006 rule 5). The daemon decides readiness from forge evidence alone (031). The agent
+    (006 rule 5). The daemon decides readiness from forge evidence alone (026 rule 27). The agent
     reads the request and unanswered comments, and verifies each ask at the head.
     It puts all accepted asks, suggestions and failures caused by its change in one batch per wake.
     It keeps related changes in one commit and unrelated changes in separate commits within that batch.
@@ -420,7 +420,7 @@ every other kebab-case word in it; the wire spells the same gate
     commit remains an ancestor; otherwise it reviews the full current
     diff and does not reuse check evidence that no longer covers it. It
     reads the head again after its fixes. The daemon marks a checked draft ready for review
-    and raises readiness attention from current forge evidence (026 rule 27, 031 rule 15). On
+    from current forge evidence (026 rule 27). On
     merge, it brings the remote base into the checkout — the primary
     checkout, the `Repo:` path of the briefing, as `merge` names it —
     before completing
