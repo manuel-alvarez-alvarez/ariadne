@@ -476,6 +476,29 @@ async fn value_at(
     .await?)
 }
 
+/// What `series_id` holds just before `ts`: its value, and the time of the
+/// sample that set it.
+async fn held_before(
+    connection: &mut SqliteConnection,
+    series_id: &str,
+    ts: &str,
+) -> Result<Option<(String, f64)>> {
+    Ok(sqlx::query_as(
+        "SELECT ts, value FROM (
+             SELECT ts, value FROM metric_samples
+              WHERE series_id = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1
+         ) AS sample
+         WHERE NOT EXISTS (
+             SELECT 1 FROM metric_series_ends
+              WHERE series_id = ?1 AND ts > sample.ts AND ts < ?2
+         )",
+    )
+    .bind(series_id)
+    .bind(ts)
+    .fetch_optional(connection)
+    .await?)
+}
+
 /// Write points older than the newest export of `writer`, as a clock that
 /// stepped back makes them. Each is stored, and the next export after them
 /// keeps the value it had.
@@ -610,12 +633,13 @@ where
         sqlx::query_as("SELECT writer, rolled_before FROM metric_writers")
             .fetch_all(&mut *connection)
             .await?;
-    let mut exports: HashMap<String, Vec<String>> = HashMap::new();
+    // How far the last pass read each writer, and its export times from there.
+    let mut read_to: HashMap<String, (String, Vec<String>)> = HashMap::new();
     for (writer, rolled_before) in marks {
-        let since = rolled_before.unwrap_or_default();
-        let mut times = export_times(connection, &writer, &since, cutoff).await?;
+        let mark = rolled_before.unwrap_or_default();
+        let mut times = export_times(connection, &writer, &mark, cutoff).await?;
         times.retain(|time| time.as_str() < cutoff);
-        exports.insert(writer, times);
+        read_to.insert(writer, (mark, times));
     }
     let ends: Vec<(String, String)> =
         sqlx::query_as("SELECT series_id, ts FROM metric_series_ends WHERE ts < ?")
@@ -651,9 +675,23 @@ where
         let carry = carried.get(id).map(|(ts, value)| (ts.as_str(), *value));
         let since = carry.map_or("", |(ts, _)| ts);
         let stored = rows_of.get(id).map(Vec::as_slice).unwrap_or_default();
-        // A sample older than the carried value counts, and changes nothing
-        // after it.
-        let (late, new): (Vec<_>, Vec<_>) = stored.iter().partition(|(ts, _)| *ts < since);
+        let (mark, times) = writers
+            .get(id)
+            .and_then(|writer| read_to.get(writer))
+            .map(|(mark, times)| (mark.as_str(), times.as_slice()))
+            .unwrap_or_default();
+        // A sample older than the last pass counts in its own hour. It holds
+        // only until the sample or end written after it, so the store then
+        // says what the series held at that pass.
+        let (late, new): (Vec<_>, Vec<_>) = stored.iter().partition(|(ts, _)| *ts < mark);
+        let behind = match late.is_empty() {
+            true => None,
+            false => Some(held_before(connection, id, mark).await?),
+        };
+        let start = match &behind {
+            None => carry,
+            Some(held) => held.as_ref().map(|(ts, value)| (ts.as_str(), *value)),
+        };
         let mut changes: Vec<Change> = new
             .iter()
             .map(|(ts, value)| (ts.to_string(), Some(*value)))
@@ -662,18 +700,16 @@ where
                     .get(id)
                     .into_iter()
                     .flatten()
-                    .filter(|ts| ts.as_str() > since)
+                    .filter(|ts| match behind {
+                        None => ts.as_str() > since,
+                        Some(_) => ts.as_str() >= mark,
+                    })
                     .map(|ts| (ts.clone(), None)),
             )
             .collect();
         // Stable, and an end sorts before a sample of the same time.
         changes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
-        let times = writers
-            .get(id)
-            .and_then(|writer| exports.get(writer))
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let (points, held) = densify(carry, &changes, times);
+        let (points, held) = densify(start, &changes, times);
 
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         for &(ts, value) in late.iter().chain(&points) {
@@ -1026,6 +1062,53 @@ mod tests {
             ),
             (2.0, 5.0, 19.0, 5, 2.0, 5.0)
         );
+    }
+
+    /// The one hourly row of 10:00 of `series`: max, sum, count and last.
+    async fn ten_oclock(store: &TelemetryStore, series: &str) -> (f64, f64, i64, f64) {
+        let matcher = LabelMatcher::new("series", MatchOp::Eq, series);
+        let id = store.list_series(&[matcher]).await.unwrap()[0].id.clone();
+        let range = TimeRange {
+            since: "2026-01-01T10:00:00Z".to_string(),
+            until: "2026-01-01T10:00:00Z".to_string(),
+        };
+        let hour = store.read_rollups(&id, range).await.unwrap().remove(0);
+        (hour.max, hour.sum, hour.count, hour.last)
+    }
+
+    async fn roll_up_to(store: &TelemetryStore, minute: u32) {
+        let cutoff = format!("2026-01-01T10:{minute:02}:00Z");
+        store.rollup_old_samples(&cutoff).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_late_export_behind_the_last_pass_does_not_change_the_carried_value() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0)]).await;
+        export(&store, 4, &[("a", 1.0)]).await;
+        roll_up_to(&store, 5).await;
+
+        export(&store, 2, &[("a", 9.0)]).await;
+        export(&store, 6, &[("a", 1.0)]).await;
+        roll_up_to(&store, 10).await;
+        assert_eq!(ten_oclock(&store, "a").await, (9.0, 12.0, 4, 1.0));
+
+        export(&store, 12, &[("a", 1.0)]).await;
+        roll_up_to(&store, 15).await;
+        assert_eq!(ten_oclock(&store, "a").await, (9.0, 13.0, 5, 1.0));
+    }
+
+    #[tokio::test]
+    async fn a_series_that_ends_behind_the_last_pass_counts_no_later_export() {
+        let (_dir, store) = store().await;
+        export(&store, 0, &[("a", 1.0), ("b", 1.0)]).await;
+        roll_up_to(&store, 30).await;
+
+        export(&store, 2, &[("b", 1.0)]).await;
+        export(&store, 40, &[("b", 1.0)]).await;
+        roll_up_to(&store, 50).await;
+
+        assert_eq!(ten_oclock(&store, "a").await, (1.0, 1.0, 1, 1.0));
     }
 
     #[tokio::test]

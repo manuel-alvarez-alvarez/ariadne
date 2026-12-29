@@ -117,7 +117,9 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
     point. A query gets the same points as from a store of every export.
 3e. An export older than the newest one of its writer comes from a clock
     that stepped back. The store writes each of its points. It keeps the
-    value that the next export reads for each series.
+    value that the next export reads for each series. The hourly pass counts
+    a late sample older than the last pass in its own hour. The sample does
+    not change the value that the pass carries forward.
 3f. Samples from before change-only storage read as they are stored. The
     migration ends each series of that time, so no export repeats them.
 
@@ -232,8 +234,11 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `::a_series_absent_from_an_export_reads_no_point_until_it_returns`,
   `::an_export_of_one_writer_does_not_end_the_series_of_another`,
   `telemetry_query.rs::an_unchanged_series_answers_as_if_each_export_was_stored`.
-- A late export changes no other read (rule 3e):
-  `ariadne-store::telemetry::metrics::tests::a_late_export_adds_its_own_points_and_changes_no_other_read`.
+- A late export changes no other read and no carried value (rule 3e):
+  `ariadne-store::telemetry::metrics::tests::a_late_export_adds_its_own_points_and_changes_no_other_read`,
+  `::a_late_export_behind_the_last_pass_does_not_change_the_carried_value`.
+  A series that ends behind the last pass counts no later export (rule 3c):
+  `::a_series_that_ends_behind_the_last_pass_counts_no_later_export`.
 - An upgraded database reads its old samples as before (rule 3f):
   `telemetry_changes_migration.rs::an_upgrade_reads_the_old_samples_as_they_were`.
 - A rollup counts each export once and keeps each value exact:
