@@ -103,6 +103,31 @@ impl Turned {
             .await
     }
 
+    /// The detail of the second turn's call, once the turn has ended.
+    async fn detail_of_the_call(&self) -> Value {
+        self.begin().await;
+        self.ended().await;
+        let turn = self.newest_turn().await;
+        let page: Value = self
+            .h
+            .get(&format!(
+                "/v1/sessions/{}/trajectory/turns/{}/steps",
+                self.session.id,
+                turn["id"].as_str().unwrap()
+            ))
+            .await;
+        let step = call_step(&page).expect("a call step");
+        let detail: Value = self
+            .h
+            .get(&format!(
+                "/v1/sessions/{}/trajectory/items/{}",
+                self.session.id,
+                step["id"].as_str().unwrap()
+            ))
+            .await;
+        detail
+    }
+
     /// The newest turn of the session's trajectory, as a client reads it.
     async fn newest_turn(&self) -> Value {
         let trajectory: Value = self
@@ -273,6 +298,197 @@ async fn a_content_block_over_one_megabyte_is_stored_as_a_placeholder() {
 /// A running call's progress is stored once the interval since its last
 /// stored event has passed, and `GET /v1/events` lists it with the call
 /// merged so far.
+/// A terminal reports its output in pieces and its exit at the end, each in
+/// an update of its own: the call keeps the whole (021, rule 7).
+#[tokio::test]
+async fn a_calls_terminal_output_is_kept_across_its_updates() {
+    let update = |meta: Value| json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-9", "_meta": meta});
+    let data = |data: &str| json!({"terminal_id": "t-1", "data": data});
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "other", "status": "pending",
+             "content": [{"type": "terminal", "terminalId": "t-1"}],
+             "_meta": {"terminal_info": {"terminal_id": "t-1", "cwd": "/repo"}}},
+            update(json!({"terminal_output_delta": data("one\n")})),
+            update(json!({"terminal_output": data("two\n")})),
+            update(json!({"terminal_exit": {"terminal_id": "t-1", "exit_code": null,
+                                            "signal": "SIGKILL"}})),
+            {"sessionUpdate": "tool_call_update", "toolCallId": "call-9", "status": "failed"},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"], json!({"type": "generic", "content": []}));
+    assert_eq!(
+        detail["terminal"],
+        json!({"command": "make", "cwd": "/repo", "output": "one\ntwo\n",
+               "exit_code": null, "signal": "SIGKILL", "truncated": false})
+    );
+}
+
+/// A command keeps what its terminal printed beside the text of its content
+/// (040, rule 50).
+#[tokio::test]
+async fn a_command_with_a_text_block_keeps_its_terminal_output() {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "execute", "status": "completed",
+             "content": [{"type": "terminal", "terminalId": "t-1"},
+                         {"type": "content", "content": text("a note")}],
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": "built\n"}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"]["output"], "built\na note");
+}
+
+/// An empty terminal output is none: `rawOutput` stands (040, rule 50).
+async fn an_empty_terminal_output_leaves_the_raw_output(kind: &str, pointer: &str) {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": kind, "status": "completed", "rawOutput": "hi\n",
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": ""}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail.pointer(pointer), Some(&json!("hi\n")), "{detail}");
+}
+
+#[tokio::test]
+async fn a_command_with_an_empty_terminal_output_gives_its_raw_output() {
+    an_empty_terminal_output_leaves_the_raw_output("execute", "/detail/output").await;
+}
+
+#[tokio::test]
+async fn an_edit_with_an_empty_terminal_output_gives_its_raw_output() {
+    an_empty_terminal_output_leaves_the_raw_output("edit", "/terminal/output").await;
+}
+
+/// An edit or a read that runs in a terminal gives its own detail, and its
+/// terminal beside it (040, rule 50).
+async fn a_call_gives_its_detail_and_its_terminal(kind: &str, content: Value, own: Value) {
+    let mut entries = vec![json!({"type": "terminal", "terminalId": "t-1"})];
+    entries.push(content);
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": kind, "status": "completed", "content": entries,
+             "rawInput": {"path": "a.txt"},
+             "_meta": {"terminal_output": {"terminal_id": "t-1", "data": "built\n"},
+                       "terminal_exit": {"terminal_id": "t-1", "exit_code": 2}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await;
+
+    assert_eq!(detail["detail"]["type"], own["type"]);
+    assert_eq!(detail["detail"].get("text"), own.get("text"));
+    assert_eq!(
+        detail["terminal"],
+        json!({"command": "make", "cwd": null, "output": "built\n", "exit_code": 2,
+               "truncated": false})
+    );
+}
+
+#[tokio::test]
+async fn an_edit_in_a_terminal_gives_its_diff_and_its_terminal() {
+    a_call_gives_its_detail_and_its_terminal(
+        "edit",
+        json!({"type": "diff", "path": "a.txt", "oldText": "a\n", "newText": "b\n"}),
+        json!({"type": "diff"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_read_in_a_terminal_gives_its_file_and_its_terminal() {
+    a_call_gives_its_detail_and_its_terminal(
+        "read",
+        json!({"type": "content", "content": text("the file")}),
+        json!({"type": "file", "text": "the file"}),
+    )
+    .await;
+}
+
+/// A call that opens with more output than the block limit is stored cut
+/// (021, rule 7).
+#[tokio::test]
+async fn a_call_that_opens_with_output_over_one_megabyte_is_stored_cut() {
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "execute", "status": "completed",
+             "content": [{"type": "terminal", "terminalId": "t-1"}],
+             "_meta": {"terminal_output": {"terminal_id": "t-1",
+                                           "data": format!("{}end", "a".repeat(1100 * 1024))}}},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    t.begin().await;
+    t.ended().await;
+
+    let events = t.stored().await;
+    let output = &of_kind(&events, "pre_tool_use")
+        .into_iter()
+        .find(|event| event["payload"]["acp"]["toolCallId"] == "call-9")
+        .expect("the opener")["payload"]["acp"]["_meta"]["terminal_output"];
+    assert_eq!(output["data"].as_str().unwrap().len(), 1024 * 1024);
+    assert_eq!(output["truncated"], true);
+}
+
+/// Output over the block limit keeps its end, and says that it was cut
+/// (021, rule 7).
+#[tokio::test]
+async fn terminal_output_over_one_megabyte_keeps_its_end() {
+    let piece = |text: String| {
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-9",
+               "_meta": {"terminal_output_delta": {"terminal_id": "t-1", "data": text}}})
+    };
+    let t = Turned::start(
+        json!([
+            {"sessionUpdate": "tool_call", "toolCallId": "call-9", "title": "make",
+             "kind": "execute", "status": "pending",
+             "content": [{"type": "terminal", "terminalId": "t-1"}]},
+            piece("a".repeat(700 * 1024)),
+            piece(format!("{}end", "b".repeat(700 * 1024))),
+            {"sessionUpdate": "tool_call_update", "toolCallId": "call-9", "status": "completed"},
+        ]),
+        false,
+        Timeouts::default(),
+    )
+    .await;
+
+    let detail = t.detail_of_the_call().await["detail"].clone();
+    let output = detail["output"].as_str().unwrap();
+
+    assert_eq!(detail["truncated"], true);
+    assert_eq!(output.len(), 1024 * 1024);
+    assert!(output.starts_with('a') && output.ends_with("bend"));
+}
+
 #[tokio::test]
 async fn a_running_calls_progress_is_stored_once_its_interval_has_passed() {
     let t = Turned::start(

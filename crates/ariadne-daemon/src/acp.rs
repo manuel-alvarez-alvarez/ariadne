@@ -3622,7 +3622,11 @@ impl RuntimeIncoming {
             // its progress twice.
             Some("tool_call") => {
                 self.end_text().await;
-                let (id, call) = tool_call_of(&update);
+                let (id, mut call) = tool_call_of(&update);
+                // A call can open with its whole output: that is cut too.
+                if let Some(meta) = call.get_mut("_meta") {
+                    *meta = merge_meta(Value::Null, meta.take());
+                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink
@@ -5715,10 +5719,63 @@ fn merge_tool_call(call: &mut Value, update: &Value) {
         return;
     };
     for (key, value) in update {
-        if !value.is_null() {
+        if value.is_null() {
+            continue;
+        }
+        if key == "_meta" {
+            let held = call.remove(key).unwrap_or_default();
+            call.insert(key.clone(), merge_meta(held, value.clone()));
+        } else {
             call.insert(key.clone(), value.clone());
         }
     }
+}
+
+/// The `_meta` of a call after an update's. It replaces the one on record,
+/// except for the terminal of the call: an agent sends its directory, each
+/// piece of its output and its exit in updates of their own. The pieces
+/// join under `terminal_output`, which keeps their end up to
+/// [`MAX_STORED_BLOCK`] and says `truncated` once some was cut.
+fn merge_meta(held: Value, mut meta: Value) -> Value {
+    let Some(next) = meta.as_object_mut() else {
+        return meta;
+    };
+    let mut output = held
+        .get("terminal_output")
+        .or_else(|| held.get("terminal_output_delta"))
+        .cloned();
+    for key in ["terminal_info", "terminal_exit"] {
+        if !next.contains_key(key)
+            && let Some(value) = held.get(key)
+        {
+            next.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["terminal_output_delta", "terminal_output"] {
+        let Some(piece) = next.remove(key) else {
+            continue;
+        };
+        let Some(data) = piece["data"].as_str() else {
+            continue;
+        };
+        let held = output.take().unwrap_or_default();
+        let mut joined = held["data"].as_str().unwrap_or_default().to_string();
+        joined.push_str(data);
+        let mut start = joined.len().saturating_sub(MAX_STORED_BLOCK);
+        while !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        let truncated = start > 0 || held["truncated"] == true;
+        output = Some(json!({
+            "terminal_id": piece["terminal_id"],
+            "data": joined.split_off(start),
+            "truncated": truncated,
+        }));
+    }
+    if let Some(output) = output {
+        next.insert("terminal_output".into(), output);
+    }
+    meta
 }
 
 fn tool_payload(session_id: Value, call: &Value) -> Value {
