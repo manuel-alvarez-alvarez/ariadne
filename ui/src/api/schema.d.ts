@@ -5980,6 +5980,14 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
+            /**
+             * Format: int32
+             * @description The most agents at work on one host for tasks and requests. 0 is no
+             *     limit. Left out, each host uses half of its logical cores, and at
+             *     least 2. A worker of an older version refuses the field, so it is
+             *     sent only where it is set.
+             */
+            host_agent_limit?: number | null;
             /** @description The host limits. Always sent; the defaults where left out. */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;

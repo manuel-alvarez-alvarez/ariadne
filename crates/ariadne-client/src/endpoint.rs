@@ -199,6 +199,9 @@ pub struct FileConfig {
     /// The warn and hold levels of each host metric (037). A metric that is
     /// not given keeps its defaults.
     pub host_limits: Option<ariadne_api::hosts::HostLimitsDto>,
+    /// The most agents at work on one host (037). 0 is no limit; left out,
+    /// it follows the cores of the host.
+    pub host_agent_limit: Option<u32>,
 }
 
 /// Why `<home>/config.toml` could not be read as configuration.
