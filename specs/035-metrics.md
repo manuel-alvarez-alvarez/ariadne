@@ -198,6 +198,11 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 - Usage writes count the cost they add in USD, under the same labels as the
   tokens, and a correction down counts nothing
   (`metrics.rs::usage_writes_count_the_cost_they_add_and_never_go_down`).
+- A running daemon answers the cost of a session as a series of
+  `ariadne_cost_total`, both for the cost an ACP session reports
+  (`metrics.rs::a_running_daemon_counts_the_cost_an_acp_session_reports`)
+  and for usage that an event brings
+  (`metrics.rs::a_running_daemon_counts_the_cost_of_ingested_usage`).
 - Reports racing on one source count each step once
   (`metrics.rs::racing_usage_reports_count_each_step_once`), and a usage
   write answers the step it moved

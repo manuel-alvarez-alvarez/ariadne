@@ -95,8 +95,9 @@ transcripts.
 The log database keeps each record's service, level, target, message, and
 attributes. Loki exposes service, level, scope, and target as stream labels.
 Its readable line appends diagnostic fields after the message. The log drawer
-remains a focused operational view. The shipped dashboard's **App logs** table
-shows all available services and levels in the selected time range. The
+remains a focused operational view. The shipped dashboard's **Warnings and
+errors** table shows those two levels from every service in the selected time
+range. The
 daemon deletes log records after `telemetry_logs_days` (14 days by default).
 
 ## Querying metrics and logs
