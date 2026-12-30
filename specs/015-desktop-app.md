@@ -4178,22 +4178,26 @@ content blocks that are not text.
     Request, CI, Approval, Ariadne work and Updated. The actions column has no
     visible heading. No heading groups other headings. A row has one cell
     under each heading (026 says what each value means).
-    - CI shows the icon of its value, then its word: Passing, Failing,
-      Running, No checks or Unknown.
-    - Approval has two lines. The first shows “Forge” and the icon of the
-      forge approval. The second shows “Ariadne” and the icon of the Ariadne
-      review. Each icon keeps its value in its tooltip and accessible name.
-    - Ariadne work has two places of one width, side by side. The first holds
-      the Task link or the Babysit link, and the second the Review link. Each
-      link shows its icon, its word and, under rule 74, its host's icon.
-      A place has one link for each host, one under another. A place with no
-      session is empty, so the Review links align down the table.
-    - The words and the icons align in each cell and down each column. No
+    - Each value is a pill: a tint, an icon and its word. Its tooltip and its
+      accessible name give the fact and the value.
+    - CI shows the pill of its value: Passing, Failing, Running, No checks or
+      Unknown.
+    - Approval has two rows. The first shows “Forge” and the pill of the
+      forge approval. The second shows “Ariadne” and the pill of the Ariadne
+      review.
+    - Ariadne work has two rows, level with the rows of Approval. The first
+      holds the Task link or the Babysit link, and the second the Review link.
+      Each link is a pill in the review colour, with its icon, its word and,
+      under rule 74, its host's icon. A row has one link for each host,
+      and wraps where the links do not fit. A row with no session is empty and
+      keeps its height, so a Review link stands beside the Ariadne review.
+    - The words and the pills align in each cell and down each column. No
       content leaves its cell.
-    - Below 60rem of table, the facts and the links follow in their order
-      under the title. They stand on one line where they fit, and wrap onto
-      more lines where they do not, as with sessions on many hosts. “CI”
-      stands before the CI value. No word is written twice.
+    - Below 60rem of table, CI, Approval and Ariadne work follow side by side
+      under the title, and wrap onto more lines where they do not fit, as with
+      sessions on many hosts. Approval keeps its two rows. An empty row of
+      Ariadne work takes no height. “CI” stands before the CI pill. The menu
+      stands at the end of the last line.
     - A click on the space around a link opens the panel of the request.
 
 ## Acceptance criteria
@@ -6046,22 +6050,24 @@ Acceptance for rule 137:
   `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
 
 - Rule 150: `ui/src/features/pull-requests/pull-requests-page.test.tsx::heads the table with one row of headings, none over another`,
-  `::shows the checks %s as an icon and its word in the CI column`,
-  `::shows the forge approval over the Ariadne review, each after its word`,
-  `::shows the forge decision %s as one icon on the Forge line`,
-  `::shows the review result %s, asked %s, as one icon on the Ariadne line`,
-  `::shows the words of an icon in its hint`,
-  `::links the review session in the second place while Ariadne reviews`,
-  `::links the keeper session in the first place while Ariadne babysits`,
-  `::links in the first place only the session of the task that opened the request`,
+  `::shows the checks %s as a pill in the CI column`,
+  `::shows the forge approval over the Ariadne review, each a pill after its word`,
+  `::shows the forge decision %s as a pill on the Forge row`,
+  `::shows the review result %s, asked %s, as a pill on the Ariadne row`,
+  `::names the fact and the value of a pill in its hint`,
+  `::links the review session in the second row while Ariadne reviews`,
+  `::links the keeper session in the first row while Ariadne babysits`,
+  `::links in the first row only the session of the task that opened the request`,
+  `::draws each session as a pill, apart from the colours of the values`,
   `::opens the request's panel from a click on the space of a work cell, and its session from the link`,
   `ui/src/features/forge/forge-hosts.test.tsx::links the task session of each host that has one, each on its host`,
   `::names the host of each session link by its dot, its hint and its name`,
-  `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the icons down each column`,
+  `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the pills down each column`,
   `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`,
-  `::wraps the line of a request that both hosts work on, with nothing scrolled or cut`.
+  `::keeps CI, Approval and one review side by side at the narrowest Forge width`,
+  `::wraps the sessions of a request that both hosts work on, with nothing scrolled or cut`.
 
 ## Known gap
 

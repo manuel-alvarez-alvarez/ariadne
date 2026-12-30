@@ -544,7 +544,7 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
     ),
   )
   expect(screen.queryByRole("row", { name: "Open #42 Old title" })).toBeNull()
-  expect(within(row).getByRole("img", { name: "CI checks: Failing" })).toBeTruthy()
+  expect(within(row).getByRole("group", { name: "CI checks: Failing" })).toBeTruthy()
   // Nobody works on it, so the row names no host.
   expect(row.querySelector("[data-host-color]")).toBeNull()
 })
@@ -612,7 +612,7 @@ it.each([
   await waitFor(() =>
     expect(
       within(row)
-        .getByRole("img", { name: /^Ariadne review/ })
+        .getByRole("group", { name: /^Ariadne review/ })
         .getAttribute("aria-label"),
     ).toBe(`Ariadne review: ${value}`),
   )
@@ -639,7 +639,7 @@ it("links the task session of each host that has one, each on its host", async (
   expect(box.getAttribute("href")).toContain("host=box")
   expect(local.getAttribute("href")).toContain("session=session-local")
   expect(local.getAttribute("href")).not.toContain("host=")
-  // One link for each host, both in the first place.
+  // One link for each host, both in the first row.
   const [first, second] = row.querySelectorAll<HTMLElement>("[data-work-place]")
   expect(within(first as HTMLElement).getAllByRole("link")).toHaveLength(2)
   expect(within(second as HTMLElement).queryByRole("link")).toBeNull()

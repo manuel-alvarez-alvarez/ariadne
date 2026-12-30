@@ -236,8 +236,7 @@ function after(a: DOMRect, b: DOMRect): boolean {
 /**
  * Each focusable part of `row` comes after the one before it in reading
  * order: within one cell on a lower line or further right, and from one cell
- * to the next a cell that comes after the other as the eye reads. The two
- * places of the work cell read left to right, each one from the top.
+ * to the next a cell that comes after the other as the eye reads.
  */
 function expectReadingOrder(row: HTMLElement) {
   const stops = [...row.querySelectorAll<HTMLElement>("a, button, [tabindex='0']")].filter(
@@ -249,12 +248,7 @@ function expectReadingOrder(row: HTMLElement) {
     if (!before) continue
     const name = stop.ariaLabel ?? stop.textContent
     const [cellA, cellB] = [before.closest("td"), stop.closest("td")] as HTMLElement[]
-    const [placeA, placeB] = [before, stop].map((each) => each.closest("[data-work-place]"))
-    if (placeA && placeB && placeA !== placeB) {
-      expect(after(box(placeA), box(placeB)) || box(placeB).left >= box(placeA).right - 1).toBe(
-        true,
-      )
-    } else if (cellA === cellB) {
+    if (cellA === cellB) {
       const [a, b] = [box(before), box(stop)]
       const sameLine = Math.abs(a.top - b.top) < a.height / 2
       expect(sameLine ? b.left > a.left : b.top > a.top, `${name} follows in its cell`).toBe(true)
@@ -298,18 +292,19 @@ it("lays a wide request row in one order of columns, each first line on the titl
 
   const middle = (rect: DOMRect) => rect.top + rect.height / 2
   const title = middle(box(row.querySelector("[data-item-title]") as Element))
-  const icons = [...row.querySelectorAll("[data-status-icon] svg")].map(box)
-  expect(icons).toHaveLength(4)
-  const [state, ci, forge, ariadne] = icons as [DOMRect, DOMRect, DOMRect, DOMRect]
-  for (const icon of [state, ci, forge]) expect(Math.abs(middle(icon) - title)).toBeLessThan(2)
-  // The Ariadne review is the second line of the Approval cell.
+  const state = box(row.querySelector("[data-status-icon] svg") as Element)
+  const pills = [...row.querySelectorAll("[role=group]")].map(box)
+  expect(pills).toHaveLength(3)
+  const [ci, forge, ariadne] = pills as [DOMRect, DOMRect, DOMRect]
+  for (const mark of [state, ci, forge]) expect(Math.abs(middle(mark) - title)).toBeLessThan(2)
+  // The Ariadne review is the second row of the Approval cell.
   expect(ariadne.top).toBeGreaterThanOrEqual(forge.bottom)
-  // The row is the title over its facts.
-  expect(box(row).height).toBeLessThanOrEqual(64)
+  // The row is two rows of pills high.
+  expect(box(row).height).toBeLessThanOrEqual(66)
   expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
 })
 
-it("lays the heading in one row, and aligns the words and the icons down each column", async () => {
+it("lays the heading in one row, and aligns the words and the pills down each column", async () => {
   await mount("pulls", WIDE)
   expect(document.querySelectorAll("thead tr")).toHaveLength(1)
   const heads = [...document.querySelectorAll("th")]
@@ -320,32 +315,37 @@ it("lays the heading in one row, and aligns the words and the icons down each co
     expect(Math.max(...values) - Math.min(...values)).toBeLessThan(1)
   const rows = [42, 7, 5].map(requestCells)
 
-  // The CI icons, under their heading, and the words after them.
-  const ci = lefts(rows.map((cells) => cells.ci.querySelector("svg") as Element))
-  aligned([...ci, head("CI").left + 12])
-  aligned(lefts(rows.map((cells) => cells.ci.querySelector("[data-status-icon] + *") as Element)))
-  // The approval words, and the icons after them, on both lines of each cell.
+  // The CI pills, under their heading.
+  aligned([
+    ...lefts(rows.map((cells) => cells.ci.querySelector("[role=group]") as Element)),
+    head("CI").left + 12,
+  ])
+  // The approval words, and the pills after them, on both rows of each cell.
   const lines = rows.flatMap((cells) => [...cells.approval.querySelectorAll("[data-approval]")])
   aligned([
     ...lefts(lines.map((line) => line.firstElementChild as Element)),
     head("Approval").left + 12,
   ])
-  aligned(lefts(lines.map((line) => line.querySelector("svg") as Element)))
-  // The Review link stands in the second place, with or without a first one.
-  const review = rows
-    .flatMap((cells) => [...cells.work.querySelectorAll("[data-work=review]")])
-    .map((link) => box(link).left)
-  expect(review.length).toBeGreaterThan(1)
-  aligned(review)
-  const [first] = lefts([rows[0]?.work.querySelector("[data-work=task]") as Element])
-  aligned([first as number, head("Ariadne work").left + 12])
-  expect(Math.min(...review)).toBeGreaterThan((first as number) + 40)
+  aligned(lefts(lines.map((line) => line.lastElementChild as Element)))
+  // Both rows of the work cell start under its heading, and the Review pill is
+  // level with the Ariadne review, with or without a pill over it.
+  aligned([
+    ...lefts(rows.flatMap((cells) => [...cells.work.querySelectorAll("[data-work-place]")])),
+    head("Ariadne work").left + 12,
+  ])
+  for (const cells of [rows[0], rows[2]]) {
+    const review = box(cells?.work.querySelector("[data-work=review]") as Element)
+    const [forge, ariadne] = [...(cells?.approval.querySelectorAll("[role=group]") ?? [])].map(box)
+    expect(Math.abs(review.top - (ariadne as DOMRect).top)).toBeLessThan(1)
+    const task = cells?.work.querySelector("[data-work=task]")
+    if (task) expect(Math.abs(box(task).top - (forge as DOMRect).top)).toBeLessThan(1)
+  }
 })
 
 for (const width of [THRESHOLD, 1024, WIDE]) {
   it(`fits the wide request columns in ${width} pixels, with a long login and a long host name`, async () => {
     await mount("pulls", width)
-    // The columns lie side by side: the first icon is right of the request.
+    // The columns lie side by side: the first pill is right of the request.
     const { request, ci } = requestCells(42)
     expect(box(ci).left).toBeGreaterThanOrEqual(box(request).right - 1)
     expect(box(ci).top).toBe(box(request).top)
@@ -370,47 +370,63 @@ for (const theme of ["light", "dark"] as const) {
         new RegExp(`^#${number} ?· ?by \\S+( you)? ?· ?\\S+$`),
       )
       expect(box(cells.updated).width).toBe(0)
-      // Then the facts in one line, in their order, each word written once.
+      // Then the facts side by side, in their order, each word written once.
       const drawn = FACTS.map((name) => cells[name]).filter((cell) => box(cell).width > 0)
       expect(drawn.map(words)).toEqual(
         number === 42
           ? [
               ["CI", "Failing"],
-              ["Forge", "Ariadne"],
+              ["Forge", "Changes requested", "Ariadne", "Findings"],
               ["Task", "Babysit", "Review"],
             ]
           : [
               ["CI", "Running"],
-              ["Forge", "Ariadne"],
+              ["Forge", "Review required", "Ariadne", "No review"],
             ],
       )
       // The first label stands under the title.
       const title = box(cells.request.querySelector("[data-item-title]") as Element)
       expect(Math.abs(box(drawn[0] as Element).left - title.left)).toBeLessThan(1)
-      for (const [index, cell] of drawn.entries()) {
-        expect(box(cell).top).toBeGreaterThanOrEqual(box(cells.request).bottom)
-        if (index === 0) continue
-        expect(Math.abs(box(cell).top - box(drawn[0] as Element).top)).toBeLessThan(2)
-        expect(box(cell).left).toBeGreaterThan(box(drawn[index - 1] as Element).right)
-      }
-      // The menu ends that line, at the edge of the row.
+      // Approval keeps its two rows.
+      const [forge, ariadne] = [...cells.approval.querySelectorAll("[role=group]")].map(box)
+      expect(ariadne?.top).toBeGreaterThanOrEqual(forge?.bottom ?? 0)
+      expect(ariadne?.left).toBe(forge?.left)
+      expect(box(drawn[0] as Element).top).toBeGreaterThanOrEqual(box(cells.request).bottom)
+      expect(box(cells.approval).left).toBeGreaterThan(box(cells.ci).right)
+      expect(Math.abs(box(cells.approval).top - box(cells.ci).top)).toBeLessThan(1)
+      // The menu ends the last line, at the edge of the row, level with its first pill.
       const last = box(drawn.at(-1) as Element)
       const menu = box(cells.actions)
       expect(menu.left).toBeGreaterThan(last.right)
       expect(row.right - menu.right).toBeLessThanOrEqual(13)
-      expect(Math.abs((menu.top + menu.bottom) / 2 - (last.top + last.bottom) / 2)).toBeLessThan(2)
+      expect(Math.abs((menu.top + menu.bottom) / 2 - (last.top + 10))).toBeLessThan(2)
     }
   })
 }
 
-it("wraps the line of a request that both hosts work on, with nothing scrolled or cut", async () => {
+it("keeps CI, Approval and one review side by side at the narrowest Forge width", async () => {
+  const reviewed = { ...shared, id: "pull-6", number: 6, review_session_id: "review-6" }
+  await mount("pulls", NARROWEST, "light", { extra: [reviewed] })
+  const { ci, approval, work } = requestCells(6)
+  expect(Math.abs(box(approval).top - box(ci).top)).toBeLessThan(1)
+  // No session stands over the Review pill, so it takes the first line.
+  const review = box(work.querySelector("[data-work=review]") as Element)
+  expect(Math.abs(review.top - box(ci).top)).toBeLessThan(1)
+  // The Approval cells align down the table.
+  expect(Math.abs(box(requestCells(7).approval).left - box(approval).left)).toBeLessThan(1)
+})
+
+it("wraps the sessions of a request that both hosts work on, with nothing scrolled or cut", async () => {
   await mount("pulls", NARROWEST, "light", { extra: [worked] })
   const { request, ci, work } = requestCells(42)
-  // Each host has a Task, a Babysit and a Review link: one line does not hold
-  // them beside the other facts.
+  // Each host has a Task, a Babysit and a Review pill: two stand on a line.
+  const [first, second] = [...work.querySelectorAll<HTMLElement>("[data-work-place]")]
+  const tops = (place?: HTMLElement) =>
+    new Set([...(place?.querySelectorAll("[data-work]") ?? [])].map((link) => box(link).top))
   expect(work.querySelectorAll("[data-work]")).toHaveLength(6)
+  expect(tops(first).size).toBe(2)
+  expect(tops(second).size).toBe(1)
   expect(box(ci).top).toBeGreaterThanOrEqual(box(request).bottom)
-  expect(box(work).top).toBeGreaterThanOrEqual(box(ci).bottom)
   expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
   for (const row of itemRows()) expectContained(row)
 })
@@ -472,16 +488,20 @@ function luminance([r, g, b]: [number, number, number]) {
   return 0.2126 * x + 0.7152 * y + 0.0722 * z
 }
 
-/** The contrast of an icon's own colour against the page it is drawn on. */
+/** The contrast of the colour of a word or an icon against its pill, or the page where it has none. */
 function contrastOf(icon: Element): number {
   const page = getComputedStyle(screen.getByTestId("overview")).backgroundColor
-  const ground = drawn(page, "white")
+  const pill = icon.closest("[role=group], [data-work]")
+  const under = drawn(page, "white")
+  const ground = pill
+    ? drawn(getComputedStyle(pill).backgroundColor, `rgb(${under.join(",")})`)
+    : under
   const ink = drawn(getComputedStyle(icon).color, `rgb(${ground.join(",")})`)
   const [x, y] = [luminance(ground), luminance(ink)]
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
-/** One request for each value of each fact, so every icon of the table is drawn. */
+/** One request for each value of each fact, so every pill of the table is drawn. */
 const everyValue: PullRequestDto[] = [
   { checks: "success", review_decision: "approved", ariadne_review_result: "no_changes_required" },
   { checks: "failure", review_decision: "changes_requested", ariadne_review_result: "findings" },
@@ -491,11 +511,12 @@ const everyValue: PullRequestDto[] = [
 ].map((facts, index) => ({ ...pull, id: `pull-${100 + index}`, number: 100 + index, ...facts }))
 
 for (const theme of ["light", "dark"] as const) {
-  // An icon is a graphical object, for which WCAG AA asks 3:1 (1.4.11).
-  it(`draws every icon of a request row at AA contrast in the ${theme} theme`, async () => {
+  // Text asks for 4.5:1 (WCAG AA 1.4.3), and an icon, a graphical object, for 3:1 (1.4.11).
+  it(`draws every pill and icon of a request row at AA contrast in the ${theme} theme`, async () => {
     await mount("pulls", WIDE, theme, { extra: everyValue })
-    const icons = [...document.querySelectorAll("tr[data-table-row] td:not(:last-child) svg")]
-    const names = new Set(icons.map((icon) => icon.parentElement?.ariaLabel))
+    const names = [...document.querySelectorAll("[role=group], [data-status-icon]")].map(
+      (mark) => mark.ariaLabel,
+    )
     for (const name of [
       "State: Open",
       "State: Draft",
@@ -507,16 +528,15 @@ for (const theme of ["light", "dark"] as const) {
       "CI checks: No checks",
       "CI checks: Unknown",
       "Forge approval: Approved",
+      "Forge approval: Review required",
       "Ariadne review: Findings",
     ])
       expect(names).toContain(name)
+    const pills = document.querySelectorAll("tr[data-table-row] :is([role=group], [data-work])")
     expect(document.querySelectorAll("[data-work]").length).toBeGreaterThan(3)
-    for (const word of ["Passing", "Failing", "Running", "No checks", "Unknown"])
-      expect(screen.getAllByText(word).length).toBeGreaterThan(0)
-    // The text of a link asks for 4.5:1 (1.4.3).
-    for (const link of document.querySelectorAll("[data-work]"))
-      expect(contrastOf(link), `${link.ariaLabel} in ${theme}`).toBeGreaterThanOrEqual(4.5)
-    for (const icon of icons)
+    for (const pill of pills)
+      expect(contrastOf(pill), `${pill.ariaLabel} in ${theme}`).toBeGreaterThanOrEqual(4.5)
+    for (const icon of document.querySelectorAll("tr[data-table-row] td:not(:last-child) svg"))
       expect(
         contrastOf(icon),
         `${icon.parentElement?.ariaLabel} in ${theme}`,

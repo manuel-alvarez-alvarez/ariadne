@@ -1,12 +1,12 @@
 /**
- * How the facts of a request read: as pills in its panel, and as one icon
- * each in the table, where a mark says the same in every column.
+ * How the facts of a request read: as pills, in its panel and in the table,
+ * where a mark says the same in every column. The state is an icon in the table.
  */
 
 import {
   CheckIcon,
   CircleHelpIcon,
-  CircleXIcon,
+  ClockIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
@@ -14,6 +14,8 @@ import {
   LoaderCircleIcon,
   type LucideIcon,
   MinusIcon,
+  TriangleAlertIcon,
+  XIcon,
 } from "lucide-react"
 
 import type { PullRequestDto } from "@/api"
@@ -63,24 +65,46 @@ export const ARIADNE_RESULT: Record<string, string | undefined> = {
   incomplete: "Ariadne: incomplete review",
 }
 
-/** One fact of a table row as an icon: its words, its shape and its colour. */
+/**
+ * One fact of a table row: its word, its shape and its colour. The colour is the
+ * tint and the text of a pill, or the text colour of the state icon.
+ */
 export type Mark = { label: string; icon: LucideIcon; tone: string }
 
 /**
- * The marks of the table. A good value is a thin check and a bad one a ringed
- * cross, so a row with nothing wrong stays quiet. Each has its own shape.
+ * The marks of the table's pills. Each has its own shape. A turning ring is work
+ * under way, a clock waits for a person, and a triangle is work cut short.
  */
-const good = (label: string): Mark => ({ label, icon: CheckIcon, tone: "text-status-done" })
-const bad = (label: string): Mark => ({ label, icon: CircleXIcon, tone: "text-status-danger" })
+const good = (label: string): Mark => ({
+  label,
+  icon: CheckIcon,
+  tone: "bg-status-done-soft text-status-done-fg",
+})
+const bad = (label: string): Mark => ({
+  label,
+  icon: XIcon,
+  tone: "bg-status-danger-soft text-status-danger-fg",
+})
 const running = (label: string): Mark => ({
   label,
   icon: LoaderCircleIcon,
-  tone: "text-status-active",
+  tone: "bg-status-active-soft text-status-active-fg",
 })
-const none = (label: string): Mark => ({ label, icon: MinusIcon, tone: "text-muted-foreground" })
+const waiting = (label: string): Mark => ({
+  label,
+  icon: ClockIcon,
+  tone: "bg-status-warn-soft text-status-warn-fg",
+})
+const cutShort = (label: string): Mark => ({ ...waiting(label), icon: TriangleAlertIcon })
+// The muted text colour is under AA contrast on the muted fill.
+const none = (label: string): Mark => ({
+  label,
+  icon: MinusIcon,
+  tone: "bg-muted text-foreground/75",
+})
 
 /** The mark of a value this app does not know. */
-const UNKNOWN: Mark = { label: "Unknown", icon: CircleHelpIcon, tone: "text-muted-foreground" }
+const UNKNOWN: Mark = { ...none("Unknown"), icon: CircleHelpIcon }
 
 const CHECKS_MARKS: Record<string, Mark | undefined> = {
   success: good("Passing"),
@@ -92,7 +116,7 @@ const CHECKS_MARKS: Record<string, Mark | undefined> = {
 const REVIEW_MARKS: Record<string, Mark | undefined> = {
   approved: good("Approved"),
   changes_requested: bad("Changes requested"),
-  review_required: running("Review required"),
+  review_required: waiting("Review required"),
   none: none("No decision"),
 }
 
@@ -103,11 +127,13 @@ const STATE_MARKS: Record<string, Mark | undefined> = {
   closed: { label: "Closed", icon: GitPullRequestClosedIcon, tone: "text-status-danger" },
 }
 
+const UNKNOWN_STATE: Mark = { ...UNKNOWN, tone: "text-muted-foreground" }
+
 /** The results of an Ariadne review, the worst first: the order hosts are read in. */
 const ARIADNE_MARKS = {
   findings: bad("Findings"),
   asked: running("In progress"),
-  incomplete: running("Incomplete"),
+  incomplete: cutShort("Incomplete"),
   unknown: UNKNOWN,
   no_changes_required: good("No changes required"),
   none: none("No review"),
@@ -123,7 +149,7 @@ export function reviewMark(pull: PullRequestDto): Mark {
 }
 
 export function stateMark(pull: PullRequestDto): Mark {
-  return STATE_MARKS[pull.state === "open" && pull.draft ? "draft" : pull.state] ?? UNKNOWN
+  return STATE_MARKS[pull.state === "open" && pull.draft ? "draft" : pull.state] ?? UNKNOWN_STATE
 }
 
 /**

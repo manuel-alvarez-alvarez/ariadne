@@ -6,14 +6,14 @@
  *
  * A row is a grid of signals: the request, CI, Approval, Ariadne work and its
  * age. The request is its state icon and its title, over its number, a link to
- * the forge, and its author. CI is the icon and the word of its value, and
- * Approval the forge approval over the Ariadne review (`status.ts`); a good
- * value is quiet and a bad one is loud. Ariadne work links the sessions at
- * work in two fixed places: the Task or Babysit one, then the Review one. A
- * place with no session is empty. The repository is the heading of the row's group, so no
- * row repeats it. The row ends in its age and an Actions menu with the panel
- * controls, and a click on the row opens the panel. Both offer an Ariadne
- * review and babysitting by hand (032). The look is the Forge tables' own
+ * the forge, and its author. CI, Approval and Ariadne work are pills, each an
+ * icon and a word (`status.ts`). Approval has two rows: the forge approval over
+ * the Ariadne review. Ariadne work links the sessions at work in two rows: the
+ * Task or Babysit one over the Review one, which stands beside the Ariadne
+ * review. A row with no session is empty. The repository is the heading of the
+ * row's group, so no row repeats it. The row ends in its age and an Actions menu
+ * with the panel controls, and a click on the row opens the panel. Both offer an
+ * Ariadne review and babysitting by hand (032). The look is the Forge tables' own
  * (`forge-table.tsx`).
  *
  * The daemon sends the list a page of 25 at a time, with the text filter
@@ -23,18 +23,18 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them
- * and the worst Ariadne result, and each session link has the dot of its host.
+ * and the worst Ariadne result, and each session link has its host's icon.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   BabyIcon,
   BookMarkedIcon,
-  EyeIcon,
   GitPullRequestIcon,
+  ListChecksIcon,
   type LucideIcon,
-  PlayIcon,
   RefreshCwIcon,
+  ScanSearchIcon,
 } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
@@ -46,6 +46,7 @@ import { HostDot } from "@/components/host-dot"
 import { NearEnd } from "@/components/near-end"
 import { PageHeader } from "@/components/page-header"
 import { pullRequestName } from "@/components/pr-link"
+import { StatusBadge } from "@/components/status-badge"
 import { StatusIcon } from "@/components/status-icon"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -104,14 +105,14 @@ type Work = {
   to: ReturnType<typeof sessionPanelFrom>
 }
 
-/** The sessions of Ariadne's work: the word and the icon of each link. */
+/** The sessions of Ariadne's work: the word of each link, and the icon its kind has elsewhere. */
 const WORK: Record<Work["kind"], { word: string; icon: LucideIcon }> = {
-  task: { word: "Task", icon: PlayIcon },
-  review: { word: "Review", icon: EyeIcon },
+  task: { word: "Task", icon: ListChecksIcon },
+  review: { word: "Review", icon: ScanSearchIcon },
   babysit: { word: "Babysit", icon: BabyIcon },
 }
 
-/** The two places of the work cell, side by side, and the sessions each one holds. */
+/** The two rows of the work cell, and the sessions each one holds. */
 const PLACES: Work["kind"][][] = [["task", "babysit"], ["review"]]
 
 /** Whether Ariadne works on the request on its row's host. */
@@ -401,34 +402,47 @@ function RepositoryGroup({
   )
 }
 
-/** One fact as its icon. Its name says the fact and its value, and so does its hint. */
-function FactIcon({ fact, mark }: { fact: string; mark: Mark }) {
+/** The state of the request as its icon, before the title. */
+function StateIcon({ mark }: { mark: Mark }) {
   return (
     <StatusIcon
       icon={mark.icon}
-      label={`${fact}: ${mark.label}`}
+      label={`State: ${mark.label}`}
       tone={mark.tone}
-      // The row is the tab stop: its panel says each fact in words.
       hintTabIndex={-1}
       className="[&_svg]:size-4"
     />
   )
 }
 
-/**
- * The CI cell: the icon of the value, then its word. In the narrow layout, which
- * has no headings, "CI" stands before them.
- */
+/** One fact as a pill: the icon and the word of its value. Its name and its hint say the fact too. */
+function FactPill({ fact, mark }: { fact: string; mark: Mark }) {
+  const { icon: Icon, label, tone } = mark
+  const name = `${fact}: ${label}`
+  return (
+    <StatusBadge
+      label={label}
+      icon={<Icon aria-hidden="true" className="size-3 shrink-0" />}
+      tone={tone}
+      ariaLabel={name}
+      hint={name}
+      // The row is the tab stop: its panel says each fact in words.
+      hintTabIndex={-1}
+      className="gap-1"
+    />
+  )
+}
+
+/** The CI cell. In the narrow layout, which has no headings, "CI" stands before the pill. */
 function ChecksCell({ mark }: { mark: Mark }) {
   return (
     <TableCell>
-      <span className="flex min-h-5 items-center gap-x-1.5 text-xs whitespace-nowrap">
+      {/* The narrow layout has no columns: one width aligns the Approval cells. */}
+      <span className="flex items-center gap-x-1.5 text-xs whitespace-nowrap @max-[60rem]/table:min-w-28">
         <span aria-hidden="true" className={cn("text-muted-foreground", FOLDED_ONLY)}>
           CI
         </span>
-        <FactIcon fact="CI checks" mark={mark} />
-        {/* The icon's name says the value. */}
-        <span aria-hidden="true">{mark.label}</span>
+        <FactPill fact="CI checks" mark={mark} />
       </span>
     </TableCell>
   )
@@ -436,27 +450,22 @@ function ChecksCell({ mark }: { mark: Mark }) {
 
 /**
  * The Approval cell: the forge approval over the Ariadne review, each a word
- * and its icon. The words share a column, so the icons align. In the narrow
- * layout both stand on the one line of facts.
+ * and its pill. The words share a column, so the pills align.
  */
 function ApprovalCell({ forge, ariadne }: { forge: Mark; ariadne: Mark }) {
   return (
     <TableCell>
-      <span className="grid w-max grid-cols-[auto_auto] items-center gap-x-1.5 text-xs leading-5 @max-[60rem]/table:flex @max-[60rem]/table:gap-x-2">
+      <span className="grid w-max grid-cols-[auto_auto] items-center gap-x-1.5 gap-y-1 text-xs">
         {[
           { word: "Forge", fact: "Forge approval", mark: forge },
           { word: "Ariadne", fact: "Ariadne review", mark: ariadne },
         ].map(({ word, fact, mark }) => (
-          <span
-            key={word}
-            data-approval
-            className="contents @max-[60rem]/table:flex @max-[60rem]/table:items-center @max-[60rem]/table:gap-x-1.5"
-          >
-            {/* The icon's name says the fact. */}
+          <span key={word} data-approval className="contents">
+            {/* The pill's name says the fact. */}
             <span aria-hidden="true" className="text-muted-foreground">
               {word}
             </span>
-            <FactIcon fact={fact} mark={mark} />
+            <FactPill fact={fact} mark={mark} />
           </span>
         ))}
       </span>
@@ -465,15 +474,15 @@ function ApprovalCell({ forge, ariadne }: { forge: Mark; ariadne: Mark }) {
 }
 
 /**
- * The Ariadne work cell: two places of one width, so the Review links align
- * down the table. A place holds one link for each session, one under another.
- * In the narrow layout the links stand in the line of facts, and an empty place
- * takes no room.
+ * The Ariadne work cell: two rows, level with the two of the Approval cell. An
+ * empty row keeps its height, so a Review link always stands in the second. A row
+ * holds one link for each session, two on a line, and wraps where many hosts work.
+ * In the narrow layout an empty row takes no room.
  */
 function WorkCell({ work, number, showHost }: { work: Work[]; number: number; showHost: boolean }) {
   return (
     <TableCell className={work.length > 0 ? undefined : NO_LINE}>
-      <span className="grid w-max grid-cols-[repeat(2,4.75rem)] gap-x-2 @max-[60rem]/table:flex @max-[60rem]/table:w-auto @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2">
+      <span className="flex w-max flex-col gap-1">
         {PLACES.map((kinds) => {
           const links = kinds.flatMap((kind) => work.filter((each) => each.kind === kind))
           return (
@@ -481,7 +490,7 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
               key={kinds[0]}
               data-work-place
               className={cn(
-                "flex flex-col items-start @max-[60rem]/table:flex-row @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2",
+                "flex min-h-5 w-max max-w-48 flex-wrap gap-1",
                 links.length === 0 && "@max-[60rem]/table:hidden",
               )}
             >
@@ -501,7 +510,7 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
   )
 }
 
-/** A session at work, a link to its panel: its icon, its word and its host's icon. */
+/** A session at work, a pill that links to its panel: its icon, its word and its host's icon. */
 function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
   const { word, icon: Icon } = WORK[work.kind]
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
@@ -513,12 +522,11 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
             to={work.to}
             aria-label={name}
             data-work={work.kind}
-            // The target is taller than the line and leaves the line its height.
-            className="-my-0.5 inline-flex h-6 items-center gap-1 rounded-sm text-xs whitespace-nowrap text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-[60rem]/table:gap-0.5"
+            className="inline-flex h-5 items-center gap-1 rounded-full bg-status-review-soft px-2 text-xs font-medium whitespace-nowrap text-status-review-fg outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
-        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        <Icon aria-hidden="true" className="size-3 shrink-0" />
         {word}
         {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
       </TooltipTrigger>
@@ -528,16 +536,21 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
 }
 
 /**
- * The narrow layout of a request row: the request across it, then its facts in
- * one line that wraps, under the title, and the menu at the end of that line,
- * where the keyboard meets it last. The table's own fold is a grid, so each
- * rule here overrides it.
+ * The narrow layout of a request row: the request across it, then CI, Approval
+ * and Ariadne work side by side under the title, which wrap where they do not
+ * fit, and the menu at the end, where the keyboard meets it last. The menu
+ * stands in the row's end padding, so it never wraps to a line of its own. The
+ * table's own fold is a grid, so each rule here overrides it.
  */
 const FOLDED_ROW =
-  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2.5! @max-[60rem]/table:pl-9!"
+  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:items-start! @max-[60rem]/table:gap-x-3! @max-[60rem]/table:pr-13! @max-[60rem]/table:pl-9!"
 
-/** The request starts at the row's edge, so its icon hangs before the facts. */
-const FOLDED_REQUEST = "@max-[60rem]/table:-ml-6 @max-[60rem]/table:basis-[calc(100%+1.5rem)]"
+/** The request takes the padding of both ends, so its icon hangs before the facts. */
+const FOLDED_REQUEST =
+  "@max-[60rem]/table:-mr-10 @max-[60rem]/table:-ml-6 @max-[60rem]/table:basis-[calc(100%+4rem)]"
+
+/** The menu is taller than a pill, and centred on the first line of them. */
+const FOLDED_MENU = "@max-[60rem]/table:-my-1 @max-[60rem]/table:-mr-10 @max-[60rem]/table:ml-auto"
 
 function PullRequestRow({
   row,
@@ -573,7 +586,7 @@ function PullRequestRow({
     >
       <TableCell className={cn(ITEM_CELL, FOLDED_REQUEST)}>
         <Item
-          icon={<FactIcon fact="State" mark={stateMark(row)} />}
+          icon={<StateIcon mark={stateMark(row)} />}
           title={<ItemTitle>{row.title}</ItemTitle>}
           facts={
             <>
@@ -606,7 +619,7 @@ function PullRequestRow({
       <TableCell className={cn("text-right", NO_LINE)}>
         <Activity>{age}</Activity>
       </TableCell>
-      <TableCell className="text-right @max-[60rem]/table:ml-auto">
+      <TableCell className={cn("text-right", FOLDED_MENU)}>
         <RowActions row={row} onInspect={onInspect} />
       </TableCell>
     </TableRow>
