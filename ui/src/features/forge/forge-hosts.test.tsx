@@ -186,7 +186,14 @@ it("merges the issues of every host, and names the host of each", async () => {
   const boxIssue = await screen.findByRole("link", { name: /box-issue/ })
   expect(await screen.findByRole("link", { name: /local-issue/ })).toBeTruthy()
   const row = boxIssue.closest("tr") as HTMLElement
-  expect(within(row).getByTitle("Host").textContent).toBe("box")
+  const dot = within(row).getByRole("img", { name: "Host: box" })
+  expect(dot.querySelector("[data-host-color]")).toBeTruthy()
+  // A dot, not a pill with the name.
+  expect(within(row).queryByText("box")).toBeNull()
+  await userEvent.setup({ delay: null }).hover(dot)
+  await waitFor(() =>
+    expect(document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe("Host: box"),
+  )
 })
 
 const anIssue = (title: string) => ({
@@ -214,7 +221,7 @@ it("names local on a local issue row under All, and keeps it when a named host g
   const row = (await screen.findByRole("link", { name: /local-issue/ })).closest(
     "tr",
   ) as HTMLElement
-  await waitFor(() => expect(within(row).getByTitle("Host").textContent).toBe("local"))
+  expect(await within(row).findByRole("img", { name: "Host: local" })).toBeTruthy()
 })
 
 it("names no host on an issue row under one picked host", async () => {
@@ -228,7 +235,7 @@ it("names no host on an issue row under one picked host", async () => {
   renderScreen(<IssuesPage />, { route: "/forge/issues" })
 
   const row = (await screen.findByRole("link", { name: /box-issue/ })).closest("tr") as HTMLElement
-  expect(within(row).queryByTitle("Host")).toBeNull()
+  expect(within(row).queryByRole("img", { name: /^Host/ })).toBeNull()
 })
 
 it("shows no request of the host picked before when the newly picked host fails", async () => {
@@ -498,12 +505,12 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
     ),
   )
   expect(screen.queryByRole("row", { name: "Open #42 Old title" })).toBeNull()
-  expect(within(row).getByText("Failing")).toBeTruthy()
+  expect(within(row).getByRole("img", { name: "CI checks: Failing" })).toBeTruthy()
   // Nobody works on it, so the row names no host.
-  expect(within(row).queryByTitle("Host")).toBeNull()
+  expect(row.querySelector("[data-host-color]")).toBeNull()
 })
 
-it("names the host of each Review and Babysit line in the Ariadne column", async () => {
+it("names the host of each session icon by its dot, its hint and its name", async () => {
   stubHosts({
     local: {
       "/v1/repositories": [LOCAL_REPO],
@@ -525,12 +532,49 @@ it("names the host of each Review and Babysit line in the Ariadne column", async
     name: "Open the review session of #42 on local",
   })
   const keeper = within(row).getByRole("link", { name: "Open the babysit session of #42 on box" })
-  expect(review.textContent).toBe("Review Ongoing")
-  expect(keeper.textContent).toBe("Babysit Ongoing")
-  expect(within(review.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("local")
-  expect(within(keeper.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("box")
+  // The dot of `local` is grey, and the one of a named host is not.
+  const dot = (link: HTMLElement) =>
+    link.querySelector("[data-host-color]")?.getAttribute("data-host-color")
+  expect(dot(review)).toBe("grey")
+  expect(dot(keeper)).toBeTruthy()
+  expect(dot(keeper)).not.toBe("grey")
   expect(keeper.getAttribute("href")).toContain("session=keeper-box")
   expect(keeper.getAttribute("href")).toContain("host=box")
+  await userEvent.setup({ delay: null }).hover(keeper)
+  await waitFor(() =>
+    expect(document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(
+      "Open the babysit session of #42 on box",
+    ),
+  )
+})
+
+const APPROVED = { ariadne_review_result: "no_changes_required" }
+const FINDINGS = { ariadne_review_result: "findings" }
+const ASKED = { review_asked: true }
+
+it.each([
+  ["findings before a review in progress", ASKED, FINDINGS, "Findings"],
+  ["findings before an approval", FINDINGS, APPROVED, "Findings"],
+  ["a review in progress before an approval", APPROVED, ASKED, "In progress"],
+  ["an approval before no review", APPROVED, {}, "No changes required"],
+  ["no approval of another commit", { ...APPROVED, head_sha: "older" }, {}, "No review"],
+])("shows the worst Ariadne result among the hosts: %s", async (_name, local, box, value) => {
+  stubHosts({
+    local: {
+      "/v1/repositories": [LOCAL_REPO],
+      "/v1/pull-requests": page([{ ...onLocal, ...local }]),
+    },
+    box: { "/v1/repositories": [BOX_REPO], "/v1/pull-requests": page([{ ...onBox, ...box }]) },
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  const row = await screen.findByRole("row", { name: "Open #42 New title" })
+  await waitFor(() =>
+    expect(
+      within(row)
+        .getByRole("img", { name: /^Ariadne review/ })
+        .getAttribute("aria-label"),
+    ).toBe(`Ariadne review: ${value}`),
+  )
 })
 
 it("links the task session of each host that has one, each on its host", async () => {
@@ -548,8 +592,8 @@ it("links the task session of each host that has one, each on its host", async (
   renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
 
   const row = await screen.findByRole("row", { name: "Open #42 New title" })
-  const box = await within(row).findByRole("link", { name: "Open the session of #42 on box" })
-  const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
+  const box = await within(row).findByRole("link", { name: "Open the task session of #42 on box" })
+  const local = within(row).getByRole("link", { name: "Open the task session of #42 on local" })
   expect(box.getAttribute("href")).toContain("session=session-box")
   expect(box.getAttribute("href")).toContain("host=box")
   expect(local.getAttribute("href")).toContain("session=session-local")
@@ -568,7 +612,7 @@ it("opens the panel on the host that holds Ariadne work", async () => {
   })
   const view = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
   const row = await screen.findByRole("row", { name: "Open #42 New title" })
-  await waitFor(() => expect(within(row).getByTitle("Host").textContent).toBe("box"))
+  await within(row).findByRole("link", { name: "Open the review session of #42 on box" })
   await userEvent.setup({ delay: null }).click(row)
   expect(view.location.url).toContain("pr=repo-box%3A42")
   expect(view.location.url).toContain("host=box")

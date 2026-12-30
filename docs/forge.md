@@ -466,31 +466,35 @@ lists every open request of your enabled repositories. **All**, **Mine**
 and **Review requests** narrow it; a repository picker and a text box —
 the number, title, description, author or branch — narrow it further, and
 every filter stays in the address. The requests are grouped under their
-repository. A row reads left to right: the request, its status, Ariadne's
-work on it, its activity and its actions. The request is its title, with a
-line under it that holds the link to the forge, the author ("by you" on a
-request of yours) and the branches. Status is three pills on one line, each
-with an icon and a word: the checks (Pending, Passing, Failing or No
-checks), the forge review decision (Approved, Changes requested, Review
-required or No decision), and the request state (Draft, Active, Merged or
-Closed). A value Ariadne does not know reads **Unknown**. The Ariadne
-column has one link pill for each session that works on the request, which
-opens that session: **Review** while Ariadne reviews it, Approved once
-Ariadne approves the current head and Ongoing before, **Babysit** while a
-keeper session babysits it by hand, Approved once the forge approves the
-request and Ongoing before, and **Task** (**Open**) for the session of the
-task that opened it. Activity is the count of unanswered comments and how
-long ago the request moved. The **…** button at the end of a row offers
-the panel's controls without opening the panel. A click on a row opens the
-request's panel — its state and checks, its facts with links to the forge
-and to each failed check, its description rendered, and its sessions —
-where **Start review** and **Stop review** are, and, on a request of yours
-that no task keeps, **Start babysit** and **Stop
-babysit**. The list uses each repository's last fetch. Opening a request
-reads its panel from the forge. Both update as a fetch finds a change. While
-a repository in view polls, or its webhook is down, **Refresh** asks for a
-fetch now; with every webhook live there is nothing to refresh, and the
-button is gone.
+repository. A row shows each fact as one icon, in a column of its own; rest
+the pointer on an icon to read what it says. The icon before the title is
+the request's state: open or draft. The title links to the forge, over the
+number and the author ("by you" on a request of yours). **CI** is the
+checks, **Forge** the forge's review decision and **Ariadne** Ariadne's
+review of the newest commit. The icons mean the same in all three:
+
+| Icon | CI | Forge | Ariadne |
+| --- | --- | --- | --- |
+| Green check | Passing | Approved | No changes required |
+| Red cross | Failing | Changes requested | Findings |
+| Blue open ring | Running | Review required | Asked, or incomplete |
+| Grey dash | No checks | No decision | No review |
+| Question mark | Unknown | Unknown | Unknown |
+
+**Task**, **Review** and **Babysit** hold an icon while a session works on
+the request: the one of the task that opened it, Ariadne's review, and the
+keeper that babysits it by hand. Click the icon to open the session. With
+more than one host, each of these icons has the coloured dot of its host.
+The row ends in how long ago the request moved. The **…** button at the end
+of a row offers the panel's controls without opening the panel. A click on a
+row opens the request's panel — its state and checks, its facts with links
+to the forge and to each failed check, its description rendered, and its
+sessions — where **Start review** and **Stop review** are, and, on a request
+of yours that no task keeps, **Start babysit** and **Stop babysit**. The
+list uses each repository's last fetch. Opening a request reads its panel
+from the forge. Both update as a fetch finds a change. While a repository in
+view polls, or its webhook is down, **Refresh** asks for a fetch now; with
+every webhook live there is nothing to refresh, and the button is gone.
 
 ```sh
 ariadne pr ls --repo <repo-id>
@@ -535,10 +539,10 @@ assigned to the login the integration stored, or every open one with
 with a repository filter, an "Assigned to me" switch on by default, a text
 box over the title and description. Its rows have the look of the Pull
 requests rows: the title links to the issue, with its number and repository
-under it, then the labels, the assignees, the age and **Create goal**. On a
-narrow window, or beside a pinned panel, the rows of both tabs fold into
-lines rather than scroll sideways. It reads the issues again on its own
-when a fetch finds they moved, and offers **Refresh** only while a
+under it, then the labels as plain text, the assignees, the age and **Create
+goal**. On a narrow window, or beside a pinned panel, the rows of both tabs
+fold into lines rather than scroll sideways. It reads the issues again on
+its own when a fetch finds they moved, and offers **Refresh** only while a
 repository in view polls or its webhook is down.
 
 ```sh
