@@ -8,7 +8,7 @@
  * pick lands in the URL as `?workflow=`.
  */
 
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createBrowserRouter, RouterProvider, useLocation, useNavigate } from "react-router-dom"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
@@ -149,7 +149,9 @@ function group(title: string): HTMLElement {
 }
 
 async function editorFor(name: string): Promise<HTMLElement> {
-  return await screen.findByRole("heading", { level: 2, name })
+  const picker = await screen.findByRole("button", { name: "Workflow" })
+  await waitFor(() => expect(picker.textContent).toContain(name))
+  return await screen.findByRole("textbox", { name: "Document" })
 }
 
 function selectedOptionName(): string {
@@ -310,7 +312,7 @@ describe("the selection", () => {
     await screen.findByRole("button", { name: "Workflow" })
 
     expect(screen.getByText("No workflow by that name.")).toBeDefined()
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull()
+    expect(screen.queryByRole("textbox", { name: "Document" })).toBeNull()
 
     await user.click(screen.getByRole("button", { name: "Clear selection" }))
     expect(await screen.findByText("Select a workflow, or write one.")).toBeDefined()
@@ -377,14 +379,10 @@ describe("leaving a dirty workflow", () => {
     await editorFor(SHIPPED.name)
 
     await user.type(screen.getByRole("textbox", { name: "Document" }), "x")
-    // The page blocks a route once the editor reports the draft as dirty, which
-    // is when Save turns on; without a timer tick between the two steps the
-    // click would be ahead of it.
-    await waitFor(() =>
-      expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
-        false,
-      ),
-    )
+    // The page blocks a route once the editor reports the draft as dirty: an
+    // effect that runs after Save shows, so flush it before the click.
+    await screen.findByRole("button", { name: "Save" })
+    await act(async () => {})
     await user.click(screen.getByRole("button", { name: "go to agents" }))
 
     const dialog = await screen.findByRole("dialog", { name: "Discard changes?" })

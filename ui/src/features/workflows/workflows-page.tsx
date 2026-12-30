@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { EntityCombobox } from "@/components/entity-combobox"
 import { ErrorState } from "@/components/error-state"
+import { HeaderButton } from "@/components/header-button"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -69,10 +70,13 @@ export function WorkflowsPage() {
               ]
         }
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon />
-            New workflow
-          </Button>
+          <HeaderButton
+            // Save is the one filled button while the document has changes.
+            variant={dirty ? "outline" : "default"}
+            icon={<PlusIcon />}
+            label="New workflow"
+            onClick={() => setCreateOpen(true)}
+          />
         }
       />
       <LocalNote />

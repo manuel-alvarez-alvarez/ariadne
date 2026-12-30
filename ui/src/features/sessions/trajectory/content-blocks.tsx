@@ -10,7 +10,8 @@ import { isTauri } from "@tauri-apps/api/core"
 import { FileAudioIcon, FileIcon, LinkIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { type ContentBlockDto, type Host, hostBaseUrl } from "@/api"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 
 /** The whole address of a block's bytes on the daemon of `host`. */
 function blobUrl(host: Host, blob: string): string {
@@ -117,7 +118,7 @@ function ImageView({ src, alt }: { src: string; alt: string }) {
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-auto sm:max-w-[calc(100vw-2rem)]">
-          <DialogTitle>Full-size image</DialogTitle>
+          <OverlayHeader title="Full-size image" />
           <img src={src} alt={alt} className="max-w-none self-start" />
         </DialogContent>
       </Dialog>

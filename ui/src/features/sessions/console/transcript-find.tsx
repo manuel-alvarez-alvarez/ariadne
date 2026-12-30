@@ -1,5 +1,6 @@
 import { SearchIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
@@ -86,15 +87,13 @@ export function TranscriptFind({
     // The icon takes its place in the console's header row, and the pane
     // opens under that row: the header is the positioned ancestor.
     <span ref={root} className="contents">
-      <Button
+      <IconButton
         ref={trigger}
-        size="icon-xs"
         variant="ghost"
-        aria-label="Find in transcript"
+        icon={<SearchIcon />}
+        label="Find in transcript"
         onClick={() => show(trigger.current)}
-      >
-        <SearchIcon />
-      </Button>
+      />
       {open ? (
         <search
           aria-label="Find loaded transcript"

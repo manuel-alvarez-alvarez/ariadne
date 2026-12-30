@@ -35,7 +35,13 @@ export function IconButton({
   children?: never
 }) {
   return (
-    <Tooltip>
+    <Tooltip
+      // The tooltip is a hint, not a layer: one Escape still closes what is
+      // under it.
+      onOpenChange={(_, details) => {
+        if (details.reason === "escape-key") details.allowPropagation()
+      }}
+    >
       <TooltipTrigger
         render={<Button size={size} variant={variant} aria-label={label} {...props} />}
       >

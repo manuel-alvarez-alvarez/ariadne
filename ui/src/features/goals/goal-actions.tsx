@@ -1,7 +1,7 @@
 /**
- * The three things a user can do to a goal.
+ * What a user can do to a goal: add a task, complete it, cancel it, delete it.
  *
- * Each is confirmed first — completing tears the goal's sessions down,
+ * The last three are confirmed first — completing tears the goal's sessions down,
  * cancelling tears those and its worktrees down, deleting drops the goal and
  * every trace of it — and each surfaces the daemon's 409 in the dialog rather
  * than closing on a failure ("this goal is running again" is the one a user
@@ -9,8 +9,8 @@
  *
  * They divide the lifecycle between them, the way `ariadne goal` does:
  * completing and cancelling belong to a goal that has not stopped, deleting to
- * one that has. So the row always has something to show and every dialog is
- * always mounted. A trigger that goes away mid-flow (cancelling is optimistic,
+ * one that has. So the menu always has something to show and every dialog is
+ * always mounted. An action that goes away mid-flow (cancelling is optimistic,
  * so the goal is terminal by the time the request leaves) leaves its dialog
  * behind to finish, spinner, refusal and all.
  *
@@ -19,25 +19,28 @@
  * will not start, which is otherwise one nothing can close.
  */
 
-import { BanIcon, CircleCheckIcon, Trash2Icon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { BanIcon, CircleCheckIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { type RefObject, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { GoalDto, Host } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { hostTitle } from "@/components/error-state"
-import { IconButton } from "@/components/icon-button"
+import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { useCancelGoal, useCompleteGoal, useDeleteGoal } from "./queries"
 import { isTerminalGoalStatus } from "./status"
 
 export function GoalActions({
   host,
   goal,
+  onNewTask,
   onDeleted,
 }: {
   host: Host
   goal: GoalDto
+  /** Opens the new task form; absent for a goal that takes no task. */
+  onNewTask?: () => void
   /**
    * The goal has stopped existing, so whatever is showing it has to stop too.
    * The panel hands its own close in, so deleting leaves the board exactly the
@@ -51,43 +54,43 @@ export function GoalActions({
   const cancel = useCancelGoal(host, goal.id)
   const complete = useCompleteGoal(host, goal.id)
 
-  const terminal = isTerminalGoalStatus(goal.status)
-  const canCancel = !terminal
+  const control = useRef<HTMLButtonElement>(null)
+
+  const actions: HeaderAction[] = []
+  if (onNewTask)
+    actions.push({ label: "New task", icon: <PlusIcon />, primary: true, onSelect: onNewTask })
+  // Only an active goal can be completed: one still being planned has no plan
+  // to have done anything.
+  if (goal.status === "active")
+    actions.push({
+      label: "Complete goal",
+      icon: <CircleCheckIcon />,
+      primary: true,
+      onSelect: () => setCompleteOpen(true),
+    })
   // A running goal still owns agent sessions and git worktrees that only
-  // cancelling tears down, so the daemon refuses to delete one — and the
-  // button is never offered rather than offered and refused.
-  const canDelete = terminal
+  // cancelling tears down, so the daemon refuses to delete one — and Delete is
+  // never offered rather than offered and refused.
+  actions.push(
+    isTerminalGoalStatus(goal.status)
+      ? {
+          label: "Delete goal",
+          icon: <Trash2Icon />,
+          destructive: true,
+          onSelect: () => setDeleteOpen(true),
+        }
+      : {
+          label: "Cancel goal",
+          // The same icon the task's cancel wears: one verb, one glyph.
+          icon: <BanIcon />,
+          destructive: true,
+          onSelect: () => setCancelOpen(true),
+        },
+  )
 
   return (
-    <div className="flex items-center gap-2">
-      {/* Only an active goal can be completed: one still being planned has no
-          plan to have done anything. */}
-      {goal.status === "active" ? (
-        <IconButton
-          variant="ghost"
-          icon={<CircleCheckIcon />}
-          label="Complete goal"
-          onClick={() => setCompleteOpen(true)}
-        />
-      ) : null}
-      {canCancel ? (
-        // Only opens the confirm; the solid red is on the click inside it.
-        <IconButton
-          variant="destructive-ghost"
-          // The same icon the task's cancel wears: one verb, one glyph.
-          icon={<BanIcon />}
-          label="Cancel goal"
-          onClick={() => setCancelOpen(true)}
-        />
-      ) : null}
-      {canDelete ? (
-        <IconButton
-          variant="destructive-ghost"
-          icon={<Trash2Icon />}
-          label="Delete goal"
-          onClick={() => setDeleteOpen(true)}
-        />
-      ) : null}
+    <>
+      <HeaderActions actions={actions} menuLabel="More goal actions" controlRef={control} />
 
       <CompleteGoalDialog
         host={host}
@@ -95,6 +98,7 @@ export function GoalActions({
         open={completeOpen}
         onOpenChange={setCompleteOpen}
         complete={complete}
+        finalFocus={control}
       />
       <CancelGoalDialog
         host={host}
@@ -102,6 +106,7 @@ export function GoalActions({
         open={cancelOpen}
         onOpenChange={setCancelOpen}
         cancel={cancel}
+        finalFocus={control}
       />
       <DeleteGoalDialog
         host={host}
@@ -109,8 +114,9 @@ export function GoalActions({
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         onDeleted={onDeleted}
+        finalFocus={control}
       />
-    </div>
+    </>
   )
 }
 
@@ -125,12 +131,14 @@ function CompleteGoalDialog({
   open,
   onOpenChange,
   complete,
+  finalFocus,
 }: {
   host: Host
   goal: GoalDto
   open: boolean
   onOpenChange: (open: boolean) => void
   complete: ReturnType<typeof useCompleteGoal>
+  finalFocus: RefObject<HTMLButtonElement | null>
 }) {
   useEffect(() => {
     if (open) complete.reset()
@@ -151,6 +159,7 @@ function CompleteGoalDialog({
       open={open}
       onClose={() => onOpenChange(false)}
       className="sm:max-w-lg"
+      finalFocus={finalFocus}
       title="Complete this goal?"
       description={
         <>
@@ -174,13 +183,15 @@ function CancelGoalDialog({
   open,
   onOpenChange,
   cancel,
+  finalFocus,
 }: {
   host: Host
   goal: GoalDto
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Owned by `GoalActions`: the optimistic flip unmounts this dialog's trigger. */
+  /** Owned by `GoalActions`: the optimistic flip unmounts this dialog's action. */
   cancel: ReturnType<typeof useCancelGoal>
+  finalFocus: RefObject<HTMLButtonElement | null>
 }) {
   useEffect(() => {
     if (open) cancel.reset()
@@ -201,6 +212,7 @@ function CancelGoalDialog({
       open={open}
       onClose={() => onOpenChange(false)}
       className="sm:max-w-lg"
+      finalFocus={finalFocus}
       title="Cancel this goal?"
       description={
         <>
@@ -237,12 +249,14 @@ function DeleteGoalDialog({
   open,
   onOpenChange,
   onDeleted,
+  finalFocus,
 }: {
   host: Host
   goal: GoalDto
   open: boolean
   onOpenChange: (open: boolean) => void
   onDeleted?: () => void
+  finalFocus: RefObject<HTMLButtonElement | null>
 }) {
   const deleteGoal = useDeleteGoal(host, goal.id)
 
@@ -251,6 +265,7 @@ function DeleteGoalDialog({
       open={open}
       onOpenChange={onOpenChange}
       className="sm:max-w-lg"
+      finalFocus={finalFocus}
       title="Delete this goal?"
       description={
         <>

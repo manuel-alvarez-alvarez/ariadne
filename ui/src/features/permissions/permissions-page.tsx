@@ -21,7 +21,8 @@ import { type Host, LOCAL_HOST, useHosts } from "@/api"
 import { ErrorState, hostErrorDescription } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { LocalNote } from "@/components/local-note"
-import { PageHeader } from "@/components/page-header"
+import { PageHeader, PageHeaderLead } from "@/components/page-header"
+import { HEADER_TABS } from "@/components/page-header-context"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TAB_ICONS } from "@/lib/tab-icons"
@@ -50,27 +51,27 @@ export function PermissionsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="gap-4">
       <PageHeader
         title="Permissions"
         description="What a repository's agents may do without asking again — approvals learned from a console pick or added by hand, and the AI model that answers the rest."
       />
-
-      <LocalNote />
-
-      <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-        <TabsList>
+      <PageHeaderLead>
+        <TabsList aria-label="Permissions" className={HEADER_TABS}>
           <TabsTrigger value="learned" icon={<TAB_ICONS.learned />} label="Learned" />
           <TabsTrigger value="ai" icon={<TAB_ICONS.ai />} label="AI" />
         </TabsList>
-        <TabsContent value="learned" className="pt-3">
-          <LearnedPermissionsTab />
-        </TabsContent>
-        <TabsContent value="ai" className="pt-3">
-          <AiTab />
-        </TabsContent>
-      </Tabs>
-    </div>
+      </PageHeaderLead>
+
+      <LocalNote />
+
+      <TabsContent value="learned">
+        <LearnedPermissionsTab />
+      </TabsContent>
+      <TabsContent value="ai">
+        <AiTab />
+      </TabsContent>
+    </Tabs>
   )
 }
 

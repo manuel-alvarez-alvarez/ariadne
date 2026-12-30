@@ -3,6 +3,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
+import { SectionTitle } from "@/components/section-title"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -111,7 +112,7 @@ function ReleaseUpdateControls() {
 
   return (
     <section aria-label="Release updates" className="space-y-2 rounded-md border p-3 text-sm">
-      <h3 className="font-medium">Release updates</h3>
+      <SectionTitle>Release updates</SectionTitle>
       <label className="flex items-center gap-2">
         Update target
         <select

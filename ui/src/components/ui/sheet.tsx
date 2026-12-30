@@ -1,16 +1,16 @@
 "use client"
 
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
-import { XIcon } from "lucide-react"
 import type * as React from "react"
-import { Button } from "@/components/ui/button"
 import { SCRIM } from "@/components/ui/dialog"
+import { useOverlayFocus } from "@/components/ui/overlay-header"
 import { cn } from "@/lib/format"
 
 /**
  * A side panel: the dialog primitive, but pinned to one edge of the viewport —
  * the right edge and full-height for detail views that open over the screen
- * they came from, or the bottom edge and full-width for a drawer.
+ * they came from, or the bottom edge and full-width for a drawer. Each caller
+ * draws its header with `OverlayHeader`, which holds Close.
  */
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
@@ -54,12 +54,13 @@ const SHEET_SIDES = {
 function SheetContent({
   className,
   children,
-  showCloseButton = true,
   side = "right",
   overlay,
+  ref,
+  initialFocus,
   ...props
 }: SheetPrimitive.Popup.Props & {
-  showCloseButton?: boolean
+  ref?: React.Ref<HTMLDivElement>
   /** Which edge the sheet is pinned to. */
   side?: keyof typeof SHEET_SIDES
   /**
@@ -69,6 +70,7 @@ function SheetContent({
    */
   overlay?: React.ComponentProps<typeof SheetOverlay>
 }) {
+  const focus = useOverlayFocus(ref, initialFocus)
   return (
     <SheetPortal>
       <SheetOverlay {...overlay} />
@@ -86,50 +88,12 @@ function SheetContent({
           className,
         )}
         {...props}
+        {...focus}
       >
         {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
-          >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
-        )}
       </SheetPrimitive.Popup>
     </SheetPortal>
   )
 }
 
-function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sheet-header"
-      className={cn("flex flex-col gap-1.5 pr-8", className)}
-      {...props}
-    />
-  )
-}
-
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
-  return (
-    <SheetPrimitive.Title
-      data-slot="sheet-title"
-      className={cn("font-heading text-base leading-snug font-semibold", className)}
-      {...props}
-    />
-  )
-}
-
-function SheetDescription({ className, ...props }: SheetPrimitive.Description.Props) {
-  return (
-    <SheetPrimitive.Description
-      data-slot="sheet-description"
-      className={cn("text-sm text-muted-foreground", className)}
-      {...props}
-    />
-  )
-}
-
-export { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle }
+export { Sheet, SheetContent }

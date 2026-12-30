@@ -24,13 +24,14 @@ import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { Markdown } from "@/components/markdown"
+import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { StatusBadge } from "@/components/status-badge"
 import { TabCount } from "@/components/tab-count"
-import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { goalQueryOptions } from "@/features/goals/queries"
 // Not the barrel: `@/features/sessions` re-exports the sessions table, which
@@ -114,9 +115,7 @@ export function TaskPanel({
         />
       ) : task.isPending ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Loading task</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title="Loading task" />
           <PaneBody>
             <Skeleton className="h-7 w-2/3" />
             <Skeleton className="h-28 w-full" />
@@ -125,9 +124,7 @@ export function TaskPanel({
         </>
       ) : task.error && !task.data ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Task {taskId}</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title={`Task ${taskId}`} />
           <PaneBody>
             <ErrorState
               title={hostTitle(`Could not load task ${taskId}`, host, 1)}
@@ -155,7 +152,7 @@ export function TaskPanel({
             {steps.length > 0 ? <WorkflowSteps task={task.data} steps={steps} /> : null}
 
             <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-              <TabsList>
+              <PaneTabsList>
                 <TabsTrigger
                   value="description"
                   icon={<TAB_ICONS.description />}
@@ -166,7 +163,7 @@ export function TaskPanel({
                 <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions">
                   <TabCount count={sessions.data?.length} noun="session" />
                 </TabsTrigger>
-              </TabsList>
+              </PaneTabsList>
               <TabsContent value="description" className="pt-3">
                 {task.data.description.trim() ? (
                   <Markdown>{task.data.description}</Markdown>
@@ -233,11 +230,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
             }
       }
       title={task.title}
-      actions={
-        <div className="flex items-center gap-2">
-          <TaskMenu host={host} task={taskRow(task)} variant="outline" />
-        </div>
-      }
+      actions={<TaskMenu host={host} task={taskRow(task)} variant="outline" />}
       status={
         <>
           <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />

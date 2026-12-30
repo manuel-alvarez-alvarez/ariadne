@@ -297,18 +297,20 @@ export function StreamStatusLine({
 }) {
   if (status === "reconnecting") {
     return (
-      <span className="flex items-center gap-1.5 text-status-danger-fg">
-        <PlugZapIcon className="size-3" />
-        Lost the console, reconnecting…
-        {error ? <span className="text-muted-foreground">({error})</span> : null}
+      <span className="flex min-w-0 items-center gap-1.5 text-status-danger-fg">
+        <PlugZapIcon className="size-3 shrink-0" />
+        <span className="truncate" title={error ?? undefined}>
+          Lost the console, reconnecting…
+          {error ? <span className="text-muted-foreground"> ({error})</span> : null}
+        </span>
       </span>
     )
   }
   if (status === "connecting") {
     return (
-      <span className="flex items-center gap-1.5">
-        <Loader2Icon className="size-3 animate-spin" aria-hidden />
-        Connecting to the session's console…
+      <span className="flex min-w-0 items-center gap-1.5">
+        <Loader2Icon className="size-3 shrink-0 animate-spin" aria-hidden />
+        <span className="truncate">Connecting to the session's console…</span>
       </span>
     )
   }

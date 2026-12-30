@@ -9,6 +9,7 @@ import { type ReactNode, useId } from "react"
 
 import type { RepositoryDto } from "@/api"
 import type { components } from "@/api/schema"
+import { SectionTitle } from "@/components/section-title"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -465,7 +466,7 @@ export function ReviewStep({
         const items = review.plan.filter((item) => item.group === group)
         return (
           <section key={group} aria-label={title} className="flex flex-col gap-2">
-            <h3 className="text-sm font-medium">{title}</h3>
+            <SectionTitle>{title}</SectionTitle>
             {items.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nothing.</p>
             ) : (

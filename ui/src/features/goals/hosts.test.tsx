@@ -16,6 +16,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aGoal, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent, contentOf } from "@/test/text-content"
 import { AttentionPopover } from "./attention-strip"
@@ -578,7 +579,7 @@ it("names the host in the toast of a goal action on a named host", async () => {
     { route: `/goals?goal=${THEIRS.id}&host=box` },
   )
 
-  await user.click(await screen.findByRole("button", { name: "Cancel goal" }))
+  await user.click(await headerMenuItem("More goal actions", "Cancel goal"))
   const dialog = await screen.findByRole("dialog")
   await user.click(within(dialog).getByRole("button", { name: "Cancel goal" }))
 

@@ -46,6 +46,7 @@ import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog"
 import { PageHeaderContext, type PageHeaderSlot } from "@/components/page-header-context"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { HEADER_TITLE } from "@/components/title-style"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { CommandPalette } from "@/features/command-palette/command-palette"
 import { AttentionAlerts } from "@/features/goals/attention-alerts"
@@ -122,6 +123,7 @@ function Shell() {
   // The host a screen asked the logs of; null opens the picker's.
   const [logsHost, setLogsHost] = useState<Host | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [leadSlot, setLeadSlot] = useState<HTMLDivElement | null>(null)
   const [filtersSlot, setFiltersSlot] = useState<HTMLDivElement | null>(null)
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
   const [description, setDescription] = useState<ReactNode>(null)
@@ -154,8 +156,8 @@ function Shell() {
   })
 
   const pageHeaderSlot = useMemo<PageHeaderSlot>(
-    () => ({ actionsSlot, filtersSlot, setDescription }),
-    [actionsSlot, filtersSlot],
+    () => ({ leadSlot, actionsSlot, filtersSlot, setDescription }),
+    [leadSlot, actionsSlot, filtersSlot],
   )
 
   return (
@@ -229,7 +231,7 @@ function Shell() {
                   <Tooltip>
                     {/* biome-ignore lint/a11y/useHeadingContent: Base UI clones this element and
                       fills it with the children passed to `TooltipTrigger` below, `pageTitle` */}
-                    <TooltipTrigger render={<h1 className="truncate text-base font-semibold" />}>
+                    <TooltipTrigger render={<h1 className={cn(HEADER_TITLE, "truncate")} />}>
                       {pageTitle}
                     </TooltipTrigger>
                     <TooltipContent side="bottom" align="start">
@@ -237,8 +239,13 @@ function Shell() {
                     </TooltipContent>
                   </Tooltip>
                 ) : (
-                  <h1 className="truncate text-base font-semibold">{pageTitle}</h1>
+                  <h1 className={cn(HEADER_TITLE, "truncate")}>{pageTitle}</h1>
                 )}
+                {/* The tabs or the count of the screen, which say what it shows. */}
+                <div
+                  ref={setLeadSlot}
+                  className="flex shrink-0 items-center gap-2 empty:hidden @max-[48rem]/header:gap-1"
+                />
                 {/* The strip gets the space left by the fixed controls. Reserve
                   at least the Filters button's width when a screen has filters. */}
                 <div

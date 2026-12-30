@@ -12,7 +12,8 @@ import { MemoryRouter } from "react-router-dom"
 import { expect } from "vitest"
 import { commands, userEvent } from "vitest/browser"
 import type { QuestionDto, StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
-import { DockedPane, PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PanelHeader } from "@/components/panel-header"
+import { DockedPane, PaneBody } from "@/components/ui/docked-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { consoleViewKey, updateViewState } from "@/features/sessions/console/console-view-state"
 import { SessionDetailView } from "@/features/sessions/session-detail-view"
@@ -218,9 +219,7 @@ export function mountDocked(snapshot: TrajectorySnapshotDto, status: "running" |
       <TooltipProvider delay={0}>
         <MemoryRouter initialEntries={[`/sessions?session=${SESSION_ID}`]}>
           <DockedPane onClose={() => {}}>
-            <PaneHeader>
-              <PaneTitle>Session</PaneTitle>
-            </PaneHeader>
+            <PanelHeader title="Session" />
             <PaneBody>
               <SessionDetailView host="local" session={session} />
             </PaneBody>

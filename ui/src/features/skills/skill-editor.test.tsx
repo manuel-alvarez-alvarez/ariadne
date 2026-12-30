@@ -18,6 +18,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { SkillDto } from "@/api"
 import { aSkill } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
+import { TestPageHeader } from "@/test/page-header"
 import { SkillEditor } from "./skill-editor"
 
 const SHIPPED: SkillDto = aSkill({ name: "coding" })
@@ -43,6 +45,8 @@ const MINE: SkillDto = aSkill({
   builtin: false,
   document_is_default: false,
 })
+
+const MENU = "More skill actions"
 
 interface Recorded {
   method: string
@@ -114,7 +118,7 @@ describe("the document", () => {
     const user = userEvent.setup({ delay: null })
     renderEditor(SHIPPED)
 
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull()
 
     await user.type(box(), "One more line.")
     await user.click(screen.getByRole("button", { name: "Save" }))
@@ -218,24 +222,68 @@ describe("the document", () => {
   })
 })
 
-describe("a skill Ariadne ships", () => {
-  it("is reset rather than deleted", () => {
-    renderEditor(REWRITTEN)
+describe("the screen header", () => {
+  it("shows Save and Discard only while the document has changes", async () => {
+    const user = userEvent.setup({ delay: null })
+    renderScreen(
+      <TestPageHeader>
+        <SkillEditor skill={SHIPPED} onDeleted={vi.fn()} />
+      </TestPageHeader>,
+    )
+    const header = within(screen.getAllByRole("banner")[0] as HTMLElement)
+    expect(header.queryByRole("button", { name: "Save" })).toBeNull()
 
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+    await user.type(box(), "x")
+    expect(header.getByRole("button", { name: "Save" })).toBeDefined()
+
+    await user.click(header.getByRole("button", { name: "Discard" }))
+    expect(header.queryByRole("button", { name: "Save" })).toBeNull()
   })
 
-  it("has nothing to reset to while it is still on the shipped text", () => {
+  it("gives the keyboard back to the text once Discard leaves the header", async () => {
+    const user = userEvent.setup({ delay: null })
     renderEditor(SHIPPED)
-    expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(true)
+    await user.type(box(), "x")
+    await user.click(screen.getByRole("button", { name: "Discard" }))
+    expect(document.activeElement).toBe(box())
+  })
+
+  it("returns the focus to the menu trigger when the reset dialog closes", async () => {
+    const user = userEvent.setup({ delay: null })
+    renderEditor(REWRITTEN)
+    await user.click(await headerMenuItem(MENU, "Reset"))
+    const dialog = await screen.findByRole("dialog", { name: "Reset coding?" })
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: MENU })),
+    )
+  })
+
+  it("does not repeat the name the picker shows", () => {
+    renderEditor(SHIPPED)
+    expect(screen.queryByRole("heading", { name: "coding" })).toBeNull()
+  })
+})
+
+describe("a skill Ariadne ships", () => {
+  it("is reset rather than deleted", async () => {
+    renderEditor(REWRITTEN)
+
+    expect(await headerMenuItem(MENU, "Reset")).toBeDefined()
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull()
+  })
+
+  it("has nothing to reset to while it is still on the shipped text", async () => {
+    renderEditor(SHIPPED)
+    const reset = await headerMenuItem(MENU, "Reset")
+    expect(reset.getAttribute("aria-disabled")).toBe("true")
   })
 
   it("asks before it throws the written text away", async () => {
     const user = userEvent.setup({ delay: null })
     renderEditor(REWRITTEN)
 
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(await headerMenuItem(MENU, "Reset"))
     const dialog = await screen.findByRole("dialog", { name: "Reset coding?" })
     await user.click(within(dialog).getByRole("button", { name: "Reset" }))
 
@@ -246,11 +294,11 @@ describe("a skill Ariadne ships", () => {
 })
 
 describe("a skill of your own", () => {
-  it("is deleted rather than reset", () => {
+  it("is deleted rather than reset", async () => {
     renderEditor(MINE)
 
-    expect(screen.getByRole("button", { name: "Delete" })).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull()
+    expect(await headerMenuItem(MENU, "Delete")).toBeDefined()
+    expect(screen.queryByRole("menuitem", { name: "Reset" })).toBeNull()
   })
 
   it("asks before it goes, and tells the screen once it has", async () => {
@@ -258,7 +306,7 @@ describe("a skill of your own", () => {
     stubDaemon(() => new Response(null, { status: 204 }))
     const { onDeleted } = renderEditor(MINE)
 
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(await headerMenuItem(MENU, "Delete"))
     const dialog = await screen.findByRole("dialog", { name: "Delete api-design?" })
     await user.click(within(dialog).getByRole("button", { name: "Delete" }))
 
@@ -271,7 +319,7 @@ describe("a skill of your own", () => {
     stubDaemon(() => errorResponse(409, "conflict", "skill api-design is still loaded by 2 agents"))
     const { onDeleted } = renderEditor(MINE)
 
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(await headerMenuItem(MENU, "Delete"))
     const dialog = await screen.findByRole("dialog", { name: "Delete api-design?" })
     await user.click(within(dialog).getByRole("button", { name: "Delete" }))
 

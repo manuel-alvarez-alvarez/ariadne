@@ -1060,7 +1060,7 @@ it("moves the keyboard to the pane's Close button on ⌘Escape, and closes nothi
   renderScreen(
     // biome-ignore lint/a11y/noStaticElementInteractions: the stand-in pane only listens
     <div data-slot="docked-pane" onKeyDown={(event) => heard.push(event.key)}>
-      <button type="button" data-slot="pane-close">
+      <button type="button" data-pane-control="close">
         Close
       </button>
       <TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />

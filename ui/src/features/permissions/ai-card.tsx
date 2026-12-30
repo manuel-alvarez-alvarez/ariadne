@@ -24,7 +24,9 @@ import {
   type UpdateAiPermissionsRequest,
 } from "@/api"
 import { Fact, FactList } from "@/components/fact-list"
+import { HeaderActions } from "@/components/header-actions"
 import { HostLabel } from "@/components/host-label"
+import { SectionTitle } from "@/components/section-title"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
@@ -37,7 +39,6 @@ import {
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { aiGatewayModelsQueryOptions, aiGatewaysQueryOptions } from "@/features/ai-gateways/queries"
 import { describeError } from "@/lib/format"
 
@@ -95,7 +96,7 @@ function inUseLine(status: AiPermissionsStatusDto): string {
 }
 
 function SectionHeading({ children }: { children: string }) {
-  return <h3 className="border-b pb-2 text-sm font-medium text-muted-foreground">{children}</h3>
+  return <SectionTitle className="border-b pb-2">{children}</SectionTitle>
 }
 
 /**
@@ -148,7 +149,7 @@ function CardTitle({
 }) {
   return (
     <>
-      <h2 className="font-heading text-base font-semibold">{children}</h2>
+      <SectionTitle level="h2">{children}</SectionTitle>
       <StatusBadge label={STATE_LABELS[status.state]} tone={STATE_TONE[status.state]} />
     </>
   )
@@ -196,21 +197,17 @@ function AiSettings({ status }: { status: AiPermissionsStatusDto }) {
               )
             }
           />
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Test a request"
-                  onClick={() => setTestOpen(true)}
-                />
-              }
-            >
-              <FlaskConicalIcon />
-            </TooltipTrigger>
-            <TooltipContent>Test a request</TooltipContent>
-          </Tooltip>
+          <HeaderActions
+            menuLabel="More AI actions"
+            actions={[
+              {
+                label: "Test a request",
+                icon: <FlaskConicalIcon />,
+                primary: true,
+                onSelect: () => setTestOpen(true),
+              },
+            ]}
+          />
         </div>
         <AiTestPanel
           open={testOpen}

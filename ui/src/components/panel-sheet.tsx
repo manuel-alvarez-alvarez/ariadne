@@ -33,10 +33,9 @@ export function PanelSheet({
       pendingReturn?.target ??
       (active instanceof HTMLElement && active !== document.body ? active : null)
     pendingReturn = null
-    // The close button leads the tab order, but a panel opens on its own
-    // first control: the close is one Shift+Tab or Escape away.
+    // A panel opens on its own first control, never on Pin, Expand or Close.
     const first = panel.current?.querySelector<HTMLElement>(
-      'button:not(:disabled):not([data-slot="pane-close"]):not([data-slot="pane-expand"]), a[href], [role="tab"]',
+      'button:not(:disabled):not([data-pane-control]), a[href], [role="tab"]',
     )
     ;(first ?? panel.current)?.focus()
   }, [panel])

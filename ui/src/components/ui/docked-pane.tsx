@@ -2,10 +2,12 @@
  * The inspector's frame: it floats over the screen at the window's right edge,
  * above a scrim, so the screen keeps its full width and layout behind it. A
  * click on the scrim closes it, and Tab stays inside it while it is open.
- * Below `md` it covers the window at full width. A toggle beside the close
- * button expands it to near-fullscreen, centered like a dialog, and a second
- * press collapses it back to its docked width; the resize handle hides while
- * it is expanded, and the choice is forgotten the next time the pane opens.
+ * Below `md` it covers the window at full width. It has no control row of its
+ * own: the header of the panel draws Pin, Expand and Close (`PaneControls`) at
+ * the end of its title row. Expand makes the pane near-fullscreen, centered
+ * like a dialog, and a second press collapses it back to its docked width; the
+ * resize handle hides while it is expanded, and the choice is forgotten the
+ * next time the pane opens.
  * The pin is the shell's (`inspector-layout-context.ts`), so a panel that
  * replaces another finds it as it was.
  */
@@ -16,33 +18,42 @@ import {
   type CSSProperties,
   createContext,
   type KeyboardEvent,
+  type RefObject,
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
+import { createPortal } from "react-dom"
 
+import { IconButton } from "@/components/icon-button"
 import { InspectorLayoutContext } from "@/components/inspector-layout-context"
-import { Button } from "@/components/ui/button"
 import { SCRIM } from "@/components/ui/dialog"
+import { tabStops } from "@/lib/focusable"
 import { cn } from "@/lib/format"
 import { useSettingsStore } from "@/stores/settings"
 
-const PaneTitleId = createContext<string | undefined>(undefined)
-
-/** What Tab can land on: the first one and the last one are where it wraps. */
-const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+/**
+ * What the frame gives the header of the panel in it. `controls` is the one
+ * element with Pin, Expand and Close: a header that replaces another one, as
+ * when the panel loads, takes it over, so a click or the focus on it is not lost.
+ */
+const PaneFrame = createContext<{
+  titleId: string
+  controls: HTMLElement
+  /** The control that had the focus when its header left. */
+  held: RefObject<HTMLElement | null>
+} | null>(null)
 
 /** Tab from the last stop goes to the first, and Shift+Tab from the first to the last. */
 function trapTab(event: KeyboardEvent<HTMLDivElement>) {
   const pane = event.currentTarget
   if (event.key !== "Tab" || !pane.contains(event.target as Node)) return
   // The resize handle is hidden below `md`, and a hidden stop is no stop.
-  const stops = [...pane.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (stop) => stop.checkVisibility?.() ?? true,
-  )
+  const stops = tabStops(pane)
   const first = stops[0]
   const last = stops.at(-1)
   if (!first || !last) return
@@ -66,6 +77,13 @@ export function DockedPane({
   const reserve = layout?.reserve
   const titleId = useId()
   const [expanded, setExpanded] = useState(false)
+  const [controls] = useState(() => {
+    const element = document.createElement("div")
+    element.className = "flex shrink-0 items-center gap-1"
+    return element
+  })
+  const held = useRef<HTMLElement | null>(null)
+  const frame = useMemo(() => ({ titleId, controls, held }), [titleId, controls])
   const focused = useRef<{ pane: HTMLDivElement; control: Element } | null>(null)
 
   useEffect(() => {
@@ -148,7 +166,7 @@ export function DockedPane({
   }
 
   return (
-    <PaneTitleId.Provider value={titleId}>
+    <PaneFrame.Provider value={frame}>
       {/* A pointer's way out; Escape and the close button are the keyboard's. */}
       {split ? null : (
         <div
@@ -181,39 +199,16 @@ export function DockedPane({
           onFocusCapture?.(event)
         }}
       >
-        <div className="-mb-2 flex shrink-0 justify-end gap-1">
-          {canPin && !expanded ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={pinned ? "Unpin inspector" : "Pin inspector"}
-              title={pinned ? "Unpin inspector" : "Pin inspector"}
-              aria-pressed={pinned}
-              onClick={() => layout?.setPinned(!pinned)}
-            >
-              {pinned ? <PinOffIcon /> : <PinIcon />}
-            </Button>
-          ) : null}
-          <Button
-            data-slot="pane-close"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <XIcon />
-          </Button>
-          <Button
-            data-slot="pane-expand"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setExpanded((value) => !value)}
-            aria-label={expanded ? "Collapse the panel" : "Expand the panel"}
-          >
-            {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-          </Button>
-        </div>
         {children}
+        {createPortal(
+          <FrameControls
+            pin={canPin && !expanded ? { pinned, toggle: () => layout?.setPinned(!pinned) } : null}
+            expanded={expanded}
+            onExpand={() => setExpanded((value) => !value)}
+            onClose={onClose}
+          />,
+          controls,
+        )}
         {expanded ? null : (
           <div
             role="separator"
@@ -258,29 +253,82 @@ export function DockedPane({
           />
         )}
       </div>
-    </PaneTitleId.Provider>
+    </PaneFrame.Provider>
   )
 }
 
-export function PaneHeader({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("flex shrink-0 flex-col gap-1.5", className)} {...props} />
+/** The id the title of the panel takes, so that it names the pane. */
+export function usePaneTitleId(): string | undefined {
+  return useContext(PaneFrame)?.titleId
 }
 
-export function PaneTitle({ className, ...props }: ComponentProps<"h2">) {
-  const id = useContext(PaneTitleId)
+/** The place of Pin, Expand and Close in a header: the end of its title row. */
+export function PaneControls({ className }: { className?: string }) {
+  const frame = useContext(PaneFrame)
+  const place = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (!frame) return
+    const { controls, held } = frame
+    place.current?.append(controls)
+    held.current?.focus()
+    held.current = null
+    return () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && controls.contains(active)) held.current = active
+    }
+  }, [frame])
+  return frame ? <div ref={place} className={className} /> : null
+}
+
+function FrameControls({
+  pin,
+  expanded,
+  onExpand,
+  onClose,
+}: {
+  /** Null where the window is too narrow to pin, and while expanded. */
+  pin: { pinned: boolean; toggle: () => void } | null
+  expanded: boolean
+  onExpand: () => void
+  onClose: () => void
+}) {
   return (
-    <h2
-      id={id}
-      className={cn("font-heading text-base leading-snug font-semibold", className)}
-      {...props}
-    />
+    <>
+      {pin ? (
+        <IconButton
+          data-pane-control="pin"
+          variant="ghost"
+          icon={pin.pinned ? <PinOffIcon /> : <PinIcon />}
+          label={pin.pinned ? "Unpin inspector" : "Pin inspector"}
+          aria-pressed={pin.pinned}
+          onClick={pin.toggle}
+        />
+      ) : null}
+      <IconButton
+        data-pane-control="expand"
+        variant="ghost"
+        icon={expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+        label={expanded ? "Collapse the panel" : "Expand the panel"}
+        onClick={onExpand}
+      />
+      <IconButton
+        data-pane-control="close"
+        variant="ghost"
+        icon={<XIcon />}
+        label="Close"
+        onClick={onClose}
+      />
+    </>
   )
 }
 
 /** The child owns its layout; in particular, a session fills this height. */
 export function PaneBody({ children }: { children: React.ReactNode }) {
   return (
-    <div data-slot="pane-body" className="@container/pane min-h-0 flex-1 overflow-y-auto">
+    <div
+      data-slot="pane-body"
+      className="@container/pane min-h-0 flex-1 overflow-y-auto has-data-[slot=pane-tabs]:scroll-pt-11"
+    >
       <div className="flex h-full flex-col gap-4">{children}</div>
     </div>
   )

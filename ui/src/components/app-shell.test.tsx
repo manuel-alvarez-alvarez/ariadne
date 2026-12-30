@@ -25,6 +25,7 @@ import { beforeEach, expect, it } from "vitest"
 
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { PageHeader } from "@/components/page-header"
+import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { PALETTE_SHORTCUT } from "@/hooks/use-global-shortcuts"
@@ -283,6 +284,7 @@ it("reserves shell space and focuses the overview while the inspector stays moun
   useSettingsStore.setState({ panelWidth: 576 })
   const { user } = mountShell(
     <PanelSheet onClose={() => {}}>
+      <PanelHeader title="Session" />
       <textarea aria-label="Console draft" />
     </PanelSheet>,
   )

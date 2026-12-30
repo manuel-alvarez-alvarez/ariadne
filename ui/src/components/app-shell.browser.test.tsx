@@ -59,7 +59,7 @@ function mountShell(entry = "/goals") {
   return { header: screen.getByRole("banner"), router }
 }
 
-it("places the Goals view controls inline and leaves the Tasks line clear", async () => {
+it("places the Goals view controls inline and leaves the board clear", async () => {
   await page.viewport(1400, 800)
   const header = within(mountShell().header)
   const board = within(await screen.findByRole("region", { name: "Goals board" }))

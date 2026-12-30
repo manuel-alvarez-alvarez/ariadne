@@ -24,7 +24,8 @@ import { describe, expect, it, vi } from "vitest"
 
 import { FormDialog, FormDialogBody } from "./form-dialog"
 import { Button } from "./ui/button"
-import { DialogClose, DialogContent, DialogFooter, DialogTitle } from "./ui/dialog"
+import { DialogClose, DialogContent, DialogFooter } from "./ui/dialog"
+import { OverlayHeader } from "./ui/overlay-header"
 
 /** A dialog whose dirtiness is whatever has been typed into its one field. */
 function Harness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
@@ -32,7 +33,7 @@ function Harness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   return (
     <FormDialog open onOpenChange={onOpenChange} dirty={text.length > 0}>
       <DialogContent>
-        <DialogTitle>Edit thing</DialogTitle>
+        <OverlayHeader title="Edit thing" />
         <label htmlFor="harness-brief">Brief</label>
         <input id="harness-brief" value={text} onChange={(event) => setText(event.target.value)} />
         <DialogFooter>

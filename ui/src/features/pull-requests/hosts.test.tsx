@@ -9,6 +9,7 @@ import { forgeItemKey } from "@/features/forge/forge-hosts"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
 import { pull } from "@/test/pull-request"
 import { byContent } from "@/test/text-content"
@@ -374,7 +375,7 @@ it("sends New turn and Stop review to the host that reviews, with its repository
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/review-round", "POST"),
     ).toBe(true),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Stop review" }))
+  fireEvent.click(await headerMenuItem("More pull request actions", "Stop review"))
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/ariadne-review", "PUT"),
@@ -411,7 +412,7 @@ it("sends New turn and Stop babysit to the host that keeps, with its repository 
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/keeper-turn", "POST"),
     ).toBe(true),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Stop babysit" }))
+  fireEvent.click(await headerMenuItem("More pull request actions", "Stop babysit"))
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/ariadne-babysit", "PUT"),
@@ -476,7 +477,7 @@ it("warns of a host it cannot read, by name and reason, and keeps the other host
   expect(await screen.findByText(byContent("Could not load the pull request on box"))).toBeTruthy()
   expect(screen.getByText(/The forge did not answer/)).toBeTruthy()
   expect(hostOfWork("Ariadne reviewing")).toBe("local")
-  expect(screen.getByRole("button", { name: "Stop review" })).toBeTruthy()
+  expect(await headerMenuItem("More pull request actions", "Stop review")).toBeTruthy()
 })
 
 it.each([
