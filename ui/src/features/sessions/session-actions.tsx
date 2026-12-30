@@ -17,7 +17,14 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowRightLeftIcon, PlayIcon, SkullIcon, TerminalIcon } from "lucide-react"
+import {
+  ArrowRightLeftIcon,
+  ListChevronsDownUpIcon,
+  ListChevronsUpDownIcon,
+  PlayIcon,
+  SkullIcon,
+  TerminalIcon,
+} from "lucide-react"
 import { type ComponentProps, useRef, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -40,6 +47,7 @@ import { modelsQueryOptions } from "@/features/models/queries"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { openConsole } from "@/lib/clipboard"
 import { describeError, shortId } from "@/lib/format"
+import { useSettingsStore } from "@/stores/settings"
 
 import { useKillSession, useResumeSession, useSwitchSession } from "./queries"
 import { isLiveStatus } from "./session-display"
@@ -257,13 +265,15 @@ export function SessionActions({
   const [switchOpen, setSwitchOpen] = useState(false)
   const resume = useResumeAction(host, onResumed)
   const live = isLiveStatus(session.status)
+  // `SessionDetailView` reads the same value, and draws the facts.
+  const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
+  const setFactsOpen = useSettingsStore((state) => state.setSessionFactsOpen)
   const control = useRef<HTMLButtonElement>(null)
 
   const actions: HeaderAction[] = [
     {
       label: "Open console",
       icon: <TerminalIcon />,
-      primary: true,
       onSelect: () => void openConsole(session.id, host),
     },
   ]
@@ -271,34 +281,39 @@ export function SessionActions({
     actions.push({
       label: "Switch",
       icon: <ArrowRightLeftIcon />,
-      // A header has two icons at most: once the session ended, Resume takes
-      // this place and Switch is in the menu.
-      primary: live,
       onSelect: () => setSwitchOpen(true),
     })
-  actions.push(
-    live
-      ? {
-          // Only opens the confirm; the solid red — and the spinner, since the
-          // dialog is where the kill is actually running — are on the click
-          // inside it.
-          label: "Kill session",
-          icon: <SkullIcon />,
-          destructive: true,
-          onSelect: () => setConfirmKill(true),
-        }
-      : {
-          label: "Resume session",
-          icon: <PlayIcon />,
-          primary: true,
-          pending: resume.pending,
-          onSelect: () => resume.resume(session.id),
-        },
-  )
+  if (!live)
+    actions.push({
+      label: "Resume session",
+      icon: <PlayIcon />,
+      pending: resume.pending,
+      onSelect: () => resume.resume(session.id),
+    })
+  actions.push({
+    label: `${factsOpen ? "Collapse" : "Expand"} session facts`,
+    icon: factsOpen ? <ListChevronsDownUpIcon /> : <ListChevronsUpDownIcon />,
+    onSelect: () => setFactsOpen(!factsOpen),
+  })
+  if (live)
+    actions.push({
+      // Only opens the confirm; the solid red — and the spinner, since the
+      // dialog is where the kill is actually running — are on the click
+      // inside it.
+      label: "Kill session",
+      icon: <SkullIcon />,
+      destructive: true,
+      onSelect: () => setConfirmKill(true),
+    })
 
   return (
     <>
-      <HeaderActions actions={actions} menuLabel="More session actions" controlRef={control} />
+      <HeaderActions
+        actions={actions}
+        menuLabel="More session actions"
+        controlRef={control}
+        menu={{ mark: resume.pending ? "Resuming session" : undefined }}
+      />
 
       <KillSessionDialog
         host={host}

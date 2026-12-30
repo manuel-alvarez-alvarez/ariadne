@@ -3,7 +3,6 @@ import type { ComponentProps, ReactNode, RefObject } from "react"
 
 import { IconButton } from "@/components/icon-button"
 import { RowMenuItem } from "@/components/row-menu"
-import { ButtonGroup } from "@/components/ui/button-group"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,9 +19,6 @@ export type HeaderAction = {
   /** Asks for an icon button. A destructive action never gets one. */
   primary?: boolean
   destructive?: boolean
-  /** Names what the action is about, where two actions share a label. */
-  group?: string
-  tooltip?: string
   /** A second line under the label, in the menu. */
   hint?: string
   pending?: boolean
@@ -31,7 +27,9 @@ export type HeaderAction = {
 
 /**
  * The actions of a header: at most two icon buttons, then one overflow menu
- * with the rest. Each destructive action is in the menu.
+ * with the rest. Each destructive action is in the menu. A panel in the pane
+ * marks no action `primary`: its title row has the menu and the controls of
+ * the frame alone.
  */
 export function HeaderActions({
   actions,
@@ -74,40 +72,24 @@ export function HeaderActions({
   if (primary.length === 0) return overflow
   return (
     <div data-slot="header-actions" className="flex shrink-0 items-center gap-1">
-      {primary.map((action) => {
-        const key = actionKey(action)
-        const button = (
-          <IconButton
-            key={key}
-            icon={action.icon}
-            label={action.label}
-            tooltip={action.tooltip}
-            size={size}
-            variant={variant}
-            pending={action.pending}
-            disabled={action.disabled}
-            onClick={(event) => {
-              if (controlRef) controlRef.current = event.currentTarget
-              action.onSelect()
-            }}
-          />
-        )
-        return action.group ? (
-          <ButtonGroup key={key} aria-label={action.group}>
-            {button}
-          </ButtonGroup>
-        ) : (
-          button
-        )
-      })}
+      {primary.map((action) => (
+        <IconButton
+          key={action.label}
+          icon={action.icon}
+          label={action.label}
+          size={size}
+          variant={variant}
+          pending={action.pending}
+          disabled={action.disabled}
+          onClick={(event) => {
+            if (controlRef) controlRef.current = event.currentTarget
+            action.onSelect()
+          }}
+        />
+      ))}
       {overflow}
     </div>
   )
-}
-
-/** Two groups can share a label, so the group is part of the key. */
-function actionKey(action: HeaderAction): string {
-  return `${action.group ?? ""}:${action.label}`
 }
 
 function OverflowMenu({
@@ -144,7 +126,7 @@ function OverflowMenu({
       <DropdownMenuContent align="end" className="w-max min-w-40 max-w-64">
         {actions.map((action) => (
           <RowMenuItem
-            key={actionKey(action)}
+            key={action.label}
             label={action.label}
             icon={action.icon}
             hint={action.hint}

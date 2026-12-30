@@ -56,15 +56,13 @@ export function GoalActions({
   const control = useRef<HTMLButtonElement>(null)
 
   const actions: HeaderAction[] = []
-  if (onNewTask)
-    actions.push({ label: "New task", icon: <PlusIcon />, primary: true, onSelect: onNewTask })
+  if (onNewTask) actions.push({ label: "New task", icon: <PlusIcon />, onSelect: onNewTask })
   // Only an active goal can be completed: one still being planned has no plan
   // to have done anything.
   if (goal.status === "active")
     actions.push({
       label: "Complete goal",
       icon: <CircleCheckIcon />,
-      primary: true,
       onSelect: () => setCompleteOpen(true),
     })
   // A running goal still owns agent sessions and git worktrees that only

@@ -82,37 +82,41 @@ async function openPane(): Promise<HTMLElement> {
 }
 
 const PANELS = [
-  { name: "goal", route: "/goals?goal=g1&tab=description", action: "New task" },
-  { name: "task", route: "/goals?task=t1&tab=description", action: "More task actions" },
-  { name: "session", route: "/goals?session=s1&tab=activity", action: "Switch" },
-  { name: "pull request", route: "/forge/pull-requests?pr=repo:42", action: "Start review" },
+  { name: "goal", route: "/goals?goal=g1&tab=description", menu: "More goal actions" },
+  { name: "task", route: "/goals?task=t1&tab=description", menu: "More task actions" },
+  { name: "session", route: "/goals?session=s1&tab=activity", menu: "More session actions" },
+  {
+    name: "pull request",
+    route: "/forge/pull-requests?pr=repo:42",
+    menu: "More pull request actions",
+  },
   {
     name: "session of a goal",
     route: "/goals?goal=g1&session=s1&tab=activity",
-    action: "Switch",
+    menu: "More session actions",
   },
   {
     name: "session of a task",
     route: "/goals?task=t1&session=s1&tab=activity",
-    action: "Switch",
+    menu: "More session actions",
   },
   {
     name: "session of a pull request",
     route: "/forge/pull-requests?pr=repo:42&session=s1&tab=activity",
-    action: "Switch",
+    menu: "More session actions",
   },
 ]
 
 it.each(PANELS.flatMap((each) => [384, 768].map((width) => ({ ...each, width }))))(
-  "draws the actions, Pin, Expand and Close on the title row of the $name panel at $width px",
-  async ({ route, action, width }) => {
+  "draws the menu, Pin, Expand and Close, and no other icon, on the title row of the $name panel at $width px",
+  async ({ route, menu, width }) => {
     useSettingsStore.setState({ panelWidth: width })
     await page.viewport(1280, 720)
     mount(route)
     const frame = await openPane()
     expect(frame.getBoundingClientRect().width).toBe(width)
     const pane = within(frame)
-    const first = await pane.findByRole("button", { name: action })
+    const first = await pane.findByRole("button", { name: menu })
     await frames()
 
     const title = pane.getByRole("heading", { level: 2 })
@@ -131,6 +135,17 @@ it.each(PANELS.flatMap((each) => [384, 768].map((width) => ({ ...each, width }))
     // One size, and the title keeps some room in the narrowest panel.
     for (const box of row.slice(1)) expect([box.width, box.height]).toEqual([28, 28])
     expect((row[0] as DOMRect).width).toBeGreaterThan(80)
+
+    // Every button on the line of the title, by its place and not by its markup.
+    const onRow = [...frame.querySelectorAll('[data-slot="pane-header"] button')].filter(
+      (each) => Math.abs(centre(each.getBoundingClientRect()) - centre(row[1] as DOMRect)) < 2,
+    )
+    expect(onRow.map((each) => each.getAttribute("aria-label"))).toEqual([
+      menu,
+      "Pin inspector",
+      "Expand the panel",
+      "Close",
+    ])
 
     // Nothing is above the header but the padding of the pane and its breadcrumb.
     const header = frame.querySelector('[data-slot="pane-header"]')

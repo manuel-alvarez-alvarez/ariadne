@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
@@ -9,6 +9,7 @@ import { SessionActions } from "@/features/sessions/session-actions"
 import { TaskMenu } from "@/features/tasks/task-actions"
 import { aGoal, aSession, aTaskRow } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 
 import { GoalActions } from "./goal-actions"
 import { GoalPanel } from "./goal-panel"
@@ -26,12 +27,11 @@ async function menuItems(menu: string) {
   return (await screen.findAllByRole("menuitem")).map((item) => item.getAttribute("aria-label"))
 }
 
-it("draws Complete goal as an icon and Cancel goal in the menu of an active goal", async () => {
-  renderScreen(<GoalActions host="local" goal={aGoal({ status: "active" })} />)
+it("draws every action of an active goal in the menu, and none as an icon", async () => {
+  renderScreen(<GoalActions host="local" goal={aGoal({ status: "active" })} onNewTask={() => {}} />)
 
-  iconOnly("Complete goal")
-  expect(screen.queryByRole("button", { name: "Cancel goal" })).toBeNull()
-  expect(await menuItems("More goal actions")).toEqual(["Cancel goal"])
+  expect(screen.getAllByRole("button")).toHaveLength(1)
+  expect(await menuItems("More goal actions")).toEqual(["New task", "Complete goal", "Cancel goal"])
 })
 
 it("draws Delete goal in the menu of a stopped goal", async () => {
@@ -41,15 +41,21 @@ it("draws Delete goal in the menu of a stopped goal", async () => {
   expect(await menuItems("More goal actions")).toEqual(["Delete goal"])
 })
 
-it("draws New task as an icon-only button in the goal panel header", async () => {
+it("opens the new task form from the menu of the goal panel, and gives the focus back to it", async () => {
   const goal = aGoal({ status: "active" })
   daemonFetch.mockImplementation(async () => jsonResponse([]))
   renderScreen(<GoalPanel host="local" goalId={goal.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.goals.detail("local", goal.id), goal),
   })
+  const user = userEvent.setup({ delay: null })
 
-  await screen.findByRole("button", { name: "New task" })
-  iconOnly("New task")
+  await user.click(await headerMenuItem("More goal actions", "New task"))
+  await screen.findByRole("dialog", { name: "New task" })
+  await user.keyboard("{Escape}")
+
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More goal actions" })),
+  )
 })
 
 it("draws New task as an icon-only button in the empty task list", async () => {
@@ -66,9 +72,15 @@ it("draws More task actions as an icon-only button", () => {
   iconOnly("More task actions")
 })
 
-it("draws Resume session as an icon-only button on a session that ended", () => {
-  renderScreen(<SessionActions host="local" session={aSession({ status: "exited" })} />)
+it.each([
+  ["running", ["Open console", "Switch", "Collapse session facts", "Kill session"]],
+  ["exited", ["Open console", "Switch", "Resume session", "Collapse session facts"]],
+] as const)(
+  "draws every action of a session that is %s in the menu, and none as an icon",
+  async (status, items) => {
+    renderScreen(<SessionActions host="local" session={aSession({ status })} />)
 
-  iconOnly("Resume session")
-  expect(screen.queryByRole("button", { name: "Kill session" })).toBeNull()
-})
+    expect(screen.getAllByRole("button")).toHaveLength(1)
+    expect(await menuItems("More session actions")).toEqual(items)
+  },
+)

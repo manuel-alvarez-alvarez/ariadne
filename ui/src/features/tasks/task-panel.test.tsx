@@ -8,6 +8,7 @@ import { EventStreamProvider } from "@/events/provider"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { aGoal, aSession, aSessionPage, aTask, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { TaskPanel } from "./task-panel"
 
 /** The paths of every request the panel made, in order. */
@@ -458,14 +459,12 @@ it("copies the task id from one button of the panel heading, with no menu", asyn
 it.each([
   ["Open console", "ariadne attach ID --host box"],
   ["Copy diff command", "ariadne task diff ID --host box"],
-])("runs %s from an icon button before the task menu", async (name, command) => {
+])("runs %s from the task menu, with no icon of its own", async (name, command) => {
   const user = userEvent.setup({ delay: null })
   const task = renderPanel()
 
-  const button = screen.getByRole("button", { name })
-  const menu = screen.getByRole("button", { name: "More task actions" })
-  expect(button.compareDocumentPosition(menu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-  await user.click(button)
+  expect(screen.queryByRole("button", { name })).toBeNull()
+  await user.click(await headerMenuItem("More task actions", name))
 
   expect(await navigator.clipboard.readText()).toBe(command.replace("ID", task.id))
 })

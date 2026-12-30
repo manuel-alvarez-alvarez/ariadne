@@ -188,7 +188,7 @@ it("starts and stops a review of a Dependabot request without a review assignmen
     route: "/forge/pull-requests?pr=repo%3A42",
   })
 
-  await user.click(await screen.findByRole("button", { name: "Start review" }))
+  await user.click(await headerMenuItem("More pull request actions", "Start review"))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
   const start = within(dialog).getByRole("button", { name: "Start review" })
   expect(start.hasAttribute("disabled")).toBe(true)
@@ -249,7 +249,7 @@ it("offers a manual Start review on every request that asks for my review", asyn
   daemon(() => pull)
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
   await screen.findByText("#42 Fix widgets")
-  expect(await screen.findByRole("button", { name: "Start review" })).toBeTruthy()
+  expect(await headerMenuItem("More pull request actions", "Start review")).toBeTruthy()
 })
 
 it("links the task of a review", async () => {
@@ -306,7 +306,7 @@ it("opens the console of a review resumed on the same session", async () => {
     route: "/forge/pull-requests?pr=repo%3A42",
   })
 
-  await user.click(await screen.findByRole("button", { name: "Start review" }))
+  await user.click(await headerMenuItem("More pull request actions", "Start review"))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
   await user.click(within(dialog).getByRole("button", { name: "Start review" }))
   await waitFor(() => expect(location.url).toContain(`session=${ended.id}`), { timeout: 4000 })
@@ -341,7 +341,7 @@ it("starts and stops babysitting a Dependabot request without a review assignmen
     route: "/forge/pull-requests?pr=repo%3A42",
   })
 
-  await user.click(await screen.findByRole("button", { name: "Start babysit" }))
+  await user.click(await headerMenuItem("More pull request actions", "Start babysit"))
   const dialog = await screen.findByRole("dialog", { name: "Start Ariadne babysitting" })
   const start = within(dialog).getByRole("button", { name: "Start babysit" })
   expect(start.hasAttribute("disabled")).toBe(true)
@@ -389,21 +389,21 @@ it("offers Start babysit on a request of mine that no task keeps", async () => {
   daemon(() => ({ ...pull, role: "author", author_login: "me" }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
   await screen.findByText("#42 Fix widgets")
-  expect(await screen.findByRole("button", { name: "Start babysit" })).toBeTruthy()
+  expect(await headerMenuItem("More pull request actions", "Start babysit")).toBeTruthy()
 })
 
 it("offers Start babysit on a request that asks for my review", async () => {
   daemon(() => pull)
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
   await screen.findByText("#42 Fix widgets")
-  expect(await screen.findByRole("button", { name: "Start babysit" })).toBeTruthy()
+  expect(await headerMenuItem("More pull request actions", "Start babysit")).toBeTruthy()
 })
 
 it("offers no Start babysit on a request of mine a task already keeps", async () => {
   daemon(() => ({ ...pull, role: "author", author_login: "me", origin_task_id: "task-1" }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await screen.findByText("#42 Fix widgets")
-  expect(screen.queryByRole("button", { name: "Start babysit" })).toBeNull()
+  expect(await headerMenuItem("More pull request actions", "New babysit turn")).toBeTruthy()
+  expect(screen.queryByRole("menuitem", { name: "Start babysit" })).toBeNull()
 })
 
 it.each(["alice", "dependabot[bot]"])(
@@ -412,8 +412,8 @@ it.each(["alice", "dependabot[bot]"])(
     daemon(() => ({ ...pull, author_login: author, review_requested: false }))
     renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
     await screen.findByText("#42 Fix widgets")
-    expect(await screen.findByRole("button", { name: "Start review" })).toBeTruthy()
-    expect(await screen.findByRole("button", { name: "Start babysit" })).toBeTruthy()
+    expect(await headerMenuItem("More pull request actions", "Start review")).toBeTruthy()
+    expect(screen.getByRole("menuitem", { name: "Start babysit" })).toBeTruthy()
   },
 )
 
@@ -421,8 +421,7 @@ it.each(["closed", "merged"] as const)("offers neither start action on a %s PR",
   daemon(() => ({ ...pull, state }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
   await screen.findByText("#42 Fix widgets")
-  expect(screen.queryByRole("button", { name: "Start review" })).toBeNull()
-  expect(screen.queryByRole("button", { name: "Start babysit" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "More pull request actions" })).toBeNull()
 })
 
 it("asks for another review round and shows the daemon refusal", async () => {
@@ -438,11 +437,9 @@ it("asks for another review round and shows the daemon refusal", async () => {
     return answer?.(input) ?? jsonResponse(pull)
   })
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await userEvent.setup({ delay: null }).click(
-    await within(await screen.findByRole("group", { name: "Review" })).findByRole("button", {
-      name: "New turn",
-    }),
-  )
+  await userEvent
+    .setup({ delay: null })
+    .click(await headerMenuItem("More pull request actions", "New review turn"))
   expect(writes.at(0)?.method).toBe("POST")
   expect(new URL(writes.at(0)?.url ?? "").pathname).toBe(
     `/v1/repositories/${pull.repository_id}/pull-requests/${pull.number}/review-round`,
@@ -466,11 +463,9 @@ it("asks for a keeper turn on a task kept request and shows the daemon refusal",
     return answer?.(input) ?? jsonResponse(pull)
   })
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await userEvent.setup({ delay: null }).click(
-    await within(await screen.findByRole("group", { name: "Babysit" })).findByRole("button", {
-      name: "New turn",
-    }),
-  )
+  await userEvent
+    .setup({ delay: null })
+    .click(await headerMenuItem("More pull request actions", "New babysit turn"))
   expect(writes.at(0)?.method).toBe("POST")
   expect(new URL(writes.at(0)?.url ?? "").pathname).toBe(
     `/v1/repositories/${pull.repository_id}/pull-requests/${pull.number}/keeper-turn`,
@@ -478,39 +473,22 @@ it("asks for a keeper turn on a task kept request and shows the daemon refusal",
   expect(await screen.findByText(/Nobody keeps this request/)).toBeTruthy()
 })
 
-const names = (group: HTMLElement, role: "button" | "menuitem" = "button") =>
-  within(group)
-    .getAllByRole(role)
-    .map((button) => button.getAttribute("aria-label"))
-
-it("draws one New turn icon for each group that runs, and puts each Stop in the menu", async () => {
-  daemon(() => ({ ...pull, review_asked: true, babysit_asked: true }))
+it.each([
+  ["nothing runs", {}, ["Start review", "Start babysit"]],
+  [
+    "a review and a babysit run",
+    { review_asked: true, babysit_asked: true },
+    ["Stop review", "New review turn", "Stop babysit", "New babysit turn"],
+  ],
+  ["a task keeps it", { origin_task_id: "task-1" }, ["Start review", "New babysit turn"]],
+])("puts each action in the menu, and none as an icon, when %s", async (_case, row, items) => {
+  daemon(() => ({ ...pull, ...row }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual(["New turn"])
-  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual(["New turn"])
-  await headerMenuItem("More pull request actions", "Stop review")
-  expect(names(screen.getByRole("menu"), "menuitem")).toEqual(["Stop review", "Stop babysit"])
-})
-
-it("shows Start review and Start babysit in their groups when nothing runs", async () => {
-  daemon(() => pull)
-  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual(["Start review"])
-  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual(["Start babysit"])
-})
-
-it("shows only New turn in the babysit group of a task-kept request", async () => {
-  daemon(() => ({ ...pull, role: "author", author_login: "me", origin_task_id: "task-1" }))
-  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  expect(names(await screen.findByRole("group", { name: "Babysit" }))).toEqual(["New turn"])
-})
-
-it("shows no group on a request that is not open", async () => {
-  daemon(() => ({ ...pull, state: "merged" }))
-  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await screen.findByText("#42 Fix widgets")
-  expect(screen.queryByRole("group", { name: "Review" })).toBeNull()
-  expect(screen.queryByRole("group", { name: "Babysit" })).toBeNull()
+  await headerMenuItem("More pull request actions", items[0] as string)
+  expect(screen.getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual(
+    items,
+  )
+  for (const name of items) expect(screen.queryByRole("button", { name, hidden: true })).toBeNull()
 })
 
 const CHANGE = `diff --git a/src/a.ts b/src/a.ts

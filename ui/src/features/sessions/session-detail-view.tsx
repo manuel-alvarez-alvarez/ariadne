@@ -47,7 +47,6 @@ import { Skeleton } from "@/components/ui/skeleton"
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { type ReactNode, useCallback, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
@@ -55,7 +54,6 @@ import { api, type Host, qk, type SessionDto, type TrajectorySnapshotDto, unwrap
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
-import { IconButton } from "@/components/icon-button"
 import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { TokenFigure } from "@/components/token-figure"
@@ -120,7 +118,6 @@ export function SessionPanelHeader({
     <PanelHeader
       breadcrumb={breadcrumb}
       title={sessionHeading(session)}
-      lead={<SessionFactsToggle />}
       actions={
         <SessionActions
           host={host}
@@ -153,21 +150,6 @@ export function SessionPanelHeader({
           />
         </>
       }
-    />
-  )
-}
-
-/** The fold of the session facts, in the line of the panel heading. */
-function SessionFactsToggle() {
-  const open = useSettingsStore((state) => state.sessionFactsOpen)
-  const setOpen = useSettingsStore((state) => state.setSessionFactsOpen)
-  return (
-    <IconButton
-      variant="ghost"
-      icon={open ? <ChevronDownIcon /> : <ChevronRightIcon />}
-      label={`${open ? "Collapse" : "Expand"} session facts`}
-      aria-expanded={open}
-      onClick={() => setOpen(!open)}
     />
   )
 }
@@ -223,7 +205,7 @@ export function SessionDetailView({
   // keyboard rather than waiting to be clicked. Read once, on arrival.
   const focusTerminal = useTerminalFocusRequest()
   // Open until the user folds it, and remembered: the control is in the
-  // panel heading's line (`SessionFactsToggle`), which reads the same value.
+  // menu of the panel (`SessionActions`), which reads the same value.
   const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
   // The session state of the trajectory, once the console has read it: it says the host, the
   // agent and the mode, which the session row does not.

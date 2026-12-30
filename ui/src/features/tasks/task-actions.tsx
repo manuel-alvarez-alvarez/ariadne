@@ -33,7 +33,7 @@ export function TaskMenu({
   className?: string
   /** Keep cancellation from hiding its own dialog in lists that filter cancelled tasks. */
   waitForCancel?: boolean
-  /** Actions of the surface itself, ahead of the task's own: the panel's icons. */
+  /** Actions of the surface itself, ahead of the task's own. */
   leading?: HeaderAction[]
 }) {
   const cancel = useCancelTask(host, task.id, !waitForCancel && !task.execution_context)
