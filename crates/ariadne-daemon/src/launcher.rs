@@ -2465,29 +2465,37 @@ impl Launcher {
     }
 
     /// Wait until the agent of a started explainer took the picked model and
-    /// effort. An agent that refuses the pick, or that ends before it is
-    /// ready, fails the explanation and is the error, with the reason. One
-    /// that waits for a login, or is slow, is answered for as started.
+    /// effort. An agent that does not take them ends here, whether it refuses
+    /// the pick, ends, asks for a login or needs too long: its explanation
+    /// fails, and the reason is the error.
     pub(crate) async fn explainer_ready(&self, started: StartedExplainer) -> Result<Explanation> {
         let StartedExplainer {
             explanation,
             session,
             setup,
         } = started;
-        let refused = match tokio::time::timeout(self.acp.timeouts().explainer_setup, setup).await {
-            Err(_) | Ok(Ok(Setup::Ready)) => None,
-            Ok(Ok(Setup::PinRefused(why))) => Some(anyhow::Error::new(PinRefused(why))),
-            Ok(Ok(Setup::Ended) | Err(_)) => {
-                let error = attention::last_session_error(&self.store, &session.id).await?;
-                let why = error.unwrap_or_else(|| "it ended before it was ready".into());
-                Some(anyhow!("the explainer did not start: {why}"))
+        let limit = self.acp.timeouts().explainer_setup;
+        let why = match tokio::time::timeout(limit, setup).await {
+            Ok(Ok(Setup::Ready)) => {
+                return Ok(self.store.get_explanation(&explanation.id).await?);
             }
+            Ok(Ok(Setup::PinRefused(why))) => {
+                self.end_explainer(&session, &why).await?;
+                return Err(PinRefused(why).into());
+            }
+            Ok(Ok(Setup::LoginRequired(why))) => {
+                format!("its agent needs you to sign in, then to start again: {why}")
+            }
+            Ok(Ok(Setup::Ended) | Err(_)) => {
+                attention::last_session_error(&self.store, &session.id)
+                    .await?
+                    .unwrap_or_else(|| "it ended before it was ready".into())
+            }
+            Err(_) => format!("its agent did not take the model and the effort in {limit:?}"),
         };
-        if let Some(refused) = refused {
-            self.end_explainer(&session, &refused.to_string()).await?;
-            return Err(refused);
-        }
-        Ok(self.store.get_explanation(&explanation.id).await?)
+        let why = format!("the explainer did not start: {why}");
+        self.end_explainer(&session, &why).await?;
+        Err(anyhow!(why))
     }
 
     /// Cut a detached worktree at `head` for an explanation of a change that

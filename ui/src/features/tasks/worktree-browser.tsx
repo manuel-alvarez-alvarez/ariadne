@@ -37,7 +37,7 @@ import {
 } from "lucide-react"
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 
-import { ApiError, type TreeEntryDto } from "@/api"
+import { ApiError, type StartExplanationRequest, type TreeEntryDto } from "@/api"
 import { CodeBlock } from "@/components/code-block"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
@@ -133,6 +133,9 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   })
   const explain = useExplain(subject)
   const [explainPane, setExplainPane] = useState<ExplainPane>(null)
+  // The pick of a start that the daemon has not taken. It is kept here, since
+  // the control drops its picker while the refused explanation still runs.
+  const [asked, setAsked] = useState<StartExplanationRequest | null>(null)
   // A running explanation has no popover, and none waits for its end.
   const explaining = explanation.data?.status === "running"
   useEffect(() => {
@@ -339,13 +342,18 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
             onGo={goToStep}
             pane={explainPane}
             onPane={openExplain}
-            onStart={(body) =>
+            asked={asked}
+            onStart={(body) => {
+              setAsked(body)
               explain.mutate(body, {
-                onSuccess: () => setExplainPane(null),
+                onSuccess: () => {
+                  setAsked(null)
+                  setExplainPane(null)
+                },
                 // The reason shows by the pick, also where it was closed since.
                 onError: () => setExplainPane("picker"),
               })
-            }
+            }}
             starting={explain.isPending}
             error={explain.error}
           />

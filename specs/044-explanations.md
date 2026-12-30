@@ -72,16 +72,17 @@ comments, which an explanation never writes.
    explanation is `failed` with that reason, and a worktree cut for it goes.
    The daemon does not fall back to the agent's own model (021 rule 3). So a kept explanation always ran on the
    pick of its key. The daemon sees no such answer for a model of an AI gateway, which must list the model (042).
-   A start does not wait for the user to sign the agent in, nor longer than 20 seconds. It then answers `202`,
-   and a refusal that comes later fails the explanation with its reason.
+   So a `202` says that the agent took the pick (rule 7 for one that does not answer).
    The daemon reads no pin of a task or of a review.
 6. The start pins two commits: the head, and the merge base of the base and the head.
    The change of a task is the one of 012, "Task read routes" rule 1.
    The change of a request is from its base to the `HEAD` of the worktree, or to its own head for a cut (rule 4).
    The base of a request is the one of its diff read, with the shared fetch (026 rule 27).
    A later commit moves neither.
-7. A start whose agent does not start, or ends before it is ready, answers `409`.
-   Its explanation is `failed`, with the reason.
+7. A start whose agent does not start answers `409`. Its explanation is `failed`, with the reason.
+   The same holds for an agent that does not confirm the pick: it ends before it is ready, asks the user to sign
+   in, or needs more than 60 seconds. The daemon ends that agent and removes a worktree cut for it.
+   For a task on another host, the source waits for this answer 30 seconds longer than the host does.
 
 ### The explainer
 
@@ -198,7 +199,6 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rule 5, the refusals: `a_start_refuses_a_missing_model_and_what_the_host_cannot_run`.
   Rules 5 and 24, a pick that the agent does not take:
   `a_start_refuses_a_pick_the_agent_does_not_take_and_says_why`.
-  Rule 5, the limit of the wait: `a_start_does_not_wait_for_a_login_or_past_its_limit`.
   Rule 4, a task with no change: `a_task_with_no_change_starts_nothing`.
   Rules 4, 5, 6, 10 and 18, a request of a task with no worktree: `a_request_with_no_worktree_is_explained_in_one_cut_at_its_head`.
   Rules 4, 5 and 18, a request whose review stopped:
@@ -210,7 +210,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   Rule 4, a request whose head cannot be fetched or cut: `a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none`.
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`,
-  `a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why`.
+  `a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why`,
+  `a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent`.
 - Rule 9, the skill: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`,
   `an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it`,
   `crates/ariadne-store/src/defaults.rs::a_supplement_is_picked_by_its_skill_and_its_seat`.

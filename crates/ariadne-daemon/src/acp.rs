@@ -998,8 +998,10 @@ struct RunningAgent {
 /// How the setup of a launch went, for who follows it
 /// ([`AcpRuntime::follow_setup`]).
 pub(crate) enum Setup {
-    /// The agent runs what it was asked to, or waits for the user to sign in.
+    /// The agent runs what it was asked to.
     Ready,
+    /// The agent waits for the user to sign in, for this reason.
+    LoginRequired(String),
     /// The agent does not take the model or the effort, for this reason.
     PinRefused(String),
     /// The agent ended before it was ready.
@@ -4169,8 +4171,9 @@ impl Rpc {
         let login =
             serde_json::to_value(self.login_methods.as_ref()).expect("login methods are JSON");
         let mut publish_methods = true;
-        // The user has to act, and nobody else can wait for that.
-        sink.runtime.report_setup(&sink.session_id, Setup::Ready);
+        let why = sink.without_key(format!("{reason:#}"));
+        sink.runtime
+            .report_setup(&sink.session_id, Setup::LoginRequired(why));
         loop {
             let (reply, answer) = oneshot::channel();
             *self.outbound.login.lock().expect("ACP login lock") = Some(LoginWait {

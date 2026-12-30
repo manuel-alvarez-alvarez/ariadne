@@ -6,10 +6,11 @@
  * moves over them, and the mark of each file they are about.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { ExplanationDto } from "@/api"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
 import { CATALOG, option } from "@/test/pin-picker-kit"
@@ -230,6 +231,46 @@ it("shows the daemon's sentence when a start answers 409, and keeps the pick", a
   expect(await within(pane).findByText("an explanation of this change runs already")).toBeTruthy()
   expect(within(pane).getByText("claude-sonnet-5")).toBeTruthy()
   // A refused start is no last start.
+  expect(useSettingsStore.getState().explainModel).toBe("")
+})
+
+it.each([
+  { order: "after the end of the run", ends: true },
+  { order: "before the end of the run", ends: false },
+])("keeps the pick of a start refused $order", async ({ ends }) => {
+  let answer: (refusal: string) => void = () => {}
+  const stub = worktree({
+    start: new Promise((resolve) => {
+      answer = resolve
+    }),
+  })
+  const { queryClient } = renderBrowser(stub)
+  const tell = (overrides: Partial<ExplanationDto>) =>
+    act(async () => {
+      dispatchDomainEvent(queryClient, "local", {
+        event: "explanation_updated",
+        data: explanation({ steps: [], ...overrides }),
+      })
+    })
+  fireEvent.click(await explain())
+  await pick(SONNET, "low")
+  fireEvent.click(start())
+  await waitFor(() => expect(stub.posted).toHaveLength(1))
+
+  // The daemon stores the explanation before its agent refuses the model.
+  await tell({ status: "running" })
+  expect(await screen.findByText(/Explaining/)).toBeTruthy()
+  const failed = { status: "failed", error: "the agent does not run it" } as const
+  if (ends) await tell(failed)
+  await act(async () => answer("the agent does not run it"))
+  if (!ends) await tell(failed)
+
+  const pane = await picker()
+  expect(await within(pane).findByText("the agent does not run it")).toBeTruthy()
+  expect(within(pane).getByRole("button", { name: "Model to explain with" }).textContent).toContain(
+    "claude-sonnet-5 · low",
+  )
+  expect(start().disabled).toBe(false)
   expect(useSettingsStore.getState().explainModel).toBe("")
 })
 

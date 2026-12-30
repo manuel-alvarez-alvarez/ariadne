@@ -518,34 +518,52 @@ async fn a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why() {
     assert_eq!(stored.error, Some(why));
 }
 
-/// A start does not wait for the user to sign the agent in, nor longer than
-/// its limit for a slow agent: it answers that the explanation runs.
+/// A pick that the agent cannot confirm starts nothing either: an agent that
+/// asks for a sign-in, or that needs too long, ends with the start, which says
+/// why.
 #[tokio::test]
-async fn a_start_does_not_wait_for_a_login_or_past_its_limit() {
-    let t = Changed::new().await;
-    let mut script = held(&t.h);
-    script["auth_required_at"] = json!("session/new");
-    t.h.agent.reprogram(script);
-    t.h.json::<Value>(start(&t.uri("explanations")), StatusCode::ACCEPTED)
-        .await;
-
-    let slow = harness().timeouts(Timeouts {
+async fn a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent() {
+    let short = Timeouts {
         explainer_setup: RUNS_OUT,
+        cancel_grace: RUNS_OUT,
         ..Timeouts::default()
-    });
-    let t = Changed::on(slow.scheduler().await).await;
-    let socket = t.h.at("gate");
-    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
-    let mut script = held(&t.h);
-    script["new_wait_for"] = json!(socket);
-    script["reject_config_value"] = json!("explain-model");
-    t.h.agent.reprogram(script);
-    t.h.json::<Value>(start(&t.uri("explanations")), StatusCode::ACCEPTED)
+    };
+    for (slow, told) in [
+        (false, "sign in"),
+        (true, "did not take the model and the effort in 500ms"),
+    ] {
+        let h = match slow {
+            true => harness().timeouts(short),
+            false => harness(),
+        };
+        let t = Changed::on(h.scheduler().await).await;
+        t.remove_worktree();
+        let socket = t.h.at("gate");
+        let _gate = tokio::net::UnixListener::bind(&socket).unwrap();
+        let mut script = held(&t.h);
+        match slow {
+            true => script["new_wait_for"] = json!(socket),
+            false => script["auth_required_at"] = json!("session/new"),
+        }
+        t.h.agent.reprogram(script);
+        let refusal =
+            t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
+                .await;
+        let why = refusal.error.message;
+        assert!(why.starts_with("the explainer did not start: "), "{why}");
+        assert!(why.contains(told), "{why}");
+        let stored = t.newest().await;
+        assert_eq!(stored.status, ExplanationStatus::Failed);
+        assert_eq!(stored.error, Some(why));
+        let session = t.h.store.get_session(&stored.session_id).await.unwrap();
+        ended(&t.h, &session).await;
+        assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+        eventually(TIMEOUT, "nothing to ask of the user", async || {
+            let session = t.h.store.get_session(&session.id).await.unwrap();
+            session.attention_reason().is_none()
+        })
         .await;
-    // A refusal that comes after the answer fails the explanation.
-    drop(gate.accept().await.unwrap());
-    let why = failed(&t.h, &t.uri("explanation")).await;
-    assert!(why.contains("does not run the model"), "{why}");
+    }
 }
 
 /// End the running explanation `done`, and wait for its session to end.

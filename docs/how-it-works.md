@@ -94,7 +94,8 @@ get another one, click **Explain with another model** in the list of the steps.
 If new commits change the head, the control shows that the explanation is
 outdated and offers to explain again. If the agent refuses the model or the
 effort, the start fails and shows the reason. The explanation does not run on
-another model.
+another model. The start also fails where the agent needs you to sign in, or
+does not answer in 60 seconds.
 
 To change how explanations are written, edit the skill `explainer` with
 `ariadne skill set` or on the Skills screen. The next start loads your text.

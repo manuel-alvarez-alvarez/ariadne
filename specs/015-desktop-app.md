@@ -3644,7 +3644,8 @@ content blocks that are not text.
        `POST /v1/tasks/{id}/explanations` or
        `POST /v1/pull-requests/{id}/explanations` on that host. With no model
        it is disabled. A refused start shows the daemon's sentence in the
-       popover and keeps the pick.
+       popover and keeps the pick, also where the explanation showed as
+       running before the daemon refused it.
      - The app keeps the model and the effort of the last start that the
        daemon took, across restarts, also where the reader left the panel
        before the answer. The picker opens on them, for each
@@ -3905,6 +3906,7 @@ content blocks that are not text.
   `::remembers a start whose answer comes after the reader left the panel`,
   `::offers the models of the host of the panel`,
   `::shows the daemon's sentence when a start answers 409, and keeps the pick`,
+  `::keeps the pick of a start refused $order`,
   `::shows a skeleton in place of the action until the explanation is read`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the picker open from Explain again until a model is picked in it`.
 - Rule 133, the control of a `done` explanation:

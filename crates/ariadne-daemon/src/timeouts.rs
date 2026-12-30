@@ -139,8 +139,9 @@ pub struct Timeouts {
     /// otherwise hold every later prompt.
     pub steering_answer: Duration,
     /// How long the start of an explanation waits for its agent to take the
-    /// picked model and effort (044). An agent that needs longer is answered
-    /// for as started. Below the 30 seconds of a call to a host.
+    /// picked model and effort (044). The start of an agent that needs longer
+    /// is refused, so this leaves room for a slow first start. The source of a
+    /// far task waits this long and `far_call` more.
     pub explainer_setup: Duration,
     /// How long one discovery ACP exchange and its OpenCode delete may each
     /// take.
@@ -270,7 +271,7 @@ impl Default for Timeouts {
             cancel_grace: Duration::from_secs(5),
             turn_end_grace: Duration::from_secs(30),
             steering_answer: Duration::from_secs(5),
-            explainer_setup: Duration::from_secs(20),
+            explainer_setup: Duration::from_secs(60),
             probe: Duration::from_secs(5),
             registry_download: Duration::from_secs(30),
             price_interval: Duration::from_secs(24 * 60 * 60),

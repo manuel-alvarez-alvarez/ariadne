@@ -38,6 +38,7 @@ export function ExplainControl({
   onGo,
   pane,
   onPane,
+  asked,
   onStart,
   starting,
   error,
@@ -52,6 +53,8 @@ export function ExplainControl({
   onGo: (index: number) => void
   pane: ExplainPane
   onPane: (pane: ExplainPane) => void
+  /** The start that the daemon has not taken: the picker opens on its pick. */
+  asked: StartExplanationRequest | null
   onStart: (body: StartExplanationRequest) => void
   starting: boolean
   /** Why the last start was refused. */
@@ -125,7 +128,13 @@ export function ExplainControl({
             onOther={() => onPane("picker")}
           />
         ) : pane === "picker" ? (
-          <ModelForm host={host} onStart={onStart} starting={starting} error={error} />
+          <ModelForm
+            host={host}
+            asked={asked}
+            onStart={onStart}
+            starting={starting}
+            error={error}
+          />
         ) : null}
       </PopoverContent>
     </Popover>
@@ -213,19 +222,22 @@ function Fact({ name, value }: { name: string; value: string }) {
   )
 }
 
-/** The model and the effort of the next explanation, on what the last start ran on. */
+/** The model and the effort of the next explanation, on `asked`, else on what the last start ran on. */
 function ModelForm({
   host,
+  asked,
   onStart,
   starting,
   error,
 }: {
   host: Host
+  asked: StartExplanationRequest | null
   onStart: (body: StartExplanationRequest) => void
   starting: boolean
   error: Error | null
 }) {
   const [pin, setPin] = useState(() => {
+    if (asked) return { host, model: asked.model, effort: asked.effort ?? "" }
     const { explainModel, explainEffort } = useSettingsStore.getState()
     return { host, model: explainModel, effort: explainEffort }
   })

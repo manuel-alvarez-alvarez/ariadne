@@ -35,7 +35,7 @@ export interface WorktreeStub {
    * one and `202` for a running one, or the daemon's `409` in these words. A
    * promise holds the answer back.
    */
-  start?: ExplanationDto | string | Promise<ExplanationDto>
+  start?: ExplanationDto | string | Promise<ExplanationDto | string>
   /** The path and the body of each `POST …/explanations`. */
   posted: { path: string; body: unknown }[]
   /** What `GET /v1/models` answers, under each host. */
