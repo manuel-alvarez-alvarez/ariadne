@@ -9,6 +9,7 @@ tests:
   - crates/ariadne-daemon/src/http/query/promql.rs
   - crates/ariadne-daemon/src/http/query/logql.rs
   - crates/ariadne-daemon/tests/it/telemetry_query.rs
+  - crates/ariadne-daemon/tests/it/dashboards.rs
   - crates/ariadne-cli/src/commands/query.rs
   - crates/ariadne-cli/src/cli/tests.rs
 ---
@@ -96,7 +97,7 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
    `!~` (the regular expressions anchored); `offset`; the `@` modifier
    with a timestamp, `start()` or `end()`, which pins a selector to that
    time at every step (in a `match[]` selector, `@` is refused); `rate`, `irate`,
-   `increase`, `delta`, `idelta`; `sum`, `avg`, `min`, `max`, `count`,
+   `increase`, `xincrease`, `delta`, `idelta`; `sum`, `avg`, `min`, `max`, `count`,
    `topk`, `bottomk`, `quantile`, with `by` and `without`;
    `avg_over_time`, `sum_over_time`, `min_over_time`, `max_over_time`,
    `count_over_time`, `last_over_time`, `quantile_over_time`, `changes`;
@@ -129,13 +130,22 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
     so does any match whose results land on one label set twice.
     `clamp`, `clamp_min` and `clamp_max` keep a `NaN` value or bound as
     `NaN`, as Go's `math.Min` and `math.Max` do.
+11a. `xincrease` is not a function of Prometheus. For each counter, it gives
+    what `increase` gives a counter in USD: the rise from the value held at
+    the window's start, each value after a reset included, with nothing
+    extrapolated. With no value from before the window, one point gives no
+    answer. Past the raw retention, it reads the quarter rows of a rolled-up
+    hour (033 rule 4b), so a window that starts and ends at a quarter of an
+    hour stays exact. The first of them starts from the hour's first value. An
+    hour with no quarter row, or with no `rise`, counts whole at its end.
 12. The evaluator reads through the telemetry store's read API only:
     `list_series` once, then the samples (`sample_reader`) and
-    `read_rollups` of each series a selector names, over the whole span the
-    query needs. Each step is evaluated over that one read. The read gives
+    `read_rollups` of each series a selector names, and `read_quarters` of
+    each counter with a rolled-up hour, over the whole span the query needs. Each step is evaluated over that one read. The read gives
     one sample for each export, also where the store wrote none (033, rule
     3d). So a missing sample means "no change" to each query and dashboard.
-13. Beyond the raw retention a series has only hourly rollups. An hour
+13. Beyond the raw retention a series has only hourly rollups, and a counter
+    the quarter rows that only `xincrease` reads. An hour
     with no raw sample reads its rollup: an instant selector sees the
     rollup's `last` through the hour and the lookback after it, and
     `min_over_time`, `max_over_time`, `avg_over_time`, `sum_over_time` and
@@ -240,7 +250,12 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
   also from a rolled-up hour
   (`promql.rs::tests::increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour`),
   at each minute the window starts at
-  (`dashboards.rs::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`); the
+  (`dashboards.rs::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`);
+  `xincrease` extrapolates nothing
+  (`dashboards.rs::the_bars_give_what_their_counter_rose_and_extrapolate_nothing`),
+  and reads the quarter rows of a rolled-up hour
+  (`promql.rs::tests::xincrease_reads_the_quarters_of_a_rolled_up_hour_that_has_its_rise`,
+  `dashboards.rs::the_bars_keep_each_charge_in_its_period_past_the_raw_retention`); the
   `_over_time` functions reduce a window
   (`promql.rs::tests::over_time_functions_reduce_each_window`).
 - Rollups answer beyond the raw retention, and a raw hour ignores its

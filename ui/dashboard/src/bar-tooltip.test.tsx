@@ -32,8 +32,8 @@ vi.mock("@perses-dev/components", async (importOriginal) => {
   }
 })
 
-/** What the chart's tooltip says of one bar. */
-function tooltip(isStackedBar: boolean) {
+/** What the chart's tooltip says of one bar, of a calendar query or not. */
+function tooltip(isStackedBar: boolean, calendar = true) {
   drawn.length = 0
   vi.stubGlobal(
     "ResizeObserver",
@@ -46,7 +46,7 @@ function tooltip(isStackedBar: boolean) {
   render(
     <TimeSeriesChartBase
       height={100}
-      data={[{ name: "opus", values: [] }]}
+      data={[{ name: "opus", values: Object.assign([], calendar && { calendarPeriods: true }) }]}
       seriesMapping={[]}
       format={{ unit: "usd", decimalPlaces: 2 }}
       isStackedBar={isStackedBar}
@@ -76,5 +76,9 @@ describe("the tooltip of a stacked bar", () => {
 
   it("leaves the tooltip of a line chart to Perses", () => {
     expect(tooltip(false)?.formatter).toBeUndefined()
+  })
+
+  it("leaves the tooltip of a bar chart that asks for no calendar periods to Perses", () => {
+    expect(tooltip(true, false)?.formatter).toBeUndefined()
   })
 })

@@ -172,6 +172,8 @@ export function withCalendarPeriods<
         const values = new Map(series.values)
         return {
           ...series,
+          // For the patched chart: keep each time, and name it in the tooltip.
+          calendarPeriods: true,
           values: starts.map((start): [number, number | null] => [
             start,
             values.get(start) ?? null,

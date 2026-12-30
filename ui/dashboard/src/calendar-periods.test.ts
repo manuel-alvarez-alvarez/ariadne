@@ -1,7 +1,7 @@
 /**
  * The bars over time (036, rule 16), through the installed Prometheus query
  * plugin: `daemon` stands for the daemon's range query, and adds the charges
- * of each window `(t - range, t]`, as `increase()` of a cost does (rule 15).
+ * of each window `(t - range, t]`, as `xincrease()` does (rule 16).
  * Charges and bars are written in local time, and `zone` sets what that is.
  */
 
@@ -80,7 +80,7 @@ async function run({ zone, now, from, to, bucket, charges = [], calendar = true 
     },
   }
   const spec = {
-    query: "sum by (model) (increase(ariadne_cost_total[$bucket]))",
+    query: "sum by (model) (xincrease(ariadne_cost_total[$bucket]))",
     seriesNameFormat: "{{model}}",
     minStep: "$bucket",
     ...(calendar ? { calendarPeriods: true } : {}),
@@ -277,6 +277,15 @@ describe("the bars of a calendar query", () => {
       ["2026-10-25 02:00", 2],
       ["2026-10-25 03:00", null],
     ])
+  })
+
+  it("mark their series, so that the chart keeps the time of each one", async () => {
+    const at = { zone: "Europe/Madrid", now: "2026-12-30T12:00:00", from: "2026-12-29T12:00:00" }
+    const charges: Charge[] = [["2026-12-29T06:30:00", 8]]
+    const { data } = await run({ ...at, bucket: "1d", charges })
+    expect(data.series[0]).toMatchObject({ calendarPeriods: true })
+    const plain = await run({ ...at, bucket: "1d", charges, calendar: false })
+    expect(plain.data.series[0]).not.toHaveProperty("calendarPeriods")
   })
 
   it("are the plain query's own without the calendar mark", async () => {

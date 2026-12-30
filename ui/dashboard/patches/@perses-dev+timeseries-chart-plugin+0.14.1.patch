@@ -1,5 +1,5 @@
 diff --git a/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js b/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
-index 63b4dd1..1d15a88 100644
+index 63b4dd1..b3b81b5 100644
 --- a/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
 +++ b/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
 @@ -12,10 +12,10 @@
@@ -21,8 +21,8 @@ index 63b4dd1..1d15a88 100644
                  trigger: isStackedBar ? 'item' : 'axis',
 -                appendToBody: isStackedBar
 +                appendToBody: isStackedBar,
-+                // ECharts's own content for a bar names no time: give the bar's date and time.
-+                formatter: isStackedBar ? (params)=>{
++                // ECharts's own content for a bar names no time: give a calendar bar's date and time.
++                formatter: isStackedBar && data?.some((series)=>series.values.calendarPeriods) ? (params)=>{
 +                    const [time, value] = params.value;
 +                    const shown = formatValue(value, seriesFormatMap?.get(params.seriesId) ?? format);
 +                    return `${formatWithUserTimeZone(new Date(time), 'MMM dd, yyyy - HH:mm')}<br/>${params.marker}${echartsFormat.encodeHTML(params.seriesName)} <strong>${echartsFormat.encodeHTML(shown)}</strong>`;

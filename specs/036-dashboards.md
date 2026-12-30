@@ -113,9 +113,11 @@ message protocol are spec 015's.
        length, and an hour that the clock shows two times is two bars. Each
        charge counts in one bar, one time.
     e. The periods follow the time zone of the machine that shows the
-       dashboard. Past the raw retention, a rolled-up hour counts whole in the
-       period that holds its end (033). So in a zone whose offset is not a
-       full hour, the bars there move up to one hour of charges to the next.
+       dashboard. These panels read `xincrease` (034 rule 11a): what a counter
+       rose between its values, with nothing extrapolated. So a period that is
+       not complete holds what was counted in it. Past the raw retention, it
+       reads quarter-hour rows (033 rule 4b). Each zone offset is a whole
+       number of quarter hours, so each charge stays in its period.
 
 ## Acceptance criteria
 
@@ -192,20 +194,35 @@ message protocol are spec 015's.
     now` 16a, and `::lose and repeat no charge in %s around %s` with `::give
     the hour the clock shows two times a bar each time` 16d. `::are the plain
     query's own without the calendar mark` keeps every other query as it was.
-14. `time-series-values.test.ts::keeps the time of each bar around a day of %i
-    hours` and `bar-tooltip.test.tsx::gives the date and time of the bar, its
-    series and its value, in %s` prove 16c.
+14. `time-series-values.test.ts::keeps the time of each calendar bar around a
+    day of %i hours` and `bar-tooltip.test.tsx::gives the date and time of the
+    bar, its series and its value, in %s` prove 16c, on the series that
+    `calendar-periods.test.ts::mark their series, so that the chart keeps the
+    time of each one` marks. `::puts a sample of each other series on the
+    grid, as Perses does` and `::leaves the tooltip of a bar chart that asks
+    for no calendar periods to Perses` keep every other chart as it was.
 15. `shipped-dashboard.test.ts::draws a bar for each calendar period in the
     three charts over time alone` and `plugins.test.ts::runs a Prometheus
     query marked for calendar periods over local days` prove that rule 16
     reaches those panels alone.
-16. `dashboards.rs::cost_windows_that_meet_inside_a_rolled_up_hour_count_each_charge_once`
-    proves 16e's count of a rolled-up hour.
+16. `dashboards.rs::the_bars_give_what_their_counter_rose_and_extrapolate_nothing`
+    proves 16e's count of a period, and
+    `::the_bars_keep_each_charge_in_its_period_past_the_raw_retention` that of
+    a rolled-up hour, also where two periods meet inside it.
 
 ## Known gap
 
-The time zone selector of the dashboard's toolbar changes the labels of the
-bars, not their periods.
+- The time zone selector of the dashboard's toolbar changes the labels of the
+  bars, not their periods.
+- Usage whose raw samples expired before the store kept quarter rows counts
+  at the end of its UTC hour. So does usage with a sample that arrived after
+  its hour expired. In a zone whose offset is not a full hour, a bar there can
+  hold usage of the period before.
+- A bar of tokens or ended tasks can miss a count: the first of a new series,
+  and the first after a daemon restart that is not lower than the value
+  before. Only a cost starts from a written zero (033 rule 3g).
+- A host whose daemon does not know `xincrease` refuses the queries of these
+  three panels. With `all`, that host is a warning (037).
 
 ## Sources
 

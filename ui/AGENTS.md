@@ -1138,12 +1138,13 @@ package's `page.tsx` — see its own docstring for the fuller rationale:
 
 **The calendar bars.** The Prometheus plugin aligns a range query to whole
 steps with the sign of the time zone turned round, so `calendar-periods.ts`
-replaces the daemon client's `rangeQuery` for a marked query. Two patches of
-`patches/` serve those bars: `@perses-dev/components` keeps each sample's own
-time on the chart's grid (`src/time-series-values.test.ts`), and
-`@perses-dev/timeseries-chart-plugin` gives the tooltip of a stacked bar its
-date and time (`src/bar-tooltip.test.tsx`). Run `npm ci` and restart the dev
-server after a patch changes.
+replaces the daemon client's `rangeQuery` for a marked query. It marks each
+series of the answer with `calendarPeriods`. Two patches of `patches/` act only
+on a marked series: `@perses-dev/components` keeps its sample times
+(`src/time-series-values.test.ts`), and
+`@perses-dev/timeseries-chart-plugin` gives its stacked bar tooltip the date and
+time (`src/bar-tooltip.test.tsx`). Run `npm ci` and restart the dev server after
+a patch changes.
 
 **The peer dependency override.** None needed for any `@perses-dev/*`
 package itself: every plugin's `peerDependencies` (checked against the

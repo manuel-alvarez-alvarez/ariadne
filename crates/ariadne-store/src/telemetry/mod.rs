@@ -19,7 +19,8 @@ pub use exports::{RESOURCE_SERVICE_LABEL, SampleReader};
 pub use labels::{LabelMatcher, MatchOp, NAME_LABEL};
 pub use logs::{LogFilter, LogRecord, NewLogRecord, severity_number_for_level};
 pub use metrics::{
-    MetricKind, MetricMetadata, MetricPoint, RollupPoint, Sample, SeriesMeta, TimeRange,
+    MetricKind, MetricMetadata, MetricPoint, QuarterPoint, RollupPoint, Sample, SeriesMeta,
+    TimeRange,
 };
 pub use retention::RetentionReport;
 

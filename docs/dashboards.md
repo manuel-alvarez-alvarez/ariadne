@@ -38,8 +38,13 @@ whole period, also where the selected range starts inside it.
 
 On a day when the clock changes, a bar is one hour shorter or longer. The
 periods follow the time zone of your computer, not the time zone selector of
-the dashboard. For data older than the raw metric retention, a time zone with a
-half-hour or quarter-hour offset can show some usage in the next bar.
+the dashboard.
+
+A bar shows what its counter rose in the period, with no estimate. It can miss
+the first tokens or ended task of a new model, or after a daemon restart. In a
+time zone with a half-hour or quarter-hour offset, usage from before this
+version can show in the next bar. This applies only after its raw metric
+retention ends. A host with an older daemon shows no bars.
 
 **Cost** is the total in USD that the usage added in the selected range. See
 [Where the cost shows](configuration.md#where-the-cost-shows).

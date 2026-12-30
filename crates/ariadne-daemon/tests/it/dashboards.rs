@@ -489,32 +489,107 @@ async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_roll
     // A window that starts inside an hour counts from the end of the hour before.
     let three = [Some("3".to_string()), Some("3".to_string())];
     assert_eq!(charges("1h", &[7800]).await, three, "at ten past the hour");
-    assert_eq!(charges("30m", &[7200]).await, three, "over half an hour");
+    // The bars read the quarter rows: nothing was charged in that half hour.
+    // The total reads the hourly rows.
+    let half = [None, Some("3".to_string())];
+    assert_eq!(charges("30m", &[7200]).await, half, "over half an hour");
 }
 
-/// Windows that meet inside an hour, as the bars of a zone with a half-hour
-/// offset do, count each charge of the rolled-up hours once: in the window
-/// that holds the end of its hour.
-#[tokio::test]
-async fn cost_windows_that_meet_inside_a_rolled_up_hour_count_each_charge_once() {
-    let h = harness().await;
-    let spend = |offset: i64, value: f64| MetricPoint {
-        name: "ariadne.cost".into(),
+/// The query of the first target of one panel of the shipped dashboard, over
+/// every repository and model, with `window` for the width of its bars.
+fn bar_query(dashboard: &DashboardDto, panel: &str, window: &str) -> String {
+    dashboard.document["spec"]["panels"][panel]["spec"]["queries"][0]["spec"]["plugin"]["spec"]
+        ["query"]
+        .as_str()
+        .expect("a query string")
+        .replace("${repo:regexliteral}", ".*")
+        .replace("${model:regexliteral}", ".*")
+        .replace("$bucket", window)
+}
+
+/// The three bar charts, each with the counter its first query reads.
+const BARS: [(&str, &str, Option<&str>, &str); 3] = [
+    ("cost-over-time", "ariadne.cost", Some("USD"), "{}"),
+    (
+        "tokens-over-time",
+        "ariadne.tokens",
+        None,
+        r#"{"kind": "input"}"#,
+    ),
+    (
+        "tasks-over-time",
+        "ariadne.tasks_ended",
+        None,
+        r#"{"status": "finished"}"#,
+    ),
+];
+
+fn counter(name: &str, unit: Option<&str>, labels: &str, offset: i64, value: f64) -> MetricPoint {
+    let mut labels: Value = serde_json::from_str(labels).unwrap();
+    labels["repo"] = json!("ariadne");
+    labels["model"] = json!("claude-sonnet-5");
+    MetricPoint {
+        name: name.into(),
         kind: MetricKind::Counter,
-        unit: Some("USD".into()),
+        unit: unit.map(str::to_string),
         description: None,
-        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        labels,
         timestamp: at(offset),
         value,
-    };
-    // $5 in hour one, $3 in hour two.
-    let first = [spend(60, 5.0)];
+    }
+}
+
+/// One export of the daemon: each of the counters of [`BARS`] at `value`.
+fn export(offset: i64, value: f64) -> Vec<MetricPoint> {
+    BARS.iter()
+        .map(|&(_, name, unit, labels)| counter(name, unit, labels, offset, value))
+        .collect()
+}
+
+/// A bar of a period that is not complete holds what the counter rose between
+/// its samples, with nothing extrapolated to the edges of the period.
+#[tokio::test]
+async fn the_bars_give_what_their_counter_rose_and_extrapolate_nothing() {
+    let h = harness().await;
+    for (offset, value) in [(-120, 10.0), (-60, 30.0)] {
+        h.telemetry_store
+            .write_metrics(&export(offset, value))
+            .await
+            .unwrap();
+    }
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    for (panel, ..) in BARS {
+        let query = bar_query(&dashboard, panel, "1h");
+        let data = instant_query(&h, &query, &Q.to_string()).await;
+        assert_eq!(data["result"][0]["value"][1], "20", "{panel}: {data}");
+    }
+}
+
+/// Past the raw retention, each bar still holds what was counted in its own
+/// period where two periods meet inside an hour, as they do at midnight in a
+/// zone with an offset of a half or a quarter of an hour.
+#[tokio::test]
+async fn the_bars_keep_each_charge_in_its_period_past_the_raw_retention() {
+    let h = harness().await;
+    // In the hour from Q: 5 before a quarter past, 2 and then a restart of the
+    // daemon with 1 before half past, 3 before a quarter to, and 4 after it.
+    let start = export(-60, 0.0);
     h.telemetry_store
-        .write_metrics_from_zero(&first, &first)
+        .write_metrics_from_zero(&start, &start)
         .await
         .unwrap();
-    for point in [spend(3660, 8.0), spend(7260, 8.0)] {
-        h.telemetry_store.write_metrics(&[point]).await.unwrap();
+    for (offset, value) in [
+        (600, 5.0),
+        (1200, 7.0),
+        (1500, 1.0),
+        (2400, 4.0),
+        (3000, 8.0),
+    ] {
+        h.telemetry_store
+            .write_metrics(&export(offset, value))
+            .await
+            .unwrap();
     }
     h.telemetry_store
         .enforce_retention(&at(10_800), &at(10_800), &at(0), &at(-86_400))
@@ -522,19 +597,19 @@ async fn cost_windows_that_meet_inside_a_rolled_up_hour_count_each_charge_once()
         .unwrap();
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
-    let raw = dashboard.document["spec"]["panels"]["cost-over-time"]["spec"]["queries"][0]["spec"]
-        ["plugin"]["spec"]["query"]
-        .as_str()
-        .expect("a query string")
-        .replace("${repo:regexliteral}", ".*")
-        .replace("${model:regexliteral}", ".*");
-    let mut charges = Vec::new();
-    for (window, end) in [("5400s", 1800), ("3600s", 5400), ("5400s", 10_800)] {
-        let promql = raw.replace("$bucket", window);
-        let data = instant_query(&h, &promql, &(Q + end).to_string()).await;
-        charges.push(data["result"][0]["value"][1].as_str().map(String::from));
+    for (panel, ..) in BARS {
+        let query = bar_query(&dashboard, panel, "3600s");
+        // Two bars of an hour that meet at a quarter past, at half past and at
+        // a quarter to. The 15 counted in the hour from Q is whole in the two.
+        for (boundary, before, after) in [(900, "5", "10"), (1800, "8", "7"), (2700, "11", "4")] {
+            let mut bars = Vec::new();
+            for end in [boundary, boundary + 3600] {
+                let data = instant_query(&h, &query, &(Q + end).to_string()).await;
+                bars.push(data["result"][0]["value"][1].clone());
+            }
+            assert_eq!(bars, [json!(before), json!(after)], "{panel} at {boundary}");
+        }
     }
-    assert_eq!(charges, [None, Some("5".into()), Some("3".into())]);
 }
 
 #[tokio::test]

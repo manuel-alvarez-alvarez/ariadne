@@ -104,6 +104,17 @@ pub struct RollupPoint {
     pub rise: Option<f64>,
 }
 
+/// What a counter did in one quarter of an hour past the raw retention.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct QuarterPoint {
+    /// The start of the quarter.
+    pub quarter: String,
+    pub first: f64,
+    pub last: f64,
+    /// What the counter rose from `first` to `last`, over its resets.
+    pub rise: f64,
+}
+
 /// An inclusive time range, both ends RFC 3339.
 #[derive(Debug, Clone)]
 pub struct TimeRange {
@@ -290,6 +301,26 @@ impl TelemetryStore {
         Ok(sqlx::query_as::<_, RollupPoint>(
             "SELECT hour, min, max, sum, count, first, last, rise FROM metric_rollups_1h
              WHERE series_id = ? AND hour >= ? AND hour <= ? ORDER BY hour",
+        )
+        .bind(series_id)
+        .bind(since)
+        .bind(until)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The quarter-hour rows of the counter `series_id` in `range`, oldest
+    /// first. There are rows only for hours whose raw samples expired.
+    pub async fn read_quarters(
+        &self,
+        series_id: &str,
+        range: TimeRange,
+    ) -> Result<Vec<QuarterPoint>> {
+        let since = normalize_timestamp(&range.since)?;
+        let until = normalize_timestamp(&range.until)?;
+        Ok(sqlx::query_as::<_, QuarterPoint>(
+            "SELECT quarter, first, last, rise FROM metric_quarters
+             WHERE series_id = ? AND quarter >= ? AND quarter <= ? ORDER BY quarter",
         )
         .bind(series_id)
         .bind(since)
@@ -952,6 +983,64 @@ async fn write_rollups(
     Ok(())
 }
 
+/// The quarter of an hour a canonical timestamp is in: the bucket
+/// `metric_quarters` groups the samples of a counter into.
+fn quarter_bucket(ts: &str) -> String {
+    let minute = ts[14..16].parse::<u32>().unwrap_or(0);
+    format!("{}{:02}:00.000Z", &ts[..14], minute / 15 * 15)
+}
+
+/// Keep what each counter did in each quarter of an hour of its samples
+/// before `before`, which are about to be deleted. A quarter keeps its first
+/// row: a late sample of an expired hour takes the rise from the hour's row,
+/// and no query reads the quarters of such an hour.
+async fn write_quarters(connection: &mut SqliteConnection, before: &str) -> Result<()> {
+    let samples: Vec<(String, String, f64)> = sqlx::query_as(
+        "SELECT sample.series_id, sample.ts, sample.value
+         FROM metric_samples AS sample INDEXED BY idx_metric_samples_ts
+         CROSS JOIN metric_series AS series ON series.id = sample.series_id
+         WHERE sample.ts < ? AND series.kind = 'counter'
+         ORDER BY sample.series_id, sample.ts, sample.rowid",
+    )
+    .bind(before)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut quarters: Vec<(&str, QuarterPoint)> = Vec::new();
+    for (series_id, ts, value) in &samples {
+        let quarter = quarter_bucket(ts);
+        match quarters.last_mut() {
+            Some((id, row)) if id == series_id && row.quarter == quarter => {
+                row.rise += risen(row.last, *value);
+                row.last = *value;
+            }
+            _ => quarters.push((
+                series_id,
+                QuarterPoint {
+                    quarter,
+                    first: *value,
+                    last: *value,
+                    rise: 0.0,
+                },
+            )),
+        }
+    }
+    for rows in quarters.chunks(1000) {
+        let mut query = QueryBuilder::new(
+            "INSERT OR IGNORE INTO metric_quarters (series_id, quarter, first, last, rise) ",
+        );
+        query.push_values(rows, |mut values, (series_id, row)| {
+            values
+                .push_bind(*series_id)
+                .push_bind(&row.quarter)
+                .push_bind(row.first)
+                .push_bind(row.last)
+                .push_bind(row.rise);
+        });
+        query.build().execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
 /// Delete the samples before `before`. A series that still holds its value at
 /// the first export from `before` on keeps it: its sample moves to that
 /// export, so no read within the retention loses it.
@@ -959,6 +1048,8 @@ pub(super) async fn delete_samples_before(
     connection: &mut SqliteConnection,
     before: &str,
 ) -> Result<u64> {
+    // First, while each sample is still at its own time.
+    write_quarters(connection, before).await?;
     let newest: Vec<(String, String, String)> = sqlx::query_as(
         // The expired rows drive the join: without the index, SQLite scans
         // every sample of every series.

@@ -64,6 +64,13 @@ impl TelemetryStore {
                 .execute(&mut *connection)
                 .await?
                 .rows_affected();
+            // Those of the hours deleted above.
+            sqlx::query(
+                "DELETE FROM metric_quarters WHERE substr(quarter, 1, 13) || ':00:00.000Z' < ?",
+            )
+            .bind(&rollups_before)
+            .execute(&mut *connection)
+            .await?;
             sqlx::query(
                 "DELETE FROM metric_series
                  WHERE NOT EXISTS (
@@ -397,6 +404,66 @@ mod tests {
         assert_eq!(rollup.count, 4);
         assert_eq!(rollup.first, 0.0);
         assert_eq!(rollup.last, 4.0);
+    }
+
+    /// The quarter rows of a counter hold what its expired samples did, and
+    /// leave with the hourly rows. A gauge has none.
+    #[tokio::test]
+    async fn expired_counter_samples_leave_quarter_rows_as_long_as_their_hours() {
+        let (_dir, store) = store().await;
+        for (name, kind) in [("count", MetricKind::Counter), ("level", MetricKind::Gauge)] {
+            // The last one stays raw, and so does its series.
+            for (time, value) in [
+                ("01T10:01", 5.0),
+                ("01T10:14", 7.0),
+                ("01T10:15", 2.0),
+                ("03T10:00", 9.0),
+            ] {
+                store
+                    .write_metrics(&[MetricPoint {
+                        name: name.to_string(),
+                        kind,
+                        unit: None,
+                        description: None,
+                        labels: json!({}),
+                        timestamp: format!("2026-01-{time}:00.000Z"),
+                        value,
+                    }])
+                    .await
+                    .unwrap();
+            }
+        }
+        let quarters = async |name: &str| {
+            let mut rows = Vec::new();
+            for series in store.list_series(&[]).await.unwrap() {
+                if series.name != name {
+                    continue;
+                }
+                let range = TimeRange {
+                    since: "2026-01-01T00:00:00Z".to_string(),
+                    until: "2026-01-02T00:00:00Z".to_string(),
+                };
+                for row in store.read_quarters(&series.id, range).await.unwrap() {
+                    rows.push((row.quarter, row.first, row.last, row.rise));
+                }
+            }
+            rows
+        };
+        let now = "2026-01-02T00:00:00Z";
+        let kept = "2025-01-01T00:00:00Z";
+
+        store.enforce_retention(now, now, kept, kept).await.unwrap();
+        assert_eq!(
+            quarters("count").await,
+            [
+                ("2026-01-01T10:00:00.000Z".to_string(), 5.0, 7.0, 2.0),
+                ("2026-01-01T10:15:00.000Z".to_string(), 2.0, 2.0, 0.0),
+            ]
+        );
+        assert_eq!(quarters("level").await, []);
+
+        store.enforce_retention(now, now, kept, now).await.unwrap();
+        assert_eq!(quarters("count").await, []);
     }
 
     #[tokio::test]

@@ -167,7 +167,7 @@ describe("the shipped default dashboard", () => {
 
   it.each([
     ["cost", "sum(increase(ariadne_cost_total{"],
-    ["cost-over-time", "sum by (model) (increase(ariadne_cost_total{"],
+    ["cost-over-time", "sum by (model) (xincrease(ariadne_cost_total{"],
   ])("%s shows the cost in USD, under both variables", (name, total) => {
     const panel = shippedDefault.spec.panels[name]
     const query = panel?.spec.queries?.[0]?.spec.plugin.spec as { query: string } | undefined

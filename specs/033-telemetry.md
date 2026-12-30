@@ -66,7 +66,8 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    per bucket, labelled `le` with that bucket's upper bound or `+Inf`),
    `<name>_sum` and `<name>_count` — each with cumulative bucket counts.
    `metric_rollups_1h` holds one row per series per UTC hour: min, max, sum,
-   count, first, last and rise (rule 4). `log_records` holds one row per log record: id,
+   count, first, last and rise (rule 4). `metric_quarters` holds one row per
+   counter per quarter of an expired hour (rule 4b). `log_records` holds one row per log record: id,
    event timestamp, observed timestamp, severity number, severity text,
    body, service, scope, target, attributes as JSON, trace id, span id;
    indexed by time and by service and time. `service` is always the
@@ -166,6 +167,12 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
     newest expired sample of such a series to the first export that it
     keeps. It deletes the export times before the cutoff. A series with no
     sample left holds no value, so its next export stores one.
+4b. Before it deletes the raw samples of a counter, retention keeps one
+    `metric_quarters` row for each quarter of an hour that has a stored
+    sample: its first and last value, and the rise between them, each value
+    after a reset included. A late sample of an expired hour leaves the hourly
+    row with no rise (rule 4), so no query reads the quarters of that hour.
+    The quarter rows of an hour go with its hourly row.
 
 ### The OpenTelemetry pipeline
 
@@ -305,6 +312,9 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   and no rise where the raw samples of the hour are gone (rule 4)
   (`ariadne-store::telemetry::metrics::tests::a_late_sample_within_a_rolled_hour_gives_the_rise_in_order`,
   `::a_late_sample_within_a_flat_rolled_hour_gives_no_rise_once_its_order_is_lost`).
+- Expired counter samples leave quarter rows, which go with the hourly rows
+  (rule 4b)
+  (`ariadne-store::telemetry::retention::tests::expired_counter_samples_leave_quarter_rows_as_long_as_their_hours`).
 - Raw samples go by whole hours (rule 4)
   (`ariadne-store::telemetry::retention::tests::retention_deletes_raw_samples_by_whole_hours`).
 - One retention pass rolls up before raw retention deletes, so a sample stays

@@ -11,16 +11,26 @@
 //! raw sample is read from its rollup: an instant selector sees the rollup's
 //! `last`, and `min_over_time`, `max_over_time`, `avg_over_time`,
 //! `sum_over_time` and `count_over_time` fold its columns in whole.
+//!
+//! `xincrease` is not a function of Prometheus: it gives what a counter rose
+//! between its values, with nothing extrapolated. Past the raw retention it
+//! reads a counter from its quarter-hour rows, so that it stays exact over a
+//! window that starts and ends at a quarter of an hour.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Once;
 
 use promql_parser::label::Matcher;
+use promql_parser::parser::function::{Function, register_extra_functions};
+use promql_parser::parser::value::ValueType;
 use promql_parser::parser::{
     self, AggregateExpr, AtModifier, BinaryExpr, Call, Expr, LabelModifier, Offset,
     VectorMatchCardinality, VectorSelector,
 };
 
-use ariadne_store::telemetry::{MetricKind, SampleReader, SeriesMeta, TelemetryStore, TimeRange};
+use ariadne_store::telemetry::{
+    MetricKind, QuarterPoint, SampleReader, SeriesMeta, TelemetryStore, TimeRange,
+};
 
 use crate::telemetry::{RESOURCE_SERVICE_LABEL, exported_key};
 
@@ -31,6 +41,7 @@ pub(super) const NAME: &str = "__name__";
 /// How far back an instant selector looks for a sample.
 pub(super) const LOOKBACK_MS: i64 = 5 * 60 * 1000;
 const HOUR_MS: i64 = 60 * 60 * 1000;
+const QUARTER_MS: i64 = HOUR_MS / 4;
 /// Prometheus refuses a range query with more points than this per series.
 pub(super) const MAX_POINTS: i64 = 11_000;
 /// The service of a series stored before the exporter put its resource's
@@ -41,6 +52,7 @@ const FUNCTIONS: &[&str] = &[
     "rate",
     "irate",
     "increase",
+    "xincrease",
     "delta",
     "idelta",
     "avg_over_time",
@@ -295,6 +307,17 @@ pub(super) fn parse_ast(text: &str) -> Result<Expr> {
     if text.trim().is_empty() {
         return fail("missing query parameter");
     }
+    static EXTRA: Once = Once::new();
+    EXTRA.call_once(|| {
+        let xincrease = Function::new(
+            "xincrease",
+            vec![ValueType::Matrix],
+            0,
+            ValueType::Vector,
+            false,
+        );
+        register_extra_functions(vec![xincrease]).expect("no function of Prometheus has this name");
+    });
     parser::parse(text).map_err(EvalError)
 }
 
@@ -398,6 +421,8 @@ fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, i64)>) {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rollup {
     pub(super) start: i64,
+    /// An hour, or a quarter of one in [`Series::quartered`].
+    pub(super) width: i64,
     pub(super) min: f64,
     pub(super) max: f64,
     pub(super) sum: f64,
@@ -417,6 +442,9 @@ pub(super) struct Series {
     pub(super) rollups: Vec<Rollup>,
     /// A counter in USD: `rate` and `increase` give its exact charges.
     pub(super) money: bool,
+    /// What `xincrease` reads in place of `rollups`, where the store has the
+    /// quarters of an hour.
+    quartered: Option<Vec<Rollup>>,
 }
 
 impl Series {
@@ -435,19 +463,43 @@ impl Series {
             points,
             rollups,
             money: false,
+            quartered: None,
         }
     }
 
+    /// Put its quarters in place of each hour that has some, for `xincrease`.
+    /// An hour with no rise has lost the order of its samples, and stays one.
+    /// `quarters` is oldest first.
+    fn quarter(&mut self, quarters: &[Rollup]) {
+        let mut split = Vec::new();
+        for hour in &self.rollups {
+            let from = quarters.partition_point(|quarter| quarter.start < hour.start);
+            let to = quarters.partition_point(|quarter| quarter.start < hour.start + HOUR_MS);
+            let (Some(_), Some(first)) = (hour.rise, quarters[from..to].first()) else {
+                split.push(*hour);
+                continue;
+            };
+            // The first quarter starts from the value the hour started with,
+            // which a series that did not change has no sample of.
+            split.push(Rollup {
+                first: hour.first,
+                rise: first.rise.map(|rise| risen(hour.first, first.first) + rise),
+                ..*first
+            });
+            split.extend_from_slice(&quarters[from + 1..to]);
+        }
+        self.quartered = Some(split);
+    }
+
     /// The latest value at or before `t`: a raw sample, or the last value of
-    /// an hour that ended by then.
-    fn before(&self, t: i64) -> Option<f64> {
+    /// a row of `rollups` that ended by then.
+    fn before(&self, t: i64, rollups: &[Rollup]) -> Option<f64> {
         let end = self.points.partition_point(|(time, _)| *time <= t);
         let raw = self.points[..end].last().copied();
-        let rolled = self
-            .rollups
+        let rolled = rollups
             .iter()
             .rev()
-            .map(|rollup| (rollup.start + HOUR_MS - 1, rollup.last))
+            .map(|rollup| (rollup.start + rollup.width - 1, rollup.last))
             .find(|(end, _)| *end <= t);
         raw.into_iter()
             .chain(rolled)
@@ -469,18 +521,23 @@ impl Series {
             .map(|rollup| rollup.last)
     }
 
-    /// What lies in the window `(from, to]`.
-    fn window(&self, from: i64, to: i64) -> Window {
+    /// What lies in the window `(from, to]`, for `xincrease` where `exact`.
+    fn window(&self, from: i64, to: i64, exact: bool) -> Window {
         let lo = self.points.partition_point(|(time, _)| *time <= from);
         let hi = self.points.partition_point(|(time, _)| *time <= to);
+        let rollups = match &self.quartered {
+            Some(quartered) if exact => quartered,
+            _ => &self.rollups,
+        };
         Window {
             money: self.money,
-            before: self.money.then(|| self.before(from)).flatten(),
+            before: (self.money || exact)
+                .then(|| self.before(from, rollups))
+                .flatten(),
             points: self.points[lo..hi].to_vec(),
-            rollups: self
-                .rollups
+            rollups: rollups
                 .iter()
-                .filter(|rollup| rollup.start + HOUR_MS > from && rollup.start <= to)
+                .filter(|rollup| rollup.start + rollup.width > from && rollup.start <= to)
                 .copied()
                 .collect(),
         }
@@ -500,7 +557,8 @@ struct Window {
     points: Vec<(i64, f64)>,
     rollups: Vec<Rollup>,
     money: bool,
-    /// For money, the value the series held at the window's start.
+    /// For money and `xincrease`, the value the series held at the window's
+    /// start.
     before: Option<f64>,
 }
 
@@ -511,15 +569,15 @@ impl Window {
         for rollup in &self.rollups {
             all.push((rollup.start, rollup.first));
             if rollup.count > 1.0 {
-                all.push((rollup.start + HOUR_MS - 1, rollup.last));
+                all.push((rollup.start + rollup.width - 1, rollup.last));
             }
         }
         all.sort_by_key(|(time, _)| *time);
         all
     }
 
-    /// The values money moved through: each raw sample, and each rolled hour
-    /// as one step at its end, so that all the hour charged counts there.
+    /// The values a counter moved through: each raw sample, and each rolled
+    /// row as one step at its end, so that all the row rose counts there.
     fn steps(&self) -> Vec<Step> {
         let raw = self.points.iter().map(|(time, value)| Step {
             time: *time,
@@ -527,7 +585,7 @@ impl Window {
             rolled: None,
         });
         let rolled = self.rollups.iter().map(|rollup| Step {
-            time: rollup.start + HOUR_MS - 1,
+            time: rollup.start + rollup.width - 1,
             value: rollup.last,
             rolled: Some((rollup.first, rollup.rise)),
         });
@@ -615,6 +673,7 @@ pub(super) async fn load(
             .filter_map(|rollup| {
                 Some(Rollup {
                     start: millis(&rollup.hour)?,
+                    width: HOUR_MS,
                     min: rollup.min,
                     max: rollup.max,
                     sum: rollup.sum,
@@ -627,9 +686,35 @@ pub(super) async fn load(
             .collect();
         let mut series = Series::new(entry.labels, points, rollups);
         series.money = entry.kind == "counter" && entry.unit.as_deref() == Some("USD");
+        if entry.kind == "counter" && !series.rollups.is_empty() {
+            let quarters: Vec<Rollup> = store
+                .read_quarters(&entry.id, hours.clone())
+                .await
+                .map_err(read_error)?
+                .into_iter()
+                .filter_map(quarter_row)
+                .collect();
+            series.quarter(&quarters);
+        }
         out.push(series);
     }
     Ok(out)
+}
+
+/// A quarter row as the evaluator reads it. It has no columns but those a
+/// counter's rise takes.
+fn quarter_row(quarter: QuarterPoint) -> Option<Rollup> {
+    Some(Rollup {
+        start: millis(&quarter.quarter)?,
+        width: QUARTER_MS,
+        min: quarter.first.min(quarter.last),
+        max: quarter.first.max(quarter.last),
+        sum: quarter.first + quarter.last,
+        count: 2.0,
+        first: quarter.first,
+        last: quarter.last,
+        rise: Some(quarter.rise),
+    })
 }
 
 /// The earliest and latest times a discovery bound may default to: the
@@ -758,7 +843,7 @@ impl<'a> Evaluator<'a> {
             Expr::MatrixSelector(matrix) => {
                 let range = matrix.range.as_millis() as i64;
                 Ok(Value::Matrix(
-                    self.windows(&matrix.vs, range, t)
+                    self.windows(&matrix.vs, range, t, false)
                         .into_iter()
                         .map(|(labels, window)| (labels, window.expanded()))
                         .collect(),
@@ -786,12 +871,18 @@ impl<'a> Evaluator<'a> {
             .collect()
     }
 
-    fn windows(&self, selector: &VectorSelector, range: i64, t: i64) -> Vec<(Labels, Window)> {
+    fn windows(
+        &self,
+        selector: &VectorSelector,
+        range: i64,
+        t: i64,
+        exact: bool,
+    ) -> Vec<(Labels, Window)> {
         let at = read_time(selector, t, self.start, self.end);
         self.series
             .iter()
             .filter(|series| selects(selector, &series.labels))
-            .map(|series| (series.labels.clone(), series.window(at - range, at)))
+            .map(|series| (series.labels.clone(), series.window(at - range, at, exact)))
             .filter(|(_, window)| !window.is_empty())
             .collect()
     }
@@ -962,7 +1053,7 @@ impl<'a> Evaluator<'a> {
         let at = read_time(&matrix.vs, t, self.start, self.end);
         let keep_name = name == "last_over_time";
         Ok(Value::Vector(
-            self.windows(&matrix.vs, range, t)
+            self.windows(&matrix.vs, range, t, name == "xincrease")
                 .into_iter()
                 .filter_map(|(labels, window)| {
                     let value = f(&WindowAt {
@@ -1157,6 +1248,7 @@ fn range_function(name: &str, window: &WindowAt) -> Option<f64> {
             charged(window).map(|total| total * 1000.0 / (window.end - window.start) as f64)
         }
         "increase" if window.money => charged(window),
+        "xincrease" => charged(window),
         "rate" => extrapolated(window, true, true),
         "increase" => extrapolated(window, true, false),
         "delta" => extrapolated(window, false, false),
@@ -1209,10 +1301,10 @@ fn risen(previous: f64, value: f64) -> f64 {
     }
 }
 
-/// What a counter in USD charged in the window: each rise from the value it
-/// held at the window's start, and each value after a reset. Money is not
-/// extrapolated, so a single charge reads as itself. With no value from before
-/// the window, one raw point says no change.
+/// What a counter rose in the window: each rise from the value it held at the
+/// window's start, and each value after a reset. Nothing is extrapolated, so a
+/// single charge of a counter in USD reads as itself. With no value from
+/// before the window, one raw point says no change.
 fn charged(window: &WindowAt) -> Option<f64> {
     let mut steps = window.steps();
     steps.retain(|step| step.time > window.start && step.time <= window.end);
@@ -1883,6 +1975,7 @@ mod tests {
         let hour = (T - 10 * HOUR_MS).div_euclid(HOUR_MS) * HOUR_MS;
         let rolled = |start: i64, first: f64, last: f64, rise: Option<f64>| Rollup {
             start,
+            width: HOUR_MS,
             min: 0.0,
             max: 9.0,
             sum: 0.0,
@@ -1917,6 +2010,47 @@ mod tests {
     }
 
     #[test]
+    fn xincrease_reads_the_quarters_of_a_rolled_up_hour_that_has_its_rise() {
+        let hour = (T - 10 * HOUR_MS).div_euclid(HOUR_MS) * HOUR_MS;
+        let row = |start: i64, width: i64, first: f64, last: f64, rise: Option<f64>| Rollup {
+            start,
+            width,
+            min: 0.0,
+            max: 9.0,
+            sum: 0.0,
+            count: 4.0,
+            first,
+            last,
+            rise,
+        };
+        // The counter held 10 when the hour started, and rose to 13 in its
+        // third quarter. The store has no quarter of the hours before it.
+        let quarter = row(hour + 2 * QUARTER_MS, QUARTER_MS, 13.0, 13.0, Some(0.0));
+        let xincrease = |rise: Option<f64>, range: &str, t: i64| {
+            let mut series = Series::new(
+                labels(&[(NAME, "c")]),
+                Vec::new(),
+                vec![row(hour, HOUR_MS, 10.0, 13.0, rise)],
+            );
+            series.quarter(&[quarter]);
+            let data = [series];
+            let query = parse(&format!("xincrease(c[{range}])")).unwrap();
+            match Evaluator::new(&data, t, t).eval(&query, t) {
+                Ok(Value::Vector(samples)) => samples.first().map(|s| s.value),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            xincrease(Some(3.0), "15m", hour + 3 * QUARTER_MS),
+            Some(3.0)
+        );
+        assert_eq!(xincrease(Some(3.0), "15m", hour + HOUR_MS), None);
+        // An hour that lost the order of its samples stays whole, at its end.
+        assert_eq!(xincrease(None, "15m", hour + 3 * QUARTER_MS), None);
+        assert_eq!(xincrease(None, "15m", hour + HOUR_MS), Some(3.0));
+    }
+
+    #[test]
     fn over_time_functions_reduce_each_window() {
         let data = [series(
             &[(NAME, "g")],
@@ -1937,6 +2071,7 @@ mod tests {
         let hour = (T - 10 * HOUR_MS).div_euclid(HOUR_MS) * HOUR_MS;
         let rollup = Rollup {
             start: hour,
+            width: HOUR_MS,
             min: 2.0,
             max: 9.0,
             sum: 30.0,
