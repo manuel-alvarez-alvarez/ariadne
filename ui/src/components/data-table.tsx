@@ -28,12 +28,16 @@ const FOLD = [
   "@min-[60rem]/table:[&_tr[data-table-row]>td:last-child]:w-0 @min-[60rem]/table:[&_tr[data-table-row]>td:last-child]:py-2",
 ].join(" ")
 
+// The pinned cell inherits the row color, so each row state and each step of its
+// fade shows in both. The row color can be translucent: the cell puts the page
+// color on `before` and the inherited color again on `after`, above it.
 const PINNED_END = [
   "[&_tr>:last-child:not([colspan])]:sticky [&_tr>:last-child:not([colspan])]:right-0",
-  "[&_tr>:last-child:not([colspan])]:z-20 [&_tr>:last-child:not([colspan])]:bg-background",
-  "[&_tbody>tr[data-state=selected]:not(:hover)>td:last-child:not([colspan])]:bg-muted",
-  "[&_tbody>tr:not([data-table-loading]):hover>td:last-child:not([colspan])]:bg-[linear-gradient(var(--pinned-hover),var(--pinned-hover))]",
-  "[--pinned-hover:color-mix(in_oklab,var(--muted)_50%,transparent)]",
+  "[&_tr>:last-child:not([colspan])]:z-20 [&_tr>:last-child:not([colspan])]:bg-inherit",
+  "[&_tr>:last-child:not([colspan])]:before:absolute [&_tr>:last-child:not([colspan])]:before:inset-0",
+  "[&_tr>:last-child:not([colspan])]:before:-z-10 [&_tr>:last-child:not([colspan])]:before:bg-background",
+  "[&_tr>:last-child:not([colspan])]:after:absolute [&_tr>:last-child:not([colspan])]:after:inset-0",
+  "[&_tr>:last-child:not([colspan])]:after:-z-10 [&_tr>:last-child:not([colspan])]:after:bg-inherit",
 ].join(" ")
 
 /** Rows drawn while the list loads. Enough to read as a table, not as a page. */

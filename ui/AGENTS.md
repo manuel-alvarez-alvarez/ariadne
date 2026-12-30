@@ -285,9 +285,9 @@ src/
     permissions/   the Permissions screen: Learned (every approval a `learn`
                    or `ai` repository has kept, and one added by hand) and AI
                    (the model's settings behind the `ai` permission mode)
-    ai-gateways/   the AI Gateways screen: the gateways of `local`, their add,
-                   edit and remove dialogs, the models table of one gateway,
-                   and the side panel of one model
+    ai-gateways/   the AI Gateways screen: one section for each gateway of
+                   `local` with its models table, the add, edit and remove
+                   dialogs, and the side panel of one model
     system/        the daemon-logs drawer and the log stream behind it
   test/            setup, fresh modules per file, render harness, DTO fixtures
                    and the browser stand-ins the suite shares

@@ -3636,7 +3636,7 @@ content blocks that are not text.
        offers no second start.
 
 134. The AI Gateways models table reads the default decision model from
-     `local` when a gateway opens (042, rule 28). Each row opens its detail
+     `local` when the screen opens (042, rule 28). Each row opens its detail
      by pointer, Enter, Space or its first menu item, **Open**. Once the
      selection loads, a decision model offers **Set as default**. The row
      matching both selection fields shows a `default` badge and **Clear
@@ -3686,7 +3686,9 @@ content blocks that are not text.
     small muted column headings, base text size, cell spacing, top alignment,
     row hover, and loading, empty and error states. Screens supply the columns
     and their content. A folding table stacks its rows below 60rem. A scrolling
-    table can keep its last column pinned with opaque cells.
+    table can keep its last column pinned with opaque cells. A pinned cell
+    shows the color of its row at each moment: during the hover fade, on a
+    selected row and on a row with an open menu, in both themes.
     - The last column is named **Actions** for screen readers. A shared
       `RowMenu` puts all row actions behind one vertical ellipsis button with
       the accessible name “Actions for” followed by the row name.
@@ -3702,12 +3704,12 @@ content blocks that are not text.
       menu offers **Create goal** with the existing issue prefill. Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
-    - Hosts, AI Gateways and gateway models scroll sideways with the menu
+    - Hosts and gateway models scroll sideways with the menu
       pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
-      setup. A gateway menu offers Show models or Hide models, Edit and Remove.
-      The models open in a table below the gateway's row. When the first read
+      setup. The table of a gateway's models is in the section of the gateway
+      (042, rule 23), which draws the border. When the first read
       of the hosts fails, the Hosts table says "Could not load the hosts" with
       the reason and a Retry, and keeps the row of `local` and the saved
       setups. Rows that mount do not read the hosts again after that failure.
@@ -3793,7 +3795,8 @@ content blocks that are not text.
 - Rule 138:
   `ui/src/features/hosts/hosts-page.test.tsx::says the hosts did not load after a failed first read, and keeps local and the saved setups usable`,
   `::keeps the hosts it read under a warning when a refresh fails`,
-  `ui/src/components/data-table.browser.test.tsx::draws the pinned cell of a selected row in the color of the row`,
+  `ui/src/components/data-table-pinned-color.browser.test.tsx::follows the color of the %s row through hover and back`,
+  `::draws no hover color on a loading or empty row (%s)`,
   `ui/src/features/sessions/sessions-list.test.tsx::opens from the keyboard or the first menu item and copies the ID without opening`,
   `ui/src/features/sessions/session-actions.test.tsx::switches from a session's row menu and follows the successor`,
   `ui/src/features/sessions/hosts.test.tsx::keeps the rows of one host when another host fails to answer`,
@@ -3804,7 +3807,7 @@ content blocks that are not text.
   `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
-  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins both menus when an expanded gateway and its models scroll independently`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,

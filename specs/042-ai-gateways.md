@@ -105,9 +105,32 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     models and the model catalog again. `ai_gateway_deleted` drops the gateway
     and its models, and reads the gateway lists and the catalog again. A write
     of the coding models and a removal read the catalog again too.
-23. The AI Gateways page lists the gateways, adds, edits and removes them, and
-    shows the models of each one with the decision models marked. It never
-    shows a key. It says why a gateway does not answer.
+23. The AI Gateways page shows one section for each gateway of `local`. It
+    adds, edits and removes the gateways, and never shows a key.
+    - The header of a section shows the name, the base URL and a badge for the
+      key: **Key set** or **No key**. It shows how many models the gateway
+      lists. It always shows how many coding models the gateway has (rule 33),
+      because the daemon stores them.
+    - The models table (rule 25) is directly under the header, and inside no
+      other table.
+    - Where a gateway does not answer (rule 15), the header shows **Not
+      answering** in place of the count of its models. The section shows the reason, with a
+      Retry. Where the read fails for another reason, the header shows
+      **Models not loaded**.
+    - A section starts open. The chevron in its header folds and opens it, and
+      `aria-expanded` gives its state. A folded section keeps its header. Each
+      opening reads the models again.
+    - The header has an **Edit** button and a menu with **Remove**. A dialog
+      gives the focus back to the control that opened it. Where that control
+      goes away, such as with a removed gateway or with the empty state, the
+      **Add gateway** button of the page takes the focus.
+    - With no gateway, the page shows an empty state with **Add gateway**. It
+      shows a skeleton while it reads the gateways. A failed read shows its
+      reason and a Retry. A failed later read keeps the sections under a
+      warning. An error of the default decision model shows once, above the
+      sections.
+    - At 33.9rem, a long name, base URL or reason wraps, also in an error of
+      the whole page. The table scrolls in its own section. The page never scrolls sideways.
 24. An add or an edit shows a refusal at the field it names. An edit keeps the
     name. It writes nothing when nothing changes. It always sends `base_url`,
     which the `PUT` requires, and sends `api_key` only for a new key or `""`
@@ -294,14 +317,33 @@ not replaced in those chunks. The stored message has `[key]`.
   and `drops a deleted gateway and its models`.
 - Rule 23, the page, in `ui/src/features/ai-gateways/ai-gateways-page.test.tsx`:
   `shows a skeleton while the gateways load`,
-  `lists each gateway and whether it has a key`,
+  `shows one section for each gateway, with its base URL, key state and counts`,
+  `shows an empty state with Add gateway when there is no gateway`,
+  `says why the gateways do not load, and reads them again on Retry`,
+  `keeps the sections under a warning when a later read of the gateways fails`,
+  `says once that the default decision model does not load`,
+  `folds and opens a section, and reads its models again when it opens`,
   `follows ai_gateway_updated and ai_gateway_deleted`,
   `adds a gateway with its name, base URL and key`,
   `edits a gateway and sends only the changed fields`,
   `removes a gateway after a confirmation`,
-  `marks the decision models of a gateway`
-  and `says why a gateway does not answer`.
-- Rule 24, in the same file:
+  `gives the focus back to the control that opened each dialog`,
+  `focuses Add gateway when the section of an open dialog goes away before it closes`,
+  `shows the count of the coding models while the models load`,
+  `marks the decision models of a gateway`,
+  `says why a gateway does not answer`
+  and `says that the models did not load when the daemon, not the gateway, fails`.
+- Rule 23, the layout and the keyboard, in
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx`:
+  `pins the menu of a model while the models of its gateway scroll in their section`,
+  `wraps a long name, base URL and model ID inside the narrowest screen`,
+  `wraps a long reason of a gateway that does not answer, clear of its Retry`,
+  `wraps a long reason of a failed read of %s`,
+  `wraps a long reason of a failed later read of the gateways`,
+  `focuses Add gateway when the first gateway replaces the empty state that added it`,
+  `focuses Add gateway when the section of a removed gateway goes away`
+  and `reaches each control in order with the keyboard, in the %s theme`.
+- Rule 24, in `ai-gateways-page.test.tsx`:
   `sends no api_key for a new gateway with an empty one`,
   `shows a 400 that names %s under that field`,
   `shows a taken name under the name field`,
@@ -309,16 +351,18 @@ not replaced in those chunks. The stored message has `[key]`.
   `writes nothing when an edit changes nothing`,
   `clears the key with api_key ""`
   and `offers no Clear key for a gateway with no key`.
-- Rule 25, in the same file: `marks the decision models of a gateway`.
-- Rule 25a, in the same file: `offers the coding control on chat models alone`,
+- Rule 25, in `ai-gateways-page.test.tsx`: `marks the decision models of a gateway`.
+- Rule 25a, in `ai-gateways-page.test.tsx`:
+  `offers the coding control on chat models alone`,
   `adds a model to the coding models and removes it, writing the whole list`,
   `leaves a stored model that is no longer a chat model out of a write`
   and `says why a write of the coding models is refused`.
-- Rule 25b, in the same file: `follows the coding models of ai_gateway_updated`
+- Rule 25b, in `ai-gateways-page.test.tsx`:
+  `follows the coding models of ai_gateway_updated`
   and `says in the side panel that a model is a coding model`. In
   `ai-gateways-page.browser.test.tsx`:
   `keeps the coding controls of a gateway's models inside the narrowest screen`.
-- Rule 26, in the same file:
+- Rule 26, in `ai-gateways-page.test.tsx`:
   `shows the details of a model in a side panel`
   and `opens the panel from any cell of a model, and marks what the gateway does not say`.
 
