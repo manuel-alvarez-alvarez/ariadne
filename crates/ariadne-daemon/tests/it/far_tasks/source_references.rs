@@ -2222,6 +2222,15 @@ async fn the_start_of_a_far_explanation_reaches_the_worker_with_its_model() {
         |event| matches!(&event.event, DomainEvent::ExplanationUpdated(e) if e.id == kept.id),
     )
     .await;
+
+    // The word of the worker's agent on the pick reaches the source too.
+    let mut script = crate::common::acp::script();
+    script["reject_config_value"] = json!("explain-model");
+    l.p.far.agent.reprogram(script);
+    let refused = post_json(&uri, json!({"model": "stub:explain-model"}));
+    let refusal = l.p.local.error(refused, StatusCode::BAD_REQUEST).await;
+    let why = refusal.error.message;
+    assert!(why.contains("does not run the model"), "{why}");
 }
 
 /// The end of the explanation reaches the source with its steps, under the

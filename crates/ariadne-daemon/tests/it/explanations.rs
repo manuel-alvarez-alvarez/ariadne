@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
 use crate::common::{
-    Harness, QUIET, TIMEOUT, acp, delete, eventually, get, harness, next_event, post, post_json,
-    put_json, sh, test_pin,
+    Harness, QUIET, RUNS_OUT, TIMEOUT, acp, delete, eventually, get, harness, next_event, post,
+    post_json, put_json, sh, test_pin,
 };
 use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
@@ -19,6 +19,7 @@ use ariadne_api::SESSION_HEADER;
 use ariadne_api::explanations::{ExplanationDto, ExplanationStatus};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::{Actor, AttentionReason, Seat, SessionStatus, TaskStatus};
+use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::defaults::{
     EXPLAINER_SKILL, default_skill_document, skill_supplement, skill_text,
 };
@@ -447,56 +448,104 @@ async fn a_start_refuses_a_missing_model_and_what_the_host_cannot_run() {
     assert_eq!(t.cuts(), Vec::<PathBuf>::new());
 }
 
-/// The agent has the last word on its models. A pick it refuses, or answers
-/// with another value, ends the explanation with the reason before any turn,
-/// so nothing it would write is kept for the pick.
+/// The agent has the last word on its models. The start refuses a pick that
+/// the agent refuses, or answers with another value, and says why. The agent
+/// gets no turn, and no worktree and no kept explanation is left.
 #[tokio::test]
-async fn a_pick_the_agent_does_not_take_fails_the_explanation_and_says_why() {
+async fn a_start_refuses_a_pick_the_agent_does_not_take_and_says_why() {
     let t = Changed::on(harness().scheduler().await).await;
-    let refused = |key: &str, value: Value| {
-        let mut script = held(&t.h);
-        script[key] = value;
-        script
+    t.remove_worktree();
+    let start_high = || {
+        post_json(
+            &t.uri("explanations"),
+            json!({"model": PICKED, "effort": "high"}),
+        )
     };
-    for (script, told) in [
+    for (key, value, told) in [
         (
-            refused("reject_config_value", json!("explain-model")),
+            "reject_config_value",
+            json!("explain-model"),
             "the agent does not run the model `explain-model`",
         ),
         (
-            refused(
-                "settle_config_values",
-                json!({"explain-model": "old-model"}),
-            ),
+            "settle_config_values",
+            json!({"explain-model": "old-model"}),
             "kept model on `old-model`",
         ),
         (
-            refused("reject_config_value", json!("high")),
+            "reject_config_value",
+            json!("high"),
             "the agent does not run the effort `high`",
         ),
     ] {
+        let mut script = held(&t.h);
+        script[key] = value;
         t.h.agent.reprogram(script);
-        let request = post_json(
-            &t.uri("explanations"),
-            json!({"model": PICKED, "effort": "high"}),
+        let refusal = t.h.error(start_high(), StatusCode::BAD_REQUEST).await;
+        assert!(
+            refusal.error.message.contains(told),
+            "{}",
+            refusal.error.message
         );
-        let explanation: ExplanationDto = t.h.json(request, StatusCode::ACCEPTED).await;
-        let why = failed(&t.h, &t.uri("explanation")).await;
-        assert!(why.contains(told), "{why}");
-        assert_eq!(t.newest().await.id, explanation.id);
-        let session = t.h.store.get_session(&explanation.session_id).await;
-        let session = session.unwrap();
+        let stored = t.newest().await;
+        assert_eq!(stored.status, ExplanationStatus::Failed);
+        assert!(stored.error.unwrap().contains(told));
+        let session = t.h.store.get_session(&stored.session_id).await.unwrap();
         ended(&t.h, &session).await;
         assert_eq!(t.h.prompts_to(&session), Vec::<String>::new());
+        assert_eq!(t.cuts(), Vec::<PathBuf>::new());
     }
 
     // The same pick runs once the agent takes it: no failure is kept.
     t.h.agent.reprogram(held(&t.h));
-    let request = post_json(
-        &t.uri("explanations"),
-        json!({"model": PICKED, "effort": "high"}),
-    );
-    t.h.json::<Value>(request, StatusCode::ACCEPTED).await;
+    t.h.json::<Value>(start_high(), StatusCode::ACCEPTED).await;
+}
+
+/// An agent that dies while it opens its session is one that did not start.
+#[tokio::test]
+async fn a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why() {
+    let t = Changed::new().await;
+    let mut script = held(&t.h);
+    script["new_wait_for"] = json!(t.h.at("no-such-gate"));
+    t.h.agent.reprogram(script);
+    let refusal =
+        t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
+            .await;
+    let why = refusal.error.message;
+    assert!(why.starts_with("the explainer did not start: "), "{why}");
+    let stored = t.newest().await;
+    assert_eq!(stored.status, ExplanationStatus::Failed);
+    assert_eq!(stored.error, Some(why));
+}
+
+/// A start does not wait for the user to sign the agent in, nor longer than
+/// its limit for a slow agent: it answers that the explanation runs.
+#[tokio::test]
+async fn a_start_does_not_wait_for_a_login_or_past_its_limit() {
+    let t = Changed::new().await;
+    let mut script = held(&t.h);
+    script["auth_required_at"] = json!("session/new");
+    t.h.agent.reprogram(script);
+    t.h.json::<Value>(start(&t.uri("explanations")), StatusCode::ACCEPTED)
+        .await;
+
+    let slow = harness().timeouts(Timeouts {
+        explainer_setup: RUNS_OUT,
+        ..Timeouts::default()
+    });
+    let t = Changed::on(slow.scheduler().await).await;
+    let socket = t.h.at("gate");
+    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut script = held(&t.h);
+    script["new_wait_for"] = json!(socket);
+    script["reject_config_value"] = json!("explain-model");
+    t.h.agent.reprogram(script);
+    t.h.json::<Value>(start(&t.uri("explanations")), StatusCode::ACCEPTED)
+        .await;
+    // A refusal that comes after the answer fails the explanation.
+    drop(gate.accept().await.unwrap());
+    let why = failed(&t.h, &t.uri("explanation")).await;
+    assert!(why.contains("does not run the model"), "{why}");
 }
 
 /// End the running explanation `done`, and wait for its session to end.
@@ -595,8 +644,9 @@ async fn another_effort_or_another_head_is_another_explanation() {
     assert_eq!(moved.head_sha, sh(&t.worktree, "git rev-parse HEAD"));
 }
 
-/// Two starts of one change take turns: the second one, which arrives while
-/// the first still cuts its worktree, cuts none and starts nothing.
+/// Two starts of one change take turns: where the first one starts an
+/// explainer, the second, which arrives while the first still cuts its
+/// worktree, cuts none and starts nothing.
 #[tokio::test]
 async fn a_start_that_overlaps_another_waits_for_it_and_starts_nothing() {
     let t = Changed::new().await;

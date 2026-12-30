@@ -327,6 +327,9 @@ impl Drop for RelayProcess {
 
 struct Inner {
     places: Option<Places>,
+    /// Who waits on the setup of a launch, by Ariadne session id
+    /// ([`AcpRuntime::follow_setup`]).
+    setups: Mutex<HashMap<String, oneshot::Sender<Setup>>>,
     store: Store,
     timeouts: Timeouts,
     /// Where the agents write the transcripts a launch reads its usage from.
@@ -992,6 +995,17 @@ struct RunningAgent {
     ended: Reaped,
 }
 
+/// How the setup of a launch went, for who follows it
+/// ([`AcpRuntime::follow_setup`]).
+pub(crate) enum Setup {
+    /// The agent runs what it was asked to, or waits for the user to sign in.
+    Ready,
+    /// The agent does not take the model or the effort, for this reason.
+    PinRefused(String),
+    /// The agent ended before it was ready.
+    Ended,
+}
+
 /// What waits for the driver to be between turns, in order, ahead of the
 /// next prompt.
 enum Change {
@@ -1128,6 +1142,7 @@ impl AcpRuntime {
                 running: Mutex::new(HashMap::new()),
                 user_resumed: Mutex::default(),
                 held_kills: Mutex::default(),
+                setups: Mutex::default(),
                 gateways: Mutex::default(),
                 ending: Mutex::new(HashMap::new()),
                 branches: Mutex::default(),
@@ -1495,6 +1510,30 @@ impl AcpRuntime {
             };
             let _ = tokio::time::timeout(grace, stopped).await;
         })
+    }
+
+    pub(crate) fn timeouts(&self) -> &Timeouts {
+        &self.inner.timeouts
+    }
+
+    /// Follow the setup of the session's next launch, asked for before it. The
+    /// receiver answers once, and errs where the launch starts no agent.
+    pub(crate) fn follow_setup(&self, session_id: &str) -> oneshot::Receiver<Setup> {
+        let (follower, setup) = oneshot::channel();
+        self.setups().insert(session_id.to_string(), follower);
+        setup
+    }
+
+    /// Tell who follows the setup of the session how it went. Only the first
+    /// report of a launch counts.
+    pub(crate) fn report_setup(&self, session_id: &str, setup: Setup) {
+        if let Some(follower) = self.setups().remove(session_id) {
+            let _ = follower.send(setup);
+        }
+    }
+
+    fn setups(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Setup>>> {
+        self.inner.setups.lock().expect("launch setups lock")
     }
 
     /// Mark the session as one whose kill waits on its turn. False where a
@@ -3362,6 +3401,7 @@ impl AcpRuntime {
                     .await;
             }
         }
+        self.report_setup(&launch.session_id, Setup::Ended);
         turn.lock().await.available_commands = None;
         // A question still open has nobody left to answer it.
         for question in questions.drain() {
@@ -4129,6 +4169,8 @@ impl Rpc {
         let login =
             serde_json::to_value(self.login_methods.as_ref()).expect("login methods are JSON");
         let mut publish_methods = true;
+        // The user has to act, and nobody else can wait for that.
+        sink.runtime.report_setup(&sink.session_id, Setup::Ready);
         loop {
             let (reply, answer) = oneshot::channel();
             *self.outbound.login.lock().expect("ACP login lock") = Some(LoginWait {
@@ -5686,6 +5728,9 @@ async fn run_protocol(
     }
 
     rpc.sink
+        .runtime
+        .report_setup(&rpc.sink.session_id, Setup::Ready);
+    rpc.sink
         .emit("session_start", json!({"session_id": session_id}))
         .await;
     if let Some(prompt) = config.initial_prompt.as_deref() {
@@ -6322,7 +6367,12 @@ async fn pin_launch(
     if required {
         // A new error: the driver reports a protocol error in the agent's
         // words alone, which name neither the option nor the value.
-        bail!("the agent does not run the {label} `{value}`: {error:#}");
+        let why = format!("the agent does not run the {label} `{value}`: {error:#}");
+        let why = rpc.sink.without_key(why);
+        rpc.sink
+            .runtime
+            .report_setup(&rpc.sink.session_id, Setup::PinRefused(why.clone()));
+        bail!(why);
     }
     let running = find_config_option(&options, categories, names)
         .and_then(current_value)

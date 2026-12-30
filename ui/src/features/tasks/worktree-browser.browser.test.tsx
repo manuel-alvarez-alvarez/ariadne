@@ -278,14 +278,21 @@ const NARROWEST = 24 * 16 - 33
 /** The inspector as it opens the first time. */
 const DEFAULT = 576 - 33
 
-/** From the narrowest inspector to past the widest toolbar. */
+/**
+ * The width from which the toolbar is one row: 28rem. Before the explanation
+ * had one control, a change of one file had one row from 465 px, and one with
+ * no changes from 454 px. So no change has more rows than it had.
+ */
+const ONE_ROW = 448
+/** From the narrowest inspector to past the widest toolbar, and each side of a wrap. */
 const WIDTHS = [
   ...Array.from({ length: 26 }, (_, index) => NARROWEST + index * 16),
+  ONE_ROW - 1,
+  ONE_ROW,
   450,
+  ...Array.from({ length: 8 }, (_, index) => 465 + index),
   DEFAULT,
 ].sort((one, other) => one - other)
-/** The width from which the toolbar is one row: 29.5rem. */
-const ONE_ROW = 472
 
 const never = () => new Promise<never>(() => {})
 const RUNNING = { status: "running", steps: [] }
@@ -333,11 +340,24 @@ const STATES: {
   },
 ]
 
-it.each(STATES.flatMap((each) => [false, true].map((expanded) => ({ ...each, expanded }))))(
-  "gives $state explanation no row and no pane at any width, with expanded $expanded",
-  async ({ says, change, next = 0, notice = false, expanded }) => {
+const PLACES = [
+  { files: 1, expanded: false },
+  { files: 2, expanded: false },
+  { files: 1, expanded: true },
+] as const
+
+it.each(STATES.flatMap((each) => PLACES.map((place) => ({ ...each, ...place }))))(
+  "gives $state explanation no row and no pane at any width, with files $files and expanded $expanded",
+  async ({ says, change, next = 0, notice = false, files: count, expanded }) => {
     const steps = Array.from({ length: 12 }, (_, index) => aStep(`Card ${index + 1}`, index + 1))
-    mount({ explained: true, files: 2, steps, comments: async () => [], width: DEFAULT, ...change })
+    mount({
+      explained: true,
+      files: count,
+      steps,
+      comments: async () => [],
+      width: DEFAULT,
+      ...change,
+    })
     if (expanded) {
       const lift = await screen.findByRole("button", { name: "Expand the diff" })
       await expect.poll(() => (lift as HTMLButtonElement).disabled).toBe(false)

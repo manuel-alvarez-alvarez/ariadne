@@ -43,7 +43,9 @@ comments, which an explanation never writes.
    A start on a kept key answers `200` in place of that (rule 23).
 2. One explanation runs for a subject at a time. A start while one runs answers `409`, on a kept key too.
    Two starts of one subject take turns, from the read of what is kept to the row of the new session.
-   So the second of two that overlap finds what the first one started. It cuts no worktree and starts no session.
+   The second of two that overlap reads what the first one left. It answers `409` where an explanation runs, and
+   `200` where its key holds a `done` one. In both cases it cuts no worktree and starts no session.
+   In every other case, such as a first start that failed, it goes on as a start of its own.
    An explanation that ended stays stored.
 3. Only the user starts an explanation. A call from a session answers `403`.
    For a task on another host, the source refuses the session before it sends the call.
@@ -65,16 +67,21 @@ comments, which an explanation never writes.
    installed, or an effort that the model does not have. The answer has the reason. It is `422` for a body with
    no `model`, and `400` for every other refusal.
    The daemon hands an installed agent a model that its catalog does not list, as for any other pin (011).
-   The agent has the last word. Where it refuses the model or the effort, or settles on another value, the
-   explainer gets no turn, and the explanation is `failed` with the reason. The daemon does not fall back to
-   the agent's own model (021 rule 3). So a kept explanation always ran on the pick of its key.
+   The agent has the last word. A start waits until the agent took the model and the effort. Where it refuses
+   one, or settles on another value, the start answers `400` with the reason. The explainer gets no turn. Its
+   explanation is `failed` with that reason, and a worktree cut for it goes.
+   The daemon does not fall back to the agent's own model (021 rule 3). So a kept explanation always ran on the
+   pick of its key. The daemon sees no such answer for a model of an AI gateway, which must list the model (042).
+   A start does not wait for the user to sign the agent in, nor longer than 20 seconds. It then answers `202`,
+   and a refusal that comes later fails the explanation with its reason.
    The daemon reads no pin of a task or of a review.
 6. The start pins two commits: the head, and the merge base of the base and the head.
    The change of a task is the one of 012, "Task read routes" rule 1.
    The change of a request is from its base to the `HEAD` of the worktree, or to its own head for a cut (rule 4).
    The base of a request is the one of its diff read, with the shared fetch (026 rule 27).
    A later commit moves neither.
-7. A start whose agent does not start answers `409`. Its explanation is `failed`, with the reason.
+7. A start whose agent does not start, or ends before it is ready, answers `409`.
+   Its explanation is `failed`, with the reason.
 
 ### The explainer
 
@@ -190,7 +197,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `a_task_with_nobody_on_its_first_column_is_explained`.
   Rule 5, the refusals: `a_start_refuses_a_missing_model_and_what_the_host_cannot_run`.
   Rules 5 and 24, a pick that the agent does not take:
-  `a_pick_the_agent_does_not_take_fails_the_explanation_and_says_why`.
+  `a_start_refuses_a_pick_the_agent_does_not_take_and_says_why`.
+  Rule 5, the limit of the wait: `a_start_does_not_wait_for_a_login_or_past_its_limit`.
   Rule 4, a task with no change: `a_task_with_no_change_starts_nothing`.
   Rules 4, 5, 6, 10 and 18, a request of a task with no worktree: `a_request_with_no_worktree_is_explained_in_one_cut_at_its_head`.
   Rules 4, 5 and 18, a request whose review stopped:
@@ -201,7 +209,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
   `a_request_with_no_common_commit_is_not_explained`.
   Rule 4, a request whose head cannot be fetched or cut: `a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none`.
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
-- Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`.
+- Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`,
+  `a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why`.
 - Rule 9, the skill: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`,
   `an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it`,
   `crates/ariadne-store/src/defaults.rs::a_supplement_is_picked_by_its_skill_and_its_seat`.

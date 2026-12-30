@@ -11371,7 +11371,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
             };
-            /** @description an empty model, or a model or an effort the host cannot run */
+            /** @description an empty model, or a model or an effort the host or its agent cannot run */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11390,7 +11390,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, or no worktree can be cut */
+            /** @description one runs already, no worktree can be cut, or the agent does not start */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13632,7 +13632,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
             };
-            /** @description an empty model, or a model or an effort the host cannot run */
+            /** @description an empty model, or a model or an effort the host or its agent cannot run */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13651,7 +13651,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, there is no change, its range is not known, or no worktree can be cut */
+            /** @description one runs already, there is no change, its range is not known, no worktree can be cut, or the agent does not start */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -93,13 +93,14 @@ on the same model and effort, it shows the kept one and starts no session. To
 get another one, click **Explain with another model** in the list of the steps.
 If new commits change the head, the control shows that the explanation is
 outdated and offers to explain again. If the agent refuses the model or the
-effort, the explanation fails and shows the reason. It does not run on another
-model.
+effort, the start fails and shows the reason. The explanation does not run on
+another model.
 
 To change how explanations are written, edit the skill `explainer` with
 `ariadne skill set` or on the Skills screen. The next start loads your text.
-If you had a skill of your own called `explainer`, Ariadne renames it to
-`explainer-custom`. Your tasks and workflows then use that name.
+If you had a skill of your own called `explainer`, Ariadne moves it to the
+first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
+tasks and workflows then use that name, and `ariadne skill ls` lists it.
 [Spec 044](../specs/044-explanations.md) has the rules.
 
 ## Sessions and attention

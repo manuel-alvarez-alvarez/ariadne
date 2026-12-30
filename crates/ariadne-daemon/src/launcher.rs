@@ -18,11 +18,12 @@ use ariadne_store::{
     TaskFilter,
 };
 
-use crate::acp::{AcpLaunch, AcpRuntime};
+use crate::acp::{AcpLaunch, AcpRuntime, Setup};
 use crate::acp_discovery::AgentRegistry;
 use crate::agents::{
     SpawnCtx, SpawnPlan, handoff_text, link_skills, plan_resume, plan_spawn, prompts,
 };
+use crate::attention;
 use crate::branch::BranchWatchers;
 use crate::config::Config;
 use crate::gitwt::GitManager;
@@ -2443,10 +2444,12 @@ impl Launcher {
         &self,
         new: NewExplanation,
         briefing: String,
-    ) -> Result<Explanation> {
+    ) -> Result<StartedExplainer> {
         let worktree = PathBuf::from(&new.worktree_path);
         let (explanation, session) = self.store.start_explanation(new).await?;
+        let setup = self.acp.follow_setup(&session.id);
         if let Err(e) = self.spawn(&session, worktree, briefing).await {
+            self.acp.report_setup(&session.id, Setup::Ended);
             let why = format!("the explainer did not start: {e:#}");
             self.store.fail_explanation(&explanation.id, &why).await?;
             self.store
@@ -2454,10 +2457,37 @@ impl Launcher {
                 .await?;
             return Err(e);
         }
-        self.store
-            .get_explanation(&explanation.id)
-            .await
-            .map_err(Into::into)
+        Ok(StartedExplainer {
+            explanation,
+            session,
+            setup,
+        })
+    }
+
+    /// Wait until the agent of a started explainer took the picked model and
+    /// effort. An agent that refuses the pick, or that ends before it is
+    /// ready, fails the explanation and is the error, with the reason. One
+    /// that waits for a login, or is slow, is answered for as started.
+    pub(crate) async fn explainer_ready(&self, started: StartedExplainer) -> Result<Explanation> {
+        let StartedExplainer {
+            explanation,
+            session,
+            setup,
+        } = started;
+        let refused = match tokio::time::timeout(self.acp.timeouts().explainer_setup, setup).await {
+            Err(_) | Ok(Ok(Setup::Ready)) => None,
+            Ok(Ok(Setup::PinRefused(why))) => Some(anyhow::Error::new(PinRefused(why))),
+            Ok(Ok(Setup::Ended) | Err(_)) => {
+                let error = attention::last_session_error(&self.store, &session.id).await?;
+                let why = error.unwrap_or_else(|| "it ended before it was ready".into());
+                Some(anyhow!("the explainer did not start: {why}"))
+            }
+        };
+        if let Some(refused) = refused {
+            self.end_explainer(&session, &refused.to_string()).await?;
+            return Err(refused);
+        }
+        Ok(self.store.get_explanation(&explanation.id).await?)
     }
 
     /// Cut a detached worktree at `head` for an explanation of a change that
@@ -2560,6 +2590,25 @@ const EXPLANATION_CUT_PREFIX: &str = "explain-";
 /// Remove a worktree cut for an explanation. Git runs inside it, which needs
 /// no repository row. Where Git cannot, as with its repository gone from
 /// disk, the directory goes alone. A failure waits for the next start.
+/// An explainer whose agent is on its way up ([`Launcher::explainer_ready`]).
+pub(crate) struct StartedExplainer {
+    explanation: Explanation,
+    session: AgentSession,
+    setup: tokio::sync::oneshot::Receiver<Setup>,
+}
+
+/// The agent does not run the model or the effort of a start, for this reason.
+#[derive(Debug)]
+pub(crate) struct PinRefused(String);
+
+impl std::fmt::Display for PinRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PinRefused {}
+
 async fn remove_cut(git: &GitManager, worktree: &Path) {
     if !worktree.exists() {
         return;

@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use tokio::sync::OwnedMutexGuard;
 
 use ariadne_api::browse::DiffQuery;
 use ariadne_api::explanations::{
@@ -26,6 +27,7 @@ use super::pull_requests::{change_base, held_base, proven_base, read_held, reada
 use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
 use crate::keyed_lock::KeyedLocks;
+use crate::launcher::PinRefused;
 
 /// Held over a start, from the read of what is kept to the row of the new
 /// session.
@@ -40,10 +42,10 @@ static STARTS: LazyLock<KeyedLocks<ExplanationSubject>> = LazyLock::new(KeyedLoc
     request_body = StartExplanationRequest,
     responses((status = 200, body = ExplanationDto, description = "a kept explanation of the same change, model and effort"),
         (status = 202, body = ExplanationDto, description = "the explainer started"),
-        (status = 400, description = "an empty model, or a model or an effort the host cannot run"),
+        (status = 400, description = "an empty model, or a model or an effort the host or its agent cannot run"),
         (status = 422, description = "a body with no model"),
         (status = 403), (status = 404),
-        (status = 409, description = "one runs already, there is no change, its range is not known, or no worktree can be cut")))]
+        (status = 409, description = "one runs already, there is no change, its range is not known, no worktree can be cut, or the agent does not start")))]
 pub(super) async fn start_of_task(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -90,10 +92,10 @@ pub(super) async fn start_of_task(
     request_body = StartExplanationRequest,
     responses((status = 200, body = ExplanationDto, description = "a kept explanation of the same change, model and effort"),
         (status = 202, body = ExplanationDto, description = "the explainer started"),
-        (status = 400, description = "an empty model, or a model or an effort the host cannot run"),
+        (status = 400, description = "an empty model, or a model or an effort the host or its agent cannot run"),
         (status = 422, description = "a body with no model"),
         (status = 403), (status = 404),
-        (status = 409, description = "one runs already, or no worktree can be cut"), (status = 502)))]
+        (status = 409, description = "one runs already, no worktree can be cut, or the agent does not start"), (status = 502)))]
 pub(super) async fn start_of_pull_request(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -292,8 +294,8 @@ fn no_cut(e: anyhow::Error) -> ApiError {
 /// of the change: the explanation's own, which no task or request row names.
 /// A start that fails leaves no cut.
 ///
-/// Starts of one subject take turns, so the second of two finds what the
-/// first one started and cuts nothing.
+/// Starts of one subject take turns, so where the first of two starts an
+/// explainer, the second finds it running and cuts nothing.
 async fn start(
     state: &AppState,
     subject: ExplanationSubject,
@@ -309,7 +311,7 @@ async fn start(
         .merge_base(&change.dir, &change.base, &change.head)
         .await
         .unwrap_or_else(|| EMPTY_TREE.to_string());
-    let _turn = STARTS.lock(subject.clone()).await;
+    let turn = STARTS.lock(subject.clone()).await;
     if let Some(kept) = state
         .store
         .ask_kept_explanation(&subject, &pin, &base_sha, &change.head)
@@ -330,13 +332,13 @@ async fn start(
             .cut_explanation_worktree(&change.dir, &change.head)
             .await
             .map_err(no_cut)?;
-        let started = start_in(state, new(&cut), title, about).await;
+        let started = start_in(state, new(&cut), title, about, turn).await;
         if started.is_err() {
             state.launcher.remove_explanation_cut(&cut).await;
         }
         return started;
     };
-    start_in(state, new(&worktree), title, about).await
+    start_in(state, new(&worktree), title, about, turn).await
 }
 
 async fn start_in(
@@ -344,6 +346,7 @@ async fn start_in(
     new: NewExplanation,
     title: &str,
     about: &str,
+    turn: OwnedMutexGuard<()>,
 ) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
     let briefing = prompts::explainer_briefing(
         title,
@@ -352,14 +355,24 @@ async fn start_in(
         &new.base_sha,
         &new.head_sha,
     );
-    let explanation = state
+    let not_started = |e: anyhow::Error| match e.downcast::<StoreError>() {
+        Ok(store) => store.into(),
+        Err(other) if other.is::<PinRefused>() => ApiError::bad_request(other.to_string()),
+        Err(other) => ApiError::conflict(format!("{other:#}")),
+    };
+    let started = state
         .launcher
         .spawn_explainer(new, briefing)
         .await
-        .map_err(|e| match e.downcast::<StoreError>() {
-            Ok(store) => store.into(),
-            Err(other) => ApiError::conflict(format!("{other:#}")),
-        })?;
+        .map_err(not_started)?;
+    // The explanation is stored as running: another start is refused by that,
+    // and need not wait for this agent.
+    drop(turn);
+    let explanation = state
+        .launcher
+        .explainer_ready(started)
+        .await
+        .map_err(not_started)?;
     Ok((StatusCode::ACCEPTED, Json(explanation_dto(explanation))))
 }
 

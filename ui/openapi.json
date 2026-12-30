@@ -4524,12 +4524,12 @@
             }
           },
           "400": {
-            "description": "an empty model, or a model or an effort the host cannot run"
+            "description": "an empty model, or a model or an effort the host or its agent cannot run"
           },
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, or no worktree can be cut"
+            "description": "one runs already, no worktree can be cut, or the agent does not start"
           },
           "422": {
             "description": "a body with no model"
@@ -7179,12 +7179,12 @@
             }
           },
           "400": {
-            "description": "an empty model, or a model or an effort the host cannot run"
+            "description": "an empty model, or a model or an effort the host or its agent cannot run"
           },
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, there is no change, its range is not known, or no worktree can be cut"
+            "description": "one runs already, there is no change, its range is not known, no worktree can be cut, or the agent does not start"
           },
           "422": {
             "description": "a body with no model"

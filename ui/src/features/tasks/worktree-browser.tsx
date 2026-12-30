@@ -502,7 +502,7 @@ function Toolbar({
   // state of the control moves what is under the toolbar.
   return (
     <div data-testid="diff-toolbar" className="@container">
-      <div className="flex flex-col gap-2 @min-[29.5rem]:flex-row @min-[29.5rem]:items-center">
+      <div className="flex flex-col gap-2 @min-[28rem]:flex-row @min-[28rem]:items-center">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate text-sm text-muted-foreground">
             {none ? "No changes" : `${plural(count, "file")} changed`}
@@ -527,7 +527,7 @@ function Toolbar({
           </ButtonGroup>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {reading ? <Skeleton aria-label="Loading review comments" className="size-7" /> : null}
+          {reading ? <Skeleton aria-label="Loading review comments" className="size-5" /> : null}
           {explain}
           <Tooltip>
             <TooltipTrigger
