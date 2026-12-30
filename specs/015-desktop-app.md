@@ -537,12 +537,14 @@ Out: the daemon endpoints themselves (012).
     A single pick advances, or sends immediately on the last step.
     Multi-select check rows use Next, or Send on the last step.
     An Other companion is a string field without choices, directly after its choice field,
-    named `<choice key>_custom`. Claude emits `question_N` and `question_N_custom`;
+    named `<choice key>_custom` or `<choice key>_other`.
+    Claude emits `question_N` and `question_N_custom`. Antigravity emits `qN` and `qN_other`.
     Codex and OpenCode emit no companion. A choice and its companion form one question.
     The companion appears as "Type your own answer…". Enter confirms typed text.
     A free-text question has one input. Other fields, including numbers, each occupy one step.
-    Picks remain in `content[key]`; typed text remains in `content[key_custom]`.
-    A custom single-select answer without a pick sends only `content[key_custom]`.
+    Picks remain in `content[key]`. Typed text remains in the companion key,
+    `content[key_custom]` or `content[key_other]`.
+    A custom single-select answer without a pick sends only the companion key.
     Skip omits the question and its companion. Dismiss posts `{"action":"decline"}`.
     Accept posts `{"action":"accept","content":{...}}` to
     `POST /v1/sessions/{id}/questions/{question_id}/answer`.
@@ -5651,6 +5653,11 @@ Stepper acceptance for rule 22f:
   `ui/src/features/sessions/console/form-stepper.test.tsx::opens an answered summary read-only with its picks marked`.
 - Attention-strip companions and recommendation:
   `ui/src/features/goals/attention-forms.test.tsx::answers one Claude question with its companion and Recommended badge in place`.
+- Antigravity `qN` and `qN_other` fields:
+  `ui/src/features/sessions/console/form-stepper.test.tsx::shows a choice and its _other field as one step and sends the typed text under its key`,
+  `::shows the _other text of a closed form in the line of its question`,
+  `ui/src/features/sessions/trajectory/question-message.test.tsx::draws an untitled _other field of an expanded form in its choice question`,
+  `ui/src/features/goals/attention-forms.test.tsx::answers one question with an _other companion with one click`.
 
 The desktop follows spec 040 rule 59 for step placement.
 `ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
