@@ -57,7 +57,7 @@ describe.each(SCREENS)("the %s screen", (name, Screen) => {
     renderOnRouter(Screen)
 
     expect((await screen.findByTestId("local-note")).textContent).toBe(
-      "This screen shows and writes the settings of local, whichever host the picker has selected. Ariadne pushes them to the other hosts.",
+      "This screen reads and writes settings through the settings daemon, whichever host the picker selects. Ariadne pushes those settings to the other hosts.",
     )
     expect(screen.queryByRole("heading", { name: "Sync to other hosts" })).toBeNull()
     expect(screen.queryByRole("list", { name: "Sync" })).toBeNull()

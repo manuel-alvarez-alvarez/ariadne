@@ -534,7 +534,7 @@ function FilterSelect({
 /** What a host's copy of a model says that `local`'s does not. */
 function differenceLabel(difference: { rank: boolean; enabled: boolean }): string {
   const fields = [difference.rank ? "rank" : null, difference.enabled ? "available" : null]
-  return `${fields.filter(Boolean).join(" and ")} differs from local`
+  return `${fields.filter(Boolean).join(" and ")} differs from the settings daemon`
 }
 
 function ModelRow({

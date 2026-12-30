@@ -126,6 +126,9 @@ it("installs from the add agent dialog on local", async () => {
 
   await user().click(await screen.findByRole("button", { name: "Add agent" }))
   const dialog = await screen.findByRole("dialog")
+  expect(
+    within(dialog).getByText("Ariadne installs the agent on the settings daemon."),
+  ).toBeTruthy()
   const nobuild = await within(dialog).findByRole("button", { name: "Install nobuild" })
   expect((nobuild as HTMLButtonElement).disabled).toBe(true)
   expect(within(dialog).getByText("No build for this machine")).toBeDefined()

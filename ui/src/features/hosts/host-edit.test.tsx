@@ -253,6 +253,8 @@ it("removes a named host after a confirmation that says the far daemon keeps run
 
   await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
+  const title = within(dialog).getByRole("heading", { name: /^Remove box\s*\?$/ })
+  expect(within(title).getByRole("img", { name: "box" }).textContent).toBe("")
   expect(within(dialog).getByText(/daemon on it keeps running/)).toBeTruthy()
   expect(seen.some((one) => one.method === "DELETE")).toBe(false)
   await user.click(within(dialog).getByRole("button", { name: "Remove host" }))

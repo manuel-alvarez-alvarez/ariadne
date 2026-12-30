@@ -7,6 +7,7 @@ import type { ComponentProps } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { HostLabel } from "@/components/host-label"
 import { describeError } from "@/lib/format"
 import { useDeleteHost } from "./queries"
 
@@ -27,7 +28,15 @@ export function RemoveHostDialog({
       finalFocus={finalFocus}
       open={open}
       onClose={() => onOpenChange(false)}
-      title={`Remove ${name}?`}
+      title={
+        name ? (
+          <>
+            Remove <HostLabel host={name} />?
+          </>
+        ) : (
+          "Remove host?"
+        )
+      }
       description="Ariadne stops reading this host. The daemon on it keeps running."
       confirmLabel="Remove host"
       destructive

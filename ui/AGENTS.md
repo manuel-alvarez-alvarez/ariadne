@@ -535,7 +535,8 @@ Use `HostName` or `HostOption` wherever the name must also be visible, such as
 the Hosts table, host pickers, host selects and errors. Keep names as text in
 tooltips, accessible labels and toasts. Use `hostColor` (`lib/host-color.ts`)
 for the colour and the `--host-<name>` tokens in `index.css` to draw it.
-Load Lucide icons on demand. Open the picker to read the icon catalog.
+Load each Lucide icon on demand. The picker and the first custom icon share a
+lazy index of names and loaders.
 
 A row or a panel shows the icon only where `useRowsShowHost()` or
 `usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. Spec 015 rule 74

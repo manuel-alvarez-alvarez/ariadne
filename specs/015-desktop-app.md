@@ -876,7 +876,7 @@ Out: the daemon endpoints themselves (012).
     Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
-    model, and says "rank differs from local", "available differs from local"
+    model, and says "rank differs from the settings daemon", "available differs from the settings daemon"
     or both beside a host whose copy is not `local`'s yet. A model `local` does
     not list has no difference to show. A `host_updated` of `local`'s stream
     whose `sync.last_in_sync_at` moved reloads the models of that host, so the
@@ -1922,7 +1922,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 65. The skills, workflows, learned permissions, AI permission, agents and
     repositories screens write `local`, and the host picker does not change
     where they write. While a named host is listed, each says in one note that
-    it shows and writes the settings of `local`, and that Ariadne pushes them
+    it reads and writes settings through the settings daemon, and that Ariadne pushes them
     to the other hosts. No screen shows the sync state or a sync problem of a
     host: the header picker's drop down is the one place for both (rule 55).
     With only `local` listed, no screen shows the note. A skeleton stands for
@@ -2209,13 +2209,16 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `local`, or one of the eight colours by a stable hash of the name.
     A `host_updated` event updates the icon and colour wherever the host shows.
     The add and edit forms offer the full Lucide catalog with a search field.
-    Use default icon clears the override. Opening the picker loads the catalog.
-    Each selected icon loads on demand.
+    Use default icon clears the override. Opening the picker or drawing the
+    first custom icon loads the shared index of names and loaders. Each icon
+    loads on demand. The desktop console's status row also uses the host
+    icon, with the name in the fact's accessible label.
     (`ui/src/components/host-color.test.tsx::draws the configured icon and falls back to laptop or server`,
     `::repaints every place a host name is drawn when host_updated changes its colour`,
     `::draws the host name of each error, warning and message in its colour, and repaints it live`,
     `ui/src/components/host-icon.browser.test.tsx::fits an icon-only host label and aligns the icon beside a visible host name`,
     `::shows a searchable icon picker within the viewport and focuses its search`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the host icon inside the session details row`,
     `ui/src/features/hosts/host-edit.test.tsx::adds a host with name, address, colour and an Advanced remote socket, and shows its row through host_updated`,
     `::edits the colour and clears the icon of local`).
 

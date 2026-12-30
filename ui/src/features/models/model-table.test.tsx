@@ -130,7 +130,7 @@ it("names the host whose rank is not local's yet", () => {
     ],
   })
 
-  expect(screen.getByText("rank differs from local")).toBeDefined()
+  expect(screen.getByText("rank differs from the settings daemon")).toBeDefined()
 })
 
 it("shows Rank and Available as values and marks the current rank in the submenu", async () => {

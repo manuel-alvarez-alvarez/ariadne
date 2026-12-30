@@ -183,7 +183,19 @@ export function NewDialog({
   }, [kind])
 
   const written = description.trim() !== ""
-  const reason = [...(written ? [] : ["Write a description."]), ...form.problems].join(" ")
+  const unavailableHost = form.hostDown === null ? null : form.host
+  const reason =
+    !written || unavailableHost !== null || form.problems.length > 0 ? (
+      <>
+        {written ? null : "Write a description. "}
+        {unavailableHost !== null ? (
+          <>
+            <HostName host={unavailableHost} /> cannot be reached: {form.hostDown}.{" "}
+          </>
+        ) : null}
+        {form.problems.join(" ")}
+      </>
+    ) : null
 
   async function create() {
     // The chord submits past a disabled button.
@@ -264,7 +276,7 @@ export function NewDialog({
         submitLabel={`Create ${word}`}
         pending={pending}
         submitDisabled={!form.ready}
-        disabledReason={reason || null}
+        disabledReason={reason}
         onKeyDown={submitOnChord}
       >
         <Tabs value={kind} onValueChange={(next) => pickKind(next as NewKind)} ref={switchRef}>

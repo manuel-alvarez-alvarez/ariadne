@@ -5,6 +5,7 @@
 
 import type { ComponentProps } from "react"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { HostLabel } from "@/components/host-label"
 import { useDiscardSetup } from "./queries"
 
 export function DiscardSetupDialog({
@@ -26,7 +27,15 @@ export function DiscardSetupDialog({
         discard.reset()
         onClose()
       }}
-      title={`Discard the setup of ${name ?? ""}?`}
+      title={
+        name ? (
+          <>
+            Discard the setup of <HostLabel host={name} />?
+          </>
+        ) : (
+          "Discard setup?"
+        )
+      }
       description="Ariadne forgets this setup, and a new setup starts from its first step. Files on the remote machine stay."
       confirmLabel="Discard setup"
       destructive

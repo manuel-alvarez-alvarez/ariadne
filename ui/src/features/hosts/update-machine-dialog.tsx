@@ -21,6 +21,7 @@ import { api, LOCAL_HOST, unwrap } from "@/api/client"
 import { qk } from "@/api/query-keys"
 import type { components } from "@/api/schema"
 import { FormDialog, FormDialogBody, FormDialogContent } from "@/components/form-dialog"
+import { HostLabel } from "@/components/host-label"
 import { acpAgentsQueryOptions } from "../agents/queries"
 import { agentName, EMPTY_DRAFT, type MachineDraft, sourceOf } from "./machine-setup"
 import { Advanced, CheckLine, Section, TextField } from "./machine-setup-steps"
@@ -118,7 +119,11 @@ function UpdateFlow({
       <FormDialogContent
         finalFocus={finalFocus}
         className="sm:max-w-2xl"
-        title={`Update ${name}`}
+        title={
+          <>
+            Update <HostLabel host={name} />
+          </>
+        }
         description={
           phase === "select"
             ? "The update waits for running tasks on the machine, then updates what you select."

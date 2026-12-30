@@ -41,7 +41,7 @@ export function ConfirmDialog({
 }: {
   open: boolean
   onClose: () => void
-  title: string
+  title: ReactNode
   /** What the action does, in the dialog's own description slot. */
   description: ReactNode
   /** Anything the dialog needs below the description — a field, an explanation. */

@@ -16,8 +16,8 @@ export function LocalNote() {
   if (hosts.every((host) => host.name === LOCAL_HOST)) return null
   return (
     <p className="text-xs text-muted-foreground" data-testid="local-note">
-      This screen shows and writes the settings of <span className="font-mono">local</span>,
-      whichever host the picker has selected. Ariadne pushes them to the other hosts.
+      This screen reads and writes settings through the settings daemon, whichever host the picker
+      selects. Ariadne pushes those settings to the other hosts.
     </p>
   )
 }
