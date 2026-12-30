@@ -30,6 +30,7 @@ pub mod gitwt;
 pub mod host_load;
 pub mod hosts;
 pub mod http;
+mod keyed_lock;
 pub mod launcher;
 pub(crate) mod learned_key;
 pub mod link;

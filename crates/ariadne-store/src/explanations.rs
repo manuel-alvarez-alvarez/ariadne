@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// What an explanation is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExplanationSubject {
     Task(String),
     PullRequest(String),

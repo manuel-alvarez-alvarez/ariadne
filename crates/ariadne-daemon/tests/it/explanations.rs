@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
 use crate::common::{
-    Harness, TIMEOUT, acp, delete, eventually, get, harness, next_event, post, post_json, put_json,
-    sh, test_pin,
+    Harness, QUIET, TIMEOUT, acp, delete, eventually, get, harness, next_event, post, post_json,
+    put_json, sh, test_pin,
 };
 use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
@@ -431,7 +431,11 @@ async fn a_start_refuses_a_missing_model_and_what_the_host_cannot_run() {
             ),
         ] {
             let (status, answer) = t.h.send(post_json(&uri, body.clone())).await;
-            assert!(status.is_client_error(), "{body}: {status}");
+            let expected = match body.get("model") {
+                Some(_) => StatusCode::BAD_REQUEST,
+                None => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            assert_eq!(status, expected, "{body}");
             let answer = String::from_utf8(answer).unwrap();
             assert!(answer.contains(why), "{body}: {answer}");
         }
@@ -441,6 +445,58 @@ async fn a_start_refuses_a_missing_model_and_what_the_host_cannot_run() {
     t.h.error(get(&t.uri("explanation")), StatusCode::NOT_FOUND)
         .await;
     assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+}
+
+/// The agent has the last word on its models. A pick it refuses, or answers
+/// with another value, ends the explanation with the reason before any turn,
+/// so nothing it would write is kept for the pick.
+#[tokio::test]
+async fn a_pick_the_agent_does_not_take_fails_the_explanation_and_says_why() {
+    let t = Changed::on(harness().scheduler().await).await;
+    let refused = |key: &str, value: Value| {
+        let mut script = held(&t.h);
+        script[key] = value;
+        script
+    };
+    for (script, told) in [
+        (
+            refused("reject_config_value", json!("explain-model")),
+            "the agent does not run the model `explain-model`",
+        ),
+        (
+            refused(
+                "settle_config_values",
+                json!({"explain-model": "old-model"}),
+            ),
+            "kept model on `old-model`",
+        ),
+        (
+            refused("reject_config_value", json!("high")),
+            "the agent does not run the effort `high`",
+        ),
+    ] {
+        t.h.agent.reprogram(script);
+        let request = post_json(
+            &t.uri("explanations"),
+            json!({"model": PICKED, "effort": "high"}),
+        );
+        let explanation: ExplanationDto = t.h.json(request, StatusCode::ACCEPTED).await;
+        let why = failed(&t.h, &t.uri("explanation")).await;
+        assert!(why.contains(told), "{why}");
+        assert_eq!(t.newest().await.id, explanation.id);
+        let session = t.h.store.get_session(&explanation.session_id).await;
+        let session = session.unwrap();
+        ended(&t.h, &session).await;
+        assert_eq!(t.h.prompts_to(&session), Vec::<String>::new());
+    }
+
+    // The same pick runs once the agent takes it: no failure is kept.
+    t.h.agent.reprogram(held(&t.h));
+    let request = post_json(
+        &t.uri("explanations"),
+        json!({"model": PICKED, "effort": "high"}),
+    );
+    t.h.json::<Value>(request, StatusCode::ACCEPTED).await;
 }
 
 /// End the running explanation `done`, and wait for its session to end.
@@ -537,6 +593,51 @@ async fn another_effort_or_another_head_is_another_explanation() {
     let (moved, _) = t.explained().await;
     assert_ne!(moved.id, kept.id);
     assert_eq!(moved.head_sha, sh(&t.worktree, "git rev-parse HEAD"));
+}
+
+/// Two starts of one change take turns: the second one, which arrives while
+/// the first still cuts its worktree, cuts none and starts nothing.
+#[tokio::test]
+async fn a_start_that_overlaps_another_waits_for_it_and_starts_nothing() {
+    let t = Changed::new().await;
+    t.remove_worktree();
+    let (cuts, go) = (t.h.at("cuts"), t.h.at("go"));
+    // The hook of a cut waits for `go`, and ends with the test that runs it.
+    let hook = format!(
+        "#!/bin/sh\necho cut >> '{}'\nwhile [ ! -e '{}' ] && kill -0 {}; do sleep 0.01; done\n",
+        cuts.display(),
+        go.display(),
+        std::process::id(),
+    );
+    let hooks = t.h.at("repo").join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("post-checkout"), hook).unwrap();
+    sh(&hooks, "chmod +x post-checkout");
+    let cut = || std::fs::read_to_string(&cuts).unwrap_or_default();
+
+    let uri = t.uri("explanations");
+    let first = t.h.send(start(&uri));
+    let second = async {
+        eventually(TIMEOUT, "the first start to cut", async || {
+            !cut().is_empty()
+        })
+        .await;
+        let second = t.h.send(start(&uri));
+        tokio::pin!(second);
+        assert!(
+            tokio::time::timeout(QUIET, &mut second).await.is_err(),
+            "the second start waits for the first"
+        );
+        std::fs::write(&go, "").unwrap();
+        second.await
+    };
+    let ((first, _), (second, why)) = tokio::join!(first, second);
+    assert_eq!(first, StatusCode::ACCEPTED);
+    assert_eq!(second, StatusCode::CONFLICT);
+    let why = String::from_utf8(why).unwrap();
+    assert!(why.contains("running already"), "{why}");
+    assert_eq!(cut(), "cut\n", "one worktree was cut");
+    assert_eq!(explainers(&t).await, 1);
 }
 
 #[tokio::test]

@@ -126,6 +126,9 @@ it leaves nothing to delete.
    id is still offered beside the bare one, the bare one is a smaller context
    window, and a pin settled there falls back the same way
    (`::a_pin_settled_on_the_bare_id_beside_the_hinted_one_falls_back`).
+   An explainer has no such fallback: a launch pin that does not land ends its
+   launch with the reason, before the first prompt (044 rule 5;
+   `explanations.rs::a_pick_the_agent_does_not_take_fails_the_explanation_and_says_why`).
    A same-agent switch also calls `session/set_config_option` on the live
    conversation, after its running turn and before queued prompts
    (`switch.rs::a_same_agent_switch_keeps_the_row_and_conversation`,

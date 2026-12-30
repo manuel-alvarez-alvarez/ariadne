@@ -32,9 +32,10 @@ export interface WorktreeStub {
   explanation?: ExplanationDto
   /**
    * What `POST …/explanations` answers: the explanation, with `200` for a kept
-   * one and `202` for a running one, or the daemon's `409` in these words.
+   * one and `202` for a running one, or the daemon's `409` in these words. A
+   * promise holds the answer back.
    */
-  start?: ExplanationDto | string
+  start?: ExplanationDto | string | Promise<ExplanationDto>
   /** The path and the body of each `POST …/explanations`. */
   posted: { path: string; body: unknown }[]
   /** What `GET /v1/models` answers, under each host. */
@@ -118,9 +119,10 @@ export function stubWorktree(
     }
     if (url.pathname === `${prefix}/explanations`) {
       stub.posted.push({ path: url.pathname, body: await (input as Request).json() })
-      return typeof stub.start === "object"
-        ? jsonResponse(stub.start, stub.start.status === "running" ? 202 : 200)
-        : errorResponse(409, "conflict", stub.start ?? "no start was stubbed")
+      const start = await stub.start
+      return typeof start === "object"
+        ? jsonResponse(start, start.status === "running" ? 202 : 200)
+        : errorResponse(409, "conflict", start ?? "no start was stubbed")
     }
     stub.seen.push(url)
     if (stub.refuse) {

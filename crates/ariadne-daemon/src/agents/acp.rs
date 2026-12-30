@@ -15,6 +15,7 @@
 //! - Resume: `session/resume`, with `session/load` as the protocol fallback
 
 use anyhow::{Context, Result};
+use ariadne_core::Seat;
 use ariadne_core::acp::{self, EnvVariable, LaunchConfig, McpServer};
 
 use super::{SpawnCtx, SpawnPlan, base_env};
@@ -58,6 +59,7 @@ fn plan(
                 .collect(),
         }],
         plan_mode: ctx.plan_mode,
+        pin_required: ctx.seat == Seat::Explainer,
     };
     write_config(ctx, &config)?;
     Ok(SpawnPlan {

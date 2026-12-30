@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -24,6 +25,11 @@ use super::pins;
 use super::pull_requests::{change_base, held_base, proven_base, read_held, readable_head};
 use crate::agents::prompts;
 use crate::gitwt::{EMPTY_TREE, path_bytes};
+use crate::keyed_lock::KeyedLocks;
+
+/// Held over a start, from the read of what is kept to the row of the new
+/// session.
+static STARTS: LazyLock<KeyedLocks<ExplanationSubject>> = LazyLock::new(KeyedLocks::default);
 
 /// Start an explanation of the task's change: a fresh explainer session in
 /// the task's worktree, or in one cut at the head of the change, on the model
@@ -34,7 +40,8 @@ use crate::gitwt::{EMPTY_TREE, path_bytes};
     request_body = StartExplanationRequest,
     responses((status = 200, body = ExplanationDto, description = "a kept explanation of the same change, model and effort"),
         (status = 202, body = ExplanationDto, description = "the explainer started"),
-        (status = 400, description = "no model, or a model or an effort the host cannot run"),
+        (status = 400, description = "an empty model, or a model or an effort the host cannot run"),
+        (status = 422, description = "a body with no model"),
         (status = 403), (status = 404),
         (status = 409, description = "one runs already, there is no change, its range is not known, or no worktree can be cut")))]
 pub(super) async fn start_of_task(
@@ -83,7 +90,8 @@ pub(super) async fn start_of_task(
     request_body = StartExplanationRequest,
     responses((status = 200, body = ExplanationDto, description = "a kept explanation of the same change, model and effort"),
         (status = 202, body = ExplanationDto, description = "the explainer started"),
-        (status = 400, description = "no model, or a model or an effort the host cannot run"),
+        (status = 400, description = "an empty model, or a model or an effort the host cannot run"),
+        (status = 422, description = "a body with no model"),
         (status = 403), (status = 404),
         (status = 409, description = "one runs already, or no worktree can be cut"), (status = 502)))]
 pub(super) async fn start_of_pull_request(
@@ -283,6 +291,9 @@ fn no_cut(e: anyhow::Error) -> ApiError {
 /// explainer in `worktree`, or, with none, in one cut at the head
 /// of the change: the explanation's own, which no task or request row names.
 /// A start that fails leaves no cut.
+///
+/// Starts of one subject take turns, so the second of two finds what the
+/// first one started and cuts nothing.
 async fn start(
     state: &AppState,
     subject: ExplanationSubject,
@@ -298,6 +309,7 @@ async fn start(
         .merge_base(&change.dir, &change.base, &change.head)
         .await
         .unwrap_or_else(|| EMPTY_TREE.to_string());
+    let _turn = STARTS.lock(subject.clone()).await;
     if let Some(kept) = state
         .store
         .ask_kept_explanation(&subject, &pin, &base_sha, &change.head)

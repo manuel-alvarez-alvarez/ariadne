@@ -3646,7 +3646,8 @@ content blocks that are not text.
        it is disabled. A refused start shows the daemon's sentence in the
        popover and keeps the pick.
      - The app keeps the model and the effort of the last start that the
-       daemon took, across restarts. The picker opens on them, for each
+       daemon took, across restarts, also where the reader left the panel
+       before the answer. The picker opens on them, for each
        subject. The first use has no pick.
      - While an explanation runs, the control says so and links the panel of
        the explainer's session. No notice shows, and no second start.
@@ -3682,10 +3683,14 @@ content blocks that are not text.
      - Where `head_sha` is not the head that the tree answers, the notice says
        that the change moved, and offers Explain again the same way. The
        control then has a dashed edge, no fill, and an icon named "Outdated".
-       Its steps stay to read.
-     - The explanation adds no pane and no row to the browser. The toolbar has
-       the same height in each state of the control, in the panel down to its
-       narrowest width of 24rem and in the expanded view. A notice row shows
+       Its steps stay to read. A `failed` explanation of another head shows
+       both: its reason in the notice, and the outdated control.
+     - The explanation adds no pane and no row to the browser. The width of the
+       browser alone sets the height of the toolbar: one row from 29.5rem, and
+       two rows under that. Each state of the control has that height, and so
+       has a change with no explanation, in the panel down to its narrowest
+       width of 24rem and in the expanded view. The count of the files is cut
+       short where the control needs its room. A notice row shows
        only for a failed, an outdated or an unreadable explanation.
 
 134. The AI Gateways models table reads the default decision model from
@@ -3897,6 +3902,7 @@ content blocks that are not text.
 - Rule 133, the start and the running state:
   `ui/src/features/tasks/walkthrough.test.tsx::starts no explanation of a task until a model is picked, then shows it running`,
   `::opens the picker on the model and the effort of the last start`,
+  `::remembers a start whose answer comes after the reader left the panel`,
   `::offers the models of the host of the panel`,
   `::shows the daemon's sentence when a start answers 409, and keeps the pick`,
   `::shows a skeleton in place of the action until the explanation is read`,
@@ -3907,7 +3913,7 @@ content blocks that are not text.
   `::explains with another model from the list of the steps`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.
 - Rule 133, no row and no pane:
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::gives the explanation no row and no pane, at $width px with expanded $expanded`.
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::gives $state explanation no row and no pane at any width, with expanded $expanded`.
 - Rule 133, the lamps:
   `ui/src/features/tasks/walkthrough.test.tsx::marks each file of the tree that a step is about`,
   `::numbers each card of a step, with a lamp and an accent edge`.
@@ -3932,7 +3938,8 @@ content blocks that are not text.
   `ui/src/features/tasks/walkthrough.test.tsx::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
 - Rule 133, the failed and the stale states:
   `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and opens the picker to explain again`,
-  `::says the change moved where the head is not the one explained, and marks the control`.
+  `::says the change moved where the head is not the one explained, and marks the control`,
+  `::marks the control of a failed explanation of an earlier head, and keeps its reason`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,

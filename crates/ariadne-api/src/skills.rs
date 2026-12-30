@@ -22,8 +22,9 @@ pub struct SkillDto {
     /// Kebab-case; how an agent loads the skill and how a task names it.
     #[schema(example = "code-review")]
     pub name: String,
-    /// The seat this skill serves. Only a `task` skill can staff a task
-    /// agent.
+    /// The seat this skill serves. A `task` skill staffs a task agent. Of
+    /// the others, only `pr-reviewer` does, on the task of a review
+    /// operation.
     pub seat: SkillSeat,
     /// The one line the skill says about itself, read off the `description`
     /// of its frontmatter. It is what an agent sees before it opens the

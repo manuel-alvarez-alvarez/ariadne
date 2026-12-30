@@ -4524,12 +4524,15 @@
             }
           },
           "400": {
-            "description": "no model, or a model or an effort the host cannot run"
+            "description": "an empty model, or a model or an effort the host cannot run"
           },
           "403": {},
           "404": {},
           "409": {
             "description": "one runs already, or no worktree can be cut"
+          },
+          "422": {
+            "description": "a body with no model"
           },
           "502": {}
         }
@@ -7176,12 +7179,15 @@
             }
           },
           "400": {
-            "description": "no model, or a model or an effort the host cannot run"
+            "description": "an empty model, or a model or an effort the host cannot run"
           },
           "403": {},
           "404": {},
           "409": {
             "description": "one runs already, there is no change, its range is not known, or no worktree can be cut"
+          },
+          "422": {
+            "description": "a body with no model"
           }
         }
       }
@@ -16284,7 +16290,7 @@
           },
           "seat": {
             "$ref": "#/components/schemas/SkillSeat",
-            "description": "The seat this skill serves. Only a `task` skill can staff a task\nagent."
+            "description": "The seat this skill serves. A `task` skill staffs a task agent. Of\nthe others, only `pr-reviewer` does, on the task of a review\noperation."
           },
           "summary": {
             "type": "string",

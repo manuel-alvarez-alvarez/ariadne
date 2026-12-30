@@ -131,6 +131,12 @@ written into the system prompt (006), and the lifecycle the seats sit in
    catalog gained is adopted: the row becomes a built-in, its text stays as
    the override, and a reset of it goes to the shipped document. That is what
    carries an old database across a release that ships a new skill.
+   `explainer` is the exception, since no task agent may load it (rule 10). A
+   skill of the user's own under that name, in any case, moves to the first
+   free name of `explainer-custom`, `explainer-custom-2` and so on. Its text
+   stays, but for its own `name` line. Each staffing, workflow, column and
+   request that named it names the new name, so its tasks still load it. The
+   shipped skill takes the name, on the shipped text.
 7. The same open takes out a built-in the catalog no longer holds, so that
    dropping a skill reaches an old database the way adding one does. A skill
    that merged into another goes first: the staffings that named it name the
@@ -545,7 +551,8 @@ written into the system prompt (006), and the lifecycle the seats sit in
   nothing the database held is touched
   (`store.rs::a_new_shipped_skill_reaches_an_existing_database_on_reopen`,
   `::a_reopen_reseeds_no_row_the_database_already_holds`,
-  `::a_user_skill_under_a_shipped_name_becomes_a_built_in_on_its_own_text`).
+  `::a_user_skill_under_a_shipped_name_becomes_a_built_in_on_its_own_text`,
+  `::a_user_skill_called_explainer_moves_to_a_free_name_with_its_work`).
 - A dropped shipped skill leaves an existing database on its next open,
   except where a document was written over it, which becomes a skill of the
   user's own, or an agent of an open goal still loads it, which holds the row

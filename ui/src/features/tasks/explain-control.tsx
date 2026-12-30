@@ -61,7 +61,8 @@ export function ExplainControl({
 
   const done =
     explanation?.status === "done" && explanation.steps.length > 0 ? explanation : undefined
-  const outdated = done !== undefined && done.head_sha !== head
+  // A failed one of an earlier head is as old as a done one.
+  const outdated = explanation != null && explanation.head_sha !== head
   const variant = done && !outdated ? "default" : "outline"
   const count = done?.steps.length ?? 0
 

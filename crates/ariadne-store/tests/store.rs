@@ -3743,6 +3743,106 @@ async fn a_user_skill_under_a_shipped_name_becomes_a_built_in_on_its_own_text() 
     );
 }
 
+/// A skill of the user's own called `explainer` keeps its text and its work
+/// when a release ships that name: it moves to a free name, and each agent,
+/// column, workflow and request that named it names it there. The shipped
+/// skill takes the name, on the shipped text.
+#[tokio::test]
+async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let store = Store::open(&path).await.unwrap();
+    let (goal, repo) = seed_goal(&store).await;
+    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    store
+        .create_workflow(NewWorkflow {
+            name: "custom-wf".into(),
+            document: "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: coding\n"
+                .into(),
+        })
+        .await
+        .unwrap();
+    let (request, _) = store
+        .upsert_pull_request(NewPullRequest {
+            repository_id: repo.id.clone(),
+            number: 7,
+            url: "https://github.com/acme/widgets/pull/7".into(),
+            role: "author".into(),
+            origin_task_id: None,
+        })
+        .await
+        .unwrap();
+    // The free name nearest to the old one is taken too.
+    store
+        .create_skill(NewSkill {
+            name: "explainer-custom".into(),
+            document: "---\nname: explainer-custom\ndescription: another\n---\n".into(),
+        })
+        .await
+        .unwrap();
+    drop(store);
+
+    // The database as a release before the shipped `explainer` left it.
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    for sql in [
+        "UPDATE skills SET builtin = 0,
+                document = '---\nname: explainer\ndescription: mine\n---\nname: explainer stays\n'
+          WHERE name = 'explainer'",
+        "UPDATE task_agent_skills SET skill_name = 'explainer' WHERE skill_name = 'coding'",
+        "UPDATE goal_steps SET skills = '[\"explainer\",\"merge\"]' WHERE ordinal = 0",
+        "UPDATE workflows SET document = replace(document, 'coding', 'explainer, coding')
+          WHERE name = 'custom-wf'",
+        "UPDATE pull_requests SET review_skills = '[\"coding\",\"explainer\"]',
+                babysit_skills = '[\"explainer\"]'",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    // The second open finds nothing left to move.
+    for _ in 0..2 {
+        let store = Store::open(&path).await.unwrap();
+        let shipped = store.get_skill("explainer").await.unwrap();
+        assert!(shipped.is_builtin());
+        assert!(shipped.document_is_default());
+        let own = store.get_skill("explainer-custom-2").await.unwrap();
+        assert!(!own.is_builtin());
+        assert_eq!(
+            own.document_text(),
+            "---\nname: explainer-custom-2\ndescription: mine\n---\nname: explainer stays\n"
+        );
+        let other = store.get_skill("explainer-custom").await.unwrap();
+        assert_eq!(other.summary(), "another");
+
+        let author = agent_of(&store, &task, "develop").await;
+        let loaded = store.agent_skills(&author.id).await.unwrap();
+        assert_eq!(loaded[0].name, "explainer-custom-2");
+        assert_eq!(loaded[0].summary(), "mine");
+        let steps = store.goal_steps(&goal.id).await.unwrap();
+        assert_eq!(steps[0].skills, r#"["explainer-custom-2","merge"]"#);
+        let workflow = store.get_workflow("custom-wf").await.unwrap();
+        let document = workflow.document.unwrap();
+        assert!(
+            document.contains("skills: explainer-custom-2, coding\n"),
+            "{document}"
+        );
+    }
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let picked: (String, String) =
+        sqlx::query_as("SELECT review_skills, babysit_skills FROM pull_requests WHERE id = ?")
+            .bind(&request.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(picked.0, r#"["coding","explainer-custom-2"]"#);
+    assert_eq!(picked.1, r#"["explainer-custom-2"]"#);
+    pool.close().await;
+}
+
 /// A pin is written exactly as it was given, whole: the agent CLI, the model,
 /// and the effort where one was chosen.
 ///

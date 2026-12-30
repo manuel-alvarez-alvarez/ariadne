@@ -183,6 +183,26 @@ it("opens the picker on the model and the effort of the last start", async () =>
   })
 })
 
+it("remembers a start whose answer comes after the reader left the panel", async () => {
+  let answer: (started: ExplanationDto) => void = () => {}
+  const stub = worktree({
+    start: new Promise((resolve) => {
+      answer = resolve
+    }),
+  })
+  renderBrowser(stub)
+  fireEvent.click(await explain())
+  await pick(SONNET, "low")
+  fireEvent.click(start())
+  await waitFor(() => expect(stub.posted).toHaveLength(1))
+  cleanup()
+  expect(useSettingsStore.getState().explainModel).toBe("")
+
+  answer(explanation({ status: "running", steps: [] }))
+  await waitFor(() => expect(useSettingsStore.getState().explainModel).toBe(SONNET))
+  expect(useSettingsStore.getState().explainEffort).toBe("low")
+})
+
 it("offers the models of the host of the panel", async () => {
   renderBrowser(worktree())
   await explain()
@@ -423,6 +443,24 @@ it("says the change moved where the head is not the one explained, and marks the
   await screen.findByRole("dialog", { name: "Steps of the explanation" })
   fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
   await picker()
+})
+
+it("marks the control of a failed explanation of an earlier head, and keeps its reason", async () => {
+  const failed = explanation({ status: "failed", steps: [], error: "the agent quit early" })
+  renderBrowser(worktree({ explanation: { ...failed, head_sha: "c".repeat(40) } }))
+  const pane = await notice()
+  expect(within(pane).getByText("the agent quit early")).toBeTruthy()
+  expect(within(pane).getByText(/The change moved/)).toBeTruthy()
+  const open = within(await control()).getByRole("button", { name: /Explain$/ })
+  expect(within(open).getByRole("img", { name: "Outdated" })).toBeTruthy()
+
+  fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
+  await picker()
+  cleanup()
+
+  // One of the head on show is not outdated.
+  renderBrowser(worktree({ explanation: failed }))
+  expect(within(await control()).queryByRole("img", { name: "Outdated" })).toBeNull()
 })
 
 it("fills the control of an explanation of the head on show with the accent", async () => {

@@ -42,6 +42,8 @@ comments, which an explanation never writes.
    Each answers `202` with the `ExplanationDto`, in status `running` and with its `session_id`.
    A start on a kept key answers `200` in place of that (rule 23).
 2. One explanation runs for a subject at a time. A start while one runs answers `409`, on a kept key too.
+   Two starts of one subject take turns, from the read of what is kept to the row of the new session.
+   So the second of two that overlap finds what the first one started. It cuts no worktree and starts no session.
    An explanation that ended stays stored.
 3. Only the user starts an explanation. A call from a session answers `403`.
    For a task on another host, the source refuses the session before it sends the call.
@@ -60,8 +62,12 @@ comments, which an explanation never writes.
 5. The user picks the model and the effort. `model` is required, as `<agent>:<model>`.
    `effort` is optional. An absent effort, `null` and `default` are the agent's own.
    A start with no model is refused, and so is one that this host cannot run: an agent that is unknown or not
-   installed, or an effort that the model does not have. The answer is `400` or `422`, with the reason.
+   installed, or an effort that the model does not have. The answer has the reason. It is `422` for a body with
+   no `model`, and `400` for every other refusal.
    The daemon hands an installed agent a model that its catalog does not list, as for any other pin (011).
+   The agent has the last word. Where it refuses the model or the effort, or settles on another value, the
+   explainer gets no turn, and the explanation is `failed` with the reason. The daemon does not fall back to
+   the agent's own model (021 rule 3). So a kept explanation always ran on the pick of its key.
    The daemon reads no pin of a task or of a review.
 6. The start pins two commits: the head, and the merge base of the base and the head.
    The change of a task is the one of 012, "Task read routes" rule 1.
@@ -167,6 +173,7 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 
 - Rules 1, 2, 20 and 21: `a_start_answers_running_with_its_session_and_a_second_one_is_refused`.
   Rule 2, on a kept key: `another_effort_or_another_head_is_another_explanation`.
+  Rule 2, two starts that overlap: `a_start_that_overlaps_another_waits_for_it_and_starts_nothing`.
   Rule 2, in the store: `crates/ariadne-store/tests/store.rs::one_explanation_runs_for_a_subject_and_ends_once`.
 - Rule 3: `only_the_user_starts_an_explanation`.
   Rule 3, a task on another host:
@@ -182,6 +189,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rule 5: `the_explainer_runs_on_the_model_and_the_effort_of_the_start`,
   `a_task_with_nobody_on_its_first_column_is_explained`.
   Rule 5, the refusals: `a_start_refuses_a_missing_model_and_what_the_host_cannot_run`.
+  Rules 5 and 24, a pick that the agent does not take:
+  `a_pick_the_agent_does_not_take_fails_the_explanation_and_says_why`.
   Rule 4, a task with no change: `a_task_with_no_change_starts_nothing`.
   Rules 4, 5, 6, 10 and 18, a request of a task with no worktree: `a_request_with_no_worktree_is_explained_in_one_cut_at_its_head`.
   Rules 4, 5 and 18, a request whose review stopped:

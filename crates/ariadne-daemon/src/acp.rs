@@ -5608,30 +5608,30 @@ async fn run_protocol(
     }
     let mut options = setup.config_options;
     if !rpc.on_gateway {
-        options = pin_or_fall_back(
+        options = pin_launch(
             rpc,
             &session_id,
             options,
             &["model"],
             &["model"],
-            "model",
-            &config.model,
+            ("model", &config.model),
+            config.pin_required,
         )
-        .await;
+        .await?;
     }
     if let Some(effort) = &config.effort
         && !rpc.on_gateway
     {
-        options = pin_or_fall_back(
+        options = pin_launch(
             rpc,
             &session_id,
             options,
             &["thought_level"],
             &["effort", "reasoning", "thought_level"],
-            "effort",
-            effort,
+            ("effort", effort),
+            config.pin_required,
         )
-        .await;
+        .await?;
     }
     if rpc.default_mode {
         options = enter_default_mode(rpc, &session_id, options, setup.modes.as_mut()).await?;
@@ -6294,7 +6294,8 @@ fn option_values(options: &[v1::SessionConfigOption]) -> Vec<Value> {
         .collect()
 }
 
-/// Pin one option of a launch, or carry on without it.
+/// Pin one option of a launch, or carry on without it where the pin is not
+/// `required`.
 ///
 /// A launch whose pin does not land — the agent offers no such option,
 /// refuses the value, fails the call, or settles on another value — runs on
@@ -6302,20 +6303,27 @@ fn option_values(options: &[v1::SessionConfigOption]) -> Vec<Value> {
 /// conversation ran on. A `session.pin_fallback` event names the pin and what
 /// the agent runs instead. The row keeps the pin, so the next launch asks for
 /// it again.
-async fn pin_or_fall_back(
+///
+/// A `required` pin that does not land is the error of the launch instead.
+async fn pin_launch(
     rpc: &mut Rpc,
     session_id: &str,
     options: Vec<v1::SessionConfigOption>,
     categories: &[&str],
     names: &[&str],
-    label: &str,
-    value: &str,
-) -> Vec<v1::SessionConfigOption> {
+    (label, value): (&str, &str),
+    required: bool,
+) -> Result<Vec<v1::SessionConfigOption>> {
     let Unpinned { options, error } =
         match set_pinned_option(rpc, session_id, options, categories, names, label, value).await {
-            Ok(options) => return options,
+            Ok(options) => return Ok(options),
             Err(unpinned) => unpinned,
         };
+    if required {
+        // A new error: the driver reports a protocol error in the agent's
+        // words alone, which name neither the option nor the value.
+        bail!("the agent does not run the {label} `{value}`: {error:#}");
+    }
     let running = find_config_option(&options, categories, names)
         .and_then(current_value)
         .map(str::to_string);
@@ -6333,7 +6341,7 @@ async fn pin_or_fall_back(
             }),
         )
         .await;
-    options
+    Ok(options)
 }
 
 /// A pin that did not land, and the options as the agent last reported
@@ -8200,6 +8208,7 @@ mod tests {
                         resume_session_id: None,
                         mcp_servers: vec![],
                         plan_mode: false,
+                        pin_required: false,
                     },
                     repository_id: "repo".into(),
                     repository_path: String::new(),
@@ -8359,6 +8368,7 @@ mod tests {
                 resume_session_id: None,
                 mcp_servers: vec![],
                 plan_mode: false,
+                pin_required: false,
             },
             repository_id: String::new(),
             repository_path: String::new(),

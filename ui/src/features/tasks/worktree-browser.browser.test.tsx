@@ -71,6 +71,7 @@ function mount({
   open,
   width = 560,
   explained = false,
+  files = 1,
   explanation = {},
   steps = STEPS,
   diff = DIFF,
@@ -80,8 +81,13 @@ function mount({
   width?: number
   /** The change is of one long file, with an explanation and a review thread. */
   explained?: boolean
-  /** What of the explanation is not as it is by default: done, of the head on show. */
-  explanation?: Record<string, unknown>
+  /** How many files of the tree the change is of. */
+  files?: 1 | 2
+  /**
+   * What of the explanation is not as it is by default: done, of the head on
+   * show. `null` is a change with none, and a function answers its read.
+   */
+  explanation?: Record<string, unknown> | null | (() => Promise<Response>)
   steps?: ReturnType<typeof aStep>[]
   diff?: string
   comments?: () => Promise<unknown[]>
@@ -95,12 +101,13 @@ function mount({
         head_sha: "a".repeat(40),
         entries: [
           { path: "src/big.ts", kind: "file", ...(explained && { change: "added" }) },
-          { path: "src/small.ts", kind: "file" },
+          { path: "src/small.ts", kind: "file", ...(files === 2 && { change: "added" }) },
         ],
       })
     }
     if (url.pathname.endsWith("/explanation")) {
-      if (!explained) return new Response("{}", { status: 404 })
+      if (!explained || explanation === null) return new Response("{}", { status: 404 })
+      if (typeof explanation === "function") return explanation()
       return json({
         id: "explanation-1",
         subject_kind: "task",
@@ -237,7 +244,7 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   await screen.findByRole("article", { name: "Card 1" })
   const rect = (element: Element | null) => (element as Element).getBoundingClientRect()
   const files = () => screen.getByRole("navigation", { name: "Files of the change" })
-  const toolbar = () => rect(screen.getByRole("group", { name: "Steps" }).closest(".flex-wrap"))
+  const toolbar = () => rect(screen.getByTestId("diff-toolbar"))
   /** Every card and every title of a step is inside the editor. */
   const strays = () =>
     [...document.querySelectorAll("article, h3")].filter((each) => !each.closest(".cm-editor"))
@@ -271,51 +278,108 @@ const NARROWEST = 24 * 16 - 33
 /** The inspector as it opens the first time. */
 const DEFAULT = 576 - 33
 
-it.each([
-  { width: NARROWEST, expanded: false },
-  { width: DEFAULT, expanded: false },
-  { width: NARROWEST, expanded: true },
-])(
-  "gives the explanation no row and no pane, at $width px with expanded $expanded",
-  async ({ width, expanded }) => {
-    const many = Array.from({ length: 12 }, (_, index) => aStep(`Card ${index + 1}`, index + 1))
-    /** The heights around the browser once its control reads `text`. */
-    const layout = async (text: RegExp, change: Parameters<typeof mount>[0], next = 0) => {
-      mount({ explained: true, steps: many, comments: async () => [], width, ...change })
-      if (expanded) {
-        const lift = await screen.findByRole("button", { name: "Expand the diff" })
-        await expect.poll(() => (lift as HTMLButtonElement).disabled).toBe(false)
-        fireEvent.click(lift)
-        await screen.findByRole("dialog")
-      }
-      await screen.findByText(/^(Explain|Explaining…|12 steps)$/)
-      for (let at = 0; at < next; at += 1) {
-        fireEvent.click(screen.getByRole("button", { name: "Next step" }))
-      }
-      const control = await screen.findByText(text)
-      await expect.poll(() => screen.queryByLabelText("Loading review comments")).toBeNull()
-      await frames()
-      const toolbar = control.closest(".flex-wrap.gap-2") as HTMLElement
-      const files = screen.getByRole("navigation", { name: "Files of the change" })
-      const between = files.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom
-      const inside = toolbar.scrollWidth <= toolbar.clientWidth
-      const found = { height: toolbar.offsetHeight, between: Math.round(between), inside }
-      cleanup()
-      return found
-    }
+/** From the narrowest inspector to past the widest toolbar. */
+const WIDTHS = [
+  ...Array.from({ length: 26 }, (_, index) => NARROWEST + index * 16),
+  450,
+  DEFAULT,
+].sort((one, other) => one - other)
+/** The width from which the toolbar is one row: 29.5rem. */
+const ONE_ROW = 472
 
-    const none = await layout(/^Explain$/, { explanation: { status: "failed", steps: [] } })
-    const running = { status: "running", steps: [] }
-    const bare = { height: none.height, inside: true }
-    expect(await layout(/^Explaining…$/, { explanation: running })).toEqual({
-      ...bare,
-      between: 12,
+const never = () => new Promise<never>(() => {})
+const RUNNING = { status: "running", steps: [] }
+const FAILED = { status: "failed", steps: [], error: "it quit" }
+const OLD_HEAD = { head_sha: "c".repeat(40) }
+
+/**
+ * Every state of the control: what the daemon answers, and what the control
+ * then says. The first one is of a change with no explanation, and each other
+ * one has the same toolbar at each width.
+ */
+const STATES: {
+  state: string
+  says: RegExp
+  change: Parameters<typeof mount>[0]
+  /** How many times the reader goes to the next step. */
+  next?: number
+  /** The notice row of the state is under the toolbar. */
+  notice?: boolean
+}[] = [
+  { state: "no", says: /^Explain$/, change: { explanation: null } },
+  { state: "an unread", says: /^$/, change: { explanation: never } },
+  { state: "a running", says: /^Explaining…$/, change: { explanation: RUNNING } },
+  { state: "a done", says: /^12 steps$/, change: {} },
+  { state: "a read", says: /^Step 12 of 12$/, change: {}, next: 12 },
+  {
+    state: "a read, with comments to come,",
+    says: /^Step 12 of 12$/,
+    change: { comments: never },
+    next: 12,
+  },
+  {
+    state: "an outdated",
+    says: /^Step 12 of 12$/,
+    change: { explanation: OLD_HEAD },
+    next: 12,
+    notice: true,
+  },
+  { state: "a failed", says: /^Explain$/, change: { explanation: FAILED }, notice: true },
+  {
+    state: "a failed and outdated",
+    says: /^Explain$/,
+    change: { explanation: { ...FAILED, ...OLD_HEAD } },
+    notice: true,
+  },
+]
+
+it.each(STATES.flatMap((each) => [false, true].map((expanded) => ({ ...each, expanded }))))(
+  "gives $state explanation no row and no pane at any width, with expanded $expanded",
+  async ({ says, change, next = 0, notice = false, expanded }) => {
+    const steps = Array.from({ length: 12 }, (_, index) => aStep(`Card ${index + 1}`, index + 1))
+    mount({ explained: true, files: 2, steps, comments: async () => [], width: DEFAULT, ...change })
+    if (expanded) {
+      const lift = await screen.findByRole("button", { name: "Expand the diff" })
+      await expect.poll(() => (lift as HTMLButtonElement).disabled).toBe(false)
+      fireEvent.click(lift)
+      const dialog = await screen.findByRole("dialog")
+      await expect.poll(() => dialog.getAnimations().length).toBe(0)
+    }
+    for (let at = 0; at < next; at += 1) {
+      fireEvent.click(await screen.findByRole("button", { name: "Next step" }))
+    }
+    if (change?.explanation === never) await screen.findByLabelText("Loading explanation")
+    else await screen.findByText(says)
+    const reading = () => screen.queryByLabelText("Loading review comments") !== null
+    await expect.poll(reading).toBe(change?.comments === never)
+
+    const toolbar = screen.getByTestId("diff-toolbar")
+    const files = screen.getByRole("navigation", { name: "Files of the change" })
+    const frame = expanded ? screen.getByRole("dialog") : screen.getByTestId("box")
+    // The dialog is as wide as the window, and its width would move over time.
+    Object.assign(frame.style, { maxWidth: "none", transition: "none" })
+    const inset = frame.offsetWidth - toolbar.offsetWidth
+    const found = WIDTHS.map((width) => {
+      frame.style.width = `${width + inset}px`
+      const row = toolbar.firstElementChild as HTMLElement
+      const between = files.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom
+      return {
+        width: toolbar.offsetWidth,
+        height: toolbar.offsetHeight,
+        inside: [row, ...row.children].every((each) => each.scrollWidth <= each.clientWidth),
+        // The gap of the browser alone is between the toolbar and the files.
+        apart: Math.round(between) > 12,
+      }
     })
-    expect(await layout(/^12 steps$/, {})).toEqual({ ...bare, between: 12 })
-    expect(await layout(/^Step 12 of 12$/, {}, 12)).toEqual({ ...bare, between: 12 })
-    // An outdated one keeps its notice row, and its control is still one row.
-    const old = { head_sha: "c".repeat(40) }
-    expect(await layout(/^Step 12 of 12$/, { explanation: old }, 12)).toMatchObject(bare)
+    // The width alone decides the height, and not the state.
+    expect(found).toEqual(
+      WIDTHS.map((width) => ({
+        width,
+        height: width < ONE_ROW ? 64 : 28,
+        inside: true,
+        apart: notice,
+      })),
+    )
   },
 )
 

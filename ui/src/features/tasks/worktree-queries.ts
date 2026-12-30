@@ -24,6 +24,7 @@ import {
   type StartExplanationRequest,
   unwrap,
 } from "@/api"
+import { useSettingsStore } from "@/stores/settings"
 
 /** What the browser reads: a task's change or a pull request's, on one host. */
 export interface WorktreeSubject {
@@ -164,7 +165,10 @@ export function useExplain(subject: WorktreeSubject) {
               body,
             }),
           ),
-    onSuccess: (started) => {
+    onSuccess: (started, { model, effort }) => {
+      // Remembered here, and not by the caller, who may have left the panel
+      // before the daemon answered.
+      useSettingsStore.getState().setExplainPin({ model, effort: effort ?? "" })
       // Its own end may have arrived on the stream first: the start does not undo it.
       const held = queryClient.getQueryData<ExplanationDto | null>(explanationKey(subject))
       if (held?.id === started.id && held.status !== "running") return

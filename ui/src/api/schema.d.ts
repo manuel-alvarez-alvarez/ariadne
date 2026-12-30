@@ -7195,8 +7195,9 @@ export interface components {
              */
             name: string;
             /**
-             * @description The seat this skill serves. Only a `task` skill can staff a task
-             *     agent.
+             * @description The seat this skill serves. A `task` skill staffs a task agent. Of
+             *     the others, only `pr-reviewer` does, on the task of a review
+             *     operation.
              */
             seat: components["schemas"]["SkillSeat"];
             /**
@@ -11370,7 +11371,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
             };
-            /** @description no model, or a model or an effort the host cannot run */
+            /** @description an empty model, or a model or an effort the host cannot run */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11391,6 +11392,13 @@ export interface operations {
             };
             /** @description one runs already, or no worktree can be cut */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a body with no model */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13624,7 +13632,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
             };
-            /** @description no model, or a model or an effort the host cannot run */
+            /** @description an empty model, or a model or an effort the host cannot run */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13645,6 +13653,13 @@ export interface operations {
             };
             /** @description one runs already, there is no change, its range is not known, or no worktree can be cut */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a body with no model */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -50,7 +50,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn, plural } from "@/lib/format"
 import { languageForPath } from "@/lib/highlight"
-import { useSettingsStore } from "@/stores/settings"
 import { DiffEditor, type DiffFocus, type InlineBlock, LARGE_FILE_LINES } from "./diff-editor"
 import { type DiffFile, parseUnifiedDiff, showsLine } from "./diff-parse"
 import { useDiffWrap } from "./diff-prefs"
@@ -133,7 +132,6 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     enabled: tree.data !== undefined,
   })
   const explain = useExplain(subject)
-  const setExplainPin = useSettingsStore((state) => state.setExplainPin)
   const [explainPane, setExplainPane] = useState<ExplainPane>(null)
   // A running explanation has no popover, and none waits for its end.
   const explaining = explanation.data?.status === "running"
@@ -343,10 +341,7 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
             onPane={openExplain}
             onStart={(body) =>
               explain.mutate(body, {
-                onSuccess: () => {
-                  setExplainPin({ model: body.model, effort: body.effort ?? "" })
-                  setExplainPane(null)
-                },
+                onSuccess: () => setExplainPane(null),
                 // The reason shows by the pick, also where it was closed since.
                 onError: () => setExplainPane("picker"),
               })
@@ -502,65 +497,72 @@ function Toolbar({
   // Said once: the icon button is named by it and the hint behind it repeats it.
   const expandLabel = expanded ? "Collapse the diff back into the panel" : "Expand the diff"
 
+  // The width alone decides between one row and two. The one row holds the
+  // widest control of an explanation, and the count gives way to it, so no
+  // state of the control moves what is under the toolbar.
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm text-muted-foreground">
-        {none ? "No changes" : `${plural(count, "file")} changed`}
-      </span>
-      <ButtonGroup aria-label="Files shown">
-        <Button
-          variant={view === "changed" ? "secondary" : "ghost"}
-          size="sm"
-          aria-pressed={view === "changed"}
-          onClick={() => onView("changed")}
-        >
-          Changed only
-        </Button>
-        <Button
-          variant={view === "all" ? "secondary" : "ghost"}
-          size="sm"
-          aria-pressed={view === "all"}
-          onClick={() => onView("all")}
-        >
-          All files
-        </Button>
-      </ButtonGroup>
-      <div className="ml-auto flex flex-wrap items-center gap-1">
-        {reading ? <Skeleton aria-label="Loading review comments" className="size-7" /> : null}
-        {explain}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant={wrap ? "secondary" : "ghost"}
-                size="icon-sm"
-                onClick={onWrap}
-                aria-pressed={wrap}
-                aria-label="Wrap"
-              />
-            }
-          >
-            <WrapTextIcon />
-          </TooltipTrigger>
-          <TooltipContent>{wrap ? "Stop wrapping long lines" : "Wrap long lines"}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={onExpanded}
-                disabled={!expanded && none && view === "changed"}
-                aria-pressed={expanded}
-                aria-label={expandLabel}
-              />
-            }
-          >
-            {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-          </TooltipTrigger>
-          <TooltipContent>{expandLabel}</TooltipContent>
-        </Tooltip>
+    <div data-testid="diff-toolbar" className="@container">
+      <div className="flex flex-col gap-2 @min-[29.5rem]:flex-row @min-[29.5rem]:items-center">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {none ? "No changes" : `${plural(count, "file")} changed`}
+          </span>
+          <ButtonGroup aria-label="Files shown" className="shrink-0">
+            <Button
+              variant={view === "changed" ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={view === "changed"}
+              onClick={() => onView("changed")}
+            >
+              Changed only
+            </Button>
+            <Button
+              variant={view === "all" ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={view === "all"}
+              onClick={() => onView("all")}
+            >
+              All files
+            </Button>
+          </ButtonGroup>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {reading ? <Skeleton aria-label="Loading review comments" className="size-7" /> : null}
+          {explain}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant={wrap ? "secondary" : "ghost"}
+                  size="icon-sm"
+                  onClick={onWrap}
+                  aria-pressed={wrap}
+                  aria-label="Wrap"
+                />
+              }
+            >
+              <WrapTextIcon />
+            </TooltipTrigger>
+            <TooltipContent>{wrap ? "Stop wrapping long lines" : "Wrap long lines"}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onExpanded}
+                  disabled={!expanded && none && view === "changed"}
+                  aria-pressed={expanded}
+                  aria-label={expandLabel}
+                />
+              }
+            >
+              {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+            </TooltipTrigger>
+            <TooltipContent>{expandLabel}</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </div>
   )
