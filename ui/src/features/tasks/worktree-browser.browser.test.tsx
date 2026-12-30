@@ -159,6 +159,12 @@ function mount({
 
 afterEach(cleanup)
 
+/** End the enter animation, which a busy WebKit can hold for seconds, and leave the box at its size. */
+function settle(dialog: HTMLElement) {
+  for (const animation of dialog.getAnimations()) animation.finish()
+  expect(dialog.getAnimations()).toEqual([])
+}
+
 it("brings the opened line range into view in the box that scrolls", async () => {
   mount({ open: { path: "src/big.ts", start: 200, end: 202 } })
 
@@ -261,7 +267,7 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
   const dialog = await screen.findByRole("dialog")
   await within(dialog).findByRole("article", { name: "Card 1" })
-  await expect.poll(() => dialog.getAnimations().length).toBe(0)
+  settle(dialog)
 
   expect(strays()).toEqual([])
   const pane = rect(within(dialog).getByTestId("diff-scroll"))
@@ -363,7 +369,7 @@ it.each(STATES.flatMap((each) => PLACES.map((place) => ({ ...each, ...place })))
       await expect.poll(() => (lift as HTMLButtonElement).disabled).toBe(false)
       fireEvent.click(lift)
       const dialog = await screen.findByRole("dialog")
-      await expect.poll(() => dialog.getAnimations().length).toBe(0)
+      settle(dialog)
     }
     for (let at = 0; at < next; at += 1) {
       fireEvent.click(await screen.findByRole("button", { name: "Next step" }))

@@ -535,7 +535,9 @@ function Toolbar({
           </ButtonGroup>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {reading ? <Skeleton aria-label="Loading review comments" className="size-5" /> : null}
+          {reading ? (
+            <Skeleton aria-label="Loading review comments" className="size-2.5 rounded-full" />
+          ) : null}
           {explain}
           <Tooltip>
             <TooltipTrigger
