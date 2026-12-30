@@ -6,7 +6,7 @@
  */
 
 import { QueryClientProvider } from "@tanstack/react-query"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
@@ -14,15 +14,7 @@ import { page, userEvent } from "vitest/browser"
 import { createQueryClient, type WorkflowStepDto } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
-import {
-  aGoal,
-  aSession,
-  aSessionPage,
-  aTask,
-  aTaskPage,
-  aTokenUsage,
-  aWorkflow,
-} from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aTask, aTokenUsage, aWorkflow } from "@/test/fixtures"
 import { pagedTasks } from "@/test/paged-tasks"
 import { GoalBoard } from "./goal-board"
 
@@ -133,9 +125,12 @@ async function mountWidest(width: string, usage = WIDEST) {
       },
     ],
   }
+  const tasks = pagedTasks([task])
   daemonFetch.mockImplementation(async (input: RequestInfo | URL) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input))
-    if (pathname === "/v1/tasks") return Response.json(aTaskPage([task]))
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const { pathname } = url
+    const answer = tasks[pathname]
+    if (answer) return answer(url)
     if (pathname === "/v1/sessions") return Response.json(aSessionPage([waiting]))
     if (pathname === "/v1/attention") return Response.json(attention)
     return Response.json([])
@@ -152,6 +147,9 @@ async function mountWidest(width: string, usage = WIDEST) {
     </QueryClientProvider>,
   )
   await screen.findAllByText("Waiting for permission")
+  // The row reads its whole task under the pointer, which an earlier test can leave there.
+  fireEvent.pointerEnter(document.querySelector("[data-task-row]") as HTMLElement)
+  await screen.findAllByText(/none staffed/)
 }
 
 it.each([
