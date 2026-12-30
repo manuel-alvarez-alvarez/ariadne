@@ -1,18 +1,17 @@
 /**
  * The walkthrough of a change in the worktree browser (044): the card of each
- * step, which stands in the diff at the lines the step is about, the bar that
- * moves from step to step, and where the explanation stands while it has none.
+ * step, which stands in the diff at the lines the step is about, and why there
+ * is none of the head on show. The control of the toolbar, which starts an
+ * explanation and moves over its steps, is `explain-control.tsx`.
  */
 
-import { ChevronDownIcon, ChevronUpIcon, LoaderCircleIcon } from "lucide-react"
-import { Link } from "react-router-dom"
+import { LightbulbIcon } from "lucide-react"
 
 import type { ExplanationDto, TreeEntryDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
-import { cn, plural } from "@/lib/format"
-import { usePanelSessionTo } from "@/routes/paths"
+import { cn } from "@/lib/format"
 
 type Step = ExplanationDto["steps"][number]
 
@@ -38,14 +37,13 @@ export function entryOf(
   return side === "old" ? (renamed ?? current) : (current ?? renamed)
 }
 
-/** Where the explanation stands while it has no steps to show, or where they are of an older head. */
+/** Why there is no explanation of the head on show: it failed, it is of an older head, or it could not be read. */
 export function ExplanationNotice({
   explanation,
   error,
   onRetry,
   head,
   onExplain,
-  explaining,
 }: {
   explanation: ExplanationDto | null | undefined
   /** Why the explanation could not be read. */
@@ -53,103 +51,52 @@ export function ExplanationNotice({
   onRetry: () => void
   /** The head of the change the browser shows. */
   head: string
+  /** Opens the picker of the control. */
   onExplain: () => void
-  explaining: boolean
 }) {
-  const moved = explanation != null && explanation.head_sha !== head
-  const running = explanation?.status === "running"
-  const failed = explanation?.status === "failed"
-  if (!error && !moved && !running && !failed) return null
+  // A running one shows in the control alone.
+  const ended = explanation && explanation.status !== "running" ? explanation : undefined
+  const moved = ended !== undefined && ended.head_sha !== head
+  const failed = ended?.status === "failed"
+  if (!error && !moved && !failed) return null
   return (
     <section aria-label="Explanation" className="space-y-2 text-sm">
       {error ? (
         <ErrorState title="Could not load the explanation" error={error} onRetry={onRetry} />
       ) : null}
-      {moved || running || failed ? (
+      {moved || failed ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {moved ? (
             <p className="text-muted-foreground">The change moved since this explanation.</p>
           ) : null}
-          {running ? <Running sessionId={explanation.session_id} /> : null}
           {failed ? (
             <>
               <p className="font-medium">The explanation failed</p>
-              <p className="min-w-0 break-words text-muted-foreground">{explanation.error}</p>
+              <p className="min-w-0 break-words text-muted-foreground">{ended.error}</p>
             </>
           ) : null}
-          {running ? null : (
-            <Button variant="outline" size="sm" pending={explaining} onClick={onExplain}>
-              Explain again
-            </Button>
-          )}
+          <Button variant="outline" size="sm" onClick={onExplain}>
+            Explain again
+          </Button>
         </div>
       ) : null}
     </section>
   )
 }
 
-function Running({ sessionId }: { sessionId: string }) {
-  const to = usePanelSessionTo(sessionId)
-  return (
-    <>
-      <p role="status" className="flex items-center gap-2 text-muted-foreground">
-        <LoaderCircleIcon className="size-3.5 animate-spin" />
-        Explaining the change…
-      </p>
-      <Link to={to} replace className="underline underline-offset-3">
-        Explainer session
-      </Link>
-    </>
-  )
-}
-
-/** The step the reader is on, and the way to the ones beside it. */
-export function StepBar({
-  count,
-  current,
-  onGo,
-}: {
-  count: number
-  /** `-1` before the first step. */
-  current: number
-  onGo: (index: number) => void
-}) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset is a form's
-    <div role="group" aria-label="Steps" className="flex items-center gap-1">
-      <span className="text-sm whitespace-nowrap text-muted-foreground">
-        {current < 0 ? plural(count, "step") : `Step ${current + 1} of ${count}`}
-      </span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Previous step"
-        disabled={current <= 0}
-        onClick={() => onGo(current - 1)}
-      >
-        <ChevronUpIcon />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Next step"
-        disabled={current >= count - 1}
-        onClick={() => onGo(current + 1)}
-      >
-        <ChevronDownIcon />
-      </Button>
-    </div>
-  )
-}
-
 export function StepCard({
   step,
+  number,
+  count,
   current,
   entries,
   onOpen,
 }: {
   step: Step
-  /** The step bar is on this step. */
+  /** Its place in the walkthrough, from 1, of `count` steps. */
+  number: number
+  count: number
+  /** The control is on this step. */
   current: boolean
   entries: TreeEntryDto[]
   /** A reference in the body was picked. */
@@ -167,9 +114,18 @@ export function StepCard({
     <article
       aria-label={step.title}
       aria-current={current ? "step" : undefined}
-      className={cn("rounded-md border bg-card p-2 text-card-foreground", current && "border-ring")}
+      className={cn(
+        "rounded-md border border-l-4 border-l-primary bg-card p-2 text-card-foreground",
+        current && "border-ring",
+      )}
     >
-      <h3 className="text-sm font-medium">{step.title}</h3>
+      <div className="flex items-start gap-1.5 text-sm">
+        <LightbulbIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+        <h3 className="min-w-0 flex-1 font-medium break-words">{step.title}</h3>
+        <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground">
+          {number}/{count}
+        </span>
+      </div>
       <Markdown
         className="mt-1"
         references={{

@@ -14,7 +14,17 @@
 
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { ApiError, api, cacheExplanation, type ExplanationDto, type Host, qk, unwrap } from "@/api"
+import {
+  ApiError,
+  api,
+  cacheExplanation,
+  type ExplanationDto,
+  type Host,
+  qk,
+  type StartExplanationRequest,
+  unwrap,
+} from "@/api"
+import { useSettingsStore } from "@/stores/settings"
 
 /** What the browser reads: a task's change or a pull request's, on one host. */
 export interface WorktreeSubject {
@@ -138,18 +148,27 @@ export function worktreeExplanationQueryOptions(subject: WorktreeSubject) {
   })
 }
 
-/** Start an explanation of the change: a fresh explainer session on it. */
+/**
+ * Explain the change on the picked model: a fresh explainer session, or the
+ * explanation the daemon keeps of the same change, model and effort.
+ */
 export function useExplain(subject: WorktreeSubject) {
   const queryClient = useQueryClient()
   const { kind, id, host } = subject
   return useMutation({
-    mutationFn: () =>
+    mutationFn: (body: StartExplanationRequest) =>
       kind === "task"
-        ? unwrap(api(host).POST("/v1/tasks/{id}/explanations", { params: { path: { id } } }))
+        ? unwrap(api(host).POST("/v1/tasks/{id}/explanations", { params: { path: { id } }, body }))
         : unwrap(
-            api(host).POST("/v1/pull-requests/{id}/explanations", { params: { path: { id } } }),
+            api(host).POST("/v1/pull-requests/{id}/explanations", {
+              params: { path: { id } },
+              body,
+            }),
           ),
-    onSuccess: (started) => {
+    onSuccess: (started, { model, effort }) => {
+      // Remembered here, and not by the caller, who may have left the panel
+      // before the daemon answered.
+      useSettingsStore.getState().setExplainPin({ model, effort: effort ?? "" })
       // Its own end may have arrived on the stream first: the start does not undo it.
       const held = queryClient.getQueryData<ExplanationDto | null>(explanationKey(subject))
       if (held?.id === started.id && held.status !== "running") return

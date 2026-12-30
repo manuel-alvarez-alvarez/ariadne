@@ -414,6 +414,40 @@ fn the_pr_reviewer_skill_ranks_its_findings_and_never_approves() {
     assert_eq!(SkillSeat::of("pr-babysit"), SkillSeat::Task);
 }
 
+/// The `explainer` skill writes one walkthrough of a change (044 rule 23):
+/// it reads the whole diff and the files around it and writes nothing, step
+/// 1 is an overview with no anchor, each later step holds one idea, the
+/// change sets how many steps there are, and each step has a format.
+#[test]
+fn the_explainer_skill_states_how_to_explain_a_change() {
+    let text = unwrapped(default_skill_document(EXPLAINER_SKILL).unwrap());
+    for rule in [
+        // What it reads, and that it writes nothing.
+        "Read the whole diff, every file of it.",
+        "Read the files around the diff.",
+        "Never write: change no file, make no commit and move no branch.",
+        // The overview.
+        "Write step 1 as the overview, with no anchor. Say what the change does, why, and the reading order of the steps.",
+        // The later steps and their order.
+        "Put the steps in the order that is easiest to follow.",
+        "Write each later step on one idea. Say what the lines do, then why. Name a risk where there is one",
+        // The depth comes from the change.
+        "The change sets how many steps there are.",
+        "Make one step for each behavior change.",
+        "Put renames, generated files and lock files together in one step.",
+        "Give a test a step where it proves a claim of the walkthrough.",
+        // The format of a step.
+        "Title: at most 60 characters.",
+        "Body: at most 120 words of Markdown.",
+        "Anchor: the fewest lines that show the idea, and at most 40.",
+        "write another place as `path:line` in backticks",
+        "Copy no code that the diff shows.",
+    ] {
+        assert!(text.contains(rule), "the explainer skill and {rule}");
+    }
+    assert_eq!(SkillSeat::of(EXPLAINER_SKILL), SkillSeat::Explainer);
+}
+
 /// Every review skill states the shared rules in the same words, so no
 /// two of them state one rule differently: the verdict comes first, a
 /// finding names a trigger or is downgraded and marked unverified, optional

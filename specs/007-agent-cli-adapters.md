@@ -137,7 +137,8 @@ skill says (017).
     and the row is told it before the process starts. That is what tells the
     events of a replaced agent from those of the agent that replaces it.
 12. A staffed launch writes `acp.json` into the session's run directory: the
-    system prompt, the first prompt, the model, the effort, the session it
+    system prompt, the first prompt, the model, the effort, whether both must
+    land (true for an explainer alone, 044 rule 5), the session it
     resumes, and one MCP server, `ariadne` — the `ariadne` CLI with the
     arguments `mcp serve` and the session context as its environment. The
     runtime sends the agent exactly what this file says. OpenCode's process setting derives

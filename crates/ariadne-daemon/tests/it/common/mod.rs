@@ -1345,6 +1345,7 @@ impl Harness {
                     resume_session_id: None,
                     mcp_servers: Vec::new(),
                     plan_mode: false,
+                    pin_required: false,
                 },
                 repository_id,
                 repository_path: String::new(),

@@ -230,6 +230,7 @@ fn seat_label(s: &SkillDto) -> String {
         SkillSeat::Orchestrator => "orchestrator only".into(),
         SkillSeat::Task => "task agents".into(),
         SkillSeat::PullRequest => "pull request sessions only".into(),
+        SkillSeat::Explainer => "explanations only".into(),
     }
 }
 
@@ -313,6 +314,9 @@ mod tests {
         let mut orchestration = skill("orchestration", true, true);
         orchestration.seat = SkillSeat::Orchestrator;
         assert_eq!(seat_label(&orchestration), "orchestrator only");
+        let mut explainer = skill("explainer", true, true);
+        explainer.seat = SkillSeat::Explainer;
+        assert_eq!(seat_label(&explainer), "explanations only");
         assert_eq!(seat_label(&skill("coding", true, true)), "task agents");
         assert_eq!(seat_label(&skill("pr-babysit", true, true)), "task agents");
     }

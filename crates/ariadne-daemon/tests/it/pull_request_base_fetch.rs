@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
-use crate::common::{Harness, TIMEOUT, acp, eventually, get, post, sh};
+use crate::common::{Harness, TIMEOUT, acp, eventually, get, sh};
 use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
 };
@@ -134,8 +134,11 @@ async fn the_reads_of_a_request_in_the_reuse_time_share_one_fetch_of_its_base() 
     held["prompts"][0]["wait_for"] = json!(r.h.at("release"));
     r.h.agent.reprogram(held);
     let _: Value =
-        r.h.json(post(&r.uri("explanations")), StatusCode::ACCEPTED)
-            .await;
+        r.h.json(
+            crate::explanations::start(&r.uri("explanations")),
+            StatusCode::ACCEPTED,
+        )
+        .await;
     std::fs::write(r.h.at("release"), "").unwrap();
 
     assert_eq!(r.fetches(), 1, "no later read fetches");

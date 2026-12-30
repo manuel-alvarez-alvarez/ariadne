@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-12-28
+updated: 2026-12-30
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -78,7 +78,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
    to one column of one task; `reviewer` belongs to a pull request (029,
    rule 14); `keeper` belongs to a request of the user's own asked for by
    hand (032); `explainer` belongs to one explanation of a change and
-   holds no skill (044). A task has one agent per column of its goal's workflow (030),
+   holds the skill `explainer` (044). A task has one agent per column of its goal's workflow (030),
    and none for a column with `session:`. That agent also holds the skills
    of each column that names its column, after its own, each once
    (030 rule 15):
@@ -86,12 +86,14 @@ written into the system prompt (006), and the lifecycle the seats sit in
    is the column's position in the task's staffing list. Whether a task is
    reviewed, and how it lands, is the workflow's to say, so the orchestrator
    asks the user neither (003).
-4. Ariadne ships a catalog of eleven skills, in four scopes:
+4. Ariadne ships a catalog of twelve skills, in five scopes:
    - **orchestrate** — `orchestration`, the orchestrator's own playbook;
    - **produce** — `spec-writing`, `coding`, `documentation`,
      `research`;
    - **review** — `code-review`,
      `architecture-review`, `pr-reviewer`;
+   - **explain** — `explainer`, which the daemon loads for each explanation
+     of a change (044);
    - **operate** — `conflict-resolution`, `merge`, `pr-babysit`.
 
    `pull-request` left the catalog once opening a request became the
@@ -129,6 +131,12 @@ written into the system prompt (006), and the lifecycle the seats sit in
    catalog gained is adopted: the row becomes a built-in, its text stays as
    the override, and a reset of it goes to the shipped document. That is what
    carries an old database across a release that ships a new skill.
+   `explainer` is the exception, since no task agent may load it (rule 10). A
+   skill of the user's own under that name, in any case, moves to the first
+   free name of `explainer-custom`, `explainer-custom-2` and so on. Its text
+   stays, but for its own `name` line. Each staffing, workflow, column and
+   request that named it names the new name, so its tasks still load it. The
+   shipped skill takes the name, on the shipped text.
 7. The same open takes out a built-in the catalog no longer holds, so that
    dropping a skill reaches an old database the way adding one does. A skill
    that merged into another goes first: the staffings that named it name the
@@ -155,14 +163,15 @@ written into the system prompt (006), and the lifecycle the seats sit in
 10. A skill has a seat, read off its name and stored in no column
     (`Skill::seat`): `orchestration` is the orchestrator's, `pr-reviewer` is
     the review operation's — its fixed `review` column stages it (030
-    rule 11) and the daemon loads it for a review session — and every other skill
+    rule 11) and the daemon loads it for a review session — `explainer` is
+    the explainer session's, which the daemon loads it onto (044) — and every other skill
     is a column agent's — `pr-babysit` included, which the `pr` column of
     `develop-review-pr` stages (030) and which the daemon also loads for a
     keeper session on a request asked for by hand (032), where the fixed
     `babysit` column stages it too. The store refuses
-    a task agent staffed on `orchestration`, and on `pr-reviewer` unless
+    a task agent staffed on `orchestration` or `explainer`, and on `pr-reviewer` unless
     the agent belongs to a review operation's task (029), and
-    `list_skills` lists neither (013). Nor does it list a skill with no
+    `list_skills` lists none of the three (013). The Skills screen shows all of them. Nor does it list a skill with no
     document, shipped or written, or one of blank space only: a dropped
     skill such as `pull-request` (rule 7) keeps its row for an old staffing,
     but the catalog never offers that row as a fresh choice (013). The launcher loads the
@@ -356,7 +365,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
 15. The daemon keeps one shared copy of every store skill under
     `<home>/skills` by default, or `skills_dir` when configured. Every sync
     writes each document as `<skills_dir>/<name>/SKILL.md`, including
-    `orchestration` and `pr-reviewer`, and removes folders for names the
+    `orchestration`, `pr-reviewer` and `explainer`, and removes folders for names the
     store no longer has without removing `skills_dir` itself. It syncs after
     the store seeds shipped skills at startup and after every skill create,
     document set, reset or delete. A stored name that fails any part of
@@ -443,7 +452,8 @@ written into the system prompt (006), and the lifecycle the seats sit in
     server and no Ariadne word of the word list of 006 rule 21. It says
     the plain word of that list instead, and the seat text and the
     supplement of its skill and seat say what the plain word stands for.
-    `code-review`, `architecture-review`, `pr-reviewer`, `orchestration`,
+    The `name` line of a skill is its own name and no use of a word.
+    `code-review`, `architecture-review`, `pr-reviewer`, `explainer`, `orchestration`,
     `pr-babysit`, `coding`, `documentation`, `research`, `spec-writing`,
     `merge` and `conflict-resolution` hold to this today, proven by the one
     helper `assert_names_no_ariadne_word` in `skill_tests/template.rs`, run
@@ -516,10 +526,15 @@ written into the system prompt (006), and the lifecycle the seats sit in
   and the same skill is freed for deletion once that goal ends
   (`store.rs::a_skill_named_only_by_a_terminal_goals_snapshot_and_agent_can_be_deleted`,
   `tests/it/skill_documents.rs::a_skill_is_freed_for_deletion_once_the_goal_loading_it_ends`).
-- A task agent cannot be staffed on the orchestrator's skill or the review
-  session's, at creation or by a later edit, and can load `pr-babysit`
+- A task agent cannot be staffed on the orchestrator's skill, the review
+  session's or the explainer session's, at creation or by a later edit, and can load `pr-babysit`
   (`store.rs::a_task_agent_cannot_be_staffed_on_the_orchestrators_skill`,
-  `::a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill`). Only
+  `::a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill`,
+  `::a_task_agent_cannot_be_staffed_on_the_explainer_sessions_skill`).
+  The catalog of the orchestrator lists none of them
+  (`mcp/tools.rs::the_skill_catalog_excludes_orchestrator_only_skills`), and the
+  skill routes show `explainer` with its seat
+  (`skill_documents.rs::a_skill_dto_names_the_seat_it_serves`). Only
   `pr-reviewer` has the pull request seat; `pr-babysit` is a task skill
   (`skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`).
 - The agent that works the `pr` column indexes `pr-babysit`
@@ -536,7 +551,8 @@ written into the system prompt (006), and the lifecycle the seats sit in
   nothing the database held is touched
   (`store.rs::a_new_shipped_skill_reaches_an_existing_database_on_reopen`,
   `::a_reopen_reseeds_no_row_the_database_already_holds`,
-  `::a_user_skill_under_a_shipped_name_becomes_a_built_in_on_its_own_text`).
+  `::a_user_skill_under_a_shipped_name_becomes_a_built_in_on_its_own_text`,
+  `::a_user_skill_called_explainer_moves_to_a_free_name_with_its_work`).
 - A dropped shipped skill leaves an existing database on its next open,
   except where a document was written over it, which becomes a skill of the
   user's own, or an agent of an open goal still loads it, which holds the row
@@ -552,6 +568,11 @@ written into the system prompt (006), and the lifecycle the seats sit in
   (`skill_documents.rs::an_orchestrator_session_indexes_the_orchestration_skill`),
   and an edit of it reaches the existing and next launches
   (`skill_documents.rs::an_edited_orchestration_skill_reaches_the_next_launch`).
+- An explainer session indexes `explainer` alone and holds its document in
+  the run directory
+  (`explanations.rs::the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`),
+  and an edit and a reset of it reach the next start
+  (`explanations.rs::an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it`).
 - The playbook staffs one agent per column and asks no reviewer question
   (`skill_tests/operate.rs::the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_question`).
 - The playbook moves a struggling agent to a stronger model and tells the
