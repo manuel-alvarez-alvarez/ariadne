@@ -1,6 +1,6 @@
 /**
  * What the rows of the two Forge tables share: the title of an item, its link
- * to the forge, its line of facts and the dot of a host. No part of a row is a pill.
+ * to the forge, its line of facts and the dot of a host.
  */
 
 import type { ReactNode } from "react"

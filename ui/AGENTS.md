@@ -532,7 +532,7 @@ Which host a screen reads follows who owns what it shows:
 Every host name is drawn in the host's colour (spec 015 rule 82): `HostLabel`
 (`components/host-label.tsx`) is the pill and `HostDot` (`components/host-dot.tsx`)
 the dot beside a name where a pill does not fit, such as a select. A row of the
-two Forge tables has no pill: it draws the dot alone, and the hint and the
+two Forge tables has no `HostLabel`: it draws the dot alone, and the hint and the
 accessible name give the host. `hostColor`
 (`lib/host-color.ts`) is the one rule for the colour, `HOST_COLORS`
 (`lib/host-colors.ts`) the eight with their labels, and `--host-<name>` in

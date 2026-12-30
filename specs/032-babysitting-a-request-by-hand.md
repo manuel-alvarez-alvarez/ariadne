@@ -320,7 +320,7 @@ reads behind them ([026](026-pull-requests.md)).
   `pull-request-panel.test.tsx::links the task of a babysit`.
 - A row links the keeper session with its Babysit link, while Ariadne
   babysits the request by hand:
-  `pull-requests-page.test.tsx::links the keeper session in the first place while Ariadne babysits`.
+  `pull-requests-page.test.tsx::links the keeper session in the first row while Ariadne babysits`.
 
 - A draft kept by hand is marked ready:
   `pull_request_babysit.rs::a_draft_kept_by_hand_is_marked_ready`.
