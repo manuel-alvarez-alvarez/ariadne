@@ -840,14 +840,22 @@ fn hour_end(hour: &str) -> String {
     format!("{}~", &hour[..13])
 }
 
-/// Whether the row of `hour` saw its counter rise, and the raw samples that
-/// say in which order are gone.
+/// Whether the raw samples that say in which order the row of `hour` moved are
+/// gone. A row that lost its rise never gets it back. An hour with no raw
+/// sample can also be one where no value changed: its export times, which go
+/// with the raw samples, tell the two apart.
 async fn lost_order(connection: &mut SqliteConnection, id: &str, hour: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM metric_rollups_1h
-                         WHERE series_id = ?1 AND hour = ?2 AND COALESCE(rise, 1) > 0)
-            AND NOT EXISTS (SELECT 1 FROM metric_samples
-                             WHERE series_id = ?1 AND rolled_up = 1 AND ts >= ?2 AND ts < ?3)",
+        "SELECT EXISTS (
+             SELECT 1 FROM metric_rollups_1h
+              WHERE series_id = ?1 AND hour = ?2
+                AND (rise IS NULL OR (
+                    NOT EXISTS (SELECT 1 FROM metric_samples
+                                 WHERE series_id = ?1 AND rolled_up = 1 AND ts >= ?2 AND ts < ?3)
+                    AND (rise > 0 OR NOT EXISTS (
+                        SELECT 1 FROM metric_exports AS export
+                          JOIN metric_series AS series ON series.writer = export.writer
+                         WHERE series.id = ?1 AND export.hour = substr(?2, 1, 13))))))",
     )
     .bind(id)
     .bind(hour)
@@ -1091,6 +1099,66 @@ mod tests {
             };
             let rollups = store.read_rollups(&id, range).await.unwrap();
             assert_eq!(rollups[0].rise, rise, "raw samples before {raw_cutoff}");
+        }
+    }
+
+    /// An hour where the counter did not move can have no raw sample of its
+    /// own. A late sample there gives the rise while the raw samples are kept,
+    /// and no rise once they are gone, also after a second late sample.
+    #[tokio::test]
+    async fn a_late_sample_within_a_flat_rolled_hour_gives_no_rise_once_its_order_is_lost() {
+        let end = "2026-01-01T02:00:00Z";
+        let lost: &[&[_]] = &[&[("02", 1.0)], &[("03", 2.0)]];
+        let after_the_last_export: &[&[_]] = &[&[("30", 3.0), ("31", 1.0)]];
+        for (samples_before, hour, passes, expected) in [
+            (
+                "2025-01-01T00:00:00Z",
+                "01",
+                after_the_last_export,
+                (5.0, 1.0, Some(4.0)),
+            ),
+            (end, "01", lost, (1.0, 5.0, None)),
+            (end, "00", lost, (1.0, 5.0, None)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            let write = async |ts: &str, value: f64| {
+                let ts = format!("2026-01-01T{ts}:00.000Z");
+                let point = point("spend", json!({}), &ts, value);
+                store.write_metrics(&[point]).await.unwrap();
+            };
+            let retain = async || {
+                let kept = "2025-01-01T00:00:00Z";
+                store
+                    .enforce_retention(end, samples_before, kept, kept)
+                    .await
+                    .unwrap();
+            };
+            for ts in ["00:04", "01:04", "03:00"] {
+                write(ts, 5.0).await;
+            }
+            retain().await;
+
+            for late in passes {
+                for (minute, value) in *late {
+                    write(&format!("{hour}:{minute}"), *value).await;
+                }
+                retain().await;
+
+                let id = store.list_series(&[]).await.unwrap().remove(0).id;
+                let range = TimeRange {
+                    since: format!("2026-01-01T{hour}:00:00Z"),
+                    until: format!("2026-01-01T{hour}:59:00Z"),
+                };
+                let rollup = store.read_rollups(&id, range).await.unwrap().remove(0);
+                assert_eq!(
+                    (rollup.first, rollup.last, rollup.rise),
+                    expected,
+                    "hour {hour}, raw samples kept from {samples_before}, late {late:?}"
+                );
+            }
         }
     }
 
