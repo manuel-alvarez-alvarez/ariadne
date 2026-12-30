@@ -466,12 +466,13 @@ lists every open request of your enabled repositories. **All**, **Mine**
 and **Review requests** narrow it; a repository picker and a text box —
 the number, title, description, author or branch — narrow it further, and
 every filter stays in the address. The requests are grouped under their
-repository. A row shows each fact as one icon, in a column of its own; rest
-the pointer on an icon to read what it says. The icon before the title is
-the request's state: open or draft. Under the title are the number, which
-links to the forge, and the author ("by you" on a request of yours). **CI** is the
-checks, **Forge** the forge's review decision and **Ariadne** Ariadne's
-review of the newest commit. The icons mean the same in all three:
+repository. Rest the pointer on an icon to read what it says. The icon before
+the title is the request's state: open or draft. Under the title are the
+number, which links to the forge, and the author ("by you" on a request of
+yours). **CI** shows the checks as an icon and its word. **Approval** has two
+lines: **Forge**, the forge's review decision, and **Ariadne**, Ariadne's
+review of the newest commit, each with an icon. The icons mean the same in all
+three:
 
 | Icon | CI | Forge | Ariadne |
 | --- | --- | --- | --- |
@@ -481,10 +482,12 @@ review of the newest commit. The icons mean the same in all three:
 | Grey dash | No checks | No decision | No review |
 | Question mark | Unknown | Unknown | Unknown |
 
-**Task**, **Review** and **Babysit** hold an icon while a session works on
-the request: the one of the task that opened it, Ariadne's review, and the
-keeper that babysits it by hand. Click the icon to open the session. With
-more than one host, each of these icons has the coloured dot of its host.
+**Ariadne work** links the sessions that work on the request, in two places.
+The first holds **Task**, the session of the task that opened it, or
+**Babysit**, the keeper that babysits it by hand. The second holds
+**Review**, Ariadne's review. A place with no session is empty. Click a link
+to open the session. With more than one host, a place has one link for each
+host, with the host's coloured dot.
 The row ends in how long ago the request moved. The **…** button at the end
 of a row offers the panel's controls without opening the panel. A click on
 the number opens the request in the forge. A click anywhere else on the

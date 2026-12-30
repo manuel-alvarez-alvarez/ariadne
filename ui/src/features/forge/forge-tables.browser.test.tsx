@@ -56,7 +56,7 @@ const repository = aRepository({ id: "repo", forge: aForge({ enabled: true }) })
 /** A login with no break in it, longer than any column of the narrow layout. */
 const LONG_LOGIN = "enterpriseserviceaccountloginthatgoesonandonwithoutanybreakinitatall_acme"
 
-/** A request with every fact bad, and a session in each column of Ariadne's work. */
+/** A request with every fact bad, and each session of Ariadne's work. */
 const worked: PullRequestDto = {
   ...pull,
   title: "Refactor the scheduler so that a held host releases its permits before the next pass",
@@ -236,7 +236,8 @@ function after(a: DOMRect, b: DOMRect): boolean {
 /**
  * Each focusable part of `row` comes after the one before it in reading
  * order: within one cell on a lower line or further right, and from one cell
- * to the next a cell that comes after the other as the eye reads.
+ * to the next a cell that comes after the other as the eye reads. The two
+ * places of the work cell read left to right, each one from the top.
  */
 function expectReadingOrder(row: HTMLElement) {
   const stops = [...row.querySelectorAll<HTMLElement>("a, button, [tabindex='0']")].filter(
@@ -248,7 +249,12 @@ function expectReadingOrder(row: HTMLElement) {
     if (!before) continue
     const name = stop.ariaLabel ?? stop.textContent
     const [cellA, cellB] = [before.closest("td"), stop.closest("td")] as HTMLElement[]
-    if (cellA === cellB) {
+    const [placeA, placeB] = [before, stop].map((each) => each.closest("[data-work-place]"))
+    if (placeA && placeB && placeA !== placeB) {
+      expect(after(box(placeA), box(placeB)) || box(placeB).left >= box(placeA).right - 1).toBe(
+        true,
+      )
+    } else if (cellA === cellB) {
       const [a, b] = [box(before), box(stop)]
       const sameLine = Math.abs(a.top - b.top) < a.height / 2
       expect(sameLine ? b.left > a.left : b.top > a.top, `${name} follows in its cell`).toBe(true)
@@ -259,21 +265,31 @@ function expectReadingOrder(row: HTMLElement) {
 }
 
 type Cell = HTMLElement
-type Nine = [Cell, Cell, Cell, Cell, Cell, Cell, Cell, Cell, Cell]
+type Six = [Cell, Cell, Cell, Cell, Cell, Cell]
 
 /** The cells of request `number`, by the heading each stands under. */
 function requestCells(number: number) {
   const row = screen.getByRole("row", { name: new RegExp(`^Open #${number} `) })
   const cells = [...row.querySelectorAll("td")]
-  expect(cells).toHaveLength(9)
-  const [request, ci, forge, ariadne, task, review, babysit, updated, actions] =
-    cells as HTMLElement[] as Nine
-  return { request, ci, forge, ariadne, task, review, babysit, updated, actions }
+  expect(cells).toHaveLength(6)
+  const [request, ci, approval, work, updated, actions] = cells as HTMLElement[] as Six
+  return { request, ci, approval, work, updated, actions }
 }
 
-const FACTS = ["ci", "forge", "ariadne", "task", "review", "babysit"] as const
+const FACTS = ["ci", "approval", "work"] as const
 
-it("lays a wide request row in one order of columns, each icon on the title's line, and keeps the row short", async () => {
+/** The words a cell draws, in their order: each element with text of its own. */
+function words(cell: Element): string[] {
+  return [...cell.querySelectorAll("*")].flatMap((part) =>
+    box(part).width === 0
+      ? []
+      : [...part.childNodes].flatMap((node) =>
+          node.nodeType === Node.TEXT_NODE && node.textContent ? [node.textContent] : [],
+        ),
+  )
+}
+
+it("lays a wide request row in one order of columns, each first line on the title's line, and keeps the row short", async () => {
   await mount("pulls", WIDE)
   const row = screen.getByRole("row", { name: /^Open #7 / })
   const cells = [...row.querySelectorAll("td")].map(box)
@@ -284,37 +300,46 @@ it("lays a wide request row in one order of columns, each icon on the title's li
   const title = middle(box(row.querySelector("[data-item-title]") as Element))
   const icons = [...row.querySelectorAll("[data-status-icon] svg")].map(box)
   expect(icons).toHaveLength(4)
-  for (const icon of icons) expect(Math.abs(middle(icon) - title)).toBeLessThan(2)
+  const [state, ci, forge, ariadne] = icons as [DOMRect, DOMRect, DOMRect, DOMRect]
+  for (const icon of [state, ci, forge]) expect(Math.abs(middle(icon) - title)).toBeLessThan(2)
+  // The Ariadne review is the second line of the Approval cell.
+  expect(ariadne.top).toBeGreaterThanOrEqual(forge.bottom)
   // The row is the title over its facts.
   expect(box(row).height).toBeLessThanOrEqual(64)
   expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
 })
 
-it("puts each group heading under the names of its columns, and each icon in the middle of its column", async () => {
+it("lays the heading in one row, and aligns the words and the icons down each column", async () => {
   await mount("pulls", WIDE)
+  expect(document.querySelectorAll("thead tr")).toHaveLength(1)
   const heads = [...document.querySelectorAll("th")]
   const head = (name: string) =>
     box(heads.find((each) => each.textContent === name) as HTMLTableCellElement)
-  for (const [group, first, last] of [
-    ["Approval", "Forge", "Ariadne"],
-    ["Ariadne work", "Task", "Babysit"],
-  ] as const) {
-    expect(Math.abs(head(group).left - head(first).left)).toBeLessThan(1)
-    expect(Math.abs(head(group).right - head(last).right)).toBeLessThan(1)
-    expect(head(group).top).toBeGreaterThanOrEqual(head(first).bottom - 1)
-  }
-  const middle = (rect: DOMRect) => rect.left + rect.width / 2
-  for (const number of [42, 7]) {
-    const cells = requestCells(number)
-    for (const [name, cell] of [
-      ["CI", cells.ci],
-      ["Forge", cells.forge],
-      ["Ariadne", cells.ariadne],
-    ] as const) {
-      const icon = box(cell.querySelector("svg") as Element)
-      expect(Math.abs(middle(icon) - middle(head(name)))).toBeLessThan(1.5)
-    }
-  }
+  const lefts = (elements: Element[]) => elements.map((each) => box(each).left)
+  const aligned = (values: number[]) =>
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThan(1)
+  const rows = [42, 7, 5].map(requestCells)
+
+  // The CI icons, under their heading, and the words after them.
+  const ci = lefts(rows.map((cells) => cells.ci.querySelector("svg") as Element))
+  aligned([...ci, head("CI").left + 12])
+  aligned(lefts(rows.map((cells) => cells.ci.querySelector("[data-status-icon] + *") as Element)))
+  // The approval words, and the icons after them, on both lines of each cell.
+  const lines = rows.flatMap((cells) => [...cells.approval.querySelectorAll("[data-approval]")])
+  aligned([
+    ...lefts(lines.map((line) => line.firstElementChild as Element)),
+    head("Approval").left + 12,
+  ])
+  aligned(lefts(lines.map((line) => line.querySelector("svg") as Element)))
+  // The Review link stands in the second place, with or without a first one.
+  const review = rows
+    .flatMap((cells) => [...cells.work.querySelectorAll("[data-work=review]")])
+    .map((link) => box(link).left)
+  expect(review.length).toBeGreaterThan(1)
+  aligned(review)
+  const [first] = lefts([rows[0]?.work.querySelector("[data-work=task]") as Element])
+  aligned([first as number, head("Ariadne work").left + 12])
+  expect(Math.min(...review)).toBeGreaterThan((first as number) + 40)
 })
 
 for (const width of [THRESHOLD, 1024, WIDE]) {
@@ -345,23 +370,28 @@ for (const theme of ["light", "dark"] as const) {
         new RegExp(`^#${number} ?· ?by \\S+( you)? ?· ?\\S+$`),
       )
       expect(box(cells.updated).width).toBe(0)
-      // Then the facts in one line, in their order, each a label before its icon.
+      // Then the facts in one line, in their order, each word written once.
       const drawn = FACTS.map((name) => cells[name]).filter((cell) => box(cell).width > 0)
-      expect(drawn.map((cell) => cell.textContent)).toEqual(
+      expect(drawn.map(words)).toEqual(
         number === 42
-          ? ["CI", "Forge", "Ariadne", "Task", "Review", "Babysit"]
-          : ["CI", "Forge", "Ariadne"],
+          ? [
+              ["CI", "Failing"],
+              ["Forge", "Ariadne"],
+              ["Task", "Babysit", "Review"],
+            ]
+          : [
+              ["CI", "Running"],
+              ["Forge", "Ariadne"],
+            ],
       )
       // The first label stands under the title.
       const title = box(cells.request.querySelector("[data-item-title]") as Element)
       expect(Math.abs(box(drawn[0] as Element).left - title.left)).toBeLessThan(1)
       for (const [index, cell] of drawn.entries()) {
         expect(box(cell).top).toBeGreaterThanOrEqual(box(cells.request).bottom)
+        if (index === 0) continue
         expect(Math.abs(box(cell).top - box(drawn[0] as Element).top)).toBeLessThan(2)
-        if (index > 0)
-          expect(box(cell).left).toBeGreaterThan(box(drawn[index - 1] as Element).right)
-        const label = cell.querySelector("[aria-hidden=true]") as Element
-        expect(box(cell.querySelector("svg") as Element).left).toBeGreaterThan(box(label).right)
+        expect(box(cell).left).toBeGreaterThan(box(drawn[index - 1] as Element).right)
       }
       // The menu ends that line, at the edge of the row.
       const last = box(drawn.at(-1) as Element)
@@ -372,6 +402,18 @@ for (const theme of ["light", "dark"] as const) {
     }
   })
 }
+
+it("wraps the line of a request that both hosts work on, with nothing scrolled or cut", async () => {
+  await mount("pulls", NARROWEST, "light", { extra: [worked] })
+  const { request, ci, work } = requestCells(42)
+  // Each host has a Task, a Babysit and a Review link: one line does not hold
+  // them beside the other facts.
+  expect(work.querySelectorAll("[data-work]")).toHaveLength(6)
+  expect(box(ci).top).toBeGreaterThanOrEqual(box(request).bottom)
+  expect(box(work).top).toBeGreaterThanOrEqual(box(ci).bottom)
+  expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+  for (const row of itemRows()) expectContained(row)
+})
 
 it("keeps the keyboard order of a wide request row the order it reads in", async () => {
   await mount("pulls", WIDE)
@@ -469,6 +511,11 @@ for (const theme of ["light", "dark"] as const) {
     ])
       expect(names).toContain(name)
     expect(document.querySelectorAll("[data-work]").length).toBeGreaterThan(3)
+    for (const word of ["Passing", "Failing", "Running", "No checks", "Unknown"])
+      expect(screen.getAllByText(word).length).toBeGreaterThan(0)
+    // The text of a link asks for 4.5:1 (1.4.3).
+    for (const link of document.querySelectorAll("[data-work]"))
+      expect(contrastOf(link), `${link.ariaLabel} in ${theme}`).toBeGreaterThanOrEqual(4.5)
     for (const icon of icons)
       expect(
         contrastOf(icon),

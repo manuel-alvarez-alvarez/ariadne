@@ -549,7 +549,7 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
   expect(row.querySelector("[data-host-color]")).toBeNull()
 })
 
-it("names the host of each session icon by its dot, its hint and its name", async () => {
+it("names the host of each session link by its dot, its hint and its name", async () => {
   stubHosts({
     local: {
       "/v1/repositories": [LOCAL_REPO],
@@ -577,6 +577,8 @@ it("names the host of each session icon by its dot, its hint and its name", asyn
   expect(dot(review)).toBe("grey")
   expect(dot(keeper)).toBeTruthy()
   expect(dot(keeper)).not.toBe("grey")
+  const places = [...row.querySelectorAll<HTMLElement>("[data-work-place]")]
+  expect(places.map((place) => place.textContent)).toEqual(["Babysit", "Review"])
   expect(keeper.getAttribute("href")).toContain("session=keeper-box")
   expect(keeper.getAttribute("href")).toContain("host=box")
   await userEvent.setup({ delay: null }).hover(keeper)
@@ -637,6 +639,10 @@ it("links the task session of each host that has one, each on its host", async (
   expect(box.getAttribute("href")).toContain("host=box")
   expect(local.getAttribute("href")).toContain("session=session-local")
   expect(local.getAttribute("href")).not.toContain("host=")
+  // One link for each host, both in the first place.
+  const [first, second] = row.querySelectorAll<HTMLElement>("[data-work-place]")
+  expect(within(first as HTMLElement).getAllByRole("link")).toHaveLength(2)
+  expect(within(second as HTMLElement).queryByRole("link")).toBeNull()
 })
 
 it("opens the panel on the host that holds Ariadne work", async () => {
