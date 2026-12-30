@@ -2233,6 +2233,49 @@ async fn the_start_of_a_far_explanation_reaches_the_worker_with_its_model() {
     assert!(why.contains("does not run the model"), "{why}");
 }
 
+/// A worker whose agent is slow to take the pick answers after the deadline of
+/// an ordinary call to a host. The source still waits, and passes the answer
+/// on (044).
+#[tokio::test]
+async fn a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_host() {
+    let far_call = std::time::Duration::from_secs(2);
+    let local = Timeouts {
+        far_call,
+        ..pair_timeouts()
+    };
+    let p = pair_timed(false, None, local).await;
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let l = listed_on(p).await;
+    worktree_on_worker(&l).await;
+    let socket = l.p.far.at("gate");
+    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut script = crate::common::acp::script();
+    script["new_wait_for"] = json!(socket);
+    l.p.far.agent.reprogram(script);
+
+    let uri = format!("/v1/tasks/{}/explanations", l.task.id);
+    let start = l.p.local.json::<ariadne_api::explanations::ExplanationDto>(
+        crate::explanations::start(&uri),
+        StatusCode::ACCEPTED,
+    );
+    tokio::pin!(start);
+    // The agent runs, so the source's call to the worker is already open.
+    let held = tokio::select! {
+        _ = &mut start => panic!("the start answered before its agent was ready"),
+        held = tokio::time::timeout(TIMEOUT, gate.accept()) => held.unwrap().unwrap(),
+    };
+    let early = tokio::time::timeout(far_call, &mut start).await;
+    assert!(early.is_err(), "the source ended the call: {early:?}");
+
+    drop(held);
+    let started = start.await;
+    let on_worker = l.p.far.store.get_explanation(&started.id).await.unwrap();
+    assert_eq!(
+        started.session_id,
+        format!("far~{}~{}", l.task.id, on_worker.session_id)
+    );
+}
+
 /// The end of the explanation reaches the source with its steps, under the
 /// `far~` id, so a client shows the walkthrough with no read (044).
 async fn the_steps_reach_the_source(p: Pair) {

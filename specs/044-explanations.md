@@ -212,6 +212,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`,
   `a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why`,
   `a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent`.
+  Rule 7, the longer wait for a task on another host:
+  `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_host`.
 - Rule 9, the skill: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`,
   `an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it`,
   `crates/ariadne-store/src/defaults.rs::a_supplement_is_picked_by_its_skill_and_its_seat`.
