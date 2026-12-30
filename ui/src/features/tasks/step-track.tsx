@@ -7,8 +7,8 @@
  *
  * The dots sit inside the card's link, so none of them is a tab stop
  * ({@link NOT_A_STOP}): the card's hidden hints line names the current step
- * for a keyboard. Each name is marked `data-step-name`, so a narrow goals
- * board can hide every name and keep the dots.
+ * for a keyboard. The goals board has its own smaller marks (`pipeline.tsx`),
+ * which say the same of each step's agent ({@link AgentLines}).
  */
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
@@ -36,28 +36,8 @@ const FOLD_OVER = 5
 /** How many steps either side of the current one stay drawn when it folds. */
 const NEAR = 1
 
-/** One dot (`size-3.5`), in rem. */
-const DOT_REM = 0.875
-/** What one more step adds before its dot: the gap, the arrow and the gap after it. */
-const LINK_REM = 1.25
-/** The ellipsis that stands for the folded steps, with its gap. */
-const ELLIPSIS_REM = 1
-
-/**
- * The width, in rem, the dots of a workflow of `count` steps need with every
- * name hidden: all of them, or the folded few and the ellipsis where the
- * workflow folds. The goals board keeps its step column at least this wide.
- */
-export function stepDotsWidth(count: number): number {
-  if (count === 0) return 0
-  if (count <= FOLD_OVER) return count * DOT_REM + (count - 1) * LINK_REM
-  // Folded: the current step and its neighbours, each behind an arrow at worst.
-  const shown = 2 * NEAR + 1
-  return shown * (DOT_REM + LINK_REM) + ELLIPSIS_REM
-}
-
-/** The whole task behind the dots, once its card is looked at. */
-interface LookedAtTask {
+/** The whole task behind the dots, once its card or its row is looked at. */
+export interface LookedAtTask {
   task: TaskDto | undefined
   /** The read of the task failed, so the tooltips cannot say who staffs a step. */
   failed: boolean
@@ -122,7 +102,6 @@ export function StepTrack({
               </TooltipContent>
             </Tooltip>
             <span
-              data-step-name
               className={cn(
                 "min-w-0 truncate",
                 state === "current"
@@ -167,7 +146,8 @@ function Arrow() {
   return <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
 }
 
-function AgentLines({
+/** Who works a step: what it runs on, its skills and its session, for a tooltip. */
+export function AgentLines({
   looked: { task, failed },
   host,
   step,

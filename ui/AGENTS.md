@@ -239,7 +239,10 @@ src/
     ui/            shadcn/ui primitives
   features/
     command-palette/ ⌘K: search over every entity, plus the actions
-    goals/         the goals board (task rows, attention strip), the goal panel,
+    goals/         the goals board (its `Group` control, goal lines and sections,
+                   and the order of its `Tree` in `task-tree.ts`;
+                   the row and its columns are `task-row.tsx` and
+                   `board-columns.tsx` of tasks/), the attention strip, the goal panel,
                    and the attention count the shell shows everywhere else
     tasks/         the task panel: facts, steps, diff, sessions, history. Its
                    Diff tab and the pull request panel's Changes tab are one

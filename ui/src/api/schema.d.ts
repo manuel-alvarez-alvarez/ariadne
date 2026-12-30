@@ -7566,6 +7566,16 @@ export interface components {
             /** @description How many tasks the filters leave, over every page. */
             total: number;
         };
+        /** @description What the one agent of a task with no workflow runs on. */
+        TaskRowAgentDto: {
+            /** @description Absent where the agent runs the model at its own effort. */
+            effort?: string | null;
+            /**
+             * @description `<agent>:<model>`.
+             * @example codex-acp:o3
+             */
+            model: string;
+        };
         /** @description The part of [`TaskExecutionContext`] that a list reads. */
         TaskRowContext: {
             /** @description Persistent daemon ID of the worker that owns execution. */
@@ -7581,6 +7591,7 @@ export interface components {
          *     false or empty.
          */
         TaskRowDto: {
+            agent?: components["schemas"]["TaskRowAgentDto"] | null;
             branch: string;
             created_at: string;
             /** @description Ids of tasks that must finish before this one starts. */

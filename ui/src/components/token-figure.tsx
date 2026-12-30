@@ -1,5 +1,6 @@
 /**
- * What was spent, and by whom — the one way tokens are shown anywhere.
+ * What was spent, and by whom — the way tokens are shown on every screen but
+ * the goals board, whose columns have a compact form (`token-total.tsx`).
  *
  * A figure is the pair, what went to the agent and what came back, and what
  * that cost, as `↑1.2M 89.1% ↓45k $1.42`. The pair is always there; the cost
@@ -31,16 +32,18 @@
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 
 import type { GoalUsage, TaskUsage, TokenUsage } from "@/api"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cachedShare, cn, formatCost, formatTokens, shortId } from "@/lib/format"
 
 /** One line of a total's breakdown: who spent it, and how much. */
-interface UsageRow {
+export interface UsageRow {
   /** Stable across renders: a profile id where there is one, the seat otherwise. */
   key: string
   /** Who spent it — the orchestrator's seat, or one agent's workflow column. */
   label: string
-  usage: TokenUsage
+  /** What it spent, or in words why it has no figure of its own. */
+  usage: TokenUsage | string
 }
 
 /**
@@ -55,7 +58,7 @@ const FIGURE = "inline-flex items-center gap-2 tabular-nums"
 /**
  * One entity's tokens: a session's, a task's, a goal's.
  *
- * Nothing renders a figure any other way, so a count reads the same in a table
+ * Every screen but the board renders a figure this way, so a count reads the same in a table
  * cell as it does in a panel — and the pair is always both halves, zeros
  * included. A session that has reported nothing has spent nothing, which is a
  * number; a dash would say the daemon has no answer.
@@ -78,26 +81,44 @@ export function TokenFigure({
       <TooltipTrigger tabIndex={tabIndex} render={<span className={cn(FIGURE, className)} />}>
         <TokenHalves usage={usage} />
       </TooltipTrigger>
-      <TooltipContent className="flex-col items-start gap-2">
-        <NamedHalves usage={usage} />
-        {rows ? (
-          // Full width whatever the block above it measures, so the figures
-          // hang off the same right edge down the list however long the names
-          // beside them are. The gap over them is what keeps them read as a
-          // breakdown of the total rather than more lines of it.
-          <dl className="w-full text-background/70">
-            {rows.map((row) => (
-              <div key={row.key} className="flex items-center gap-3">
-                <dt className="truncate">{row.label}</dt>
-                <dd className={cn(FIGURE, "ml-auto")}>
-                  <TokenHalves usage={row.usage} />
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-      </TooltipContent>
+      <UsageHint usage={usage} rows={rows} />
     </Tooltip>
+  )
+}
+
+/** What a figure's tooltip says: the named halves, then who spent what. */
+export function UsageHint({
+  usage,
+  rows,
+  loading = false,
+}: {
+  usage: TokenUsage
+  rows?: UsageRow[]
+  /** The rows are being read: a line holds their place. */
+  loading?: boolean
+}) {
+  return (
+    <TooltipContent className="flex-col items-start gap-2">
+      <NamedHalves usage={usage} />
+      {rows ? (
+        // Full width whatever the block above it measures, so the figures
+        // hang off the same right edge down the list however long the names
+        // beside them are. The gap over them is what keeps them read as a
+        // breakdown of the total rather than more lines of it.
+        <dl className="w-full text-background/70">
+          {rows.map((row) => (
+            <div key={row.key} className="flex items-center gap-3">
+              <dt className="truncate">{row.label}</dt>
+              <dd className={cn(FIGURE, "ml-auto")}>
+                {typeof row.usage === "string" ? row.usage : <TokenHalves usage={row.usage} />}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : loading ? (
+        <Skeleton aria-label="Loading usage" className="h-3 w-full" />
+      ) : null}
+    </TooltipContent>
   )
 }
 

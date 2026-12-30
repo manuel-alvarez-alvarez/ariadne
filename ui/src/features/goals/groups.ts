@@ -1,5 +1,5 @@
 /**
- * What order the board's groups go in, and what each goal's bar counts.
+ * What order the board's groups and tasks go in, and what each goal's bar counts.
  *
  * Both are the board's answer to the same complaint: it was ordered by id
  * alone, so an old active goal sat under every finished one, and a goal said
@@ -16,7 +16,7 @@ import { plural } from "@/lib/format"
 
 /** What the board orders a group by: one goal with its tasks, or one task with no goal. */
 export interface GroupOrder {
-  /** It asks for a person: a flagged agent, a failed or a stalled task. */
+  /** It asks for a person: a flagged agent or a failed task. */
   needsAttention: boolean
   /** A finished or cancelled goal, or a task with no goal in one of those states. */
   terminal: boolean
@@ -59,6 +59,62 @@ export function orderGroups<G>(groups: readonly G[], orderOf: (group: G) => Grou
     if (byBand !== 0) return byBand
     return y.updatedAt.localeCompare(x.updatedAt) || y.id.localeCompare(x.id)
   })
+}
+
+/** One task as the board sorts it when it stands under no goal. */
+interface TaskOrder {
+  task: Pick<TaskRowDto, "id" | "status" | "stalled">
+  /** One of its sessions asks for a person. */
+  flagged: boolean
+  /** Its last activity, the one its row shows. */
+  activity: string
+}
+
+/** A flagged, failed or stalled task, in whatever status a flag finds it. */
+function needsUser({ task, flagged }: TaskOrder): boolean {
+  return flagged || task.status === "failed" || !!task.stalled
+}
+
+function isEnded({ task }: TaskOrder): boolean {
+  return task.status === "finished" || task.status === "cancelled"
+}
+
+/** Newest activity first; the id breaks the ties. */
+function newestFirst(a: TaskOrder, b: TaskOrder): number {
+  return Date.parse(b.activity) - Date.parse(a.activity) || b.task.id.localeCompare(a.task.id)
+}
+
+/** The tasks as one flat list: by the band of each, then by newest activity. */
+export function flatOrder<T extends TaskOrder>(tasks: readonly T[]): T[] {
+  const bandOf = (one: T) => (needsUser(one) ? 0 : isEnded(one) ? 2 : 1)
+  return [...tasks].sort((a, b) => bandOf(a) - bandOf(b) || newestFirst(a, b))
+}
+
+/** The sections of the board grouped by state, in their order. */
+const SECTIONS = [
+  { id: "needs-you", title: "Needs you", foldedAtFirst: false },
+  { id: "working", title: "Working", foldedAtFirst: false },
+  { id: "waiting", title: "Waiting", foldedAtFirst: false },
+  { id: "done", title: "Done", foldedAtFirst: true },
+] as const
+
+type Section = (typeof SECTIONS)[number]
+
+function sectionOf(one: TaskOrder): Section["id"] {
+  if (needsUser(one)) return "needs-you"
+  if (isEnded(one)) return "done"
+  return WAITING_STATUSES.includes(one.task.status) ? "waiting" : "working"
+}
+
+/** The tasks in their sections, newest activity first; no section is empty. */
+export function stateSections<T extends TaskOrder>(
+  tasks: readonly T[],
+): { section: Section; tasks: T[] }[] {
+  const sorted = [...tasks].sort(newestFirst)
+  return SECTIONS.map((section) => ({
+    section,
+    tasks: sorted.filter((one) => sectionOf(one) === section.id),
+  })).filter(({ tasks }) => tasks.length > 0)
 }
 
 /** What a goal line says about its tasks, and what a folded goal says at all. */

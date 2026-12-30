@@ -154,24 +154,42 @@ Merge main into published PR branches and push normally. Never rebase their publ
 Never force-push main. Require current GitHub CI before a GitHub squash merge.
 Other repositories retain their explicit landing policies.
 
-The desktop Goals board is one list of task rows. Each row shows the task's
-state, host, steps, tokens, pull request and last activity on one line, and
-opens the task panel. The rows of one goal sit together under the goal's
-line. A rail at the left edge joins them, in the colour of each task's
-status. A task with no goal is a row of its own.
+The desktop Goals board is a table with one short line for each task. One line
+at the top names the columns: Task, Workflow, Tokens, Cost, Updated and PR.
+Each task opens its panel. The **Group** control at the top right says how the
+tasks stand, and each choice shows the same tasks:
 
+- **Goal** puts the tasks of one goal together under the goal's line. A task
+  with no goal is a row of its own.
+- **State** has the sections Needs you, Working, Waiting and Done. Done starts
+  folded.
+- **None** is one flat list, with what needs you first.
+
+State and None name the goal of each task in a Goal column.
+
+The **Tree** switch beside it puts a task under a task that it depends on, in
+the same group, and joins the two with lines. The link mark beside a title
+counts the dependencies that no line shows. Point at the mark to see their
+titles.
+
+- The Workflow column shows one mark for each step. A check is a step that is
+  done, a filled mark is the current step, and a ring is a step still ahead.
+  Point at a mark to see the step and its agent. A task with no workflow shows
+  its model.
+- The Tokens column adds the input and the output of the task. Point at the
+  figure to see each half, the cached share and the figure of each step.
 - The goal line is always shown. It names the goal, its status, its progress
-  and the orchestrator's attention badge. The goal's tokens sit directly
-  above the tokens of its rows.
+  and the orchestrator's attention badge. The tokens and the cost of the whole
+  goal sit directly above those of its rows.
 - The goal line's chevron folds the goal. A folded goal shows its summary on
   the goal line.
 - A goal with no task to show adds one muted line that says why.
 - From 33.9rem wide up, the board never scrolls sideways. A narrow board
-  hides whole columns: step names first, then last activity, host and the
-  pull request. A pinned task panel narrows the board the same way as a
+  hides the step names first, then the goal, the host, the last activity and the pull
+  request. A pinned task panel narrows the board the same way as a
   narrow window. Below 33.9rem the board scrolls sideways and cuts no column.
 
-Goals and tasks that need you come first, then the work that runs, then the
+Under Goal, goals and tasks that need you come first, then the work that runs, then the
 finished work. The **New** menu in the header creates a goal or a task with
 no goal. The Active filter hides finished and cancelled tasks. All, Finished,
 and custom filters show all tasks in matching goals. The heading counts the
