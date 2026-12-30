@@ -49,7 +49,7 @@ ariadne session switch <id> --model codex-acp:<model-id>
 ariadne session switch <id> --model claude-acp:<model-id> --effort high
 ```
 
-In Ariadne Desktop, Switch is in the three-dot menu of the session panel.
+In Ariadne Desktop, **Switch** is in the **⋮** menu of the session panel.
 
 A switch to another agent or a different model ends the conversation and
 starts a new session on the same seat. The new session reads the old

@@ -141,7 +141,7 @@ A head that matches the agent's worktree is its own push and sends no prompt.
 A review on the same request still receives its new-head round.
 Failures and final states arrive immediately.
 Use `ariadne pr babysit <repo> <number> --again` to wake a keeper now.
-In the app, select **New babysit turn** in the panel's three-dot menu.
+In the app, select **New babysit turn** in the **⋮** menu of the panel.
 This also works on a request a task keeps.
 Once you merge the request, the agent brings the base
 branch up to date and completes the column, which finishes the task when
@@ -165,7 +165,7 @@ A new head starts another round immediately, on your requests and another author
 A reply from the other side in a thread with an Ariadne review comment also starts a round.
 Each reply starts only one round.
 A new forge review request starts one when your assignment changes from absent to present.
-Select **New review turn** in the panel's three-dot menu to request a round now.
+Select **New review turn** in the **⋮** menu of the panel to request a round now.
 You can also run `ariadne pr review <repo-id> <number> --again`.
 Each round waits for the session to become idle, then moves its worktree to the current head.
 Comments in other threads, conversation comments, checks and review decisions start no round.
@@ -179,7 +179,7 @@ gives up on it at once, the same way it gives up on a session that never
 comes back, and Needs attention names the request until you look. A review
 and a babysit session keep separate recovery items on the same request. You ask the same way on a
 request of your own, too: open either kind of request in the desktop app's
-Pull requests tab and press **Start review** in its panel. The dialog asks
+Pull requests tab and select **Start review** in the **⋮** menu of its panel. The dialog asks
 what the reviewer runs on — a model and an effort — and which skills it
 loads: `pr-reviewer`, its own playbook, is always on and is all it starts
 with; any other skill can join it. The same is `PUT
@@ -191,7 +191,7 @@ setting to fall back to. The session starts rounds under the rules above.
 It posts its review as a comment on your own request, since no forge takes a change
 request from a request's own author. Starting it closes the dialog and,
 once the daemon has the agent up, opens that session's console in the
-panel. **Stop review**, in the **⋮** menu of the panel, takes it down. Starting a review makes one task with
+panel. **Stop review**, in the same menu, takes it down. Starting a review makes one task with
 no goal, on one fixed `review` column, and that task's agent is that session:
 the panel links it as **Review task**, and it shows on the board like any
 other task without a goal. It finishes when the request merges. A close
@@ -254,15 +254,15 @@ column](workflows.md#pull-request-reviews-and-babysits) allows, else the ask is
 refused with 400.
 
 Ask the same way from the desktop app: open a request of yours that no
-task keeps in the Pull requests tab and press **Start babysit** in its
-panel, beside Start review. The dialog asks the model and the effort the
+task keeps in the Pull requests tab and select **Start babysit** in the
+**⋮** menu of its panel. The dialog asks the model and the effort the
 keeper runs on, and which skills it loads beside `pr-babysit`, its own
 playbook, always on; any other skill can join it. Starting it closes the
 dialog and, once the daemon has the keeper session up, opens that
 session's console in the panel, the same way starting a review does. An
 **Ariadne babysitting** pill marks the panel while one runs, beside
 Ariadne reviewing, and the row shows a **Babysit** row whose pill links to
-the keeper session. **Stop babysit**, in the **⋮** menu of the panel, takes it down. Starting makes one
+the keeper session. **Stop babysit**, in the same menu, takes it down. Starting makes one
 task with no goal, on one fixed `babysit` column, and that task's agent is
 the keeper session: the panel links it as **Babysit task**, and it shows on
 the board like any other task without a goal. A merge finishes it. A close
@@ -494,9 +494,10 @@ of a row offers the panel's controls without opening the panel. A click on
 the number opens the request in the forge. A click anywhere else on the
 row opens the request's panel — its state and checks, its facts with links
 to the forge and to each failed check, its description rendered, and its
-sessions — where **Start review** and **Stop review** are, and, on a request
-of yours that no task keeps, **Start babysit** and **Stop babysit**. The two
-Stop actions are in the **⋮** menu of the panel. The list uses each
+sessions. The **⋮** menu of the panel holds **Start review** and **Stop
+review**, and, on a request that no task keeps, **Start babysit** and **Stop
+babysit**. While a review or a babysit runs, the menu also holds **New review
+turn** or **New babysit turn**. The list uses each
 repository's last fetch. Opening a request reads its panel from the forge.
 Both update as a fetch finds a change. While a repository in view polls, or
 its webhook is down, **Refresh** asks for a fetch now; with every webhook

@@ -192,8 +192,9 @@ reads behind them ([026](026-pull-requests.md)).
 15. A hand-kept request that is ready to merge raises no attention item, as a task-kept one raises none (031 rule 15).
 ## Desktop
 
-16. The Pull requests panel offers Start babysit and Stop babysit in the
-    Babysit group, beside the Review group, on any open request that no task keeps.
+16. The Pull requests panel offers Start babysit and Stop babysit in its
+    three-dot menu, More pull request actions (015, rule 50), on any open request
+    that no task keeps.
     The dialog asks the model, the effort and the skills beside
     `pr-babysit`, which is always loaded and cannot be turned off. Starting
     closes the dialog and, once the daemon has the keeper session up, opens
