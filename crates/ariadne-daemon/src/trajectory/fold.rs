@@ -3324,27 +3324,31 @@ fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
 }
 
 /// A stored answer text with each `key_other: text` line under its choice:
-/// after the picks in the choice's line, else as that line.
+/// after the picks in the choice's line, in either order, else as that line.
 fn join_others_in_text(text: &str, form: Option<&Value>) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.split('\n') {
-        let other = line
-            .split_once(": ")
-            .and_then(|(key, typed)| Some((choice_of_other(form, key)?, typed)));
-        let Some((choice, typed)) = other else {
-            lines.push(line.to_string());
-            continue;
-        };
-        let head = format!("{choice}: ");
-        match lines.iter_mut().find(|line| line.starts_with(&head)) {
-            Some(picks) => {
-                picks.push_str(", ");
-                picks.push_str(typed);
+    let other_of = |line: &str| {
+        let (key, typed) = line.split_once(": ")?;
+        let choice = choice_of_other(form, key)?;
+        Some((format!("{choice}: "), typed.to_string()))
+    };
+    let others: Vec<(String, String)> = text.split('\n').filter_map(other_of).collect();
+    text.split('\n')
+        .filter_map(|line| match other_of(line) {
+            Some((head, typed)) => {
+                let has_picks = text.split('\n').any(|line| line.starts_with(&head));
+                (!has_picks).then(|| format!("{head}{typed}"))
             }
-            None => lines.push(format!("{head}{typed}")),
-        }
-    }
-    lines.join("\n")
+            None => Some(
+                others
+                    .iter()
+                    .filter(|(head, _)| line.starts_with(head))
+                    .fold(line.to_string(), |line, (_, typed)| {
+                        format!("{line}, {typed}")
+                    }),
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The choice field that `key` is the `_other` field of: a text field
@@ -3763,6 +3767,7 @@ mod tests {
         for (text, expected) in [
             ("q1_other: Redis", "q1: Redis"),
             ("q1: Main\nq1_other: Redis", "q1: Main, Redis"),
+            ("q1_other: Redis\nq1: Main", "q1: Main, Redis"),
             ("Use q1_other: Redis", "Use q1_other: Redis"),
         ] {
             let step = closed_question(
