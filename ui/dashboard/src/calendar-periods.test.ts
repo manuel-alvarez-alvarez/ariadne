@@ -57,7 +57,7 @@ interface Run {
   from: string
   /** Where the selected range ends; now, where it gives none. */
   to?: string
-  bucket: "1h" | "6h" | "1d"
+  bucket: "5m" | "1h" | "6h" | "1d"
   charges?: Charge[]
   calendar?: boolean
 }
@@ -286,6 +286,18 @@ describe("the bars of a calendar query", () => {
     expect(data.series[0]).toMatchObject({ calendarPeriods: true })
     const plain = await run({ ...at, bucket: "1d", charges, calendar: false })
     expect(plain.data.series[0]).not.toHaveProperty("calendarPeriods")
+  })
+
+  it("are the plain query's own for bars shorter than a quarter hour", async () => {
+    const { data, bars } = await run({
+      zone: "Europe/Madrid",
+      now: "2026-12-30T12:00:00",
+      from: "2026-12-30T11:00:00",
+      bucket: "5m",
+      charges: [["2026-12-30T11:02:00", 1]],
+    })
+    expect(data.series[0]).not.toHaveProperty("calendarPeriods")
+    expect(bars).toEqual([["2026-12-30 11:05", 1]])
   })
 
   it("are the plain query's own without the calendar mark", async () => {

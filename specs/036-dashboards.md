@@ -107,7 +107,8 @@ message protocol are spec 015's.
     each local calendar period: a day from local midnight, six hours from
     00:00, 06:00, 12:00 or 18:00, or one local hour. Their queries carry
     `calendarPeriods`, and the renderer asks the daemon one window
-    `(start, end]` for each period, evaluated at its end.
+    `(start, end]` for each period, evaluated at its end. A width shorter than
+    a quarter hour gets the plain range query, with no calendar bars.
     a. The bars run from the period that holds the start of the range to the
        period that holds its end. Each bar counts its whole period, also
        where the range starts or ends inside it.
@@ -201,7 +202,9 @@ message protocol are spec 015's.
     that holds that bar, `::are whole periods on a range that ended before
     now` 17a, and `::lose and repeat no charge in %s around %s` with `::give
     the hour the clock shows two times a bar each time` 17d. `::are the plain
-    query's own without the calendar mark` keeps every other query as it was.
+    query's own for bars shorter than a quarter hour` proves that such a width
+    gets no calendar bars, and `::are the plain query's own without the
+    calendar mark` keeps every other query as it was.
 15. `time-series-values.test.ts::keeps the time of each calendar bar around a
     day of %i hours` and `bar-tooltip.test.tsx::gives the date and time of the
     bar, its series and its value, in %s` prove 17c, on the series that

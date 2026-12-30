@@ -114,14 +114,16 @@ async function queryPeriods(
   }
 }
 
-/** The width of a calendar query's bars, where it is one that divides a day. */
+/** The width of a calendar query's bars: whole quarters that divide a day. */
 function calendarWidth(spec: Spec, context: TimeSeriesQueryContext) {
   if (!spec.calendarPeriods || spec.instant || context.mode === "instant") return undefined
   const [variable] = parseVariables(spec.minStep ?? "")
   if (variable === undefined) return undefined
   const duration = parseDurationString(replaceVariables(spec.minStep ?? "", context.variableState))
   const seconds = milliseconds(duration) / 1000
-  return seconds > 0 && DAY % seconds === 0 ? { variable, seconds } : undefined
+  return seconds > 0 && seconds % QUARTER === 0 && DAY % seconds === 0
+    ? { variable, seconds }
+    : undefined
 }
 
 /** `plugin`, with a bar for each local period where the query asks for it. */
