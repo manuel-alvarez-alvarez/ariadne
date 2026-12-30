@@ -263,7 +263,8 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
 }
 
 /// The Cost panel adds the cost of each model and repository that the two
-/// variables select, and of no other.
+/// variables select, and of no other. The variables offer the repositories
+/// and the models of the cost.
 #[tokio::test]
 async fn the_cost_panel_totals_the_cost_the_variables_select() {
     let h = harness().await;
@@ -304,6 +305,25 @@ async fn the_cost_panel_totals_the_cost_the_variables_select() {
         let data = instant_query(&h, &promql, &(Q + 1).to_string()).await;
         assert_eq!(data["result"].as_array().map(Vec::len), Some(1), "{data}");
         assert_eq!(data["result"][0]["value"][1], total, "{repo} {model}");
+    }
+
+    // Each picker offers what the cost alone was recorded under.
+    let variables = dashboard.document["spec"]["variables"]
+        .as_array()
+        .expect("the shipped document carries variables");
+    for (label, values) in [("repo", ["one", "two"]), ("model", ["gpt", "opus"])] {
+        let variable = variables
+            .iter()
+            .find(|variable| variable["spec"]["name"] == label)
+            .expect("the variable of the label");
+        let matcher = variable["spec"]["plugin"]["spec"]["matchers"][0]
+            .as_str()
+            .expect("a matcher");
+        let path = format!("/api/v1/label/{label}/values");
+        let answer: Value = h
+            .json(get(&uri(&path, &[("match[]", matcher)])), StatusCode::OK)
+            .await;
+        assert_eq!(answer["data"], json!(values), "{label}: {answer}");
     }
 }
 

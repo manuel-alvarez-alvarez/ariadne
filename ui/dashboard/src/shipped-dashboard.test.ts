@@ -98,6 +98,21 @@ describe("the shipped default dashboard", () => {
     ])
   })
 
+  it.each(["repo", "model"])("lists the %s values of the token, cost and task metrics", (name) => {
+    const variable = shippedDefault.spec.variables.find((each) => each.spec.name === name)
+    expect(variable?.spec).toMatchObject({
+      plugin: {
+        kind: "PrometheusLabelValuesVariable",
+        spec: {
+          labelName: name,
+          matchers: [
+            '{__name__=~"ariadne_tokens_total|ariadne_cost_total|ariadne_tasks_ended_total"}',
+          ],
+        },
+      },
+    })
+  })
+
   it("uses Default as its display name while retaining default as its metadata name", () => {
     expect(shippedDefault.metadata.name).toBe("default")
     expect(shippedDefault.spec.display?.name).toBe("Default")

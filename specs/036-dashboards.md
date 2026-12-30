@@ -101,7 +101,8 @@ message protocol are spec 015's.
    once, names only declared or built-in variables, and proves the legend
    values of rule 10. `::has its four sections open, each with its own panels
    in order` proves rule 7, and `::filters each panel by the repo and model
-   variables its metric has a label for` proves rule 8.
+   variables its metric has a label for` and `::lists the %s values of the
+   token, cost and task metrics` prove rule 8.
 3. The renderer opens `ViewDashboard` out of edit mode, on first load and
    again after a remount
    (`ui/dashboard/src/page.test.tsx::opens the dashboard in view mode, not
