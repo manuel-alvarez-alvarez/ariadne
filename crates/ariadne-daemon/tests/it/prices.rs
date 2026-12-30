@@ -574,6 +574,7 @@ async fn the_daemon_fetches_again_after_each_interval() {
 /// Run the daily loop, then run it again as a restarted daemon does, and
 /// answer how often models.dev was asked.
 async fn requests_over_a_restart(h: &Harness, answer: Result<String, String>) -> usize {
+    let succeeds = answer.is_ok();
     let models_dev = ModelsDev::new(answer);
     let run = |prices: Prices| {
         start(
@@ -589,7 +590,14 @@ async fn requests_over_a_restart(h: &Harness, answer: Result<String, String>) ->
         models_dev.requests() == 1
     })
     .await;
-    // Long enough for many checks of the clock, and for the answer to be kept.
+    if succeeds {
+        // The abort would cancel a save that is still under way.
+        eventually(TIMEOUT, "the fetch to be kept", async || {
+            table(h).await["fetched_at"].is_string()
+        })
+        .await;
+    }
+    // Long enough for many checks of the clock.
     tokio::time::sleep(QUIET).await;
     first.abort();
     let restarted = run(loaded(h).await);
