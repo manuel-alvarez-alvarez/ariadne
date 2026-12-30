@@ -16,6 +16,8 @@ its own git worktree.
    about anything the goal leaves open, then writes the tasks and staffs
    each one's columns. Your answers are console input, not commands for an
    underlying agent CLI.
+   The **Plan** tab of the orchestrator's session holds the
+   [plan document](#the-plan-document) of the goal.
 3. Once you agree the plan, the daemon starts every task's first column. It
    sends prompts, receives events, and keeps each conversation alive between
    turns.
@@ -103,6 +105,51 @@ If you had a skill of your own called `explainer`, Ariadne moves it to the
 first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
 tasks and workflows then use that name, and `ariadne skill ls` lists it.
 [Spec 044](../specs/044-explanations.md) has the rules.
+
+## The plan document
+
+A goal in planning can hold one plan document: a Markdown text with a summary,
+the decisions, and one section for each task. You and the orchestrator edit the
+same document. The daemon does not make tasks from it.
+
+1. Open the orchestrator's session in Ariadne Desktop and click **Plan**.
+2. Click **Edit**. The editor marks each problem at its line.
+3. Click **Save**. Each save is a new revision with its author.
+
+A text that has problems is saved too, so you can stop and go on later. A
+problem is, for example, a model that no host has or a dependency on a task that is
+not there. If the document changes while you edit, your draft stays. Click **Load new
+version** to drop it, or **Keep my draft** to put it on the new revision.
+
+This is a document with one task:
+
+```markdown
+# Plan: Ship the widget
+
+## Summary
+One task stores the widget.
+
+## Decisions
+- Keep the old route.
+
+## Task store: Store the widget
+
+### Objective
+A widget is stored.
+### Criteria
+1. The store keeps a widget after a restart.
+### Interfaces
+### Out of scope
+### Agents
+#### develop
+Model: claude-acp:opus
+Effort: high
+Brief: Read the store first.
+#### review
+Model: codex-acp:gpt-5.5
+```
+
+[Spec 046](../specs/046-plan-documents.md) has the format and the rules.
 
 ## Sessions and attention
 

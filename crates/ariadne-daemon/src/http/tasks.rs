@@ -39,18 +39,22 @@ pub(super) fn models_of(agents: &[AgentAssignment]) -> Vec<String> {
     agents.iter().map(|agent| agent.model.clone()).collect()
 }
 
-/// Refuse a far task that its host cannot run (037): a host that is unknown
-/// or not `ready`, a repository that the host lacks, or a model of `wanted`
-/// that the host's `GET /v1/models` does not list. Where `staffed`, a model
-/// that the host turned off is refused too: the orchestrator staffs the
-/// task, or the daemon places it.
-pub(super) async fn check_host(
+/// A far host that a task can run on (037): it is `ready` and it holds the
+/// repository of the task.
+pub(super) struct FarHost {
+    name: String,
+    pub(super) client: ariadne_client::Client,
+    /// The models the host lists.
+    models: Vec<ariadne_api::models::ModelDto>,
+}
+
+/// The host that a far task of `repo` names. Refused where it is unknown or
+/// not `ready`, or where it lacks the repository.
+pub(super) async fn far_host(
     state: &AppState,
     host: &str,
     repo: &ariadne_store::Repository,
-    wanted: &[String],
-    staffed: bool,
-) -> ApiResult<()> {
+) -> ApiResult<FarHost> {
     let Some(dto) = state.hosts.list().into_iter().find(|h| h.name == host) else {
         return Err(ApiError::bad_request(format!(
             "unknown host {host}; `GET /v1/hosts` lists the hosts"
@@ -86,26 +90,53 @@ pub(super) async fn check_host(
     if !paired.contains_key(&repo.id) {
         return Err(ApiError::conflict(crate::far::lacks_repository(host, repo)));
     }
-    let models: Vec<ariadne_api::models::ModelDto> =
-        client.get_json("/v1/models").await.map_err(unanswered)?;
-    for asked in wanted {
-        match models.iter().find(|model| &model.id == asked) {
-            None => {
-                return Err(ApiError::bad_request(format!(
-                    "host {host} does not list the model {asked}; staff the task on a model of \
-                     `GET /v1/models` on that host"
-                )));
-            }
+    let models = client.get_json("/v1/models").await.map_err(unanswered)?;
+    Ok(FarHost {
+        name: host.to_string(),
+        client,
+        models,
+    })
+}
+
+impl FarHost {
+    /// The entry of `asked` in the `GET /v1/models` of the host. Refused where
+    /// the host does not list it. Where `staffed`, a model that the host
+    /// turned off is refused too: the orchestrator staffs the task, or the
+    /// daemon places it.
+    pub(super) fn model(
+        &self,
+        asked: &str,
+        staffed: bool,
+    ) -> ApiResult<&ariadne_api::models::ModelDto> {
+        let host = &self.name;
+        match self.models.iter().find(|model| model.id == asked) {
+            None => Err(ApiError::bad_request(format!(
+                "host {host} does not list the model {asked}; staff the task on a model of \
+                 `GET /v1/models` on that host"
+            ))),
             // A model the host turned off is the user's choice alone (011
             // rule 19): automatic staffing applies the host's switch.
-            Some(model) if staffed && !model.enabled => {
-                return Err(ApiError::bad_request(format!(
-                    "host {host} has the model {asked} turned off; staff the task on a model that \
-                     is on there, or turn it back on first"
-                )));
-            }
-            Some(_) => {}
+            Some(model) if staffed && !model.enabled => Err(ApiError::bad_request(format!(
+                "host {host} has the model {asked} turned off; staff the task on a model that \
+                 is on there, or turn it back on first"
+            ))),
+            Some(model) => Ok(model),
         }
+    }
+}
+
+/// Refuse a far task that its host cannot run (037): what [`far_host`]
+/// refuses, or a model of `wanted` that [`FarHost::model`] refuses.
+pub(super) async fn check_host(
+    state: &AppState,
+    host: &str,
+    repo: &ariadne_store::Repository,
+    wanted: &[String],
+    staffed: bool,
+) -> ApiResult<()> {
+    let far = far_host(state, host, repo).await?;
+    for asked in wanted {
+        far.model(asked, staffed)?;
     }
     Ok(())
 }

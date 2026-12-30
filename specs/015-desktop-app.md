@@ -775,7 +775,9 @@ Out: the daemon endpoints themselves (012).
 25. A session's view has two tabs over one space: the console, open by
     default, and the agent activity feed. The tab is in the URL (`?tab=`);
     the console's tab is `terminal` on the wire, so an older link still
-    opens it. A tab value that is not one of the two opens the console.
+    opens it. The session of a goal's orchestrator has a third tab, Plan, with
+    the plan document of the goal (046 rules 37 to 44). A tab value that the
+    session does not have opens the console.
     Leaving the console's tab closes its stream, and coming back opens a
     new one
     (`ui/src/features/sessions/console/composer.test.tsx::holds one open stream for the console shown, and none once it is hidden`).
@@ -3241,7 +3243,8 @@ content blocks that are not text.
 107b. While the Console tab of a session shows, only the transcript scrolls:
      the pane body does not. The session view clips what it holds, and the
      transcript takes the height that is left. On the Agent activity tab the
-     pane body scrolls as before. A probe of the built app on 2026-11-29, with
+     pane body scrolls as before. The Plan tab fills the pane as the console
+     does (046 rule 44). A probe of the built app on 2026-11-29, with
      the blocked banner and the open facts, at a window 330 pixels high,
      measured the pane body at 170 pixels high with a content height of 220
      pixels before the change (it scrolled), and 170 and 170 after. At 260
@@ -3278,7 +3281,7 @@ content blocks that are not text.
 110. Every tab trigger shows an icon before its word. One tab concept has one
     icon in the whole app, kept in `ui/src/lib/tab-icons.tsx`: Description,
     History, Diff, Tasks, Sessions, Console, Agent activity, Pull requests,
-    Issues, Learned, AI, Write, Preview, and the goals board's Active, All and
+    Issues, Learned, AI, Plan, Write, Preview, and the goals board's Active, All and
     Finished, and the settings dialog's Connection, Updates, Terminal, Webhook
     tunnel and Diagnostics. Sessions is the same icon in the task, goal and pull request
     panes. A tab the sidebar also names has the sidebar's icon: Sessions and
