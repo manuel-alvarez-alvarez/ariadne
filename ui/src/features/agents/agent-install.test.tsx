@@ -14,6 +14,7 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { AgentsPage } from "./agents-page"
 
@@ -167,9 +168,8 @@ it("upgrades to the version of the index", async () => {
         .disabled,
     ).toBe(true),
   )
-  expect(
-    (within(panel).getByRole("button", { name: "Uninstall" }) as HTMLButtonElement).disabled,
-  ).toBe(true)
+  const uninstall = await headerMenuItem("Actions for claude-acp", "Uninstall")
+  expect(uninstall.getAttribute("aria-disabled")).toBe("true")
   expect(writes(seen)).toEqual([`POST ${LOCAL_URL}/v1/acp-agents/claude-acp/upgrade`])
 })
 
@@ -178,7 +178,7 @@ it("shows no upgrade where the index has no newer version", async () => {
   renderScreen(<AgentsPage />)
 
   const panel = await screen.findByRole("tabpanel")
-  expect(await within(panel).findByRole("button", { name: "Uninstall" })).toBeDefined()
+  expect(await headerMenuItem("Actions for claude-acp", "Uninstall")).toBeDefined()
   expect(within(panel).queryByRole("button", { name: /^Upgrade/ })).toBeNull()
 })
 
@@ -198,7 +198,7 @@ it("shows the newer version of an agent after a refresh", async () => {
     [LOCAL],
   )
   renderScreen(<AgentsPage />)
-  await screen.findByRole("button", { name: "Uninstall" })
+  await screen.findByRole("button", { name: "Actions for claude-acp" })
 
   await user().click(screen.getByRole("button", { name: "Refresh" }))
 
@@ -214,7 +214,7 @@ it("refreshes local too where only a named host is selected", async () => {
     box: { ...answers([installed()]), "/v1/acp-agents/refresh": refreshed },
   })
   renderScreen(<AgentsPage />)
-  await screen.findByRole("button", { name: "Uninstall" })
+  await screen.findByRole("button", { name: "Actions for claude-acp" })
 
   await user().click(screen.getByRole("button", { name: "Refresh" }))
 
@@ -242,7 +242,7 @@ it("asks before an uninstall", async () => {
   )
   renderScreen(<AgentsPage />)
 
-  await user().click(await screen.findByRole("button", { name: "Uninstall" }))
+  await user().click(await headerMenuItem("Actions for claude-acp", "Uninstall"))
   const dialog = await screen.findByRole("dialog")
   expect(writes(seen)).toEqual([])
 
@@ -265,6 +265,8 @@ it("gives a custom agent no install, upgrade or uninstall control", async () => 
   const panel = await screen.findByRole("tabpanel")
   await within(panel).findByText("ready")
   expect(within(panel).queryByRole("button", { name: /install|upgrade/i })).toBeNull()
+  expect(within(panel).getByRole("button", { name: "Edit mine flags" })).toBeDefined()
+  expect(within(panel).queryByRole("button", { name: "Actions for mine" })).toBeNull()
 })
 
 it("shows the progress and the error of an operation", async () => {
@@ -395,7 +397,7 @@ it("names both hosts where local's operation joins a selected host", async () =>
 it("drops an uninstalled agent that left the index", async () => {
   stubHosts({ local: answers([installed({ index_version: null })]) }, [LOCAL])
   const { queryClient } = renderScreen(<AgentsPage />)
-  await screen.findByRole("button", { name: "Uninstall" })
+  await screen.findByRole("button", { name: "Actions for claude-acp" })
 
   act(() =>
     dispatchDomainEvent(queryClient, "local", {

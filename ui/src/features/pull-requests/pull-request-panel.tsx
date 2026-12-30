@@ -27,7 +27,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { BotIcon, BotOffIcon, PanelRightOpenIcon } from "lucide-react"
+import { BabyIcon, BotIcon, BotOffIcon, PanelRightOpenIcon, ScanSearchIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
@@ -44,20 +44,22 @@ import { CopyableId } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, HostListErrors } from "@/components/error-state"
 import { Fact, FactList } from "@/components/fact-list"
+import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { HostLabel } from "@/components/host-label"
 import { Markdown } from "@/components/markdown"
+import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { PrLink } from "@/components/pr-link"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
+import { SectionTitle } from "@/components/section-title"
 import { StatusBadge } from "@/components/status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
-import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PaneBody } from "@/components/ui/docked-pane"
 import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { forgeName } from "@/features/forge/forge-filters"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
@@ -65,6 +67,7 @@ import { sessionQueryOptions, sessionsQueryOptions } from "@/features/sessions/q
 import { SessionDetailView, SessionPanelHeader } from "@/features/sessions/session-detail-view"
 import { isLiveStatus } from "@/features/sessions/session-display"
 import { HostSessionsList } from "@/features/sessions/sessions-list"
+import { useSessionStepTitles } from "@/features/tasks/task-sessions"
 import { WorktreeBrowser } from "@/features/tasks/worktree-browser"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
@@ -135,9 +138,7 @@ export function PullRequestPanel({ id, onClose }: { id: string; onClose: () => v
         />
       ) : query.isPending ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Loading pull request</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title="Loading pull request" />
           <PaneBody>
             <Skeleton className="h-7 w-2/3" />
             <Skeleton className="h-28 w-full" />
@@ -146,9 +147,7 @@ export function PullRequestPanel({ id, onClose }: { id: string; onClose: () => v
         </>
       ) : query.isError ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Pull request {id}</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title={`Pull request ${id}`} />
           <PaneBody>
             <ErrorState
               title="Could not load pull request"
@@ -221,11 +220,11 @@ function PullRequestBody({
         ) : null}
         <PullRequestFacts pull={pull} host={host} copies={copies} />
         <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)}>
-          <TabsList>
+          <PaneTabsList>
             <TabsTrigger value="description" icon={<TAB_ICONS.description />} label="Description" />
             <TabsTrigger value="changes" icon={<TAB_ICONS.diff />} label="Changes" />
             <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions" />
-          </TabsList>
+          </PaneTabsList>
           <TabsContent value="description" className="pt-3">
             {pull.body?.trim() ? (
               <Markdown>{pull.body}</Markdown>
@@ -392,6 +391,9 @@ function liveOn(sessions: SessionDto[] | undefined, seat: Seat): string[] {
     .map((session) => session.id)
 }
 
+/** An action of the header, with the icon of its row menu item where that differs. */
+type RequestAction = HeaderAction & { rowIcon?: ReactNode }
+
 /**
  * The title, the actions on the request, and its state in pills: open,
  * merged or closed, the checks, the review decision, an Ariadne review
@@ -461,77 +463,77 @@ export function PullRequestHeader({
     repository_id: copy.repository_id,
     number: copy.number,
   })
-  const reviewActions = reviewer ? (
-    <>
-      <PullAction
-        menu={!!rowMenu}
-        label="Stop review"
-        icon={<BotOffIcon />}
-        destructive
-        pending={ask.isPending}
-        onClick={() => ask.mutate({ ...target(reviewer), asked: false })}
+  const reviewActions: RequestAction[] = reviewer
+    ? [
+        {
+          label: "Stop review",
+          icon: <BotOffIcon />,
+          destructive: true,
+          pending: ask.isPending,
+          onSelect: () => ask.mutate({ ...target(reviewer), asked: false }),
+        },
+        {
+          label: "New turn",
+          tooltip: "New review turn",
+          icon: <ScanSearchIcon />,
+          primary: true,
+          pending: round.isPending,
+          onSelect: () => round.mutate(target(reviewer)),
+        },
+      ]
+    : [
+        {
+          label: "Start review",
+          icon: <ScanSearchIcon />,
+          rowIcon: <BotIcon />,
+          primary: true,
+          onSelect: () => setStarting(true),
+        },
+      ]
+  const babysitActions: RequestAction[] = []
+  if (!taskKeeper && babysitter)
+    babysitActions.push({
+      label: "Stop babysit",
+      icon: <BotOffIcon />,
+      destructive: true,
+      pending: babysit.isPending,
+      onSelect: () => babysit.mutate({ ...target(babysitter), asked: false }),
+    })
+  babysitActions.push(
+    keeper
+      ? {
+          label: "New turn",
+          tooltip: "New babysit turn",
+          icon: <BabyIcon />,
+          primary: true,
+          pending: keeperTurn.isPending,
+          onSelect: () => keeperTurn.mutate(target(keeper)),
+        }
+      : {
+          label: "Start babysit",
+          icon: <BabyIcon />,
+          rowIcon: <BotIcon />,
+          primary: true,
+          onSelect: () => setBabysitting(true),
+        },
+  )
+  const controls =
+    pull.state !== "open" ? null : settled ? (
+      <HeaderActions
+        menuLabel="More pull request actions"
+        controlRef={trigger}
+        menu={{ mark: ask.isPending || babysit.isPending ? "Action in progress" : undefined }}
+        actions={[
+          ...reviewActions.map((action) => ({ ...action, group: "Review" })),
+          ...babysitActions.map((action) => ({ ...action, group: "Babysit" })),
+        ]}
       />
-      <PullAction
-        menu={!!rowMenu}
-        label={rowMenu ? "New review turn" : "New turn"}
-        pending={round.isPending}
-        onClick={() => round.mutate(target(reviewer))}
-      />
-    </>
-  ) : (
-    <PullAction
-      menu={!!rowMenu}
-      label="Start review"
-      icon={<BotIcon />}
-      start
-      onClick={() => setStarting(true)}
-    />
-  )
-  const babysitActions = (
-    <>
-      {!taskKeeper && babysitter ? (
-        <PullAction
-          menu={!!rowMenu}
-          label="Stop babysit"
-          icon={<BotOffIcon />}
-          destructive
-          pending={babysit.isPending}
-          onClick={() => babysit.mutate({ ...target(babysitter), asked: false })}
-        />
-      ) : null}
-      {keeper ? (
-        <PullAction
-          menu={!!rowMenu}
-          label={rowMenu ? "New babysit turn" : "New turn"}
-          pending={keeperTurn.isPending}
-          onClick={() => keeperTurn.mutate(target(keeper))}
-        />
-      ) : (
-        <PullAction
-          menu={!!rowMenu}
-          label="Start babysit"
-          icon={<BotIcon />}
-          start
-          onClick={() => setBabysitting(true)}
-        />
-      )}
-    </>
-  )
-  const controls = (
-    <div className="flex items-center gap-2">
-      {pull.state !== "open" ? null : settled ? (
-        <>
-          <ButtonGroup aria-label="Review">{reviewActions}</ButtonGroup>
-          <ButtonGroup aria-label="Babysit">{babysitActions}</ButtonGroup>
-        </>
-      ) : (
-        <>
-          <Skeleton aria-label="Loading review actions" className="h-8 w-28" />
-          <Skeleton aria-label="Loading babysit actions" className="h-8 w-28" />
-        </>
-      )}
-    </div>
-  )
+    ) : (
+      <div className="flex items-center gap-1">
+        <Skeleton aria-label="Loading review actions" className="size-7" />
+        <Skeleton aria-label="Loading babysit actions" className="size-7" />
+      </div>
+    )
   return (
     <>
       {rowMenu ? (
@@ -562,10 +564,17 @@ export function PullRequestHeader({
             <>
               <DropdownMenuSeparator />
               {settled ? (
-                <>
-                  {reviewActions}
-                  {babysitActions}
-                </>
+                [...reviewActions, ...babysitActions].map((action) => (
+                  <RowMenuItem
+                    // The tooltip tells the two New turn actions apart.
+                    key={action.tooltip ?? action.label}
+                    label={action.tooltip ?? action.label}
+                    icon={action.tooltip ? undefined : (action.rowIcon ?? action.icon)}
+                    pending={action.pending}
+                    destructive={action.destructive}
+                    onClick={action.onSelect}
+                  />
+                ))
               ) : (
                 <RowMenuItem label="Review and babysit" disabledReason="Loading actions…" />
               )}
@@ -633,7 +642,7 @@ export function PullRequestHeader({
       {!rowMenu || rowMenu.loaded ? (
         <>
           <StartReviewDialog
-            finalFocus={rowMenu ? trigger : undefined}
+            finalFocus={trigger}
             pull={pull}
             host={host}
             open={starting && !reviewed}
@@ -642,7 +651,7 @@ export function PullRequestHeader({
             onStarted={(startedOn, started) => onSessionStarted("reviewer", startedOn, started)}
           />
           <StartBabysitDialog
-            finalFocus={rowMenu ? trigger : undefined}
+            finalFocus={trigger}
             pull={pull}
             host={host}
             open={babysitting && !kept}
@@ -811,7 +820,7 @@ function TaskLink({ taskId, host }: { taskId: string; host: Host }) {
 /**
  * The sessions that work on the request, on every host that has it: the
  * review and the keeper sessions Ariadne runs on it (029, 032), and the
- * author of the task that keeps it.
+ * agents of the task that keeps it, each named by its workflow step.
  */
 function PullRequestSessions({
   copies,
@@ -823,6 +832,9 @@ function PullRequestSessions({
   const showHost = usePanelShowsHost()
   const worked = copies.filter((copy) => copy.id)
   const kept = copies.filter((copy) => copy.origin_task_id)
+  const sessionStep = useSessionStepTitles(
+    kept.map((copy) => ({ host: copy.host, taskId: copy.origin_task_id as string })),
+  )
   const select = (session: SessionDto, at: Host) => {
     const on = copies.find((copy) => copy.host === at)
     if (on) onSelect(on, session.id)
@@ -830,7 +842,7 @@ function PullRequestSessions({
   return (
     <>
       <section className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Ariadne sessions</h3>
+        <SectionTitle>Ariadne sessions</SectionTitle>
         {worked.length > 0 ? (
           <HostSessionsList
             lists={worked.map((copy) => ({
@@ -846,13 +858,14 @@ function PullRequestSessions({
       </section>
       {kept.length > 0 ? (
         <section className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium">Task workflow</h3>
+          <SectionTitle>Task workflow</SectionTitle>
           <HostSessionsList
             lists={kept.map((copy) => ({
               host: copy.host,
               filters: { task: copy.origin_task_id as string, seat: "agent" as const },
             }))}
             showHost={showHost}
+            sessionStep={sessionStep}
             onSelect={select}
           />
         </section>
@@ -931,37 +944,4 @@ function PullRequestSessionView({
 
 function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1)
-}
-
-function PullAction({
-  menu,
-  label,
-  icon,
-  start,
-  pending,
-  destructive,
-  onClick,
-}: {
-  menu: boolean
-  label: string
-  icon?: ReactNode
-  start?: boolean
-  pending?: boolean
-  destructive?: boolean
-  onClick: () => void
-}) {
-  return menu ? (
-    <RowMenuItem
-      label={label}
-      icon={icon}
-      pending={pending}
-      destructive={destructive}
-      onClick={onClick}
-    />
-  ) : (
-    <Button variant={start ? "default" : "outline"} size="sm" pending={pending} onClick={onClick}>
-      {icon}
-      {label}
-    </Button>
-  )
 }

@@ -24,6 +24,7 @@ import { type Host, hostBaseUrl, LOCAL_HOST, type LogLineDto, useHosts } from "@
 import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
 import { hostStatus } from "@/components/host-picker"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import {
   Select,
   SelectContent,
@@ -31,13 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useHasNamedHosts, usePickedHost } from "@/hooks/use-host-filter"
 import { cn } from "@/lib/format"
@@ -159,81 +154,81 @@ export function DaemonLogsDrawer({
       <SheetContent side="bottom" className="h-[50svh] gap-0 overflow-hidden p-0 after:hidden">
         {/* One wrapper, so the scroller escapes the popup's `*:shrink-0`. */}
         <div className="flex h-full min-h-0 flex-col">
-          <SheetHeader className="flex-row items-center justify-between border-b px-4 py-3">
-            <div>
-              <SheetTitle>Daemon logs</SheetTitle>
-              <SheetDescription className="sr-only">
-                Live tail of the daemon&apos;s own log.
-              </SheetDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              {isPending ? (
-                <Skeleton aria-label="Loading hosts" className="h-8 w-32" />
-              ) : named ? (
+          <OverlayHeader
+            className="border-b px-4 py-3"
+            title="Daemon logs"
+            descriptionHidden
+            description="Live tail of the daemon's own log."
+            actions={
+              <>
+                {isPending ? (
+                  <Skeleton aria-label="Loading hosts" className="h-8 w-32" />
+                ) : named ? (
+                  <Select
+                    value={host}
+                    onValueChange={(value) => setChoice(value ?? LOCAL_HOST)}
+                    items={hosts.map((row) => ({
+                      value: row.name,
+                      label: (
+                        <span className="flex items-center gap-2">
+                          <HostDot host={row.name} />
+                          {row.name}
+                        </span>
+                      ),
+                    }))}
+                  >
+                    <SelectTrigger size="sm" className="w-32" aria-label="Host">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      {hosts.map((row) => (
+                        <SelectItem key={row.name} value={row.name} disabled={row.url === null}>
+                          <span className="flex items-center gap-2">
+                            <HostDot host={row.name} />
+                            {row.url === null
+                              ? `${row.name} (${hostStatus(row).label}: ${row.unreachable ?? ""})`
+                              : row.name}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
                 <Select
-                  value={host}
-                  onValueChange={(value) => setChoice(value ?? LOCAL_HOST)}
-                  items={hosts.map((row) => ({
-                    value: row.name,
-                    label: (
-                      <span className="flex items-center gap-2">
-                        <HostDot host={row.name} />
-                        {row.name}
-                      </span>
-                    ),
-                  }))}
+                  value={service}
+                  onValueChange={(value) => setService(value ?? ALL)}
+                  items={SERVICES}
                 >
-                  <SelectTrigger size="sm" className="w-32" aria-label="Host">
+                  <SelectTrigger size="sm" className="w-40" aria-label="Filter by service">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent align="end">
-                    {hosts.map((row) => (
-                      <SelectItem key={row.name} value={row.name} disabled={row.url === null}>
-                        <span className="flex items-center gap-2">
-                          <HostDot host={row.name} />
-                          {row.url === null
-                            ? `${row.name} (${hostStatus(row).label}: ${row.unreachable ?? ""})`
-                            : row.name}
-                        </span>
+                    {SERVICES.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-              ) : null}
-              <Select
-                value={service}
-                onValueChange={(value) => setService(value ?? ALL)}
-                items={SERVICES}
-              >
-                <SelectTrigger size="sm" className="w-40" aria-label="Filter by service">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {SERVICES.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                value={level}
-                onValueChange={(value) => setLevel(value ?? ALL)}
-                items={LEVELS}
-              >
-                <SelectTrigger size="sm" className="w-32" aria-label="Filter by level">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {LEVELS.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </SheetHeader>
+                <Select
+                  value={level}
+                  onValueChange={(value) => setLevel(value ?? ALL)}
+                  items={LEVELS}
+                >
+                  <SelectTrigger size="sm" className="w-32" aria-label="Filter by level">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {LEVELS.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>
+            }
+          />
 
           {baseUrl === null && !waiting ? (
             <div

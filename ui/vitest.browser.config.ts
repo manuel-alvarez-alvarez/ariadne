@@ -23,6 +23,18 @@ async function frameArea(context: BrowserCommandContext) {
 export default defineConfig({
   plugins: app.plugins,
   resolve: app.resolve,
+  // Bundle the editor's packages in one pass: one that the server finds during
+  // a run gets a second copy of `@codemirror/state`, which the editor refuses.
+  optimizeDeps: {
+    include: [
+      "@codemirror/autocomplete",
+      "@codemirror/language",
+      "@codemirror/lint",
+      "@codemirror/state",
+      "@codemirror/theme-one-dark",
+      "@codemirror/view",
+    ],
+  },
   test: {
     include: ["src/**/*.browser.test.{ts,tsx}"],
     setupFiles: ["./src/test/browser-setup.ts"],

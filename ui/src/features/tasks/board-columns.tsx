@@ -86,7 +86,7 @@ export function BoardHead({
       data-board-head
       className={cn(
         BOARD_LINE,
-        "sticky top-11 z-20 h-6 border-b bg-background text-xs font-medium whitespace-nowrap text-muted-foreground",
+        "sticky top-0 z-20 h-6 border-b bg-background text-xs font-medium whitespace-nowrap text-muted-foreground",
       )}
     >
       <span className={cn(COLUMN.title, "pl-1")}>Task</span>

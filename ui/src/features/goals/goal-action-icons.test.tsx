@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
 import { qk } from "@/api"
@@ -19,18 +20,25 @@ function iconOnly(name: string) {
   expect(button.querySelector("svg")).not.toBeNull()
 }
 
-it("draws Complete goal and Cancel goal as icon-only buttons on an active goal", () => {
+async function menuItems(menu: string) {
+  iconOnly(menu)
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: menu }))
+  return (await screen.findAllByRole("menuitem")).map((item) => item.getAttribute("aria-label"))
+}
+
+it("draws Complete goal as an icon and Cancel goal in the menu of an active goal", async () => {
   renderScreen(<GoalActions host="local" goal={aGoal({ status: "active" })} />)
 
   iconOnly("Complete goal")
-  iconOnly("Cancel goal")
-  expect(screen.queryByRole("button", { name: "Delete goal" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Cancel goal" })).toBeNull()
+  expect(await menuItems("More goal actions")).toEqual(["Cancel goal"])
 })
 
-it("draws Delete goal as an icon-only button on a stopped goal", () => {
+it("draws Delete goal in the menu of a stopped goal", async () => {
   renderScreen(<GoalActions host="local" goal={aGoal({ status: "cancelled" })} />)
 
-  iconOnly("Delete goal")
+  expect(screen.queryByRole("button", { name: "Delete goal" })).toBeNull()
+  expect(await menuItems("More goal actions")).toEqual(["Delete goal"])
 })
 
 it("draws New task as an icon-only button in the goal panel header", async () => {

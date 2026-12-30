@@ -18,7 +18,7 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowRightLeftIcon, PlayIcon, SkullIcon, TerminalIcon } from "lucide-react"
-import { type ComponentProps, useState } from "react"
+import { type ComponentProps, useRef, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
 import { z } from "zod"
@@ -31,7 +31,7 @@ import {
   submitOnChord,
   useResetOnOpen,
 } from "@/components/form-dialog"
-import { IconButton } from "@/components/icon-button"
+import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { goalQueryOptions } from "@/features/goals/queries"
 import { modelRefField } from "@/features/models/model-ref"
@@ -257,45 +257,55 @@ export function SessionActions({
   const [switchOpen, setSwitchOpen] = useState(false)
   const resume = useResumeAction(host, onResumed)
   const live = isLiveStatus(session.status)
+  const control = useRef<HTMLButtonElement>(null)
+
+  const actions: HeaderAction[] = [
+    {
+      label: "Open console",
+      icon: <TerminalIcon />,
+      primary: true,
+      onSelect: () => void openConsole(session.id, host),
+    },
+  ]
+  if (!goalCancelled)
+    actions.push({
+      label: "Switch",
+      icon: <ArrowRightLeftIcon />,
+      // A header has two icons at most: once the session ended, Resume takes
+      // this place and Switch is in the menu.
+      primary: live,
+      onSelect: () => setSwitchOpen(true),
+    })
+  actions.push(
+    live
+      ? {
+          // Only opens the confirm; the solid red — and the spinner, since the
+          // dialog is where the kill is actually running — are on the click
+          // inside it.
+          label: "Kill session",
+          icon: <SkullIcon />,
+          destructive: true,
+          onSelect: () => setConfirmKill(true),
+        }
+      : {
+          label: "Resume session",
+          icon: <PlayIcon />,
+          primary: true,
+          pending: resume.pending,
+          onSelect: () => resume.resume(session.id),
+        },
+  )
 
   return (
-    <div className="flex items-center gap-2">
-      <IconButton
-        icon={<TerminalIcon />}
-        label="Open console"
-        onClick={() => void openConsole(session.id, host)}
-      />
-      {!goalCancelled ? (
-        <IconButton
-          icon={<ArrowRightLeftIcon />}
-          label="Switch"
-          onClick={() => setSwitchOpen(true)}
-        />
-      ) : null}
-      {live ? (
-        // Only opens the confirm; the solid red — and the spinner, since the
-        // dialog is where the kill is actually running — are on the click
-        // inside it.
-        <IconButton
-          variant="destructive-ghost"
-          icon={<SkullIcon />}
-          label="Kill session"
-          onClick={() => setConfirmKill(true)}
-        />
-      ) : (
-        <IconButton
-          icon={<PlayIcon />}
-          label="Resume session"
-          pending={resume.pending}
-          onClick={() => resume.resume(session.id)}
-        />
-      )}
+    <>
+      <HeaderActions actions={actions} menuLabel="More session actions" controlRef={control} />
 
       <KillSessionDialog
         host={host}
         session={session}
         open={confirmKill}
         onOpenChange={setConfirmKill}
+        finalFocus={control}
       />
       <SwitchSessionDialog
         host={host}
@@ -303,7 +313,8 @@ export function SessionActions({
         open={switchOpen}
         onOpenChange={setSwitchOpen}
         onSwitched={onSwitched}
+        finalFocus={control}
       />
-    </div>
+    </>
   )
 }

@@ -50,6 +50,7 @@ ariadne session switch <id> --model claude-acp:<model-id> --effort high
 ```
 
 Ariadne Desktop shows a Switch button on the session screen.
+For a session that ended, Switch is in the menu More session actions.
 
 A switch to another agent or a different model ends the conversation and
 starts a new session on the same seat. The new session reads the old

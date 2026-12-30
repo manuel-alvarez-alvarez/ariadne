@@ -24,7 +24,9 @@ import { useHostLists } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
 import { HostCoverage } from "@/components/host-coverage"
+import { IconButton } from "@/components/icon-button"
 import { PageHeader } from "@/components/page-header"
+import { HEADER_TABS } from "@/components/page-header-context"
 import { PageHeaderFilters } from "@/components/page-header-filters"
 import { Button } from "@/components/ui/button"
 import {
@@ -160,10 +162,7 @@ export function GoalsListPage() {
                   )
                 }
               >
-                <TabsList
-                  aria-label="Goal status"
-                  className="@max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
-                >
+                <TabsList aria-label="Goal status" className={HEADER_TABS}>
                   <TabsTrigger value="active" icon={<TAB_ICONS.active />} label="Active" />
                   <TabsTrigger value="all" icon={<TAB_ICONS.all />} label="All" />
                   <TabsTrigger value="finished" icon={<TAB_ICONS.finished />} label="Finished" />
@@ -172,16 +171,15 @@ export function GoalsListPage() {
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button
+                    <IconButton
                       variant={custom ? "secondary" : "outline"}
                       size="icon"
-                      aria-label="Filter by status"
+                      icon={<FilterIcon />}
+                      label="Filter by status"
                       aria-pressed={custom}
                     />
                   }
-                >
-                  <FilterIcon />
-                </DropdownMenuTrigger>
+                />
                 {/* Checkbox items stay open on a click, which is what a filter
                 built out of several of them needs. */}
                 <DropdownMenuContent align="end" className="w-40">

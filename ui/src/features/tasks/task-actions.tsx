@@ -1,16 +1,10 @@
-import { BanIcon, EllipsisVerticalIcon, PencilIcon, RotateCcwIcon, ServerIcon } from "lucide-react"
-import { useId, useState } from "react"
+import { BanIcon, PencilIcon, RotateCcwIcon, ServerIcon } from "lucide-react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { Host, TaskRowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { IconButton } from "@/components/icon-button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { HeaderActions } from "@/components/header-actions"
 import { describeError } from "@/lib/format"
 import { MoveTaskDialog } from "./move-task"
 import { useCancelTask, useRetryTask } from "./queries"
@@ -43,10 +37,27 @@ export function TaskMenu({
   const retry = useRetryTask(host, task.id)
   const [open, setOpen] = useState<"edit" | "cancel" | "move" | null>(null)
 
-  const retryHintId = useId()
-  const showEdit = canEdit(task.status)
-  const showCancel = canCancel(task.status)
-  const showRetry = canRetry(task.status)
+  const control = useRef<HTMLButtonElement>(null)
+
+  function retryTask() {
+    retry.mutate(undefined, {
+      onSuccess: (result) =>
+        toast.success(result.status === "failed" ? "Retry requested" : "Task retried", {
+          description:
+            result.status === "failed"
+              ? "The task remains failed until the worker acknowledges recovery."
+              : result.status === "pending"
+                ? "Pending: waiting for dependencies or authorization."
+                : result.status === "ready"
+                  ? "Ready to start, with the same branch and worktree."
+                  : result.status === "in_progress"
+                    ? "In progress, with the same branch and worktree."
+                    : `Status: ${TASK_STATUS_META[result.status].label}`,
+        }),
+      onError: (error) => toast.error("Could not retry", { description: describeError(error) }),
+    })
+  }
+
   function close() {
     setOpen(null)
     cancel.reset()
@@ -69,74 +80,45 @@ export function TaskMenu({
 
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          tabIndex={tabIndex}
-          render={
-            <IconButton
-              icon={<EllipsisVerticalIcon />}
-              label="More task actions"
-              size={size}
-              variant={variant}
-              tabIndex={tabIndex}
-              className={className}
-              mark={retry.isPending ? "Retrying task" : undefined}
-            />
-          }
-        />
-        <DropdownMenuContent align="end" className="w-auto min-w-40">
-          {showEdit && (
-            <DropdownMenuItem onClick={() => setOpen("edit")}>
-              <PencilIcon />
-              Edit task
-            </DropdownMenuItem>
-          )}
-          {(showRetry || retry.isPending) && (
-            <DropdownMenuItem
-              aria-label={retry.isPending ? "Retrying task" : "Retry task"}
-              aria-describedby={retryHintId}
-              disabled={retry.isPending}
-              onClick={() => {
-                retry.mutate(undefined, {
-                  onSuccess: (result) =>
-                    toast.success(result.status === "failed" ? "Retry requested" : "Task retried", {
-                      description:
-                        result.status === "failed"
-                          ? "The task remains failed until the worker acknowledges recovery."
-                          : result.status === "pending"
-                            ? "Pending: waiting for dependencies or authorization."
-                            : result.status === "ready"
-                              ? "Ready to start, with the same branch and worktree."
-                              : result.status === "in_progress"
-                                ? "In progress, with the same branch and worktree."
-                                : `Status: ${TASK_STATUS_META[result.status].label}`,
-                    }),
-                  onError: (error) =>
-                    toast.error("Could not retry", { description: describeError(error) }),
-                })
-              }}
-            >
-              <RotateCcwIcon />
-              <span>
-                {retry.isPending ? "Retrying task…" : "Retry task"}
-                <span id={retryHintId} className="block text-xs text-muted-foreground">
-                  {RETRY_HINT}
-                </span>
-              </span>
-            </DropdownMenuItem>
-          )}
-          {showCancel && (
-            <DropdownMenuItem variant="destructive" onClick={() => setOpen("cancel")}>
-              <BanIcon />
-              Cancel task
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem disabled={!canMove(task)} onClick={() => setOpen("move")}>
-            <ServerIcon />
-            Move to host
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <HeaderActions
+        menuLabel="More task actions"
+        controlRef={control}
+        size={size}
+        variant={variant}
+        menu={{ tabIndex, className, mark: retry.isPending ? "Retrying task" : undefined }}
+        actions={[
+          ...(canEdit(task.status)
+            ? [{ label: "Edit task", icon: <PencilIcon />, onSelect: () => setOpen("edit") }]
+            : []),
+          ...(canRetry(task.status) || retry.isPending
+            ? [
+                {
+                  label: retry.isPending ? "Retrying task" : "Retry task",
+                  icon: <RotateCcwIcon />,
+                  hint: RETRY_HINT,
+                  pending: retry.isPending,
+                  onSelect: retryTask,
+                },
+              ]
+            : []),
+          ...(canCancel(task.status)
+            ? [
+                {
+                  label: "Cancel task",
+                  icon: <BanIcon />,
+                  destructive: true,
+                  onSelect: () => setOpen("cancel"),
+                },
+              ]
+            : []),
+          {
+            label: "Move to host",
+            icon: <ServerIcon />,
+            disabled: !canMove(task),
+            onSelect: () => setOpen("move"),
+          },
+        ]}
+      />
 
       {open === "move" && <MoveTaskDialog host={host} task={task} onClose={close} />}
       {open === "edit" && (
@@ -153,6 +135,7 @@ export function TaskMenu({
       <ConfirmDialog
         open={open === "cancel"}
         onClose={close}
+        finalFocus={control}
         title="Cancel this task?"
         description={
           <>

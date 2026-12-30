@@ -40,16 +40,9 @@ import type { FieldValues, UseFormReturn } from "react-hook-form"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorState } from "@/components/error-state"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { FieldGroup } from "@/components/ui/field"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { cn } from "@/lib/format"
 import { matchesShortcut, type Shortcut } from "@/lib/shortcuts"
 
@@ -184,10 +177,7 @@ export function FormDialogContent({
         onKeyDown={pending || disabled ? undefined : onKeyDown}
         className="grid gap-4"
       >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+        <OverlayHeader title={title} description={description} />
         {children}
         {error ? (
           <ErrorState

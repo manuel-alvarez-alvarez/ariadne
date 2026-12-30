@@ -8,12 +8,14 @@ import {
 } from "@codemirror/autocomplete"
 import { EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { aWorkflow } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
+import { TestPageHeader } from "@/test/page-header"
 import { WorkflowEditor } from "./workflow-editor"
 import { workflowAutocomplete } from "./workflow-help-extensions"
 
@@ -70,16 +72,47 @@ describe("the workflow editor", () => {
     expect(screen.getByText("This workflow changed elsewhere")).toBeDefined()
   })
 
-  it("offers Reset for a shipped workflow and Delete for a user workflow", () => {
+  it("offers Reset for a shipped workflow and Delete for a user workflow", async () => {
     const workflow = aWorkflow()
     daemonFetch.mockImplementation(async () =>
       jsonResponse({ name: workflow.name, steps: workflow.steps }),
     )
     const { rerender } = renderScreen(<WorkflowEditor workflow={workflow} onDeleted={vi.fn()} />)
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+    expect(await headerMenuItem("More workflow actions", "Reset")).toBeDefined()
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull()
     rerender(<WorkflowEditor workflow={{ ...workflow, builtin: false }} onDeleted={vi.fn()} />)
-    expect(screen.getByRole("button", { name: "Delete" })).toBeDefined()
+    expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeDefined()
+  })
+
+  it("shows Save and Discard in the screen header only while the document has changes", async () => {
+    const user = userEvent.setup({ delay: null })
+    const workflow = aWorkflow()
+    daemonFetch.mockImplementation(async () =>
+      jsonResponse({ name: workflow.name, steps: workflow.steps }),
+    )
+    renderScreen(
+      <TestPageHeader>
+        <WorkflowEditor workflow={workflow} onDeleted={vi.fn()} />
+      </TestPageHeader>,
+    )
+    const header = within(screen.getAllByRole("banner")[0] as HTMLElement)
+    expect(header.queryByRole("button", { name: "Save" })).toBeNull()
+
+    await user.click(screen.getByRole("textbox", { name: "Document" }))
+    await user.paste("\nMine")
+    expect(header.getByRole("button", { name: "Save" })).toBeDefined()
+
+    await user.click(header.getByRole("button", { name: "Discard" }))
+    expect(header.queryByRole("button", { name: "Save" })).toBeNull()
+  })
+
+  it("does not repeat the name the picker shows", () => {
+    const workflow = aWorkflow()
+    daemonFetch.mockImplementation(async () =>
+      jsonResponse({ name: workflow.name, steps: workflow.steps }),
+    )
+    renderScreen(<WorkflowEditor workflow={workflow} onDeleted={vi.fn()} />)
+    expect(screen.queryByRole("heading", { name: workflow.name })).toBeNull()
   })
 
   it("parses each draft once for the editor and preview", async () => {

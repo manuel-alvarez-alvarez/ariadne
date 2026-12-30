@@ -14,8 +14,9 @@ import { expect, it } from "vitest"
 import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
-import { aModel, aSession, aSessionPage } from "@/test/fixtures"
+import { aGoal, aModel, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { pull } from "@/test/pull-request"
 import { asked, aWorktree, stubWorktree } from "@/test/worktree"
 import { PullRequestPanel } from "./pull-request-panel"
@@ -239,7 +240,7 @@ it("starts and stops a review of a Dependabot request without a review assignmen
   await screen.findByText("started")
   await user.click(screen.getByRole("button", { name: /#42 Fix widgets/ }))
   await waitFor(() => expect(location.url).not.toContain("session="))
-  await user.click(await screen.findByRole("button", { name: "Stop review" }, { timeout: 4000 }))
+  await user.click(await headerMenuItem("More pull request actions", "Stop review"))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(await writes[1]?.json()).toEqual({ asked: false })
 })
@@ -379,7 +380,7 @@ it("starts and stops babysitting a Dependabot request without a review assignmen
   await screen.findByText("started")
   await user.click(screen.getByRole("button", { name: /#42 Fix widgets/ }))
   await waitFor(() => expect(location.url).not.toContain("session="))
-  await user.click(await screen.findByRole("button", { name: "Stop babysit" }, { timeout: 4000 }))
+  await user.click(await headerMenuItem("More pull request actions", "Stop babysit"))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(await writes[1]?.json()).toEqual({ asked: false })
 })
@@ -477,22 +478,18 @@ it("asks for a keeper turn on a task kept request and shows the daemon refusal",
   expect(await screen.findByText(/Nobody keeps this request/)).toBeTruthy()
 })
 
-const names = (group: HTMLElement) =>
+const names = (group: HTMLElement, role: "button" | "menuitem" = "button") =>
   within(group)
-    .getAllByRole("button")
-    .map((button) => button.textContent)
+    .getAllByRole(role)
+    .map((button) => button.getAttribute("aria-label"))
 
-it("groups the review and babysit buttons, each group by what runs", async () => {
+it("draws one New turn icon for each group that runs, and puts each Stop in the menu", async () => {
   daemon(() => ({ ...pull, review_asked: true, babysit_asked: true }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual([
-    "Stop review",
-    "New turn",
-  ])
-  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual([
-    "Stop babysit",
-    "New turn",
-  ])
+  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual(["New turn"])
+  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual(["New turn"])
+  await headerMenuItem("More pull request actions", "Stop review")
+  expect(names(screen.getByRole("menu"), "menuitem")).toEqual(["Stop review", "Stop babysit"])
 })
 
 it("shows Start review and Start babysit in their groups when nothing runs", async () => {
@@ -692,4 +689,66 @@ it("reads the change again when its tab opens again", async () => {
   await user.click(screen.getByRole("tab", { name: "Changes" }))
 
   await waitFor(() => expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 2, files: 0 }))
+})
+
+/** A request that a task of a goal keeps, with one session on each of its two columns. */
+function keptByTask(goal: () => Response | Promise<Response>) {
+  const step = (id: string, title: string) => ({
+    id,
+    title,
+    description: "",
+    skills: [],
+    ranks: [],
+  })
+  const task = aTask({
+    id: "task-1",
+    goal_id: "goal-1",
+    agents: ["develop", "review"].map((id) => ({
+      id: `agent-${id}`,
+      step: id,
+      skills: [],
+      model: "stub:model",
+    })),
+  })
+  const sessions = ["develop", "review"].map((id) =>
+    aSession({ id: `session-${id}`, task_id: "task-1", task_agent_id: `agent-${id}`, step: id }),
+  )
+  daemon(() => ({ ...pull, role: "author", origin_task_id: "task-1" }))
+  const answer = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL((input as Request).url)
+    if (url.pathname === "/v1/tasks/task-1") return jsonResponse(task)
+    if (url.pathname === "/v1/goals/goal-1") return goal()
+    if (url.pathname === "/v1/sessions" && url.searchParams.get("task") === "task-1") {
+      return jsonResponse(aSessionPage(sessions))
+    }
+    return answer?.(input)
+  })
+  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=repo%3A42&tab=sessions",
+  })
+  return aGoal({
+    id: "goal-1",
+    steps: [step("develop", "Write the code"), step("review", "Check the code")],
+  })
+}
+
+it("names each task workflow session by the title of its agent's workflow step", async () => {
+  let answer: (response: Response) => void = () => {}
+  const goal = keptByTask(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+  )
+
+  // No step is named, not even by its id, before the goal answers.
+  expect(await screen.findAllByLabelText("Loading step")).toHaveLength(2)
+  expect(screen.queryByText("develop")).toBeNull()
+  answer(jsonResponse(goal))
+
+  const develop = (await screen.findByText("Write the code")).closest("tr") as HTMLElement
+  const review = screen.getByText("Check the code").closest("tr") as HTMLElement
+  expect(within(develop).getByTitle("session-develop")).toBeTruthy()
+  expect(within(review).getByTitle("session-review")).toBeTruthy()
 })

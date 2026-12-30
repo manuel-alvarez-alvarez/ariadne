@@ -7,6 +7,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { SCRIM } from "@/components/ui/dialog"
 import { useSettingsStore } from "@/stores/settings"
 import { renderScreen } from "@/test/harness"
+import { InspectorLayoutContext } from "./inspector-layout-context"
+import { PanelHeader } from "./panel-header"
 import { PanelSheet } from "./panel-sheet"
 
 beforeEach(() => {
@@ -100,7 +102,12 @@ it("resets the pane to 36rem on a double-click of the handle", () => {
 
 it("closes the pane from a click on its scrim, as from its close button", async () => {
   const onClose = vi.fn()
-  renderScreen(<PanelSheet onClose={onClose}>Content</PanelSheet>)
+  renderScreen(
+    <PanelSheet onClose={onClose}>
+      <PanelHeader title="Thing" />
+      Content
+    </PanelSheet>,
+  )
   const user = userEvent.setup({ delay: null })
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
   if (!scrim) throw new Error("no scrim over the screen")
@@ -110,16 +117,79 @@ it("closes the pane from a click on its scrim, as from its close button", async 
   expect(onClose).toHaveBeenCalledTimes(2)
 })
 
-it("puts the close button first in the pane's tab order", async () => {
+it("ends the header with the actions, the id, Pin, Expand and Close, in tab order", async () => {
+  const layout = { reserve: () => {}, pinned: false, setPinned: () => {} }
+  renderScreen(
+    <InspectorLayoutContext.Provider value={layout}>
+      <PanelSheet onClose={() => {}}>
+        <PanelHeader
+          breadcrumb={{ label: "Parent", onClick: () => {} }}
+          title="Thing"
+          actions={<button type="button">Act</button>}
+          id={<button type="button">Copy id</button>}
+        />
+        <button type="button">Inside</button>
+      </PanelSheet>
+    </InspectorLayoutContext.Provider>,
+  )
+  const user = userEvent.setup({ delay: null })
+  const stops: (string | null | undefined)[] = []
+  screen.getByRole("region").focus()
+  for (let stop = 0; stop < 7; stop++) {
+    await user.tab()
+    const at = document.activeElement
+    stops.push(at?.getAttribute("aria-label") ?? at?.textContent)
+  }
+  expect(stops).toEqual([
+    "Parent",
+    "Act",
+    "Copy id",
+    "Pin inspector",
+    "Expand the panel",
+    "Close",
+    "Inside",
+  ])
+})
+
+it("opens on the first control of the panel, never on a control of the frame", () => {
   renderScreen(
     <PanelSheet onClose={() => {}}>
+      <PanelHeader title="Thing" />
       <button type="button">Inside</button>
     </PanelSheet>,
   )
-  const pane = screen.getByRole("region")
-  pane.focus()
-  await userEvent.setup({ delay: null }).tab()
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }))
+  expect(document.activeElement?.textContent).toBe("Inside")
+})
+
+it("keeps the focus on Close when the loaded header replaces the loading one", () => {
+  const pane = (loaded: boolean) => (
+    <PanelSheet onClose={() => {}}>
+      {loaded ? (
+        <section>
+          <PanelHeader title="Thing" actions={<button type="button">Act</button>} />
+        </section>
+      ) : (
+        <PanelHeader titleHidden title="Loading thing" />
+      )}
+    </PanelSheet>
+  )
+  const { rerender } = renderScreen(pane(false))
+  const before = screen.getByRole("button", { name: "Close" })
+  before.focus()
+  rerender(pane(true))
+  // The same button, so a click that is under way on it is not lost either.
+  expect(screen.getByRole("button", { name: "Close" })).toBe(before)
+  expect(document.activeElement).toBe(before)
+})
+
+it("names the ancestor alone in the breadcrumb", () => {
+  renderScreen(
+    <PanelSheet onClose={() => {}}>
+      <PanelHeader breadcrumb={{ label: "Parent", onClick: () => {} }} title="Thing" />
+    </PanelSheet>,
+  )
+  expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toBe("Parent")
+  expect(screen.getAllByText("Thing")).toEqual([screen.getByRole("heading", { name: "Thing" })])
 })
 
 it("keeps Tab inside the pane while it is open", async () => {
@@ -127,15 +197,16 @@ it("keeps Tab inside the pane while it is open", async () => {
   document.body.append(outside)
   renderScreen(
     <PanelSheet onClose={() => {}}>
+      <PanelHeader title="Thing" />
       <button type="button">Inside</button>
     </PanelSheet>,
   )
   const user = userEvent.setup({ delay: null })
-  const close = screen.getByRole("button", { name: "Close" })
+  const first = screen.getByRole("button", { name: "Expand the panel" })
   const last = screen.getByRole("separator")
   last.focus()
   await user.tab()
-  expect(document.activeElement).toBe(close)
+  expect(document.activeElement).toBe(first)
   await user.tab({ shift: true })
   expect(document.activeElement).toBe(last)
   outside.remove()
@@ -159,7 +230,12 @@ it("darkens the screen with the dialog's own SCRIM token", () => {
 
 it("expands the pane to near-fullscreen and back on a second press", async () => {
   useSettingsStore.setState({ panelWidth: 576 })
-  renderScreen(<PanelSheet onClose={() => {}}>Content</PanelSheet>)
+  renderScreen(
+    <PanelSheet onClose={() => {}}>
+      <PanelHeader title="Thing" />
+      Content
+    </PanelSheet>,
+  )
   const user = userEvent.setup({ delay: null })
   const pane = screen.getByRole("region")
   expect(pane.className).toContain("md:w-[var(--pane-width)]")
@@ -181,7 +257,12 @@ it("expands the pane to near-fullscreen and back on a second press", async () =>
 
 it("still closes the expanded pane from its scrim and from Escape", async () => {
   const onClose = vi.fn()
-  renderScreen(<PanelSheet onClose={onClose}>Content</PanelSheet>)
+  renderScreen(
+    <PanelSheet onClose={onClose}>
+      <PanelHeader title="Thing" />
+      Content
+    </PanelSheet>,
+  )
   const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button", { name: "Expand the panel" }))
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
@@ -192,11 +273,12 @@ it("still closes the expanded pane from its scrim and from Escape", async () => 
   expect(onClose).toHaveBeenCalledTimes(2)
 })
 
-it("keeps Tab inside the expanded pane, past the close and toggle, with no resize handle to land on", async () => {
+it("keeps Tab inside the expanded pane, past the frame controls, with no resize handle to land on", async () => {
   const outside = document.createElement("button")
   document.body.append(outside)
   renderScreen(
     <PanelSheet onClose={() => {}}>
+      <PanelHeader title="Thing" />
       <button type="button">Inside</button>
     </PanelSheet>,
   )
@@ -207,10 +289,10 @@ it("keeps Tab inside the expanded pane, past the close and toggle, with no resiz
   const inside = screen.getByRole("button", { name: "Inside" })
   inside.focus()
   await user.tab()
-  expect(document.activeElement).toBe(close)
+  expect(document.activeElement).toBe(toggle)
   await user.tab({ shift: true })
   expect(document.activeElement).toBe(inside)
   await user.tab({ shift: true })
-  expect(document.activeElement).toBe(toggle)
+  expect(document.activeElement).toBe(close)
   outside.remove()
 })

@@ -1,9 +1,8 @@
 "use client"
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { XIcon } from "lucide-react"
 import type * as React from "react"
-import { Button } from "@/components/ui/button"
+import { useOverlayFocus } from "@/components/ui/overlay-header"
 import { cn } from "@/lib/format"
 
 /**
@@ -66,15 +65,17 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
  * the header, the fields and the footer. Chromium hugs either way. A flex
  * column hugs its content in both engines, and caps and scrolls in both when a
  * caller adds a `max-h-*`.
+ *
+ * Each caller draws its header with `OverlayHeader`, which holds Close.
  */
 function DialogContent({
   className,
   children,
-  showCloseButton = true,
+  ref,
+  initialFocus,
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean
-}) {
+}: DialogPrimitive.Popup.Props & { ref?: React.Ref<HTMLDivElement> }) {
+  const focus = useOverlayFocus(ref, initialFocus)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -85,36 +86,15 @@ function DialogContent({
           className,
         )}
         {...props}
+        {...focus}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
-          >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
-        )}
       </DialogPrimitive.Popup>
     </DialogPortal>
   )
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div data-slot="dialog-header" className={cn("flex flex-col gap-1.5", className)} {...props} />
-  )
-}
-
-function DialogFooter({
-  className,
-  showCloseButton = false,
-  children,
-  ...props
-}: React.ComponentProps<"div"> & {
-  showCloseButton?: boolean
-}) {
+function DialogFooter({ className, children, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
@@ -125,42 +105,8 @@ function DialogFooter({
       {...props}
     >
       {children}
-      {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" />}>Close</DialogPrimitive.Close>
-      )}
     </div>
   )
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn("font-heading text-base leading-none font-medium", className)}
-      {...props}
-    />
-  )
-}
-
-function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
-  return (
-    <DialogPrimitive.Description
-      data-slot="dialog-description"
-      className={cn(
-        "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-export {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-}
+export { Dialog, DialogClose, DialogContent, DialogFooter }

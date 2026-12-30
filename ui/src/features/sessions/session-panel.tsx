@@ -18,8 +18,9 @@ import { useLocation, useSearchParams } from "react-router-dom"
 
 import type { Host } from "@/api"
 import { ErrorState, hostTitle } from "@/components/error-state"
+import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
-import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
 import { shortId } from "@/lib/format"
 import { sessionPanelFrom } from "@/routes/paths"
@@ -64,11 +65,10 @@ export function SessionPanel({
           }
         />
       ) : (
-        <PaneHeader>
-          <PaneTitle className="sr-only">
-            {session.isError ? `Session ${shortId(sessionId)}` : "Loading session"}
-          </PaneTitle>
-        </PaneHeader>
+        <PanelHeader
+          titleHidden
+          title={session.isError ? `Session ${shortId(sessionId)}` : "Loading session"}
+        />
       )}
 
       <PaneBody>

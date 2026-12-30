@@ -69,6 +69,8 @@ export function RowMenuItem({
   label,
   icon,
   onClick,
+  hint,
+  disabled = false,
   disabledReason,
   pending = false,
   destructive = false,
@@ -76,27 +78,31 @@ export function RowMenuItem({
   label: string
   icon?: ReactNode
   onClick?: () => void
+  /** A second line that says more than the label, while no reason replaces it. */
+  hint?: string
+  disabled?: boolean
   disabledReason?: string
   pending?: boolean
   destructive?: boolean
 }) {
   const reasonId = useId()
   const reason = pending ? "In progress…" : disabledReason
+  const note = reason ?? hint
   return (
     <DropdownMenuItem
       variant={destructive ? "destructive" : "default"}
       aria-label={label}
-      aria-describedby={reason ? reasonId : undefined}
+      aria-describedby={note ? reasonId : undefined}
       aria-busy={pending || undefined}
-      disabled={Boolean(reason)}
+      disabled={disabled || Boolean(reason)}
       onClick={onClick}
     >
       {pending ? <Loader2Icon className="animate-spin" /> : icon}
       <span>
         {label}
-        {reason ? (
+        {note ? (
           <span id={reasonId} className="block text-xs text-muted-foreground">
-            {reason}
+            {note}
           </span>
         ) : null}
       </span>

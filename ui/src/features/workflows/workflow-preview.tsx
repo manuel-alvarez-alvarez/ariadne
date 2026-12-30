@@ -1,6 +1,7 @@
 import { FlagIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import type { ParsedWorkflowDto, WorkflowStepDto } from "@/api"
+import { SectionTitle } from "@/components/section-title"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { describeError } from "@/lib/format"
@@ -28,7 +29,7 @@ function WorkflowCard({ step }: { step: WorkflowStepDto }) {
   return (
     <article className="min-w-48 flex-1 rounded-lg border bg-card p-3 shadow-sm">
       <div className="flex flex-wrap items-baseline gap-2">
-        <h3 className="font-medium">{step.title}</h3>
+        <SectionTitle>{step.title}</SectionTitle>
         <span className="font-mono text-muted-foreground text-xs">{step.id}</span>
       </div>
       <p className="mt-2 max-w-prose whitespace-pre-line text-muted-foreground text-sm">
@@ -96,7 +97,7 @@ export function WorkflowPreview({ parsed }: { parsed: WorkflowParseResult }) {
   return (
     <section aria-label="Workflow preview" className="flex min-h-0 flex-1 flex-col gap-3">
       <header>
-        <h2 className="font-medium">Preview</h2>
+        <SectionTitle level="h2">Preview</SectionTitle>
         <p className="text-muted-foreground text-sm">Columns as the daemon reads this draft.</p>
       </header>
       {refusal ? (

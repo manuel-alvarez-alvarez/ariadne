@@ -25,21 +25,26 @@
  * stream open for a session nobody is looking at.
  */
 
-import { useQuery } from "@tanstack/react-query"
+import { useQueries, useQuery } from "@tanstack/react-query"
+import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 
-import type { SessionDto, TaskDto, WorkflowStepDto } from "@/api"
+import type { Host, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { PanelHeader } from "@/components/panel-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { goalQueryOptions } from "@/features/goals/queries"
 import { sessionQueryOptions } from "@/features/sessions/queries"
 import { SessionDetailView, SessionPanelHeader } from "@/features/sessions/session-detail-view"
 import { SessionsList } from "@/features/sessions/sessions-list"
 import { shortId } from "@/lib/format"
 import { usePanelHost, usePanelSessionTo } from "@/routes/paths"
+
+import { taskQueryOptions } from "./queries"
+import { stepsNeedGoal, taskSteps } from "./steps"
 
 export function TaskSessions({
   task,
@@ -84,6 +89,39 @@ function sessionStepTitle(
   const agent = task.agents.find((candidate) => candidate.id === session.task_agent_id)
   if (!agent) return undefined
   return steps.find((step) => step.id === agent.step)?.title ?? agent.step
+}
+
+/**
+ * What a sessions table outside the task panel names the step of a row by:
+ * the same title as {@link TaskSessions}, for the sessions of `tasks`, each
+ * read on its own host. A Skeleton stands in while the task or its goal
+ * loads, and the session's own step id where the task cannot be read.
+ */
+export function useSessionStepTitles(
+  tasks: readonly { host: Host; taskId: string }[],
+): (session: SessionDto, host: Host) => ReactNode {
+  const reads = useQueries({
+    queries: tasks.map(({ host, taskId }) => taskQueryOptions(host, taskId)),
+  })
+  const goals = useQueries({
+    queries: tasks.map(({ host }, index) => {
+      const task = reads[index]?.data
+      return {
+        ...goalQueryOptions(host, task?.goal_id ?? ""),
+        enabled: stepsNeedGoal(task),
+      }
+    }),
+  })
+  return (session, host) => {
+    const index = tasks.findIndex((task) => task.host === host && task.taskId === session.task_id)
+    const task = reads[index]
+    const goal = goals[index]
+    if (task?.isPending || (stepsNeedGoal(task?.data) && goal?.isPending)) {
+      return <Skeleton aria-label="Loading step" className="h-4 w-16" />
+    }
+    if (!task?.data) return session.step
+    return sessionStepTitle(task.data, taskSteps(task.data, goal?.data), session)
+  }
 }
 
 /**

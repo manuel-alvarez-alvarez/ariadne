@@ -19,15 +19,8 @@ import type { ComponentProps, ReactNode } from "react"
 
 import { ErrorState } from "@/components/error-state"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 
 export function ConfirmDialog({
   open,
@@ -74,10 +67,7 @@ export function ConfirmDialog({
       }}
     >
       <DialogContent className={className} finalFocus={finalFocus}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+        <OverlayHeader title={title} description={description} />
         {children}
         {error != null && <ErrorState title={errorTitle} error={error} />}
         <DialogFooter>

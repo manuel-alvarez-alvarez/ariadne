@@ -164,7 +164,7 @@ A new head starts another round immediately, on your requests and another author
 A reply from the other side in a thread with an Ariadne review comment also starts a round.
 Each reply starts only one round.
 A new forge review request starts one when your assignment changes from absent to present.
-Press **New turn** beside **Stop review** in the **Review** group to request a round now.
+Press **New turn** in the **Review** group of the panel to request a round now.
 You can also run `ariadne pr review <repo-id> <number> --again`.
 Each round waits for the session to become idle, then moves its worktree to the current head.
 Comments in other threads, conversation comments, checks and review decisions start no round.
@@ -190,7 +190,7 @@ setting to fall back to. The session starts rounds under the rules above.
 It posts its review as a comment on your own request, since no forge takes a change
 request from a request's own author. Starting it closes the dialog and,
 once the daemon has the agent up, opens that session's console in the
-panel. **Stop review** takes it down. Starting a review makes one task with
+panel. **Stop review**, in the **⋮** menu of the panel, takes it down. Starting a review makes one task with
 no goal, on one fixed `review` column, and that task's agent is that session:
 the panel links it as **Review task**, and it shows on the board like any
 other task without a goal. It finishes when the request merges. A close
@@ -261,7 +261,7 @@ dialog and, once the daemon has the keeper session up, opens that
 session's console in the panel, the same way starting a review does. An
 **Ariadne babysitting** pill marks the panel while one runs, beside
 Ariadne reviewing, and the row shows a **Babysit** row whose pill links to
-the keeper session. **Stop babysit** takes it down. Starting makes one
+the keeper session. **Stop babysit**, in the **⋮** menu of the panel, takes it down. Starting makes one
 task with no goal, on one fixed `babysit` column, and that task's agent is
 the keeper session: the panel links it as **Babysit task**, and it shows on
 the board like any other task without a goal. A merge finishes it. A close
@@ -490,11 +490,12 @@ of a row offers the panel's controls without opening the panel. A click on a
 row opens the request's panel — its state and checks, its facts with links
 to the forge and to each failed check, its description rendered, and its
 sessions — where **Start review** and **Stop review** are, and, on a request
-of yours that no task keeps, **Start babysit** and **Stop babysit**. The
-list uses each repository's last fetch. Opening a request reads its panel
-from the forge. Both update as a fetch finds a change. While a repository in
-view polls, or its webhook is down, **Refresh** asks for a fetch now; with
-every webhook live there is nothing to refresh, and the button is gone.
+of yours that no task keeps, **Start babysit** and **Stop babysit**. The two
+Stop actions are in the **⋮** menu of the panel. The list uses each
+repository's last fetch. Opening a request reads its panel from the forge.
+Both update as a fetch finds a change. While a repository in view polls, or
+its webhook is down, **Refresh** asks for a fetch now; with every webhook
+live there is nothing to refresh, and the button is gone.
 
 ```sh
 ariadne pr ls --repo <repo-id>
