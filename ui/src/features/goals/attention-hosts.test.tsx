@@ -2,7 +2,7 @@
 
 /**
  * The attention list across hosts: every reachable host is read whatever the
- * header's pick, a toast of a named host names it, one host's error names that
+ * host pick, a toast of a named host names it, one host's error names that
  * host and leaves the others' items and toasts alone, and a host's first
  * answer is never news.
  */

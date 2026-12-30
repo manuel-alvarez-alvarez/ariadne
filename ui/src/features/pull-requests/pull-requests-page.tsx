@@ -153,7 +153,7 @@ export function PullRequestsPage() {
   const [role, setRole] = useSearchFilter("role")
   const whose = WHOSE.find((each) => each.value === role) ?? WHOSE[0]
   const [text, setText] = useSearchFilter("q")
-  // The hosts the header picker selects. The repository filter is one forge
+  // The hosts the host picker selects. The repository filter is one forge
   // repository, which each host knows under an id of its own.
   const hosts = useHostFilter()
   const { isPending: hostsPending } = useHostSelection()

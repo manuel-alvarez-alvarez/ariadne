@@ -134,7 +134,7 @@ it("offers the hosts where the repository is registered in the model picker of S
         request.method === "PUT" ? jsonResponse({ ...boxPull, review_asked: true }) : undefined,
     },
   })
-  // The header's host picker is what reads the hosts list in the app.
+  // The host picker is what reads the hosts list in the app.
   renderScreen(
     <>
       <HostPicker />

@@ -28,11 +28,10 @@ import { PageHeader } from "@/components/page-header"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { PALETTE_SHORTCUT } from "@/hooks/use-global-shortcuts"
-import { shortcutLabel } from "@/lib/shortcuts"
 import { useSettingsStore } from "@/stores/settings"
 import { aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { stubHosts } from "@/test/hosts"
 
 // The store is a module singleton, and the rail is persisted: without this,
 // the first test to fold it away folds it for every test after it.
@@ -46,6 +45,7 @@ function mountShell(screenElement: ReactNode = <div />) {
       element: <AppShell />,
       children: [
         { index: true, element: screenElement, handle: { title: "Goals" } satisfies PageHandle },
+        { path: "hosts", element: <p>Hosts screen</p> },
       ],
     },
   ])
@@ -194,13 +194,13 @@ it("shows the screen's name once, as the header's only h1, with its actions at t
   const header = document.querySelector("header")
   if (!header) throw new Error("no header in the shell")
   const newGoal = within(header).getByRole("button", { name: "New goal" })
-  const search = within(header).getByRole("button", { name: /Search/ })
-  // "At the header's end" means directly before search, theme and settings —
+  const settings = within(header).getByRole("button", { name: "Settings" })
+  // "At the header's end" means directly before Settings —
   // not merely somewhere in the header, which beside the title would satisfy
   // too loose a check.
   const headerChildren = Array.from(header.children)
   const actionsContainer = headerChildren.find((el) => el.contains(newGoal))
-  const controlsContainer = headerChildren.find((el) => el.contains(search))
+  const controlsContainer = headerChildren.find((el) => el.contains(settings))
   // The shared Needs attention indicator may sit between them, and nothing else.
   const between = headerChildren.slice(
     headerChildren.indexOf(actionsContainer as Element) + 1,
@@ -301,13 +301,36 @@ it("reserves shell space and focuses the overview while the inspector stays moun
   expect(window.location.href).toBe(address)
 })
 
-it("shows Search as an icon whose tooltip names the palette chord", async () => {
+it("keeps Search, the theme and the host out of the header, and opens the palette on its chord", async () => {
+  stubHosts({})
   const { user } = mountShell()
+  const header = within(screen.getByRole("banner"))
+  await waitFor(() => expect(header.queryByLabelText("Loading hosts")).toBeNull())
 
-  const search = screen.getByRole("button", { name: "Search" })
-  expect(search.textContent).toBe("")
-  await user.hover(search)
-  expect(await screen.findByText(shortcutLabel(PALETTE_SHORTCUT))).not.toBeNull()
+  for (const name of ["Search", "Change theme", "Host"]) {
+    expect(header.queryByRole("button", { name }), name).toBeNull()
+  }
+  await user.keyboard("{Control>}k{/Control}")
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy()
+})
+
+it("picks the host in Settings, and closes Settings when Manage hosts opens the Hosts screen", async () => {
+  useSettingsStore.setState({ hostFilter: "" })
+  stubHosts({})
+  const { user } = mountShell()
+  await user.click(screen.getByRole("button", { name: "Settings" }))
+  await user.click(await screen.findByRole("tab", { name: "Display" }))
+  await user.click(await screen.findByRole("button", { name: "Host" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: /^box/ }))
+  expect(useSettingsStore.getState().hostFilter).toBe("box")
+  useSettingsStore.setState({ hostFilter: "" })
+
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  await user.click(await screen.findByRole("button", { name: "Host" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Manage hosts" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull())
+  expect(screen.getByText("Hosts screen")).toBeTruthy()
 })
 
 it("opens the New dialog on N, on Goal at first and then on the kind of the last create", async () => {

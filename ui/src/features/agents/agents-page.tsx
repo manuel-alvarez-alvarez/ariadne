@@ -90,7 +90,7 @@ export function AgentsPage() {
   // then, and that is not known before the list arrives.
   const [picked, setPicked] = useState<string>()
 
-  // The hosts the header picker selects: one host, or every reachable one.
+  // The hosts the host picker selects: one host, or every reachable one.
   // `local` is read besides them whenever there are any: it owns the flags, the
   // rank and the switch of every agent, and a row shows its values.
   const selection = useHostSelection()

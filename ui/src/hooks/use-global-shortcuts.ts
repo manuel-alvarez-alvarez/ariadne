@@ -44,7 +44,7 @@ import {
 import { paths } from "@/routes/paths"
 
 /** ⌘K / Ctrl+K — the command palette. */
-export const PALETTE_SHORTCUT: Shortcut = { key: "k" }
+const PALETTE_SHORTCUT: Shortcut = { key: "k" }
 
 /** ⌘, / Ctrl+, — settings, as every desktop app spells it. */
 export const SETTINGS_SHORTCUT: Shortcut = { key: "," }

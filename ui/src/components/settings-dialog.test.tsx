@@ -14,11 +14,13 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { DEFAULT_BASE_URL, type ForgeTunnelDto } from "@/api"
+import { DEFAULT_BASE_URL, type ForgeTunnelDto, type HostDto, qk } from "@/api"
+import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { useSettingsStore } from "@/stores/settings"
 import { useStreamStore } from "@/stores/stream"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { BOX, LOCAL } from "@/test/hosts"
 import { SettingsDialog } from "./settings-dialog"
 
 function aTunnel(overrides: Partial<ForgeTunnelDto> = {}): ForgeTunnelDto {
@@ -36,6 +38,9 @@ function aTunnel(overrides: Partial<ForgeTunnelDto> = {}): ForgeTunnelDto {
 /** What `GET /v1/forge/tunnel` answers; a `PUT` moves its switch. */
 let tunnel: ForgeTunnelDto
 
+/** What `GET /v1/hosts` answers. */
+let hosts: HostDto[] = []
+
 /** The bodies of every `PUT /v1/forge/tunnel`. */
 let tunnelWrites: unknown[] = []
 
@@ -43,6 +48,7 @@ beforeEach(() => {
   useStreamStore.getState().reset()
   tunnel = aTunnel()
   tunnelWrites = []
+  hosts = [LOCAL]
   useSettingsStore.setState({ baseUrl: DEFAULT_BASE_URL, diagnosticsEnabled: true })
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init)
@@ -51,6 +57,7 @@ beforeEach(() => {
       tunnelWrites.push(body)
       tunnel = body.enabled ? aTunnel() : aTunnel({ enabled: false, state: "off", url: null })
     }
+    if (new URL(request.url).pathname === "/v1/hosts") return jsonResponse(hosts)
     return jsonResponse(tunnel)
   })
 })
@@ -85,12 +92,13 @@ function show(name: string) {
 }
 
 describe("SettingsDialog", () => {
-  it("lists the five sections in order in the desktop app, and opens on Connection", () => {
+  it("lists the six sections in order in the desktop app, and opens on Connection", () => {
     stubDesktop()
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
     expect(sections()).toEqual([
       "Connection",
+      "Display",
       "Updates",
       "Terminal",
       "Webhook tunnel",
@@ -102,7 +110,7 @@ describe("SettingsDialog", () => {
 
   it("lists no Updates and no Terminal section in a browser tab", () => {
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
-    expect(sections()).toEqual(["Connection", "Webhook tunnel", "Diagnostics"])
+    expect(sections()).toEqual(["Connection", "Display", "Webhook tunnel", "Diagnostics"])
   })
 
   it("shows the settings of one section at a time", async () => {
@@ -110,6 +118,7 @@ describe("SettingsDialog", () => {
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
     const settings: [string, () => HTMLElement | null][] = [
       ["Connection", () => screen.queryByRole("textbox", { name: "Daemon URL" })],
+      ["Display", () => screen.queryByRole("combobox", { name: "Theme" })],
       ["Updates", () => screen.queryByRole("combobox", { name: "Update target" })],
       ["Terminal", () => screen.queryByRole("combobox", { name: "Terminal" })],
       ["Webhook tunnel", () => screen.queryByRole("switch", { name: "Webhook tunnel" })],
@@ -135,6 +144,7 @@ describe("SettingsDialog", () => {
       show(name).querySelector('[data-slot="settings-apply"]')?.textContent
 
     expect(applies("Connection")).toBe("Applies when you save the address.")
+    expect(applies("Display")).toBe("Applies immediately.")
     expect(applies("Updates")).toBe(
       "Applies immediately. An install starts only when you click it.",
     )
@@ -161,10 +171,10 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("tablist").getAttribute("aria-orientation")).toBe("vertical")
 
     await user.keyboard("{ArrowDown}")
-    await waitFor(() => expect(tab("Webhook tunnel").getAttribute("aria-selected")).toBe("true"))
-    expect(document.activeElement).toBe(tab("Webhook tunnel"))
+    await waitFor(() => expect(tab("Display").getAttribute("aria-selected")).toBe("true"))
+    expect(document.activeElement).toBe(tab("Display"))
     expect(tab("Connection").getAttribute("aria-selected")).toBe("false")
-    expect(screen.getByRole("tabpanel", { name: "Webhook tunnel" })).toBeDefined()
+    expect(screen.getByRole("tabpanel", { name: "Display" })).toBeDefined()
 
     await user.keyboard("{ArrowUp}")
     await waitFor(() => expect(tab("Connection").getAttribute("aria-selected")).toBe("true"))
@@ -180,6 +190,41 @@ describe("SettingsDialog", () => {
     expect((screen.getByLabelText("Daemon URL") as HTMLInputElement).value).toBe(
       "http://localhost:9999",
     )
+  })
+
+  it("picks the theme in Display, and keeps it", async () => {
+    const user = userEvent.setup({ delay: null })
+    localStorage.removeItem("ariadne.theme")
+    renderScreen(
+      <ThemeProvider>
+        <SettingsDialog open onOpenChange={() => {}} />
+      </ThemeProvider>,
+    )
+    const theme = within(show("Display")).getByRole("combobox", { name: "Theme" })
+    expect(theme.textContent).toContain("System")
+
+    await user.click(theme)
+    expect((await screen.findAllByRole("option")).map((each) => each.textContent)).toEqual([
+      "Light",
+      "Dark",
+      "System",
+    ])
+    await user.click(screen.getByRole("option", { name: "Dark" }))
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true))
+    expect(localStorage.getItem("ariadne.theme")).toBe("dark")
+    localStorage.removeItem("ariadne.theme")
+    document.documentElement.classList.remove("dark")
+  })
+
+  it("shows the host picker in Display only with a named host", async () => {
+    const { queryClient } = renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    const display = show("Display")
+    await waitFor(() => expect(within(display).queryByText("Host")).toBeNull())
+    expect(within(display).queryByRole("button", { name: "Host" })).toBeNull()
+
+    hosts = [LOCAL, BOX]
+    await act(() => queryClient.invalidateQueries({ queryKey: qk.hosts.list() }))
+    expect(await within(display).findByRole("button", { name: "Host" })).toBeDefined()
   })
 
   it("has no Hosts section", () => {

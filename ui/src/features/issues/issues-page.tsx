@@ -99,7 +99,7 @@ const COLUMNS = [
 ]
 
 export function IssuesPage() {
-  // The hosts the header picker selects, and the repositories each has.
+  // The hosts the host picker selects, and the repositories each has.
   const selection = useHostSelection()
   const hosts = selection.read
   const showHost = useRowsShowHost()

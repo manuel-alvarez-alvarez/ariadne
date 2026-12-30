@@ -38,7 +38,7 @@ export function openAgain() {
   fireEvent.click(screen.getByRole("button", { name: "Open New", hidden: true }))
 }
 
-/** Forget the last choices and the header's pick, as a first run has them. */
+/** Forget the last choices and the host pick, as a first run has them. */
 export function forgetChoices() {
   localStorage.clear()
   useSettingsStore.setState({ hostFilter: "", lastNewKind: "goal", newChoices: {} })

@@ -1,5 +1,5 @@
 /**
- * The header's host picker: which hosts the screens read, and how each one is.
+ * The host picker of Settings: which hosts the screens read, and how each one is.
  *
  * All, `local`, and each named host of the settings daemon's `GET /v1/hosts`,
  * live through `host_updated`. The pick is `hostFilter` in the settings store,
@@ -137,7 +137,14 @@ function useTriggerHosts(hosts: HostView[]): HostView[] {
   )
 }
 
-export function HostPicker() {
+export function HostPicker({
+  id,
+  onManage,
+}: {
+  id?: string
+  /** Runs when "Manage hosts" opens the Hosts page. */
+  onManage?: () => void
+}) {
   const { hosts, isPending } = useHosts()
   const shownHosts = useTriggerHosts(hosts)
   const pick = useSettingsStore((state) => state.hostFilter)
@@ -149,7 +156,7 @@ export function HostPicker() {
   const countId = useId()
   // With `local` alone there is nothing to pick.
   if (isPending) {
-    return <Skeleton aria-label="Loading hosts" className="h-8 w-32 @max-[72rem]/header:w-8" />
+    return <Skeleton aria-label="Loading hosts" className="h-8 w-32" />
   }
   if (!named) return null
 
@@ -161,8 +168,9 @@ export function HostPicker() {
             <TooltipTrigger
               render={
                 <Button
+                  id={id}
                   variant="outline"
-                  className="gap-2 font-normal @max-[72rem]/header:w-8 @max-[72rem]/header:px-0"
+                  className="gap-2 font-normal"
                   aria-label="Host"
                   aria-describedby={countId}
                 />
@@ -171,27 +179,19 @@ export function HostPicker() {
           }
         >
           {shown === ALL ? <ServerIcon /> : <HostDot host={shown} decorative />}
-          <span className="max-w-32 truncate @max-[72rem]/header:sr-only">
-            {shown === ALL ? "All hosts" : shown}
-          </span>
-          {shownHost && shownHost.name !== LOCAL_HOST ? (
-            <span className="@max-[72rem]/header:hidden">
-              <HostSyncIcon host={shownHost} />
-            </span>
-          ) : null}
+          <span className="max-w-32 truncate">{shown === ALL ? "All hosts" : shown}</span>
+          {shownHost && shownHost.name !== LOCAL_HOST ? <HostSyncIcon host={shownHost} /> : null}
           <AttentionCount id={countId} hosts={shownHosts} />
         </DropdownMenuTrigger>
         <TooltipContent>{shown === ALL ? "All hosts" : shown}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent
-        align="end"
-        className="flex max-h-[min(var(--available-height),40rem)] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
-      >
+      <DropdownMenuContent className="flex max-h-[min(var(--available-height),40rem)] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0">
         <HostRows hosts={hosts} shown={shown} onPick={setPick} />
         <DropdownMenuSeparator className="mx-0 my-0" />
         <div className="p-1">
           <DropdownMenuLinkItem
             render={<Link to={paths.hosts()} />}
+            onClick={onManage}
             className="text-muted-foreground"
           >
             <SettingsIcon />
@@ -252,11 +252,11 @@ function AttentionCount({ id, hosts }: { id: string; hosts: HostView[] }) {
       title={label}
       data-tone={tone}
       className={cn(
-        "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[0.6875rem] leading-4 font-medium tabular-nums @max-[72rem]/header:absolute @max-[72rem]/header:-top-1 @max-[72rem]/header:-right-1 @max-[72rem]/header:gap-0 @max-[72rem]/header:px-1 @max-[72rem]/header:leading-3",
+        "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[0.6875rem] leading-4 font-medium tabular-nums",
         COUNT_CLASS[tone],
       )}
     >
-      <Icon aria-hidden className="size-3 @max-[72rem]/header:hidden" />
+      <Icon aria-hidden className="size-3" />
       {count}
     </span>
   )

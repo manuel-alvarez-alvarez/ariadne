@@ -198,7 +198,7 @@ export function SessionsPage() {
   } = useSessionFilters()
   const browse = useBrowseFilters()
 
-  // Every host the header's picker selected: the chips and filters apply to each.
+  // Every host the host picker selected: the chips and filters apply to each.
   const selection = useHostSelection()
   // A far task's sessions are listed by its goal's daemon, so every reachable
   // host is read, and the screen shows the sessions that run on the selected ones.

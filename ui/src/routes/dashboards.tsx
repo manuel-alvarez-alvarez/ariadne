@@ -107,7 +107,7 @@ export function DashboardsPage() {
   const selected = dashboards.data?.find((dashboard) => dashboard.name === selectedName)
   const opens = hostsLoaded && !dashboards.isPending && !dashboards.isError && selected
 
-  // The header picker's host when the app can reach it, else every host.
+  // The picked host when the app can reach it, else every host.
   const pickedRow = hosts.find((host) => host.name === pick)
   // A picked host the iframe is open on stays queried when it drops, so the
   // iframe neither switches to All nor reloads; one that is unreachable before

@@ -99,9 +99,9 @@ function blockers(count: number): AttentionItemDto[] {
   }))
 }
 
-function showNamedHost(showAttention = true, name = "office", items: AttentionItemDto[] = []) {
+function showNamedHost(showAttention = true, items: AttentionItemDto[] = []) {
   const host: HostDto = {
-    name,
+    name: "office",
     kind: "direct",
     status: "down",
     endpoint: null,
@@ -129,7 +129,6 @@ it("keeps the header one row high as the window and pinned inspector change widt
   showNamedHost()
   await page.viewport(1400, 800)
   const { header } = mountShell()
-  await within(header).findByRole("img", { name: "1 host with failures" })
   await within(header).findByRole("button", { name: "Needs attention, 0 items" })
   const height = header.getBoundingClientRect().height
   expect(height).toBe(48)
@@ -168,10 +167,9 @@ it("applies a nested Sessions filter from the fold and preserves the URL", async
 
 it("keeps the open Directory filter anchored as its value settles", async () => {
   showNamedHost(false)
-  await page.viewport(1210, 800)
+  await page.viewport(1102, 800)
   const { header, router } = mountShell("/sessions")
   const bar = within(header)
-  await bar.findByRole("button", { name: "Host" })
   // Directory is the last control inline here, so its growth has to fold a control.
   await expect.poll(() => bar.queryByRole("button", { name: /^Filter by activity/ })).toBeNull()
   await frames()
@@ -205,32 +203,26 @@ it("keeps the open Directory filter anchored as its value settles", async () => 
   )
 })
 
-it.each(["All hosts", "build-machine-in-the-office"])(
-  "fits the Goals title and fixed controls at intermediate widths with %s picked",
-  async (pick) => {
-    const all = pick === "All hosts"
-    showNamedHost(true, all ? "office" : pick)
-    useSettingsStore.setState({ hostFilter: all ? "" : pick })
-    await page.viewport(920, 800)
-    const { header } = mountShell()
-    const bar = within(header)
-    await bar.findByRole("button", { name: "Host" })
-    await bar.findByRole("button", { name: "Needs attention, 0 items" })
+it("fits the Goals title and fixed controls at intermediate widths", async () => {
+  showNamedHost()
+  await page.viewport(920, 800)
+  const { header } = mountShell()
+  const bar = within(header)
+  await bar.findByRole("button", { name: "Needs attention, 0 items" })
 
-    for (const width of [920, 940, 1000, 1060, 1100, 1151, 1152, 1200, 1216, 1217, 1280]) {
-      await page.viewport(width, 800)
-      await expect.poll(() => header.clientWidth).toBe(width - 192)
-      await frames()
-      expect(header.scrollWidth, `header at ${width}px`).toBe(header.clientWidth)
-      const title = bar.getByRole("heading", { name: "Goals" })
-      expect(title.clientWidth, `title at ${width}px`).toBe(title.scrollWidth)
-      expect(title.clientWidth).toBeGreaterThan(0)
-      expect(
-        bar.getByRole("button", { name: "Settings" }).getBoundingClientRect().right,
-      ).toBeLessThanOrEqual(width)
-    }
-  },
-)
+  for (const width of [920, 940, 1000, 1060, 1100, 1151, 1152, 1200, 1216, 1217, 1280]) {
+    await page.viewport(width, 800)
+    await expect.poll(() => header.clientWidth).toBe(width - 192)
+    await frames()
+    expect(header.scrollWidth, `header at ${width}px`).toBe(header.clientWidth)
+    const title = bar.getByRole("heading", { name: "Goals" })
+    expect(title.clientWidth, `title at ${width}px`).toBe(title.scrollWidth)
+    expect(title.clientWidth).toBeGreaterThan(0)
+    expect(
+      bar.getByRole("button", { name: "Settings" }).getBoundingClientRect().right,
+    ).toBeLessThanOrEqual(width)
+  }
+})
 
 it.each(
   ["Goals", "Agents"].flatMap((screenTitle) => [
@@ -238,14 +230,11 @@ it.each(
     [screenTitle, 12],
   ]) as [string, number][],
 )("shows the whole %s title from the narrowest header up with %i blockers", async (name, count) => {
-  const host = "build-machine-in-the-office"
-  showNamedHost(true, host, blockers(count))
-  useSettingsStore.setState({ hostFilter: host })
+  showNamedHost(true, blockers(count))
   // The sidebar takes 192px: the narrowest header is 576px, beside a pinned inspector.
   await page.viewport(576 + 192, 800)
   const { header } = mountShell(`/${name.toLowerCase()}`)
   const bar = within(header)
-  await bar.findByRole("button", { name: "Host" })
   await bar.findByRole("button", { name: `Needs attention, ${count} items` })
   const title = bar.getByRole("heading", { name })
 

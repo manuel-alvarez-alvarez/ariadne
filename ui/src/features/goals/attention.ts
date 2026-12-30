@@ -159,7 +159,7 @@ const INCOMPLETE_RECOVERY_READ = new Error(
   "the recovery producer could not read all of its evidence",
 )
 
-/** The attention list over every reachable host, whatever the header's pick. */
+/** The attention list over every reachable host, whatever the host pick. */
 export function useAttention(): Attention {
   const { isPending: hostsPending } = useHosts()
   const hosts = useReachableHosts()

@@ -20,7 +20,7 @@
  * complete has its own row, with "Continue setup" and, once it stopped,
  * "Discard setup". `GET /v1/host-setups` has no event, so the table reads it
  * every second while an operation runs. The screen reads `local` only, so
- * the header's host picker does not change it.
+ * the host picker does not change it.
  */
 
 import { useMutation } from "@tanstack/react-query"
