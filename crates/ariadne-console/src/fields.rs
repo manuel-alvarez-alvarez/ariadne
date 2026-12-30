@@ -36,12 +36,19 @@ pub(crate) struct FormChoice {
     pub description: Option<String>,
 }
 
+/// The key suffixes of an Other companion: Claude sends `_custom`,
+/// Antigravity `_other`.
+const COMPANION_SUFFIXES: [&str; 2] = ["_custom", "_other"];
+
 /// Pair only an adjacent plain string companion with its choice question.
 pub(crate) fn companion<'a>(fields: &'a [FormField], field: &FormField) -> Option<&'a FormField> {
     let at = fields.iter().position(|f| f.key == field.key)?;
     let next = fields.get(at + 1)?;
     (matches!(field.kind, FieldKind::Single(_) | FieldKind::Multi(_))
-        && next.key == format!("{}_custom", field.key)
+        && next
+            .key
+            .strip_prefix(&field.key)
+            .is_some_and(|suffix| COMPANION_SUFFIXES.contains(&suffix))
         && matches!(next.kind, FieldKind::Text))
     .then_some(next)
 }

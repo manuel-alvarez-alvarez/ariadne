@@ -157,6 +157,21 @@ it("answers one Claude question with its companion and Recommended badge in plac
   )
 })
 
+it("answers one question with an _other companion with one click", async () => {
+  const seen = open({
+    type: "object",
+    properties: { q1: SINGLE.properties.db, q1_other: { type: "string", title: "Other" } },
+  })
+  fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
+  const form = await screen.findByRole("region", { name: "Agent question" })
+  fireEvent.click(within(form).getByRole("button", { name: /Postgres/ }))
+  await waitFor(() =>
+    expect(seen.find((r) => r.method === "POST")?.body).toBe(
+      JSON.stringify({ action: "accept", content: { q1: "pg" } }),
+    ),
+  )
+})
+
 it("highlights untrusted prose in an agent question", async () => {
   open(SINGLE, "Choose <<<untrusted>>>**unsafe**<<<end untrusted>>> data")
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))

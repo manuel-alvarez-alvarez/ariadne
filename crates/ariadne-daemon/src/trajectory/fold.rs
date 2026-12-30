@@ -2432,7 +2432,7 @@ impl Fold {
                 "cancel" | "withdrawn" | "expired" => QuestionState::Cancelled,
                 _ => QuestionState::Answered,
             };
-            question.answer = payload.and_then(answer_of);
+            question.answer = payload.and_then(|p| answer_of(p, question.form.as_ref()));
             question.answers = payload
                 .filter(|_| question.state == QuestionState::Answered)
                 .and_then(|p| p.get("content"))
@@ -3278,7 +3278,7 @@ fn question_step(event: &AgentEventDto, turn_id: &str, key: &str) -> QuestionSte
 
 /// The answer a resolution carries, in words: the legacy answer text, or
 /// each field of an accepted form as `field: value`.
-fn answer_of(payload: &Value) -> Option<String> {
+fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
     if let Some(text) = string_at(payload, "/answer/text") {
         return Some(text);
     }
@@ -3299,10 +3299,49 @@ fn answer_of(payload: &Value) -> Option<String> {
     Some(
         content
             .iter()
-            .map(|(field, value)| format!("{field}: {}", line(value)))
+            .filter_map(|(field, value)| {
+                // An `_other` field has no line of its own: its text goes in
+                // the line of its choice.
+                if let Some(choice) = choice_of_other(form, field) {
+                    return (!content.contains_key(choice))
+                        .then(|| format!("{choice}: {}", line(value)));
+                }
+                let mut text = line(value);
+                if let Some(other) = content.get(&format!("{field}_other"))
+                    && choice_of_other(form, &format!("{field}_other")).is_some()
+                {
+                    let other = line(other);
+                    text = match text.is_empty() {
+                        true => other,
+                        false => format!("{text}, {other}"),
+                    };
+                }
+                Some(format!("{field}: {text}"))
+            })
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+/// The choice field that `key` is the `_other` field of: a plain string
+/// field directly after it in the form.
+fn choice_of_other<'a>(form: Option<&Value>, key: &'a str) -> Option<&'a str> {
+    let choice = key.strip_suffix("_other")?;
+    let mut fields = form?.get("properties")?.as_object()?.iter();
+    let (_, before) = fields.find(|(name, _)| *name == choice)?;
+    let (_, after) = fields.next().filter(|(name, _)| *name == key)?;
+    let has_choices = |field: &Value| {
+        ["oneOf", "anyOf", "enum"]
+            .iter()
+            .any(|list| field.get(*list).is_some())
+    };
+    let is_choice = has_choices(before)
+        || matches!(
+            string_at(before, "/type").as_deref(),
+            Some("array" | "boolean")
+        );
+    let is_text = string_at(after, "/type").as_deref() == Some("string") && !has_choices(after);
+    (is_choice && is_text).then_some(choice)
 }
 
 /// The ops one event makes, and the turns whose header it changed.
@@ -3614,6 +3653,40 @@ mod tests {
                     QuestionState::Cancelled
                 }
             );
+        }
+    }
+
+    #[test]
+    fn a_closed_answer_names_the_question_of_an_other_field_not_the_field() {
+        for (content, expected) in [
+            (json!({"q1_other": "release"}), "q1: release"),
+            (
+                json!({"q1": ["fmt"], "q1_other": "lint", "q2_other": "kept"}),
+                "q1: fmt, lint\nq2_other: kept",
+            ),
+        ] {
+            let mut s = Session::new();
+            s.prompt("Ask");
+            // `q2_other` follows no `q2`: it is a question of its own.
+            let schema = json!({"properties":{
+                "q1":{"type":"array","items":{"enum":["fmt"]}},
+                "q1_other":{"type":"string","title":"Other"},
+                "q2_other":{"type":"string"}}});
+            s.event(
+                "question",
+                json!({"question":{"id":"q","message":"Choose","schema":schema}}),
+            );
+            s.event(
+                "question.resolved",
+                json!({"question_id":"q","action":"accept","content":content}),
+            );
+            let snapshot = s.fold.snapshot(0, 20, None);
+            let steps = s.fold.held_steps(&snapshot.turns[0].id, MAIN_LANE);
+            let StepDto::Question(step) = &steps[0] else {
+                panic!("question")
+            };
+            assert_eq!(step.answer.as_deref(), Some(expected));
+            assert_eq!(step.answers.as_ref(), Some(&content));
         }
     }
 
