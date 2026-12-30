@@ -130,7 +130,7 @@ impl LaunchTranscript {
         let found = self.found.insert(found);
         if baseline {
             match found {
-                Found::Codex(rollout) => rollout.tail.skip_to_end(),
+                Found::Codex(rollout) => rollout.take_baseline(),
                 Found::Claude(transcript) => transcript.take_baseline(),
             }
         }
@@ -212,18 +212,17 @@ impl Tail {
             .filter_map(|line| serde_json::from_slice(line).ok())
             .collect()
     }
-
-    /// Pass over every whole line written so far, without parsing one.
-    fn skip_to_end(&mut self) {
-        self.new_bytes();
-    }
 }
 
-/// A Codex rollout. Each `token_count` line carries the running total of
-/// the process that wrote it, and a resume starts that total again from
-/// zero in the same file, so the lines fall into segments: this launch's
-/// figure is the last total of each segment, summed. What a line adds to the
-/// total is of the model that the last `turn_context` line names.
+/// A Codex rollout. Each `token_count` line carries a running total, and this
+/// launch's figure is what its lines add to it. What a line adds is of the
+/// model that the last `turn_context` line names.
+///
+/// A resume carries the total on, or starts it again from zero in the same
+/// file, by the version of Codex. A total that starts again is its line's own
+/// `last_token_usage`, the last request alone. In 104690 `token_count` lines
+/// read on 2026-12-30, 337 of the 340 totals that started again were that, and
+/// 2 of them were above the total before.
 ///
 /// `input_tokens` already holds `cached_input_tokens`, and `output_tokens`
 /// already holds `reasoning_output_tokens`, so neither pair is added. Nor is
@@ -241,7 +240,7 @@ struct CodexRollout {
     /// The model of the turn being written.
     #[serde(default)]
     model: String,
-    /// The last total of the segment being written.
+    /// The last total written, an earlier launch's included.
     current: Option<TokenUsage>,
 }
 
@@ -255,6 +254,13 @@ impl CodexRollout {
         }
     }
 
+    /// Take what the file holds as an earlier launch's: its last total and its
+    /// model stay, for the lines this launch adds.
+    fn take_baseline(&mut self) {
+        self.read();
+        self.models.clear();
+    }
+
     fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         for line in self.tail.new_lines() {
             let Some(payload) = line.get("payload") else {
@@ -266,27 +272,25 @@ impl CodexRollout {
                 self.model = model.to_string();
                 continue;
             }
-            let Some(total) = Some(payload)
-                .filter(|payload| {
-                    payload.get("type").and_then(Value::as_str) == Some("token_count")
-                })
-                .and_then(|payload| payload.pointer("/info/total_token_usage"))
+            if payload.get("type").and_then(Value::as_str) != Some("token_count") {
+                continue;
+            }
+            let Some(total) = payload
+                .pointer("/info/total_token_usage")
+                .map(codex_token_usage)
             else {
                 continue;
             };
-            let count = |key: &str| total.get(key).and_then(Value::as_u64).unwrap_or(0);
-            let total = TokenUsage {
-                input_tokens: count("input_tokens"),
-                cached_input_tokens: count("cached_input_tokens"),
-                cache_write_input_tokens: count("cache_write_input_tokens"),
-                output_tokens: count("output_tokens"),
-                ..TokenUsage::default()
-            };
+            let request = payload
+                .pointer("/info/last_token_usage")
+                .map(codex_token_usage);
             let last = self
                 .current
                 .filter(|last| {
-                    total.input_tokens >= last.input_tokens
-                        && total.output_tokens >= last.output_tokens
+                    total == *last
+                        || request != Some(total)
+                            && total.input_tokens >= last.input_tokens
+                            && total.output_tokens >= last.output_tokens
                 })
                 .unwrap_or_default();
             *self.models.entry(self.model.clone()).or_default() += TokenUsage {
@@ -303,6 +307,18 @@ impl CodexRollout {
             self.current = Some(total);
         }
         self.models.clone()
+    }
+}
+
+/// One usage object of a Codex `token_count` line.
+fn codex_token_usage(usage: &Value) -> TokenUsage {
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    TokenUsage {
+        input_tokens: count("input_tokens"),
+        cached_input_tokens: count("cached_input_tokens"),
+        cache_write_input_tokens: count("cache_write_input_tokens"),
+        output_tokens: count("output_tokens"),
+        ..TokenUsage::default()
     }
 }
 
@@ -486,6 +502,60 @@ mod tests {
                 input_tokens: 40,
                 cached_input_tokens: 20,
                 output_tokens: 4,
+                ..TokenUsage::default()
+            })
+        );
+    }
+
+    /// A `token_count` line whose last request spent `request`, of a total that
+    /// holds it.
+    fn token_count_after(total: [u64; 3], request: [u64; 3]) -> String {
+        let usage = |[input, cached, output]: [u64; 3]| {
+            json!({"input_tokens": input, "cached_input_tokens": cached,
+                   "output_tokens": output})
+        };
+        json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": usage(total), "last_token_usage": usage(request)}}})
+        .to_string()
+    }
+
+    /// Codex 0.179.0 takes the total up from the last line of the rollout. The
+    /// first line of the resumed launch then holds what the launch before spent.
+    #[test]
+    fn a_resumed_codex_total_that_carries_on_leaves_the_earlier_launch_out() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        append(
+            &rollout(dir.path()),
+            &[token_count_after([340, 220, 34], [40, 20, 4])],
+        );
+        assert_eq!(
+            spent(&mut transcript),
+            Some(TokenUsage {
+                input_tokens: 40,
+                cached_input_tokens: 20,
+                output_tokens: 4,
+                ..TokenUsage::default()
+            })
+        );
+    }
+
+    /// An earlier Codex starts the total again, and its first request can be
+    /// larger than all that the launch before spent.
+    #[test]
+    fn a_resumed_codex_total_that_starts_again_above_the_last_one_counts_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        let first = token_count_after([500, 400, 50], [500, 400, 50]);
+        append(&rollout(dir.path()), &[first.clone(), first]);
+        assert_eq!(
+            spent(&mut transcript),
+            Some(TokenUsage {
+                input_tokens: 500,
+                cached_input_tokens: 400,
+                output_tokens: 50,
                 ..TokenUsage::default()
             })
         );

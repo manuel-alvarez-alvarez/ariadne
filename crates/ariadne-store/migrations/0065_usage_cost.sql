@@ -8,11 +8,14 @@ ALTER TABLE session_usage ADD COLUMN cost_usd REAL;
 ALTER TABLE session_usage ADD COLUMN cost_estimated INTEGER NOT NULL DEFAULT 0;
 -- The last cost the agent reported, as it reported it: the total of the whole
 -- conversation, and the tokens the agent counts under it where it says so.
--- `cost_base_usd` is the part of it that earlier launches spent, and NULL
--- until this launch reports.
+-- `unreported_usd` is the computed cost of what the launch spent since.
 ALTER TABLE session_usage ADD COLUMN reported_usd REAL;
 ALTER TABLE session_usage ADD COLUMN reported_tokens INTEGER;
+ALTER TABLE session_usage ADD COLUMN unreported_usd REAL NOT NULL DEFAULT 0;
+-- The part of the reported total that earlier launches spent: NULL until this
+-- launch reports, and settled once a turn ended with its usage read.
 ALTER TABLE session_usage ADD COLUMN cost_base_usd REAL;
+ALTER TABLE session_usage ADD COLUMN cost_base_settled INTEGER NOT NULL DEFAULT 0;
 
 -- The tokens of a transcript that already have their price, by model: a write
 -- prices only what each model gained since. An empty model is the session's.

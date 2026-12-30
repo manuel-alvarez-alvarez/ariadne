@@ -100,6 +100,17 @@ impl World {
         session
     }
 
+    /// End the agent, and resume its conversation in a second one whose turn
+    /// runs `prompt`.
+    async fn resumed(&self, session: &AgentSession, prompt: Value) {
+        self.h.launcher.kill_session(&session.id).await.unwrap();
+        let mut script = self.script.clone();
+        script["prompts"] = json!([prompt]);
+        self.stub.reprogram(script);
+        let resumed = self.started().await;
+        assert_eq!(resumed.id, session.id, "the launch resumed the session");
+    }
+
     fn prompt(&self, session: &AgentSession) {
         self.h
             .launcher
@@ -324,6 +335,76 @@ async fn a_codex_session_costs_at_the_price_of_the_model_its_rollout_names() {
     assert_cost(&usage, 2.030405 * 1001.0);
 }
 
+/// Codex 0.179.0 carries its total on over a resume. The launch before spent
+/// two tokens of the first model, and the resumed one three of the second,
+/// which costs a thousand times more.
+#[tokio::test]
+async fn a_resumed_codex_session_prices_no_token_of_the_launch_before() {
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([{"updates": []}]);
+    let w = World::new("codex-acp", "gpt-pinned", scripted).await;
+    let rollout =
+        w.h.transcript_homes()
+            .codex
+            .join("sessions/2026/12/30/rollout-2026-12-30T10-00-00-stub-session.jsonl");
+    let turn = |model: &str, total: u64, request: u64| {
+        let usage = |input: u64| {
+            json!({"input_tokens": input, "cached_input_tokens": 0,
+                   "cache_write_input_tokens": 0, "output_tokens": 0})
+        };
+        [
+            json!({"type": "turn_context", "payload": {"model": model}}),
+            json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "total_token_usage": usage(total), "last_token_usage": usage(request)}}}),
+        ]
+    };
+    append(&rollout, &turn("gpt-one", 2, 2));
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    assert_cost(&w.usage(&session).await, 2.0);
+
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    w.resumed(&session, held(&release, json!([]))).await;
+    reached(&release).await;
+    append(&rollout, &turn("gpt-two", 5, 3));
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.input_tokens, 5);
+    assert_cost(&usage, 2.0 + 3000.0);
+}
+
+/// The first launch reports 3 dollars. The resumed one starts its total again
+/// and reports 5 before any of its usage can be read: the response of the
+/// prompt is what says that the total holds nothing of the first launch.
+#[tokio::test]
+async fn a_restarted_total_reported_before_its_usage_adds_to_the_launch_before() {
+    let usage = |input: u64| json!({"inputTokens": input, "outputTokens": 0});
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([{"updates": [cost_update(3.0, 300)], "usage": usage(300)}]);
+    let w = World::new("claude-acp", "opus", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    assert_cost(&w.usage(&session).await, 3.0);
+
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    let mut turn = held(&release, json!([cost_update(5.0, 500)]));
+    turn["usage"] = usage(500);
+    w.resumed(&session, turn).await;
+    reached(&release).await;
+    eventually(TIMEOUT, "the report to be stored", || async {
+        close_to(w.usage(&session).await.cost_usd, 5.0)
+    })
+    .await;
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_cost(&w.usage(&session).await, 8.0);
+}
+
 /// The two prompt responses that `agy acp` 1.6.5 gave to two short prompts of
 /// one session on 2026-12-30. Its `thoughtTokens` are part of the output:
 /// `totalTokens` holds them once.
@@ -382,6 +463,11 @@ async fn past_session(store: &Store, db: &sqlx::SqlitePool, model: &str) -> Stri
         })
         .await
         .unwrap();
+    spent_before_the_costs(db, &session.id).await;
+    session.id
+}
+
+async fn spent_before_the_costs(db: &sqlx::SqlitePool, session_id: &str) {
     for statement in [
         "INSERT INTO session_usage (session_id, source, input_tokens, cached_input_tokens,
                                     output_tokens, updated_at)
@@ -389,12 +475,40 @@ async fn past_session(store: &Store, db: &sqlx::SqlitePool, model: &str) -> Stri
         "INSERT INTO usage_cost_backfill (session_id, source) VALUES (?, 'launch')",
     ] {
         sqlx::query(statement)
-            .bind(&session.id)
+            .bind(session_id)
             .execute(db)
             .await
             .unwrap();
     }
-    session.id
+}
+
+/// The agent's session has past usage and spends more after the upgrade. Its
+/// task and its goal hold both, and say that a part is an estimate.
+#[tokio::test]
+async fn a_task_and_a_goal_that_hold_past_usage_have_an_estimated_cost() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": [], "usage": {"inputTokens": 7, "outputTokens": 0}}]);
+    let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    assert_cost(&w.usage(&session).await, 7.0);
+
+    spent_before_the_costs(&w.h.db, &session.id).await;
+    w.h.state.prices.backfill(&w.h.store).await;
+
+    let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
+    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+    for total in [
+        w.usage(&session).await,
+        task.usage.total,
+        task.usage.agents[0].usage,
+        goal.usage.total,
+        goal.usage.agents[0].usage,
+    ] {
+        assert_eq!(total.cost_usd, Some(100007.0));
+        assert!(total.cost_estimated, "{total:?}");
+    }
+    assert!(!goal.usage.orchestrator.cost_estimated);
 }
 
 #[tokio::test]
@@ -409,10 +523,10 @@ async fn past_usage_takes_the_price_of_what_the_alias_of_its_session_runs() {
     assert!(usage.cost_estimated);
 }
 
-/// An alias names no model while its agent does not answer. The usage then
-/// waits for a start where the agent does, and the rest does not.
+/// An alias names no model while its agent does not answer. The one backfill
+/// then settles its usage with no cost, and a later start changes nothing.
 #[tokio::test]
-async fn past_usage_waits_for_an_agent_that_did_not_answer_the_start() {
+async fn the_first_start_settles_all_past_usage_when_an_agent_does_not_answer() {
     let w = World::new("claude-acp", "opus", script()).await;
     let alias = past_session(&w.h.store, &w.h.db, "claude-acp:opus").await;
     let codex = past_session(&w.h.store, &w.h.db, "codex-acp:gpt-one").await;
@@ -429,7 +543,7 @@ async fn past_usage_waits_for_an_agent_that_did_not_answer_the_start() {
     w.stub.reprogram(w.script.clone());
     discovery_accepted(&w.h, &w.stub, "claude-acp").await;
     w.h.state.prices.backfill(&w.h.store).await;
-    assert_eq!(cost(&alias).await, Some(100000.0));
+    assert_eq!(cost(&alias).await, None);
 }
 
 /// The binary itself, on a home that a release without costs left behind.

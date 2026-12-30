@@ -106,7 +106,11 @@ pub(crate) struct UsageRow {
 struct Held {
     #[sqlx(flatten)]
     usage: UsageRow,
+    reported_usd: Option<f64>,
+    reported_tokens: Option<i64>,
+    unreported_usd: f64,
     cost_base_usd: Option<f64>,
+    cost_base_settled: bool,
 }
 
 /// A grouped row: who spent it, and the sums.
@@ -216,38 +220,76 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
 
+        let tokens: TokenUsage = report.models.iter().map(|part| part.tokens).sum();
         let mut usage = was;
+        // What the tokens of this write add to the cost, and what all of them
+        // cost at the prices of now.
+        let (mut added, mut computed) = (None, None);
         if !report.models.is_empty() {
-            usage = report.models.iter().map(|part| part.tokens).sum();
-            // Counters that no write priced yet are priced whole, so their
-            // cost starts here: an estimate of them goes.
-            usage.cost_usd = was.cost_usd.filter(|_| !priced.is_empty());
+            usage = TokenUsage {
+                cost_usd: was.cost_usd,
+                cost_estimated: was.cost_estimated,
+                ..tokens
+            };
         }
         for part in &report.models {
-            let before = priced
-                .iter()
-                .find(|row| row.model == part.model)
-                .map(|row| TokenUsage::from(row.usage))
-                .unwrap_or_default();
-            if let Some(price) = &part.price
-                && part.tokens != before
-            {
-                let added = price.cost(&part.tokens) - price.cost(&before);
-                usage.cost_usd = Some((usage.cost_usd.unwrap_or(0.0) + added).max(0.0));
+            let before = if !priced.is_empty() {
+                priced
+                    .iter()
+                    .find(|row| row.model == part.model)
+                    .map(|row| TokenUsage::from(row.usage))
+                    .unwrap_or_default()
+            } else if was.input_tokens + was.output_tokens > 0 {
+                past_share(&was, &tokens, &part.tokens)
+            } else if held.cost_base_usd.is_some() {
+                // The agent reported a cost before anything could be read:
+                // these are the tokens it is for.
+                part.tokens
+            } else {
+                TokenUsage::default()
+            };
+            if let Some(price) = &part.price {
+                let cost = price.cost(&part.tokens);
+                *computed.get_or_insert(0.0) += cost;
+                if part.tokens != before {
+                    *added.get_or_insert(0.0) += cost - price.cost(&before);
+                }
             }
         }
+        if let Some(added) = added {
+            usage.cost_usd = Some(usage.cost_usd.unwrap_or(0.0) + added);
+        }
+
+        // The last total this launch reported, in this write or before it.
+        let last = report.reported.or_else(|| {
+            held.cost_base_usd?;
+            Some(ReportedCost {
+                usd: held.reported_usd?,
+                tokens: held.reported_tokens.map(|tokens| tokens.max(0) as u64),
+            })
+        });
         let mut base = held.cost_base_usd;
-        if let Some(reported) = report.reported {
-            let earlier = match base {
-                Some(base) => base,
-                None => {
-                    let read = (!report.models.is_empty()).then_some(usage);
-                    earlier_cost(&mut tx, session_id, source, reported, read).await?
-                }
-            };
+        let mut settled = held.cost_base_settled;
+        if let Some(last) = last
+            && !settled
+        {
+            let read = (!report.models.is_empty()).then_some(Read {
+                tokens: tokens.input_tokens + tokens.output_tokens,
+                usd: computed,
+            });
+            let earlier = earlier_cost(&mut tx, session_id, source, last, read).await?;
+            if let (Some(cost), Some(base)) = (&mut usage.cost_usd, base) {
+                *cost += base - earlier;
+            }
             base = Some(earlier);
-            usage.cost_usd = Some((reported.usd - earlier).max(0.0));
+            // The end of a turn has its last report and all of its tokens.
+            settled = event_id.is_some() && read.is_some();
+        }
+        let mut unreported = held.unreported_usd + added.unwrap_or(0.0);
+        if let Some(reported) = report.reported {
+            usage.cost_usd = Some(reported.usd - base.unwrap_or(0.0));
             usage.cost_estimated = false;
+            unreported = 0.0;
         }
 
         let counters = StoredCounters::from(usage);
@@ -255,8 +297,9 @@ impl Store {
             "INSERT INTO session_usage (session_id, source, input_tokens, cached_input_tokens,
                                         cache_write_input_tokens, output_tokens, cost_usd,
                                         cost_estimated, reported_usd, reported_tokens,
-                                        cost_base_usd, updated_at, report_seq)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        unreported_usd, cost_base_usd, cost_base_settled,
+                                        updated_at, report_seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (session_id, source) DO UPDATE
                 SET input_tokens        = excluded.input_tokens,
                     cached_input_tokens = excluded.cached_input_tokens,
@@ -265,8 +308,11 @@ impl Store {
                     cost_usd            = excluded.cost_usd,
                     cost_estimated      = excluded.cost_estimated,
                     reported_usd        = COALESCE(excluded.reported_usd, reported_usd),
-                    reported_tokens     = COALESCE(excluded.reported_tokens, reported_tokens),
+                    reported_tokens     = CASE WHEN excluded.reported_usd IS NULL
+                                               THEN reported_tokens ELSE excluded.reported_tokens END,
+                    unreported_usd      = excluded.unreported_usd,
                     cost_base_usd       = excluded.cost_base_usd,
+                    cost_base_settled   = excluded.cost_base_settled,
                     updated_at          = CASE WHEN input_tokens        <> excluded.input_tokens
                                                  OR cached_input_tokens <> excluded.cached_input_tokens
                                                  OR cache_write_input_tokens
@@ -288,7 +334,9 @@ impl Store {
         .bind(usage.cost_estimated)
         .bind(report.reported.map(|reported| reported.usd))
         .bind(report.reported.and_then(|reported| reported.tokens).map(stored))
+        .bind(unreported)
         .bind(base)
+        .bind(settled)
         .bind(now())
         .bind(report_seq)
         .bind(event_id.is_none())
@@ -467,58 +515,106 @@ impl Store {
     }
 }
 
+/// What a launch spent by its transcript or its prompt responses.
+#[derive(Clone, Copy)]
+struct Read {
+    tokens: u64,
+    /// None where no model of it has a price.
+    usd: Option<f64>,
+}
+
 /// How much of the `reported` cost of a launch its earlier launches spent.
 ///
 /// An agent that resumes a conversation carries its total on or starts it
 /// again at zero: Claude Code does either, by how its last process ended. The
-/// total carries on where it holds more than `read`, what this launch spent by
-/// its transcript, and the excess is nearer to what the earlier launches spent
-/// than to nothing. The tokens tell that best; a computed cost can be well
-/// below the reported one.
+/// total carries on where it holds more than `read`, what this launch spent,
+/// and the excess is nearer to what the earlier launches spent than to
+/// nothing. The tokens tell that best; a computed cost can be well below the
+/// reported one. With nothing read, the total is taken to carry on.
+///
+/// A total that carries on holds the last one, what its launch spent after it,
+/// and what each launch since spent without a report.
 async fn earlier_cost(
     tx: &mut sqlx::SqliteConnection,
     session_id: &str,
     source: &str,
     reported: ReportedCost,
-    read: Option<TokenUsage>,
+    read: Option<Read>,
 ) -> Result<f64> {
-    let last: Option<(f64, Option<i64>)> = sqlx::query_as(
-        "SELECT reported_usd, reported_tokens FROM session_usage
-          WHERE session_id = ? AND source <> ? AND reported_usd IS NOT NULL
-          ORDER BY report_seq DESC LIMIT 1",
-    )
+    const EARLIER: &str = "session_id = ?1 AND source <> ?2
+        AND rowid < COALESCE((SELECT rowid FROM session_usage
+                               WHERE session_id = ?1 AND source = ?2), 9223372036854775807)";
+    // A row keeps its place from its launch's first write on.
+    let last: Option<(i64, f64, Option<i64>, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT rowid, reported_usd, reported_tokens, unreported_usd FROM session_usage
+          WHERE {EARLIER} AND reported_usd IS NOT NULL
+          ORDER BY rowid DESC LIMIT 1"
+    )))
     .bind(session_id)
     .bind(source)
     .fetch_optional(&mut *tx)
     .await?;
-    let before: UsageRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {SUMS} FROM session_usage WHERE session_id = ? AND source <> ?"
+    let (place, last_usd, last_tokens, unreported) = last.unwrap_or_default();
+    let since: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT SUM(cost_usd) FROM session_usage WHERE {EARLIER} AND rowid > ?3"
     )))
     .bind(session_id)
     .bind(source)
+    .bind(place)
     .fetch_one(&mut *tx)
     .await?;
-    let before = TokenUsage::from(before);
-    let total = |usage: &TokenUsage| (usage.input_tokens + usage.output_tokens) as f64;
-    let (last, last_tokens) = last.unzip();
-    let earlier = last.or(before.cost_usd).unwrap_or(0.0);
-    let earlier_tokens = match last_tokens.flatten() {
-        Some(tokens) => tokens as f64,
-        None => total(&before),
-    };
-    let holds_earlier = match (read, reported.tokens) {
-        (Some(read), Some(tokens)) => tokens as f64 - total(&read) > earlier_tokens / 2.0,
-        (Some(read), None) if read.cost_usd.is_some() => {
-            reported.usd - read.cost_usd.unwrap_or(0.0) > earlier / 2.0
+    let earlier = last_usd + unreported + since.unwrap_or(0.0);
+    let earlier_tokens = match last_tokens {
+        Some(tokens) => tokens,
+        None => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COALESCE(SUM(input_tokens + output_tokens), 0)
+                   FROM session_usage WHERE {EARLIER}"
+            )))
+            .bind(session_id)
+            .bind(source)
+            .fetch_one(&mut *tx)
+            .await?
         }
+    } as f64;
+    let carries_on = match (read, reported.tokens) {
+        (Some(read), Some(tokens)) => tokens as f64 - read.tokens as f64 > earlier_tokens / 2.0,
+        (Some(Read { usd: Some(usd), .. }), None) => reported.usd - usd > earlier / 2.0,
         _ => true,
     };
     // A total below the last one is a new count.
-    let fell = last.is_some_and(|last| reported.usd < last);
-    Ok(match holds_earlier && !fell {
-        true => earlier.min(reported.usd),
+    Ok(match carries_on && reported.usd >= last_usd {
+        true => earlier,
         false => 0.0,
     })
+}
+
+/// The part of `was`, usage from before there were costs, that one model of
+/// `now` spent. Only its totals are known, so each model has the share of each
+/// kind of token that it has now. What the prompt gained since is a cache write
+/// as far as the model has any.
+fn past_share(was: &TokenUsage, now: &TokenUsage, model: &TokenUsage) -> TokenUsage {
+    let share = |was: u64, now: u64, model: u64| match now {
+        0 => 0,
+        now => model.min((was as u128 * model as u128 / now as u128) as u64),
+    };
+    let uncached =
+        |usage: &TokenUsage| usage.input_tokens.saturating_sub(usage.cached_input_tokens);
+    let cached = share(
+        was.cached_input_tokens,
+        now.cached_input_tokens,
+        model.cached_input_tokens,
+    );
+    let read = share(uncached(was), uncached(now), uncached(model));
+    TokenUsage {
+        input_tokens: read + cached,
+        cached_input_tokens: cached,
+        cache_write_input_tokens: model
+            .cache_write_input_tokens
+            .saturating_sub(uncached(model) - read),
+        output_tokens: share(was.output_tokens, now.output_tokens, model.output_tokens),
+        ..TokenUsage::default()
+    }
 }
 
 /// The tokens of one model that have their price already.

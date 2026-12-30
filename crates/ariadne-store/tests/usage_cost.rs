@@ -86,6 +86,20 @@ impl World {
             .and_then(|moved| moved.cost_usd)
     }
 
+    /// A `stop` that takes its place in the order of the writes now.
+    async fn event(&self) -> String {
+        self.store
+            .create_event(NewAgentEvent {
+                session_id: Some(self.session.id.clone()),
+                task_id: None,
+                kind: "stop".into(),
+                payload: serde_json::json!({}),
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
     async fn cost(&self) -> Option<f64> {
         self.usage().await.cost_usd
     }
@@ -200,23 +214,82 @@ async fn a_total_that_starts_again_after_a_resume_adds_up() {
     }
 }
 
+/// The first launch reports 3 dollars, spends 2 more and ends before it can
+/// report them. The total of the next launch holds them.
+#[tokio::test]
+async fn a_total_that_carries_on_holds_what_was_spent_after_the_last_report() {
+    for tokens in [Some(6), None] {
+        let w = World::new().await;
+        let models = |millions| vec![spent("m", millions, flat(1.0))];
+        w.write("first", reported(models(3), 3.0, tokens.map(|_| 3)))
+            .await;
+        w.write("first", computed(models(5))).await;
+        assert_eq!(w.cost().await, Some(5.0), "{tokens:?}");
+        w.write("second", reported(models(1), 6.0, tokens)).await;
+        assert_eq!(w.cost().await, Some(6.0), "{tokens:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_total_that_carries_on_holds_a_launch_that_reported_nothing() {
+    let w = World::new().await;
+    let models = |millions| vec![spent("m", millions, flat(1.0))];
+    w.write("first", reported(models(3), 3.0, Some(3))).await;
+    w.write("second", computed(models(2))).await;
+    w.write("third", reported(models(1), 6.0, Some(6))).await;
+    assert_eq!(w.cost().await, Some(6.0));
+}
+
+/// A report can come before any usage of its launch. It is then taken to carry
+/// on, until the usage says that it started again.
+#[tokio::test]
+async fn a_total_reported_before_its_usage_is_judged_when_the_usage_arrives() {
+    let models = |millions| vec![spent("m", millions, flat(1.0))];
+    for usage in [
+        reported(models(5), 5.0, Some(5)),
+        // The counters alone are the tokens that the report is for.
+        computed(models(5)),
+    ] {
+        let w = World::new().await;
+        w.write("first", reported(models(3), 3.0, Some(3))).await;
+        w.write("second", reported(Vec::new(), 5.0, Some(5))).await;
+        assert_eq!(w.cost().await, Some(5.0));
+        assert_eq!(w.write("second", usage.clone()).await, Some(3.0));
+        assert_eq!(w.cost().await, Some(8.0), "{usage:?}");
+    }
+}
+
+/// A turn that ended with a report and its usage settles what the earlier
+/// launches spent of the total.
+#[tokio::test]
+async fn the_end_of_a_turn_settles_what_earlier_launches_spent() {
+    let w = World::new().await;
+    let models = |millions| vec![spent("m", millions, flat(1.0))];
+    w.write("first", reported(models(3), 3.0, Some(3))).await;
+    let stop = w.event().await;
+    w.store
+        .upsert_session_usage_of_event(
+            &w.session.id,
+            "second",
+            reported(models(2), 5.0, Some(5)),
+            &stop,
+        )
+        .await
+        .unwrap();
+    // More was read than the report counts, as it can be in the middle of a
+    // turn. That alone would read as a total that started again.
+    w.write("second", reported(models(6), 5.5, Some(5))).await;
+    assert_eq!(w.cost().await, Some(5.5));
+}
+
 #[tokio::test]
 async fn a_report_seen_again_after_a_newer_one_changes_no_cost() {
     let w = World::new().await;
-    let event = w
-        .store
-        .create_event(NewAgentEvent {
-            session_id: Some(w.session.id.clone()),
-            task_id: None,
-            kind: "stop".into(),
-            payload: serde_json::json!({}),
-        })
-        .await
-        .unwrap();
+    let event = w.event().await;
     let models = |millions| computed(vec![spent("m", millions, flat(1.0))]);
     w.write("launch", models(3)).await;
     w.store
-        .upsert_session_usage_of_event(&w.session.id, "launch", models(1), &event.id)
+        .upsert_session_usage_of_event(&w.session.id, "launch", models(1), &event)
         .await
         .unwrap();
     assert_eq!(w.cost().await, Some(3.0));
@@ -341,27 +414,102 @@ async fn an_upgrade_gives_past_usage_one_estimated_cost_and_changes_no_counter()
     assert_eq!(counters(&path).await, before);
 }
 
-/// The launch that still ran at the upgrade has a cost by its real models once
-/// it writes again. The estimate of its first launch stays, so the session's
-/// cost is still an estimate in part.
+/// The launch that still ran at the upgrade writes its totals again. What it
+/// spent before keeps its estimate, whatever the price is now.
 #[tokio::test]
-async fn a_launch_that_outlives_the_upgrade_replaces_its_own_estimate() {
+async fn a_launch_that_outlives_the_upgrade_keeps_its_estimate_and_prices_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(before_the_costs(dir.path()).await)
+        .await
+        .unwrap();
+    store.backfill_costs(&models(past())).await.unwrap();
+    let write = async |report: UsageReport| {
+        store
+            .upsert_session_usage("codex", "l1", report)
+            .await
+            .unwrap();
+        let usage = store.session_usage("codex").await.unwrap();
+        (usage.cost_usd, usage.cost_estimated)
+    };
+    assert_eq!(
+        write(computed(vec![spent("gpt", 2, flat(10.0))])).await,
+        (Some(2.0), true),
+        "nothing is new"
+    );
+    assert_eq!(
+        write(computed(vec![spent("gpt", 3, flat(10.0))])).await,
+        (Some(12.0), true)
+    );
+    assert_eq!(
+        write(computed(vec![spent("gpt", 4, None)])).await,
+        (Some(12.0), true),
+        "tokens with no price leave the cost"
+    );
+    assert_eq!(
+        write(computed(vec![spent("gpt", 5, flat(20.0))])).await,
+        (Some(32.0), true)
+    );
+    // The agent's own cost replaces it all, the estimate included.
+    assert_eq!(
+        write(reported(vec![spent("gpt", 5, flat(20.0))], 6.0, Some(5))).await,
+        (Some(6.0), false)
+    );
+}
+
+#[tokio::test]
+async fn a_first_write_with_no_price_keeps_the_estimate_of_past_usage() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(before_the_costs(dir.path()).await)
         .await
         .unwrap();
     store.backfill_costs(&models(past())).await.unwrap();
     store
-        .upsert_session_usage(
-            "claude",
-            "l2",
-            computed(vec![spent("claude-sonnet", 2, flat(10.0))]),
-        )
+        .upsert_session_usage("codex", "l1", computed(vec![spent("gpt", 3, None)]))
         .await
         .unwrap();
-    let usage = store.session_usage("claude").await.unwrap();
-    assert_eq!(usage.cost_usd, Some(7.0 + 20.0));
-    assert!(usage.cost_estimated);
+    let usage = store.session_usage("codex").await.unwrap();
+    assert_eq!((usage.cost_usd, usage.cost_estimated), (Some(2.0), true));
+}
+
+/// Past usage has neither its models nor its cache writes. Each model has its
+/// share of it, and what the prompt gained since is a cache write first.
+#[tokio::test]
+async fn what_a_launch_spends_after_the_upgrade_is_told_apart_by_model_and_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(before_the_costs(dir.path()).await)
+        .await
+        .unwrap();
+    store.backfill_costs(&models(past())).await.unwrap();
+    let added = async |session: &str, models| {
+        store
+            .upsert_session_usage(session, "l1", computed(models))
+            .await
+            .unwrap()
+            .unwrap()
+            .cost_usd
+    };
+    // 2M of 4M are new: 1.5M of the main model and 0.5M of the helper.
+    assert_eq!(
+        added(
+            "codex",
+            vec![spent("main", 3, flat(10.0)), spent("helper", 1, flat(2.0))]
+        )
+        .await,
+        Some(16.0)
+    );
+    // 1M of the prompt is new, and it is one of the 2M cache writes.
+    let claude = ModelUsage {
+        model: "claude-sonnet".into(),
+        tokens: TokenUsage {
+            input_tokens: 4_000_000,
+            cached_input_tokens: 1_000_000,
+            cache_write_input_tokens: 2_000_000,
+            output_tokens: 500_000,
+            ..TokenUsage::default()
+        },
+        price: past(),
+    };
+    assert_eq!(added("claude", vec![claude]).await, Some(100.0));
 }
 
 /// The cost that the last launch reported before the upgrade is known, so a
