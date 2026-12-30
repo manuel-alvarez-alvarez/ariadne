@@ -6,7 +6,7 @@
  *
  * A row is a grid of signals: the request, then one headed column for each
  * fact with one icon for its value. The request is its state icon and its
- * title, a link to the forge, over its number and its author. CI, Forge and
+ * title, over its number, a link to the forge, and its author. CI, Forge and
  * Ariadne say how it stands (`status.ts`); a good value is quiet and a bad one
  * is loud. Task, Review and Babysit each link the session at work, and are
  * empty without one. The repository is the heading of the row's group, so no
@@ -65,6 +65,7 @@ import {
   Activity,
   FactGap,
   FOLDED_ONLY,
+  ForgeLink,
   HOST_HINT,
   ITEM_CELL,
   Item,
@@ -519,14 +520,16 @@ function PullRequestRow({
       <TableCell className={cn(ITEM_CELL, FOLDED_REQUEST)}>
         <Item
           icon={<FactIcon fact="State" mark={stateMark(row)} />}
-          title={
-            <ItemTitle href={row.url} name={pullRequestName(row.url, row.number, row.title)}>
-              {row.title}
-            </ItemTitle>
-          }
+          title={<ItemTitle>{row.title}</ItemTitle>}
           facts={
             <>
-              <span className="tabular-nums">#{row.number}</span>
+              <ForgeLink
+                href={row.url}
+                name={pullRequestName(row.url, row.number, row.title)}
+                className="tabular-nums hover:text-foreground"
+              >
+                #{row.number}
+              </ForgeLink>
               <FactGap />
               {/* A login with no break in it breaks inside, never past the cell. */}
               <span className="min-w-0 [overflow-wrap:anywhere]">

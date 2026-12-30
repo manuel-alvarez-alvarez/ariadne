@@ -151,22 +151,22 @@ it("shows the state of a request as one icon before its title", async () => {
   expect((await iconOf(4, "Request")).name).toBe("State: Closed")
   expect((await iconOf(5, "Request")).name).toBe("State: Unknown")
   const cell = await cellOf(1, "Request")
-  const [icon, title] = [within(cell).getByRole("img"), within(cell).getByRole("link")]
+  const [icon, title] = [within(cell).getByRole("img"), within(cell).getByText("Fix widgets")]
   expect(icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
-it("links the title to the forge, over a line with the plain number and the author", async () => {
+it("links only the number to the forge, under a plain title and before the author", async () => {
   const { location } = renderRows([
     { ...pull, number: 1 },
     { ...pull, number: 2, role: "author", author_login: "me" },
   ])
   const request = await cellOf(1, "Request")
   const link = within(request).getByRole("link")
-  expect(link.textContent).toBe("Fix widgets")
+  expect(link.textContent).toBe("#1")
   expect(link.getAttribute("href")).toBe(pull.url)
   const facts = request.querySelector("[data-item-facts]") as HTMLElement
   expect(facts.textContent).toMatch(/^#1·by someone/)
-  expect(facts.querySelector("a")).toBeNull()
+  expect(facts.contains(link)).toBe(true)
   expect((await cellOf(2, "Request")).querySelector("[data-item-facts]")?.textContent).toMatch(
     /^#2·by you/,
   )
@@ -174,10 +174,10 @@ it("links the title to the forge, over a line with the plain number and the auth
   const row = request.closest("tr") as HTMLElement
   expect(row.textContent).not.toMatch(/→|unanswered|fix\b/)
 
-  // The title opens only the forge; the space beside it opens the panel.
+  // The number opens only the forge; the title opens the panel.
   fireEvent.click(link)
   expect(location.url).toBe("/forge/pull-requests")
-  fireEvent.click(facts)
+  fireEvent.click(within(request).getByText("Fix widgets"))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
 })
 

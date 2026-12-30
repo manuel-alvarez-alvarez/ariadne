@@ -468,8 +468,8 @@ the number, title, description, author or branch — narrow it further, and
 every filter stays in the address. The requests are grouped under their
 repository. A row shows each fact as one icon, in a column of its own; rest
 the pointer on an icon to read what it says. The icon before the title is
-the request's state: open or draft. The title links to the forge, over the
-number and the author ("by you" on a request of yours). **CI** is the
+the request's state: open or draft. Under the title are the number, which
+links to the forge, and the author ("by you" on a request of yours). **CI** is the
 checks, **Forge** the forge's review decision and **Ariadne** Ariadne's
 review of the newest commit. The icons mean the same in all three:
 
@@ -486,7 +486,8 @@ the request: the one of the task that opened it, Ariadne's review, and the
 keeper that babysits it by hand. Click the icon to open the session. With
 more than one host, each of these icons has the coloured dot of its host.
 The row ends in how long ago the request moved. The **…** button at the end
-of a row offers the panel's controls without opening the panel. A click on a
+of a row offers the panel's controls without opening the panel. A click on
+the number opens the request in the forge. A click anywhere else on the
 row opens the request's panel — its state and checks, its facts with links
 to the forge and to each failed check, its description rendered, and its
 sessions — where **Start review** and **Stop review** are, and, on a request
