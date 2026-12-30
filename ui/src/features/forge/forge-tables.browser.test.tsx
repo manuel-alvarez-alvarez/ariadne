@@ -403,6 +403,18 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+it("wraps the line of a request that both hosts work on, with nothing scrolled or cut", async () => {
+  await mount("pulls", NARROWEST, "light", { extra: [worked] })
+  const { request, ci, work } = requestCells(42)
+  // Each host has a Task, a Babysit and a Review link: one line does not hold
+  // them beside the other facts.
+  expect(work.querySelectorAll("[data-work]")).toHaveLength(6)
+  expect(box(ci).top).toBeGreaterThanOrEqual(box(request).bottom)
+  expect(box(work).top).toBeGreaterThanOrEqual(box(ci).bottom)
+  expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+  for (const row of itemRows()) expectContained(row)
+})
+
 it("keeps the keyboard order of a wide request row the order it reads in", async () => {
   await mount("pulls", WIDE)
   expectReadingOrder(screen.getByRole("row", { name: /^Open #42 / }))

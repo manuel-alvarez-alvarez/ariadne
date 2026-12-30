@@ -4118,9 +4118,10 @@ content blocks that are not text.
       session is empty, so the Review links align down the table.
     - The words and the icons align in each cell and down each column. No
       content leaves its cell.
-    - Below 60rem of table, the facts and the links stand in one line under
-      the title, which wraps where it needs more room. “CI” stands before the
-      CI value. No word is written twice.
+    - Below 60rem of table, the facts and the links follow in their order
+      under the title. They stand on one line where they fit, and wrap onto
+      more lines where they do not, as with sessions on many hosts. “CI”
+      stands before the CI value. No word is written twice.
     - A click on the space around a link opens the panel of the request.
 
 ## Acceptance criteria
@@ -5984,7 +5985,8 @@ Acceptance for rule 137:
   `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the icons down each column`,
   `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
-  `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`.
+  `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`,
+  `::wraps the line of a request that both hosts work on, with nothing scrolled or cut`.
 
 ## Known gap
 

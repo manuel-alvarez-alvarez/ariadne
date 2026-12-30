@@ -248,11 +248,24 @@ it.each([
 )
 
 it("shows the words of an icon in its hint", async () => {
-  renderRows([{ ...pull, checks: "failure", review_asked: true, review_session_id: "review-1" }])
+  renderRows([
+    {
+      ...pull,
+      checks: "failure",
+      review_decision: "approved",
+      review_asked: true,
+      review_session_id: "review-1",
+    },
+  ])
   const user = userEvent.setup({ delay: null })
   const hint = () => document.querySelector("[data-slot=tooltip-content]")?.textContent
   await user.hover(within(await cellOf(42, "CI")).getByRole("img"))
   await waitFor(() => expect(hint()).toBe("CI checks: Failing"))
+  const approval = within(await cellOf(42, "Approval"))
+  await user.hover(approval.getByRole("img", { name: /^Forge approval/ }))
+  await waitFor(() => expect(hint()).toBe("Forge approval: Approved"))
+  await user.hover(approval.getByRole("img", { name: /^Ariadne review/ }))
+  await waitFor(() => expect(hint()).toBe("Ariadne review: In progress"))
   await user.hover(within(await cellOf(42, "Ariadne work")).getByRole("link"))
   await waitFor(() => expect(hint()).toBe("Open the review session of #42"))
 })
