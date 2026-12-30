@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-store/src/defaults.rs
   - crates/ariadne-store/src/skill_tests/template.rs
   - crates/ariadne-store/src/skill_tests/produce.rs
@@ -489,7 +490,21 @@ they describe (003, 030) — what a skill is (017), and the switch itself
 
       The cap of each is argued in `defaults.rs::supplement_size_caps_hold`.
 
+22. The first orchestrator turn for a provisionally titled goal, and the first
+    agent turn for a provisionally titled standalone task, ask the agent to call
+    `set_title` once at the start of the work. The instruction belongs to that
+    first briefing. A launch that ends before the prompt reaches the agent's
+    input leaves the instruction for the next launch. Subsequent sessions
+    and work with supplied titles skip it.
+
 ## Acceptance criteria
+
+- `titles.rs::only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once`
+  and `titles.rs::only_the_first_agent_of_a_provisional_task_is_told_to_name_it`
+  prove the first-turn title instruction and its scope.
+  `titles.rs::the_first_orchestrator_to_get_a_turn_is_told_to_name_the_goal`
+  and `titles.rs::the_first_task_agent_to_get_a_briefing_is_told_to_name_the_task`
+  cover replacement after a launch ends before its turn.
 
 - Rule 21: the system prompt is the seat text, then the supplements, then
   the index, and a review session gets the reviewer seat's supplement

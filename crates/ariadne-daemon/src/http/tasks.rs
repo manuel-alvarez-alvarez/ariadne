@@ -144,6 +144,7 @@ async fn unplaced_agents(
     repo_id: &str,
     agents: &[AgentAssignment],
     goal_less: bool,
+    title_source: Option<&str>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
@@ -151,7 +152,7 @@ async fn unplaced_agents(
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::runnable(state, &repo, &models_of(agents), goal_less).await? {
+    match placement::runnable(state, &repo, &models_of(agents), goal_less, title_source).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
         Ok(false) => far_agents(agents),
         Err(refusals) => Err(ApiError::conflict(format!(
@@ -305,7 +306,9 @@ pub(super) async fn create(
     let manual = ctx.actor == Actor::User;
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
-        None if unplaced => unplaced_agents(&state, &repo_id, &req.agents, false, manual).await?,
+        None if unplaced => {
+            unplaced_agents(&state, &repo_id, &req.agents, false, None, manual).await?
+        }
         None => resolve_agents(&state, &req.agents, manual).await?,
     };
 
@@ -350,6 +353,36 @@ pub(super) async fn create(
         StatusCode::OK
     };
     Ok((status, Json(dto)))
+}
+
+/// Set a provisional standalone task's title as its own agent.
+#[utoipa::path(put, path = "/v1/tasks/{id}/title", tag = "tasks",
+    params(("id" = String, Path, description = "task id")),
+    request_body = ariadne_api::goals::SetTitleRequest,
+    responses((status = 200, body = TaskDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn set_title(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ariadne_api::goals::SetTitleRequest>,
+) -> ApiResult<Json<TaskDto>> {
+    let ctx = call_ctx(&state.store, &headers).await?;
+    let task = state.store.get_task(&id).await?;
+    if task.goal_id.is_some() {
+        return Err(ApiError::forbidden("a task of a goal takes no agent title"));
+    }
+    if !ctx.session.is_some_and(|session| {
+        session.seat() == Some(ariadne_core::Seat::Agent)
+            && session.task_id.as_deref() == Some(&id)
+            && session.status().is_live()
+    }) {
+        return Err(ApiError::forbidden(
+            "only this task's live agent on its execution host may set its title",
+        ));
+    }
+    let title = super::caller::nonblank_title(&req.title)?;
+    let task = state.store.set_task_title(&id, title).await?;
+    Ok(Json(task_dto_of(&state.store, task).await?))
 }
 
 /// List tasks as short rows, one page at a time, newest first.
@@ -548,7 +581,12 @@ pub(super) async fn update(
         Some(a) if state.store.task_unplaced(&id).await? => {
             let goal_less = current.goal_id.is_none();
             let manual = ctx.actor == Actor::User;
-            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, manual).await?)
+            // A title in the same edit is the user's.
+            let titled = match req.title {
+                Some(_) => None,
+                None => current.title_source.as_deref(),
+            };
+            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, titled, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -917,6 +955,8 @@ pub(super) async fn create_standalone(
             "only the user may create a goal-less task",
         ));
     }
+    let title = req.title.unwrap_or_default();
+    let (_, title_source) = ariadne_store::creation_title(&title, &req.description)?;
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
@@ -940,7 +980,7 @@ pub(super) async fn create_standalone(
             steps,
         };
         let request = CreateTaskRequest {
-            title: req.title,
+            title,
             description: req.description,
             repo_id: Some(req.repo_id.clone()),
             agents: req.agents,
@@ -951,11 +991,11 @@ pub(super) async fn create_standalone(
         return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
             .await;
     }
-    let (repo, title, description) = (&req.repo_id, &req.title, &req.description);
+    let (repo, title, description) = (&req.repo_id, title.as_str(), &req.description);
     let workflow = req.workflow.as_deref();
     let store = &state.store;
     let task = if req.host.is_none() {
-        let agents = unplaced_agents(&state, repo, &req.agents, true, true).await?;
+        let agents = unplaced_agents(&state, repo, &req.agents, true, title_source, true).await?;
         store
             .create_unplaced_standalone_task(repo, title, description, workflow, agents)
             .await?

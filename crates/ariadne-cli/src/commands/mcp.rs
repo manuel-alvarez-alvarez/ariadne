@@ -59,6 +59,7 @@ impl McpSeat {
                 "list_hosts",
                 "list_skills",
                 "finalize_plan",
+                "set_title",
                 "list_tasks",
                 "retry_task",
                 "cancel_task",
@@ -75,6 +76,7 @@ impl McpSeat {
             McpSeat::Agent => &[
                 "get_task",
                 "complete_step",
+                "set_title",
                 "fail_step",
                 "fail_task",
                 "get_diff",
@@ -662,6 +664,7 @@ pub(crate) mod tests {
                     "list_hosts",
                     "list_skills",
                     "finalize_plan",
+                    "set_title",
                     "list_tasks",
                     "retry_task",
                     "cancel_task",
@@ -676,6 +679,7 @@ pub(crate) mod tests {
                 &[
                     "get_task",
                     "complete_step",
+                    "set_title",
                     "fail_step",
                     "fail_task",
                     "get_diff",
@@ -743,6 +747,7 @@ pub(crate) mod tests {
             "reply_comment",
             "resolve_thread",
             "retry_task",
+            "set_title",
             "submit_explanation",
             "submit_review",
             "switch_session",
@@ -781,7 +786,7 @@ pub(crate) mod tests {
             McpSeat::Agent,
             Client::resolve(Some("http://127.0.0.1:1"), None),
         );
-        assert_eq!(mcp.seat.tools().len(), 12);
+        assert_eq!(mcp.seat.tools().len(), 13);
         for tool in [
             "get_pull_request",
             "list_comments",

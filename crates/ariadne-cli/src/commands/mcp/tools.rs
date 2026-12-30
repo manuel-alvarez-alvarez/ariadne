@@ -15,7 +15,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
 
 use ariadne_api::explanations::{AnchorDto, AnchorSide, StepDto, SubmitExplanationRequest};
-use ariadne_api::goals::{CompleteGoalRequest, FinalizePlanRequest};
+use ariadne_api::goals::{CompleteGoalRequest, FinalizePlanRequest, SetTitleRequest};
 use ariadne_api::pull_requests::{
     EscalateCommentRequest, ReplyCommentRequest, ReviewCommentRequest, SubmitReviewRequest,
 };
@@ -487,8 +487,31 @@ fn goal_ack(goal: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": goal["id"], "status": goal["status"]})
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub(super) struct TitleReq {
+    title: String,
+}
+
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
+    #[tool(
+        description = "Replace the title Ariadne made from the description of your goal or standalone task."
+    )]
+    async fn set_title(
+        &self,
+        Parameters(req): Parameters<TitleReq>,
+    ) -> Result<CallToolResult, McpError> {
+        let path = if self.seat == super::McpSeat::Orchestrator {
+            format!("/v1/goals/{}/title", self.goal()?)
+        } else {
+            self.task_path(None, "/title")?
+        };
+        let work = self
+            .put(&path, &SetTitleRequest { title: req.title })
+            .await?;
+        json_result(serde_json::json!({"id": work["id"], "title": work["title"]}))
+    }
+
     #[tool(
         description = "Read one task: its title, description, status, column, branch, dependencies, `pr_url` and `reason`. Each agent gives its `id`, column, model, skills and `session_id`. `goal_steps` gives each column's ranks and gate. Omit `task_id` for your own task."
     )]
@@ -1171,6 +1194,47 @@ mod tests {
         recording_daemon, recording_daemon_answering, recording_daemon_answering_in_turn,
         recording_no_content_daemon, server_at,
     };
+
+    #[tokio::test]
+    async fn set_title_sends_the_title_to_the_session_subject() {
+        for (seat, path, id) in [
+            (McpSeat::Orchestrator, "/v1/goals/01GOAL/title", "01GOAL"),
+            (McpSeat::Agent, "/v1/tasks/01TASK/title", "01TASK"),
+        ] {
+            let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
+                serde_json::json!({"id": id, "title": "Sort the results"}).to_string(),
+            ])
+            .await;
+            let mut mcp = server_at(
+                seat.clone(),
+                Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+            );
+            if seat == McpSeat::Agent {
+                mcp.goal_id = None;
+            }
+            let answer = mcp
+                .set_title(Parameters(TitleReq {
+                    title: "Sort the results".into(),
+                }))
+                .await
+                .unwrap();
+            let ContentBlock::Text(text) = &answer.content[0] else {
+                panic!("a text answer");
+            };
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&text.text).unwrap(),
+                serde_json::json!({"id": id, "title": "Sort the results"})
+            );
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].method, "PUT");
+            assert_eq!(seen[0].path, path);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(),
+                serde_json::json!({"title": "Sort the results"})
+            );
+        }
+    }
 
     /// An explainer reads the diff of its task, narrowed as it asks, and puts
     /// its steps to the explanation its environment names (044).

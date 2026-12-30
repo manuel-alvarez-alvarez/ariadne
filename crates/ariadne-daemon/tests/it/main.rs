@@ -89,6 +89,7 @@ mod task_failure;
 mod task_list;
 mod task_moves;
 mod telemetry_query;
+mod titles;
 mod trajectory;
 mod trajectory_acp;
 mod transcript_usage;

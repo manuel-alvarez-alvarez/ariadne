@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/src/http/placement.rs
   - crates/ariadne-daemon/tests/it/placement.rs
@@ -1307,7 +1308,8 @@ picker, the Hosts screen and one stream per host — is spec
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
      staffed model, turned on. A far host also speaks the protocol of rule 101: it is a
      distinct `remote-tasks-v1` worker with `source-dependency-controls-v1` and
-     `task-moves-v1`, and, for a task with no goal, `goal-less-tasks-v1`. `local` holds its
+     `task-moves-v1`, and, for a task with no goal, `goal-less-tasks-v1`. For a task with
+     title provenance, it also lists `task-titles-v1` (rule 145). `local` holds its
      own repositories, and lists the models of its own catalog. A model written by hand that
      no catalog lists runs only on a pinned host. A host that does not answer these reads is
      not eligible.
@@ -1332,7 +1334,7 @@ picker, the Hosts screen and one stream per host — is spec
 133. `TaskDto.host_pending` is true while the task has no host, and `host` is then `local`
      (001 rule 18). `task_updated` publishes the task with the host it gets.
 134. The daemon's `place_task` takes the repository, the staffed models, whether the task
-     has no goal, and the hosts to leave out. It gives the chosen host, or the reason for
+     has no goal, its title provenance, and the hosts to leave out. It gives the chosen host, or the reason for
      each host that is not eligible.
 
 ### Moving a task
@@ -1415,7 +1417,7 @@ picker, the Hosts screen and one stream per host — is spec
        transitions and posts of the local record go.
      - Remote to local: a local task with the same id replaces the reference.
      - Remote to remote: the reference names the new host, its worker and the move id.
-     The task keeps its id, title, description, branch, agents, dependencies and goal. A task
+     The task keeps its id, title and its provenance, description, branch, agents, dependencies and goal. A task
      of no goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
      `task ls` and the app show it. A move that does not finish ends the mark, and the task
      stays with its old worker. A swap that a cancel or a deleted goal refuses ends the move
@@ -1472,8 +1474,17 @@ picker, the Hosts screen and one stream per host — is spec
      item repairs it as rule 143 states. The OpenAPI document carries the
      route and the error envelope for each refusal.
 
+145. A source daemon sends the provisional title and its provenance in the
+     standalone task draft. A worker advertises support as `task-titles-v1`.
+     Moves preserve the session that received the first briefing. The
+     new host can then skip the naming instruction. The worker owns title
+     replacement. Its `task_updated` event updates the source reference
+     and publishes the change on the source daemon too.
+
 ## Acceptance criteria
 
+- Rule 145: `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`,
+  `titles.rs::moving_a_briefed_task_home_preserves_its_naming_session`.
 - Rule 143, every failure with its item, message, time and attempts, the
   repair in the next `host_updated`, `error` unchanged and the two times
   (`host_sync.rs::every_failed_push_is_a_problem_until_a_push_repairs_it`).
@@ -1528,7 +1539,8 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,
   `::a_task_that_no_host_can_run_is_refused_with_each_reason`,
   `::a_host_without_the_remote_task_protocol_gets_no_task`,
-  `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`.
+  `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`,
+  `::a_host_that_takes_no_daemon_title_gets_only_titled_tasks`.
 - Rule 130: `placement.rs::a_host_under_pressure_still_gets_a_task_with_fewer_per_core`,
   `crates/ariadne-daemon/src/http/placement.rs::a_host_that_warns_with_fewer_tasks_per_core_ranks_before_a_calm_one`,
   `::a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core`,
@@ -1545,7 +1557,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 135: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::an_omitted_host_places_the_task_on_another_host`,
   `placement.rs::a_move_gives_a_task_with_no_host_the_host_it_names`.
-  `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves` and
+  `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves`,
+  `::an_omitted_host_skips_a_worker_without_task_titles` and
   `::an_omitted_host_skips_another_name_of_the_same_worker` prove the hosts that placement skips.
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
   `::a_ready_task_that_waits_on_a_held_host_moves`,

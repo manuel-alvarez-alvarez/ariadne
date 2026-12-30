@@ -34,6 +34,8 @@ fn attention(complete: bool) -> AttentionListDto {
 
 async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
     let failed = TaskDto {
+        title_source: None,
+        title_session_id: None,
         workflow: None,
         steps: Vec::new(),
         execution_context: None,

@@ -955,6 +955,8 @@ mod tests {
 
     fn dependency(title: &str, id: &str, status: &str) -> Task {
         Task {
+            title_source: None,
+            title_session_id: None,
             step: None,
             id: id.into(),
             goal_id: Some("01goal".into()),

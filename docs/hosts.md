@@ -9,6 +9,8 @@ The rules are in [the host specification](../specs/037-hosts.md).
 
 When a host cannot be reached, the desktop marks its cached task progress as
 potentially stale. A worker task panel shows the saved source title and workflow.
+For a standalone task created without a title, a title set by its agent
+appears on both the source and the worker.
 A source goal link uses the configured host whose daemon identity matches the
 saved source. If none matches, the panel shows the source identity as unavailable.
 The desktop resolves the execution worker by daemon identity as well. It labels

@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [core, store, daemon]
 commits: [e4816cf6, c98b83da, ad268ee0, 7bcb30a0, 94486b02, a69b953f, 29e6d84e, 1b09ac10]
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/tests/it/placement.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
@@ -205,7 +206,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     goal, of a local task and of a source task works as before.
 
 25. The user can create work with `POST /v1/tasks` without a goal.
-    The request requires a registered `repo_id`, a title, a known workflow or none (rule 26), and complete staffing.
+    The request requires a registered `repo_id`, a known workflow or none (rule 26), and complete staffing. The title follows rule 27.
     It accepts no `depends_on` field. `local` runs here. A ready far host follows 037 rule 111.
     An absent host is placed (037 rules 128 to 134).
     Local work starts `ready`, without planning or an orchestrator.
@@ -222,7 +223,24 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     Retry and cancel work on it.
     What the agent loads and is told is in 006 rule 20. A task of a goal still requires a workflow (030 rule 13).
 
+27. A goal or a task with no goal may be created without a title. An empty or
+    whitespace-only title counts as absent. The daemon uses the first line
+    with text from the description, strips leading Markdown marks, and limits
+    it to 120 characters at a word boundary. If the first word alone exceeds
+    the limit it is cut at 120 characters. A description with no text is
+    refused with a reason that names the description.
+28. A title has stored provenance. When the daemon supplied the title, its
+    owning agent may replace it once through spec 012. A task in a goal
+    keeps its required title. Titles supplied by a user or an issue,
+    including records from before migration 0067, are protected from the
+    agent's title call. The branch keeps the name chosen at creation.
+
 ## Acceptance criteria
+
+- Rule 27: `titles.rs::omitted_and_blank_titles_use_description_text`.
+- Rule 28: `titles.rs::only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once`,
+  `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`,
+  `remote_task_migration.rs::remote_execution_migration_keeps_existing_tasks_and_their_children`.
 
 - Rule 10, a dependency that waits for an automatic retry: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
 - Rule 10, the start on the upstream branches: the task waits while its upstream is in review and starts once the upstream passed it

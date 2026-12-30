@@ -27,6 +27,12 @@ pub struct TaskDto {
     /// Id of the repository the task works in, one of its goal's.
     pub repo_id: String,
     pub title: String,
+    /// Where the title came from when the user omitted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_source: Option<String>,
+    /// The first agent session of a provisionally titled standalone task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_session_id: Option<String>,
     pub description: String,
     pub status: TaskStatus,
     /// The agents staffed on the task, one per column of its goal's
@@ -584,6 +590,11 @@ pub struct TaskExecutionContext {
 pub struct CreateRemoteTaskRequest {
     pub repo_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_source: Option<String>,
+    /// The first agent session of a provisionally titled standalone task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_session_id: Option<String>,
     #[serde(default)]
     pub description: String,
     /// Null for a task that has no goal.
@@ -719,6 +730,9 @@ pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
 /// a copy with `POST /v1/remote-tasks/{id}/revoke` (037).
 pub const TASK_MOVES: &str = "task-moves-v1";
 
+/// The worker accepts title provenance for standalone tasks.
+pub const TASK_TITLES: &str = "task-titles-v1";
+
 /// The filtered, resumable event stream and the batched read (041, part A).
 pub const LINK_STREAM: &str = "link-stream-v1";
 
@@ -745,7 +759,9 @@ pub struct ReadRemoteTasksResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateStandaloneTaskRequest {
-    pub title: String,
+    /// Omit or leave blank to start with a title from the description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub description: String,
     pub repo_id: String,

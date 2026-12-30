@@ -36,6 +36,7 @@ fn agent_usage(usage: TokenUsageDto) -> AgentUsageDto {
 
 fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto) -> GoalDto {
     GoalDto {
+        title_source: None,
         workflow: "develop-review-merge".into(),
         steps: Vec::new(),
         issue_url: None,
@@ -60,6 +61,8 @@ fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto)
 
 fn task(total: TokenUsageDto) -> TaskDto {
     TaskDto {
+        title_source: None,
+        title_session_id: None,
         workflow: None,
         steps: Vec::new(),
         execution_context: None,

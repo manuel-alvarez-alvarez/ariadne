@@ -376,7 +376,7 @@ async fn openapi_describes_goal_less_creation_and_task_columns() {
     assert!(properties["workflow"].is_object());
     assert_eq!(properties["steps"]["type"], "array");
     let request = &doc["components"]["schemas"]["CreateStandaloneTaskRequest"];
-    for field in ["title", "repo_id", "agents"] {
+    for field in ["repo_id", "agents"] {
         assert!(
             request["required"]
                 .as_array()
