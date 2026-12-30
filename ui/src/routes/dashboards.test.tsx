@@ -231,85 +231,77 @@ describe("DashboardsPage", () => {
     })
   })
 
-  it("queries every host under All, the picked host otherwise, and the host the select names", async () => {
-    const user = userEvent.setup({ delay: null })
-    hostRows = [LOCAL, BOX]
-    const hostOf = (iframe: HTMLElement) =>
-      new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
+  const hostOf = (iframe: HTMLElement) =>
+    new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
 
+  it("shows no host select of its own, and queries the host of each header pick", async () => {
+    hostRows = [LOCAL, BOX]
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
-
-    await user.click(screen.getByRole("combobox", { name: "Host" }))
-    const options = (await screen.findAllByRole("option")).map((option) => option.textContent)
-    expect(options).toEqual(["All hosts", "local", "box"])
-    await user.click(screen.getByRole("option", { name: "box" }))
-    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
-  })
-
-  it("draws each host of the host select with its colour dot", async () => {
-    const user = userEvent.setup({ delay: null })
-    hostRows = [LOCAL, { ...BOX, color: "teal" }]
-    renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    await user.click(await screen.findByRole("combobox", { name: "Host" }))
-    const hues = (await screen.findAllByRole("option")).map((option) =>
-      option.querySelector("[data-host-color]")?.getAttribute("data-host-color"),
-    )
-    expect(hues).toEqual([undefined, "grey", "teal"])
-    await user.click(screen.getByRole("option", { name: "box" }))
-    expect(
-      screen
-        .getByRole("combobox", { name: "Host" })
-        .querySelector("[data-host-color]")
-        ?.getAttribute("data-host-color"),
-    ).toBe("teal")
-  })
-
-  it("opens on the host the header picker names", async () => {
-    hostRows = [LOCAL, BOX]
-    useSettingsStore.setState({ hostFilter: "box" })
-    renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    const iframe = await screen.findByTitle("Default dashboard")
-    expect(
-      new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host"),
-    ).toBe("box")
-  })
-
-  it("shows no host select with local alone", async () => {
-    hostRows = [LOCAL]
-    renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    await screen.findByTitle("Default dashboard")
     expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull()
+
+    for (const [pick, host] of [
+      ["box", "box"],
+      ["local", "local"],
+      ["", "all"],
+    ]) {
+      act(() => useSettingsStore.setState({ hostFilter: pick }))
+      expect(hostOf(screen.getByTitle("Default dashboard"))).toBe(host)
+    }
   })
 
-  it("lists a host it cannot reach as a disabled option with its reason, and opens on All over such a pick", async () => {
-    const user = userEvent.setup({ delay: null })
-    hostRows = [LOCAL, { ...BOX, status: "down", endpoint: null, error: "ssh closed" }]
-    useSettingsStore.setState({ hostFilter: "box" })
-    renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    const iframe = await screen.findByTitle("Default dashboard")
-    expect(
-      new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host"),
-    ).toBe("all")
-
-    await user.click(screen.getByRole("combobox", { name: "Host" }))
-    const option = await screen.findByRole("option", { name: /^box/ })
-    expect(option.textContent).toBe("box (not reachable: ssh closed)")
-    expect(option.getAttribute("aria-disabled")).toBe("true")
-  })
-
-  it("keeps a chosen host when it drops and returns, says why, and neither switches the iframe nor reloads it", async () => {
-    const user = userEvent.setup({ delay: null })
+  it("opens no iframe before the hosts answer, then opens on the header's host", async () => {
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const daemon = daemonFetch.getMockImplementation() as typeof fetch
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === "/v1/hosts") await answered
+      return daemon(input, init)
+    })
     hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
+    // Reset is enabled for `custom` once the dashboard list is in: only the hosts hold the iframe back.
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
+    expect(screen.queryByTitle("custom dashboard")).toBeNull()
+
+    answer()
+    expect(hostOf(await screen.findByTitle("custom dashboard"))).toBe("box")
+  })
+
+  it("stays on All when the header's host leaves the list and returns unreachable", async () => {
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    const { queryClient, rerender } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
+
+    act(() => queryClient.setQueryData(qk.hosts.list(), [LOCAL]))
+    await vi.waitFor(() => expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("all"))
+
+    act(() => {
+      queryClient.setQueryData(qk.hosts.list(), [
+        LOCAL,
+        { ...BOX, status: "down", endpoint: null, error: "ssh closed" },
+      ])
+    })
+    // All shows before and after, so nothing to wait for: render the new list now.
+    rerender(<DashboardsPage />)
+    expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("all")
+    expect(screen.queryByText(/is not reachable/)).toBeNull()
+  })
+
+  it("drops the unreachable reason when the iframe leaves the screen", async () => {
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
     const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
-    await user.click(screen.getByRole("combobox", { name: "Host" }))
-    await user.click(await screen.findByRole("option", { name: "box" }))
-    const iframe = await screen.findByTitle("Default dashboard")
-    const src = iframe.getAttribute("src")
-    const post = vi.spyOn((iframe as HTMLIFrameElement).contentWindow as Window, "postMessage")
-    const listed = requests.filter((one) => one.path === "/v1/dashboards").length
-
     act(() =>
       queryClient.setQueryData(qk.hosts.list(), [
         LOCAL,
@@ -317,29 +309,75 @@ describe("DashboardsPage", () => {
       ]),
     )
     expect(await screen.findByText("Host box is not reachable: ssh closed")).toBeTruthy()
-    expect(screen.getByTitle("Default dashboard")).toBe(iframe)
-    expect(iframe.getAttribute("src")).toBe(src)
 
-    act(() =>
-      queryClient.setQueryData(qk.hosts.list(), [
-        LOCAL,
-        { ...BOX, endpoint: "http://box.test:9000" },
-      ]),
-    )
-    await vi.waitFor(() => expect(screen.queryByText(/is not reachable/)).toBeNull())
-    expect(screen.getByTitle("Default dashboard")).toBe(iframe)
-    expect(iframe.getAttribute("src")).toBe(src)
-    expect(post).not.toHaveBeenCalled()
-    expect(requests.filter((one) => one.path === "/v1/dashboards")).toHaveLength(listed)
+    act(() => queryClient.setQueryData(qk.dashboards.list("local"), []))
+    expect(await screen.findByText("No dashboard to show.")).toBeTruthy()
+    expect(screen.queryByText(/is not reachable/)).toBeNull()
   })
 
-  it("keeps the header's host when it drops and returns before a pick here, and says why", async () => {
+  it("opens on All when the header's host drops before the iframe opens", async () => {
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const daemon = daemonFetch.getMockImplementation() as typeof fetch
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === "/v1/dashboards") await answered
+      return daemon(input, init)
+    })
     hostRows = [LOCAL, BOX]
     useSettingsStore.setState({ hostFilter: "box" })
     const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    const iframe = await screen.findByTitle("Default dashboard")
+    await vi.waitFor(() => expect(queryClient.getQueryData(qk.hosts.list())).toBeDefined())
+
+    await act(async () => {
+      queryClient.setQueryData(qk.hosts.list(), [
+        LOCAL,
+        { ...BOX, status: "down", endpoint: null, error: "ssh closed" },
+      ])
+    })
+    answer()
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
+  })
+
+  it("opens no iframe when the hosts cannot be read, and opens it once a retry reads them", async () => {
+    let fail = true
+    const daemon = daemonFetch.getMockImplementation() as typeof fetch
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === "/v1/hosts" && fail) {
+        return jsonResponse({ error: { code: "internal", message: "hosts broke" } }, 500)
+      }
+      return daemon(input, init)
+    })
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    expect(await screen.findByText("Could not load hosts")).toBeTruthy()
+    expect(screen.queryByTitle("Default dashboard")).toBeNull()
+
+    fail = false
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
+  })
+
+  it("opens on All over a header pick it cannot reach", async () => {
+    hostRows = [LOCAL, { ...BOX, status: "down", endpoint: null, error: "ssh closed" }]
+    useSettingsStore.setState({ hostFilter: "box" })
+    renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
+  })
+
+  it("keeps the header's host when it drops and returns, says why, and neither switches the iframe nor reloads it", async () => {
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    const iframe = (await screen.findByTitle("Default dashboard")) as HTMLIFrameElement
     const src = iframe.getAttribute("src")
     expect(src).toContain("host=box")
+    const post = vi.spyOn(iframe.contentWindow as Window, "postMessage")
+    const listed = requests.filter((one) => one.path === "/v1/dashboards").length
 
     act(() =>
       queryClient.setQueryData(qk.hosts.list(), [
@@ -355,23 +393,8 @@ describe("DashboardsPage", () => {
     await vi.waitFor(() => expect(screen.queryByText(/is not reachable/)).toBeNull())
     expect(screen.getByTitle("Default dashboard")).toBe(iframe)
     expect(iframe.getAttribute("src")).toBe(src)
-  })
-
-  it("follows the header pick only until a host is picked on the screen", async () => {
-    const user = userEvent.setup({ delay: null })
-    hostRows = [LOCAL, BOX]
-    const hostOf = (iframe: HTMLElement) =>
-      new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
-    renderScreen(<DashboardsPage />, { route: "/dashboards" })
-    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
-    act(() => useSettingsStore.setState({ hostFilter: "box" }))
-    await vi.waitFor(() => expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("box"))
-
-    await user.click(screen.getByRole("combobox", { name: "Host" }))
-    await user.click(await screen.findByRole("option", { name: "local" }))
-    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("local")
-    act(() => useSettingsStore.setState({ hostFilter: "" }))
-    expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("local")
+    expect(post).not.toHaveBeenCalled()
+    expect(requests.filter((one) => one.path === "/v1/dashboards")).toHaveLength(listed)
   })
 
   it("sends no stale host when the saved pick is no longer listed", async () => {
