@@ -160,7 +160,7 @@ Each task opens its panel. The **Group** control at the top right says how the
 tasks stand, and each choice shows the same tasks:
 
 - **Goal** puts the tasks of one goal together under the goal's line. A task
-  with no goal is a row of its own.
+  with no goal is a row of its own, but for a review or babysit (below).
 - **State** has the sections Needs you, Working, Waiting and Done. Done starts
   folded.
 - **None** is one flat list, with what needs you first.

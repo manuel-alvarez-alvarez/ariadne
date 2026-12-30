@@ -191,7 +191,7 @@ export function goalSummary(tasks: readonly TaskRowDto[]): string {
 
 /**
  * The tasks with no goal, in the order the daemon listed them, each a group
- * of one row: narrowed by the board's active-only toggle and its title search
+ * of one row but for a review or babysit under its original task: narrowed by the board's active-only toggle and its title search
  * the way the goals are.
  */
 export function goallessTasks<T extends TaskRowDto>(

@@ -237,14 +237,27 @@ it("sorts a goal first when a review under one of its tasks needs the user", asy
   expect(titles()).toEqual(["Dense", "Review of Dense", "Loose"])
 })
 
-it("shows one time in each row", async () => {
-  kept("state", false)
-  await board([BABYSIT, { ...REVIEW, status: "pending" }, LOOSE, GROUP, DENSE])
+it.each([
+  ["goal", false],
+  ["goal", true],
+  ["state", false],
+  ["state", true],
+  ["none", false],
+  ["none", true],
+] as const)("shows each task in one row under %s, with Tree %s", async (group, tree) => {
+  kept(group, tree)
+  // A second task with the request, and a review apart from its original task.
+  const second = task("t0", "Second", { goal_id: null, steps: [], pr_url: PR })
+  await board([BABYSIT, { ...REVIEW, status: "pending" }, LOOSE, GROUP, DENSE, second])
 
-  const times = [...document.querySelectorAll("[data-task-row]")].map(
-    (row) => row.querySelectorAll("time").length,
-  )
-  expect(times).toEqual([1, 1, 1, 1, 1])
+  expect(titles().sort()).toEqual([
+    "Babysit of Dense",
+    "Dense",
+    "Group",
+    "Loose",
+    "Review of Dense",
+    "Second",
+  ])
 })
 
 it("puts the row that it builds from a task event under its original task", async () => {

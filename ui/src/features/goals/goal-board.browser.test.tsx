@@ -554,13 +554,14 @@ function pairBoard() {
 const PAIR = ["Review: Task a", "Babysit: Task a"]
 
 it.each([
-  ["off", "goal", 75],
-  ["on", "goal", 33.9],
-  ["off", "none", 33.9],
-  ["on", "state", 75],
+  ["off", "goal", 75, undefined],
+  ["off", "goal", 75, "a"],
+  ["on", "goal", 33.9, undefined],
+  ["off", "none", 33.9, undefined],
+  ["on", "state", 75, undefined],
 ])(
-  "indents a review and a babysit one level under their original task, with lines, with Tree %s under %s at %srem",
-  async (tree, group, rem) => {
+  "indents a review and a babysit one level under their original task, with lines, with Tree %s under %s at %srem, past the blocks of %s",
+  async (tree, group, rem, waiting) => {
     localStorage.setItem("ariadne.goals.board-tree", tree)
     localStorage.setItem("ariadne.goals.board-group", group)
     const { goals, tasks } = pairBoard()
@@ -568,7 +569,9 @@ it.each([
     const together = tasks.map((task) =>
       task.id === "a" ? { ...task, status: "in_progress" as const } : task,
     )
-    const board = await mountBoard({ rem, goals, tasks: together })
+    const board = await mountBoard({ rem, goals, tasks: together, waiting })
+    if (waiting)
+      await expect.poll(() => document.querySelectorAll("[data-attention-blocks]").length).toBe(1)
 
     const original = iconOf(rowNamed("Task a"))
     const rows = rowsOf()
@@ -651,6 +654,15 @@ it("indents a review one level past the fourth, under an original task that stan
     HTMLElement,
   ]
   expect(iconOf(review).left - iconOf(fifth).left).toBeCloseTo(16, 0)
+  // A line goes from under the fifth task's icon and turns to the review's.
+  const stem = boxOf(fifth.querySelector("[data-tree-stem]"))
+  const turn = boxOf(review.querySelector("[data-tree-turn]"))
+  expect(stem.left).toBeCloseTo(middle(iconOf(fifth)).x, 0)
+  expect(stem.top).toBeCloseTo(iconOf(fifth).bottom, 0)
+  expect(turn.left).toBeCloseTo(stem.left, 0)
+  expect(turn.right).toBeCloseTo(iconOf(review).left, 0)
+  expect(Math.abs(turn.top - middle(iconOf(review)).y)).toBeLessThanOrEqual(1)
+  expect(boxOf(review.querySelector('[data-tree-line="5"]')).top).toBeCloseTo(stem.bottom, 0)
   // The line to the task that depends on the fifth goes on past the review.
   const straight = boxOf(sixth.querySelector("[data-tree-straight]"))
   const past = boxOf(review.querySelector('[data-tree-line="5"]'))

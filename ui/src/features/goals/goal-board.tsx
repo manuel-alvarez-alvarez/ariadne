@@ -2,11 +2,11 @@
  * The goals board: one dense table of task rows under one line that names its
  * columns. Its `Group` control says how the rows stand: the rows of one goal
  * adjacent under the goal's own line, where a task with no goal is a group of
- * one row; in sections by state; or as one flat list. Each form shows the same
- * tasks. With `Tree` on, a task stands under a task of its group that it
- * depends on (`task-tree.ts`). A review or babysit row stands under its
- * original task (`pairs.ts`), in the group of that task; by state, only where
- * the two are in one section.
+ * one row, but for a review or babysit; in sections by state; or as one flat
+ * list. Each form shows the same tasks. With `Tree` on, a task stands under a
+ * task of its group that it depends on (`task-tree.ts`). A review or babysit
+ * row stands under its original task (`pairs.ts`), in the group of that task;
+ * by state, only where the two are in one section.
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
