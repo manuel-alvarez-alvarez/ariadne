@@ -3,7 +3,6 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
-import { SectionTitle } from "@/components/section-title"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -111,9 +110,8 @@ function ReleaseUpdateControls() {
   const pending = installing || current.isFetching
 
   return (
-    <section aria-label="Release updates" className="space-y-2 rounded-md border p-3 text-sm">
-      <SectionTitle>Release updates</SectionTitle>
-      <label className="flex items-center gap-2">
+    <section aria-label="Release updates" className="space-y-3 text-sm">
+      <label className="flex items-center gap-2 whitespace-nowrap">
         Update target
         <select
           className="min-w-0 rounded-md border bg-background p-1"
@@ -145,6 +143,8 @@ function ReleaseUpdateControls() {
         {result?.can_install && result.available && (
           <Button
             type="button"
+            // The name of the target can be longer than the row.
+            className="h-auto min-h-8 max-w-full whitespace-normal"
             disabled={pending || current.isError}
             onClick={() => {
               if (!result.available) return

@@ -895,6 +895,10 @@ impl super::Scheduler {
         pull: &PullRequest,
         owner: Option<&PrOperationOwner>,
     ) -> anyhow::Result<()> {
+        // A switch of this seat is under way, and wakes a pass at its end.
+        let Some(_seats) = self.launcher.acp.try_seats(&pull.id) else {
+            return Ok(());
+        };
         let integration = self.store.forge_integration(&pull.repository_id).await?;
         let live = self.live_reviewer_sessions(&pull.id).await?;
         if !integration.is_some_and(|i| wants_session(pull, &i)) {
@@ -1074,6 +1078,10 @@ impl super::Scheduler {
         pull: &PullRequest,
         owner: Option<&PrOperationOwner>,
     ) -> anyhow::Result<()> {
+        // A switch of this seat is under way, and wakes a pass at its end.
+        let Some(_seats) = self.launcher.acp.try_seats(&pull.id) else {
+            return Ok(());
+        };
         let integration = self.store.forge_integration(&pull.repository_id).await?;
         let live = self.live_keeper_sessions(&pull.id).await?;
         let login = integration
