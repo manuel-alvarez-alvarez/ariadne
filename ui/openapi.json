@@ -7015,7 +7015,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.\nThe task's explainer reads the change as its explanation started on it.",
+        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.\nA task that reviews or babysits a pull request answers the request's diff.\nThe task's explainer reads the change as its explanation started on it.",
         "operationId": "diff",
         "parameters": [
           {
@@ -7065,7 +7065,8 @@
           "400": {},
           "403": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -7132,7 +7133,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, there is no change or model, or no worktree can be cut"
+            "description": "one runs already, there is no change or model, its range is not known, or no worktree can be cut"
           }
         }
       }
@@ -7179,7 +7180,8 @@
           },
           "400": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -7550,7 +7552,8 @@
             }
           },
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },

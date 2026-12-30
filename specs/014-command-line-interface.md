@@ -1,7 +1,7 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
@@ -372,7 +372,8 @@ same binary also serves (013).
     to statuses.
 39a. `task cancel` cancels a task, behind the usual confirmation; `task retry`
     retries a failed one; `task diff` shows the task branch's diff against
-    its base, coloured and paged on a terminal, the daemon's bytes alone in
+    its base, or the diff of the request that a review or babysit task works
+    on (012), coloured and paged on a terminal, the daemon's bytes alone in
     a pipe.
 40. `goal ls` prints each goal's non-cancelled task progress after its status,
     with failed and stalled task counts. `goal inspect` prints the lane task
