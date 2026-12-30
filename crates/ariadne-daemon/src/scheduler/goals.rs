@@ -27,6 +27,10 @@ impl super::Scheduler {
                 if !goal.orchestrated {
                     return Ok(());
                 }
+                // A switch of this seat is under way, and wakes a pass at its end.
+                let Some(_seats) = self.launcher.acp.try_seats(&goal.id) else {
+                    return Ok(());
+                };
                 self.keep_orchestrator(&goal).await?;
                 // An orchestrator has no task to flag: its session carries the
                 // stall, which is the only place a goal still in planning has
@@ -63,6 +67,10 @@ impl super::Scheduler {
             // happened, and by nothing else.
             GoalStatus::Active => {
                 if goal.orchestrated {
+                    // A switch of this seat is under way, and wakes a pass at its end.
+                    let Some(_seats) = self.launcher.acp.try_seats(&goal.id) else {
+                        return Ok(());
+                    };
                     self.keep_orchestrator(&goal).await?;
                     let tasks = self
                         .store
@@ -326,11 +334,9 @@ impl super::Scheduler {
     /// cleared by the replacement that dies the same way. So a death on
     /// arrival spends an attempt like a launch that never got off the ground,
     /// and ends the same way — one alarm, on one row, and the daemon stops.
+    ///
+    /// The caller holds the seats of the goal.
     async fn keep_orchestrator(&mut self, goal: &Goal) -> anyhow::Result<()> {
-        // A switch of this seat is under way, and wakes a pass at its end.
-        let Some(_seats) = self.launcher.acp.try_seats(&goal.id) else {
-            return Ok(());
-        };
         let live = self
             .live_sessions(&goal.id, None, Seat::Orchestrator)
             .await?;
