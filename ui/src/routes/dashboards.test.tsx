@@ -276,6 +276,27 @@ describe("DashboardsPage", () => {
     expect(hostOf(await screen.findByTitle("custom dashboard"))).toBe("box")
   })
 
+  it("stays on All when the header's host leaves the list and returns unreachable", async () => {
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    const { queryClient, rerender } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
+
+    act(() => queryClient.setQueryData(qk.hosts.list(), [LOCAL]))
+    await vi.waitFor(() => expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("all"))
+
+    act(() => {
+      queryClient.setQueryData(qk.hosts.list(), [
+        LOCAL,
+        { ...BOX, status: "down", endpoint: null, error: "ssh closed" },
+      ])
+    })
+    // All shows before and after, so nothing to wait for: render the new list now.
+    rerender(<DashboardsPage />)
+    expect(hostOf(screen.getByTitle("Default dashboard"))).toBe("all")
+    expect(screen.queryByText(/is not reachable/)).toBeNull()
+  })
+
   it("opens on All when the header's host drops before the iframe opens", async () => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {

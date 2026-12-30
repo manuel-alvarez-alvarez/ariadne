@@ -115,8 +115,7 @@ export function DashboardsPage() {
   const selectedName = search.get(DASHBOARD_PARAM) || fallbackName
   const selected = dashboards.data?.find((dashboard) => dashboard.name === selectedName)
   const opens = hostsLoaded && !dashboards.isPending && !dashboards.isError && selected
-  if (opens && queried === pick) held.current = pick
-  else if (held.current !== pick) held.current = null
+  held.current = opens && queried === pick ? pick : null
 
   // The iframe's `src` carries the theme only as its *opening* value — once
   // open, a theme change is a `postMessage`, never a fresh `src`, which would
