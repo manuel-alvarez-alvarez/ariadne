@@ -144,6 +144,7 @@ async fn unplaced_agents(
     repo_id: &str,
     agents: &[AgentAssignment],
     goal_less: bool,
+    title_source: Option<&str>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
@@ -151,7 +152,7 @@ async fn unplaced_agents(
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::runnable(state, &repo, &models_of(agents), goal_less).await? {
+    match placement::runnable(state, &repo, &models_of(agents), goal_less, title_source).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
         Ok(false) => far_agents(agents),
         Err(refusals) => Err(ApiError::conflict(format!(
@@ -305,7 +306,9 @@ pub(super) async fn create(
     let manual = ctx.actor == Actor::User;
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
-        None if unplaced => unplaced_agents(&state, &repo_id, &req.agents, false, manual).await?,
+        None if unplaced => {
+            unplaced_agents(&state, &repo_id, &req.agents, false, None, manual).await?
+        }
         None => resolve_agents(&state, &req.agents, manual).await?,
     };
 
@@ -578,7 +581,12 @@ pub(super) async fn update(
         Some(a) if state.store.task_unplaced(&id).await? => {
             let goal_less = current.goal_id.is_none();
             let manual = ctx.actor == Actor::User;
-            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, manual).await?)
+            // A title in the same edit is the user's.
+            let titled = match req.title {
+                Some(_) => None,
+                None => current.title_source.as_deref(),
+            };
+            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, titled, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -948,7 +956,7 @@ pub(super) async fn create_standalone(
         ));
     }
     let title = req.title.unwrap_or_default();
-    ariadne_store::creation_title(&title, &req.description)?;
+    let (_, title_source) = ariadne_store::creation_title(&title, &req.description)?;
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
@@ -987,7 +995,7 @@ pub(super) async fn create_standalone(
     let workflow = req.workflow.as_deref();
     let store = &state.store;
     let task = if req.host.is_none() {
-        let agents = unplaced_agents(&state, repo, &req.agents, true, true).await?;
+        let agents = unplaced_agents(&state, repo, &req.agents, true, title_source, true).await?;
         store
             .create_unplaced_standalone_task(repo, title, description, workflow, agents)
             .await?

@@ -106,7 +106,8 @@ async fn run(
         }
         None => {
             let worker = reference.as_ref().map(|r| r.worker_id.as_str());
-            placed(&state, &repo, &models, goal.is_none(), from, worker).await?
+            let titled = dto.title_source.as_deref();
+            placed(&state, &repo, &models, goal.is_none(), titled, from, worker).await?
         }
     };
     // A create that its worker has not acknowledged has no branch in the
@@ -422,13 +423,15 @@ async fn placed(
     repo: &Repository,
     models: &[String],
     goal_less: bool,
+    title_source: Option<&str>,
     from: Option<&str>,
     current: Option<&str>,
 ) -> ApiResult<String> {
     let mut exclude: Vec<String> = from.into_iter().map(str::to_string).collect();
     let mut reasons = Vec::new();
     loop {
-        let place = super::placement::place_task(state, repo, models, goal_less, &exclude);
+        let place =
+            super::placement::place_task(state, repo, models, goal_less, title_source, &exclude);
         match place.await? {
             Ok(host) if host == LOCAL_HOST => return Ok(host),
             Ok(host) => match target(state, &host, goal_less, current).await {
