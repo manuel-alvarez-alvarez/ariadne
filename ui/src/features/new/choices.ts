@@ -152,8 +152,11 @@ export function agentRows({
   edits: Edits
   saved: SavedChoices["agents"] | undefined
   models: readonly ModelDto[] | undefined
-  /** The names of the skills a task's agent can have. */
-  skills: readonly string[]
+  /**
+   * The names of the skills an agent can have, or null for a kind that shows no
+   * skills: the row then has its own, whatever a task on the same row has.
+   */
+  skills: readonly string[] | null
 }): AgentRow[] {
   return staffingRows(steps).map((row) => {
     const key = steps ? rowKey(workflow, row.step) : SOLO_ROW
@@ -165,7 +168,7 @@ export function agentRows({
       step: row.step,
       model: pin.model,
       effort: pin.effort,
-      skills: edit?.skills ?? savedSkills(saved?.[key]?.skills, skills) ?? row.skills,
+      skills: (skills && (edit?.skills ?? savedSkills(saved?.[key]?.skills, skills))) ?? row.skills,
       ownSkills: row.skills,
     }
   })

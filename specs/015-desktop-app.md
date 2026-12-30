@@ -4009,6 +4009,7 @@ content blocks that are not text.
        effort from the saved choices, where the host has them.
      - A change of kind keeps the description and each edit that the new kind
        also uses. The saved choices of the new kind fill the other settings.
+       Skills are a setting of Task alone: a session never takes them.
      - A filled setting is no edit. A dialog with no edit closes with no
        question.
 
@@ -4045,6 +4046,7 @@ content blocks that are not text.
   `::fills a goal from an issue, with the saved model alone, and sends its title and URL`,
   `::leaves the model of an issue's goal empty where its host does not have the saved one`,
   `::keeps the description and the changed settings through a change of kind, and fills the others`,
+  `::keeps the skills of a task's agent out of a session, and shows them again on Task`,
   `::keeps a changed model on its own host through a change of kind`,
   `::does not take No workflow of a task for a goal's own choice`,
   `::closes an untouched dialog with no question, and asks about a changed setting`.

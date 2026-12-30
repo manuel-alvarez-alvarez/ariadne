@@ -155,7 +155,7 @@ export function useNewForm({
           edits,
           saved: saved?.agents,
           models: models.data,
-          skills: skillNames,
+          skills: kind === "task" ? skillNames : null,
         })
 
   const problems: string[] = []

@@ -390,6 +390,37 @@ it("keeps the description and the changed settings through a change of kind, and
   expect(await screen.findByTitle("/src/widgets")).toBeTruthy()
 })
 
+it("keeps the skills of a task's agent out of a session, and shows them again on Task", async () => {
+  const seen = stub()
+  const user = userEvent.setup({ delay: null })
+  const hidden = saved()
+  // Choices that hold skills a session never showed.
+  hidden.agents["-/"] = { pin: { host: "local", model: MODEL.id, effort: "" }, skills: "testing" }
+  remember({ session: hidden, task: saved() })
+  openNewDialog({ kind: "task" })
+  const skills = await screen.findByRole("combobox", { name: "Agent skills" })
+  fireEvent.change(skills, { target: { value: "coding" } })
+  await user.keyboard("{Meta>}1{/Meta}")
+  await dialog("session")
+  await user.keyboard("{Meta>}2{/Meta}")
+  await dialog("task")
+  expect(await screen.findByRole("combobox", { name: "Agent skills" })).toHaveProperty(
+    "value",
+    "coding",
+  )
+
+  await user.keyboard("{Meta>}1{/Meta}")
+  await dialog("session")
+  expect(await shown("button", "Model")).toContain("gpt-5.5")
+  describeWork("Look")
+  submit("session")
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  expect(body(seen).agents).toHaveLength(1)
+  expect(body(seen).agents[0].skills ?? []).toEqual([])
+  await closed()
+  expect(useSettingsStore.getState().newChoices.session?.agents["-/"]?.skills).toBeNull()
+})
+
 it("keeps a changed model on its own host through a change of kind", async () => {
   const seen = stub()
   remember({ goal: saved() })
