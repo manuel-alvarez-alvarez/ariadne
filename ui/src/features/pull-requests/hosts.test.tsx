@@ -10,7 +10,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
-import { BOX, forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, LOCAL, type SeenRequest, stubHosts } from "@/test/hosts"
 import { pull } from "@/test/pull-request"
 import { byContent } from "@/test/text-content"
 import { PullRequestPanel } from "./pull-request-panel"
@@ -116,6 +116,52 @@ it("shows one row for the same request on two hosts, with the session link of ea
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/)
   errors.mockRestore()
+})
+
+it("draws each work pill in the colour of the host of its session", async () => {
+  const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })
+  const answers = (row: Partial<typeof pull>) => ({
+    "/v1/repositories": [repository],
+    "/v1/pull-requests": { pull_requests: [{ ...pull, ...row }], next_cursor: null },
+  })
+  stubHosts(
+    {
+      local: answers({ babysit_session_id: "babysit-42" }),
+      box: answers({ review_session_id: "review-42" }),
+    },
+    [
+      { ...LOCAL, color: "teal" },
+      { ...BOX, color: "pink" },
+    ],
+  )
+  renderScreen(
+    <>
+      <HostPicker />
+      <PullRequestsPage />
+    </>,
+    { route: "/forge/pull-requests" },
+  )
+  const babysit = await screen.findByRole("link", {
+    name: "Open the babysit session of #42 on local",
+  })
+  const review = await screen.findByRole("link", {
+    name: "Open the review session of #42 on box",
+  })
+  await waitFor(() => {
+    expect(babysit.classList).toContain("bg-host-teal-soft")
+    expect(babysit.classList).toContain("text-host-teal-fg")
+    expect(review.classList).toContain("bg-host-pink-soft")
+    expect(review.classList).toContain("text-host-pink-fg")
+  })
+  // The icon takes the colour of the word: the plain host colour is under 3:1 on the pill.
+  for (const [link, plain] of [
+    [babysit, "text-host-teal"],
+    [review, "text-host-pink"],
+  ] as const) {
+    const icon = link.querySelector('[data-slot="host-icon"]')
+    expect(icon?.classList).toContain("text-current")
+    expect(icon?.classList).not.toContain(plain)
+  }
 })
 
 it("keeps the babysit before the review when the newest host only babysits", async () => {

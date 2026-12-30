@@ -23,7 +23,7 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them
- * and the worst Ariadne result, and each session link has its host's icon.
+ * and the worst Ariadne result. Each session link has its host's colour and icon.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -75,9 +75,11 @@ import {
   NO_LINE,
 } from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
+import { useHostAppearance } from "@/hooks/use-host-appearance"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { cn } from "@/lib/format"
+import { HOST_HUE_CLASSES } from "@/lib/host-colors"
 import { paths, sessionPanelFrom } from "@/routes/paths"
 
 import { PullRequestHeader } from "./pull-request-panel"
@@ -493,9 +495,13 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
   )
 }
 
-/** A session at work, a pill that links to its panel: its icon, its word and its host's icon. */
+/**
+ * A session at work, a pill that links to its panel: its icon, its word and its
+ * host's icon, in the colour of its host. Muted until the hosts answer.
+ */
 function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
   const { word, icon: Icon } = WORK[work.kind]
+  const { hue } = useHostAppearance(work.host)
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
   return (
     <Tooltip>
@@ -505,13 +511,17 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
             to={work.to}
             aria-label={name}
             data-work={work.kind}
-            className="inline-flex h-5 items-center gap-1 rounded-full bg-status-review-soft px-2 text-xs font-medium whitespace-nowrap text-status-review-fg outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+              hue === null ? "bg-muted text-foreground/75" : HOST_HUE_CLASSES[hue].pill,
+            )}
           />
         }
       >
         <Icon aria-hidden="true" className="size-3 shrink-0" />
         {word}
-        {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
+        {/* The pill has the host's colour, so the icon takes the text colour for contrast. */}
+        {showHost ? <HostDot host={work.host} className="size-3 text-current" decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

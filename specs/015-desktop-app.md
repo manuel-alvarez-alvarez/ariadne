@@ -4205,8 +4205,10 @@ content blocks that are not text.
       review.
     - Ariadne work has two rows, level with the rows of Approval. The first
       holds the Task link or the Babysit link, and the second the Review link.
-      Each link is a pill in the review colour, with its icon, its word and,
-      under rule 74, its host's icon. A row has one link for each host,
+      Each link is a pill in the colour of its host (rule 82), with its icon,
+      its word and, under rule 74, its host's icon. The host's icon has the
+      colour of the word. A link is muted until the hosts answer. A row has
+      one link for each host,
       and wraps where the links do not fit. A row with no session is empty and
       keeps its height, so a Review link stands beside the Ariadne review.
     - The words and the pills align in each cell and down each column. No
@@ -6079,6 +6081,7 @@ Acceptance for rule 137:
   `::links in the first row only the session of the task that opened the request`,
   `::draws each session as a pill, apart from the colours of the values`,
   `::opens the request's panel from a click on the space of a work cell, and its session from the link`,
+  `ui/src/features/pull-requests/hosts.test.tsx::draws each work pill in the colour of the host of its session`,
   `ui/src/features/forge/forge-hosts.test.tsx::links the task session of each host that has one, each on its host`,
   `::names the host of each session link by its dot, its hint and its name`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the pills down each column`,
