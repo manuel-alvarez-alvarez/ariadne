@@ -1462,8 +1462,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `local` is the settings daemon, at the settings base URL. A named host is
     reached at its endpoint only when the endpoint is `http://` or `https://`
     and its `status` is `ready`; any other host is listed as unreachable with
-    its `error`. `host_updated` patches its row. The picker, the dashboards
-    host select and the logs host select show only while the daemon lists a
+    its `error`. `host_updated` patches its row. The picker and the logs
+    host select show only while the daemon lists a
     named host; a named host that is down counts as listed.
 52. The Hosts screen, at `#/hosts` and titled "Hosts", lists each host's `name`,
     `kind`, `status`, `endpoint` and `error`, the facts `ariadne host ls`
@@ -2034,15 +2034,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     unreachable, the drawer opens no stream and says why. A "View logs" button
     of the Hosts screen (rule 52) opens the drawer on its row's host instead,
     reachable or not. The footer and the command palette open it as above.
-72. The dashboards screen has a host select, shown only with a named host. It
-    has All hosts and the hosts of the picker, and a host the app cannot reach
-    is a disabled option with its reason. It defaults to the picked host when
-    the app can reach it, else to All hosts, and sends no host the daemon does
-    not list. A host the screen is on, picked here or taken from the header,
-    stays the host while the hosts list it, reachable or not. If it goes
-    unreachable, the screen says why, and the iframe keeps its `src` and does
-    not reload when the host drops or returns. A change of the header pick
-    changes the host only while the user has picked none on the screen. The
+72. The dashboards screen has no host select: it follows the header host picker
+    (rule 55). It waits for a successful `GET /v1/hosts` before it draws
+    the iframe. When the read fails with no earlier answer, it shows the error
+    with **Retry** and draws no iframe. It
+    queries the picked host when the app can reach it, else All hosts, and
+    sends no host the daemon does not list. Each change of the header pick
+    changes the host. If the picked host goes unreachable while the iframe is
+    open on it, the screen says why, and the iframe keeps its `src` and does not
+    reload when the host drops or returns. The
     iframe takes `host=` beside
     `daemon=`, and its Prometheus and Loki datasources use
     `/v1/hosts/{host}/` of the settings daemon, with `all` for the combined
@@ -2158,8 +2158,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     else one of the eight `HOST_COLORS` by a stable hash of the name. The
     tokens are `--host-<name>` in `index.css`, for the light and the dark theme.
     - `HostLabel` draws the pill. `HostDot` draws the dot beside a name in the
-      header picker's trigger, the logs drawer's and the Dashboards screen's
-      host selects. The picker rows and the Name column of the Hosts screen
+      header picker's trigger and in the logs drawer's
+      host select. The picker rows and the Name column of the Hosts screen
       draw `HostLabel`.
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
@@ -2183,7 +2183,6 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::draws the host name of each error, warning and message in its colour, and repaints it live`,
     `ui/src/features/system/daemon-logs-drawer.test.tsx::keeps the host it opened on when that host goes down, and says why`,
     `ui/src/features/system/daemon-logs-drawer.test.tsx::draws each host of the drawer's host select with its colour dot`,
-    `ui/src/routes/dashboards.test.tsx::draws each host of the host select with its colour dot`,
     `ui/src/components/host-color.test.tsx::draws a swatch of a colour of the list`,
     `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
@@ -5603,16 +5602,17 @@ content blocks that are not text.
   `::shows no host select while the daemon lists local alone`,
   `::lists a host it cannot reach as a disabled option with its reason, and defaults to local over such a pick`,
   `::keeps the host it opened on when that host goes down, and says why`).
-- The dashboards screen queries the host its select names
+- The dashboards screen has no host select and queries the header's host
   (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
-  `ui/src/routes/dashboards.test.tsx::queries every host under All, the picked host otherwise, and the host the select names`,
-  `::opens on the host the header picker names`,
-  `::shows no host select with local alone`,
-  `::lists a host it cannot reach as a disabled option with its reason, and opens on All over such a pick`,
+  `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
+  `::opens no iframe before the hosts answer, then opens on the header's host`,
+  `::drops the unreachable reason when the iframe leaves the screen`,
+  `::stays on All when the header's host leaves the list and returns unreachable`,
+  `::opens on All when the header's host drops before the iframe opens`,
+  `::opens no iframe when the hosts cannot be read, and opens it once a retry reads them`,
+  `::opens on All over a header pick it cannot reach`,
   `::sends no stale host when the saved pick is no longer listed`,
-  `::keeps a chosen host when it drops and returns, says why, and neither switches the iframe nor reloads it`,
-  `::keeps the header's host when it drops and returns before a pick here, and says why`,
-  `::follows the header pick only until a host is picked on the screen`); the iframe's datasources point at
+  `::keeps the header's host when it drops and returns, says why, and neither switches the iframe nor reloads it`); the iframe's datasources point at
   `/v1/hosts/{host}/` (`ui/dashboard/src/datasource-api.test.ts::points both datasources at the named host, or at all of them`,
   `ui/dashboard/src/page-params.test.ts::reads the daemon, the dashboard and the theme off the query string`).
 - The goal dialog follows rule 79

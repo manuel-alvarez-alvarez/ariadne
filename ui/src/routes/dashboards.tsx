@@ -41,8 +41,6 @@ import { useHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
-import { HostDot } from "@/components/host-dot"
-import { hostStatus } from "@/components/host-picker"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import {
@@ -61,7 +59,6 @@ import {
   useResetDashboard,
 } from "@/features/dashboard/queries"
 import { RenameDashboardDialog } from "@/features/dashboard/rename-dashboard-dialog"
-import { useHasNamedHosts } from "@/hooks/use-host-filter"
 import { cn } from "@/lib/format"
 import { DASHBOARD_PARAM } from "@/routes/paths"
 import { useBaseUrl, useSettingsStore } from "@/stores/settings"
@@ -81,35 +78,14 @@ const DEFAULT_DASHBOARD_NAME = "default"
 export function DashboardsPage() {
   const [search, setSearch] = useSearchParams()
   const baseUrl = useBaseUrl()
-  const { hosts, isPending: hostsPending } = useHosts()
-  const named = useHasNamedHosts()
+  const {
+    hosts,
+    loaded: hostsLoaded,
+    isPending: hostsPending,
+    error: hostsError,
+    refetch: refetchHosts,
+  } = useHosts()
   const pick = useSettingsStore((state) => state.hostFilter)
-  // The picker's host when the app can reach it, else every host, until the
-  // user picks another here. A host picked here stays picked, reachable or
-  // not, as long as the hosts list it; one it no longer lists is the fallback.
-  const [hostChoice, setHostChoice] = useState<string | null>(null)
-  const pickedRow = hosts.find((host) => host.name === pick)
-  // A picked host the screen opened on stays the default when it drops, so
-  // the iframe neither switches to All nor reloads; one that was never
-  // reachable here opens on All.
-  const held = useRef<string | null>(null)
-  if (pickedRow && pickedRow.url !== null) held.current = pick
-  else if (held.current !== pick) held.current = null
-  const fallback = pickedRow && held.current === pick ? pick : ALL_HOSTS
-  const chosenRow = hosts.find((host) => host.name === hostChoice)
-  const queried = chosenRow ? chosenRow.name : hostChoice === ALL_HOSTS ? ALL_HOSTS : fallback
-  const queriedRow = hosts.find((host) => host.name === queried)
-  const unreachable = queriedRow?.url === null ? queriedRow.unreachable : null
-  // A named pick waits for the hosts list, so no iframe opens on All first.
-  const waitingForHosts = hostsPending
-  const hostItems = [
-    { value: ALL_HOSTS, label: "All hosts", reason: null as string | null },
-    ...hosts.map((host) => ({
-      value: host.name,
-      label: host.name,
-      reason: host.url === null ? `${hostStatus(host).label}: ${host.unreachable ?? ""}` : null,
-    })),
-  ]
   const { resolvedTheme } = useTheme()
   const theme = resolvedTheme ?? "light"
   const dashboards = useQuery(dashboardsQueryOptions())
@@ -128,6 +104,21 @@ export function DashboardsPage() {
     : dashboards.data?.[0]?.name
   const selectedName = search.get(DASHBOARD_PARAM) || fallbackName
   const selected = dashboards.data?.find((dashboard) => dashboard.name === selectedName)
+  const opens = hostsLoaded && !dashboards.isPending && !dashboards.isError && selected
+
+  // The header picker's host when the app can reach it, else every host.
+  const pickedRow = hosts.find((host) => host.name === pick)
+  // A picked host the iframe is open on stays queried when it drops, so the
+  // iframe neither switches to All nor reloads; one that is unreachable before
+  // the iframe opens on it opens on All.
+  const held = useRef<string | null>(null)
+  const reachable = pickedRow !== undefined && pickedRow.url !== null
+  const queried = pickedRow && (reachable || held.current === pick) ? pick : ALL_HOSTS
+  const unreachable =
+    opens && queried !== ALL_HOSTS && pickedRow?.url === null ? pickedRow.unreachable : null
+  useEffect(() => {
+    held.current = opens && queried === pick ? pick : null
+  })
 
   // The iframe's `src` carries the theme only as its *opening* value — once
   // open, a theme change is a `postMessage`, never a fresh `src`, which would
@@ -171,37 +162,6 @@ export function DashboardsPage() {
         description="A Perses dashboard, read and edited from this window."
         actions={
           <>
-            {hostsPending ? (
-              <Skeleton aria-label="Loading hosts" className="h-8 w-36" />
-            ) : named ? (
-              <Select
-                value={queried}
-                items={hostItems.map((item) => ({
-                  value: item.value,
-                  label: (
-                    <span className="flex items-center gap-2">
-                      {item.value === ALL_HOSTS ? null : <HostDot host={item.value} />}
-                      {item.label}
-                    </span>
-                  ),
-                }))}
-                onValueChange={(value) => value && setHostChoice(value)}
-              >
-                <SelectTrigger aria-label="Host" className="w-36">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {hostItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value} disabled={item.reason !== null}>
-                      <span className="flex items-center gap-2">
-                        {item.value === ALL_HOSTS ? null : <HostDot host={item.value} />}
-                        {item.reason ? `${item.label} (${item.reason})` : item.label}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
             <Select value={selectedName ?? ""} onValueChange={(value) => value && select(value)}>
               <SelectTrigger aria-label="Dashboard" className="w-56">
                 <SelectValue />
@@ -251,8 +211,15 @@ export function DashboardsPage() {
           Host {queried} is not reachable{unreachable ? `: ${unreachable}` : ""}
         </p>
       ) : null}
-      {dashboards.isPending || waitingForHosts ? (
+      {dashboards.isPending || hostsPending ? (
         <Skeleton className="min-h-0 flex-1" />
+      ) : !hostsLoaded ? (
+        <ErrorState
+          title="Could not load hosts"
+          error={hostsError}
+          onRetry={refetchHosts}
+          showIcon
+        />
       ) : dashboards.isError ? (
         <ErrorState
           title="Could not load dashboards"
