@@ -3296,6 +3296,11 @@ fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
             .join(", "),
         other => other.to_string(),
     };
+    // An `_other` field and its choice add no text where they hold no value.
+    let given = |value: &Value| match value {
+        Value::Null => String::new(),
+        value => line(value),
+    };
     Some(
         content
             .iter()
@@ -3303,18 +3308,19 @@ fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
                 // An `_other` field has no line of its own: its text goes in
                 // the line of its choice.
                 if let Some(choice) = choice_of_other(form, field) {
-                    return (!content.contains_key(choice))
-                        .then(|| format!("{choice}: {}", line(value)));
+                    let typed = given(value);
+                    return (!content.contains_key(choice) && !typed.is_empty())
+                        .then(|| format!("{choice}: {typed}"));
                 }
                 let mut text = line(value);
                 if let Some(other) = content.get(&format!("{field}_other"))
                     && choice_of_other(form, &format!("{field}_other")).is_some()
                 {
-                    let other = line(other);
-                    text = match text.is_empty() {
-                        true => other,
-                        false => format!("{text}, {other}"),
-                    };
+                    text = [given(value), given(other)]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ");
                 }
                 Some(format!("{field}: {text}"))
             })
@@ -3331,19 +3337,26 @@ fn join_others_in_text(text: &str, form: Option<&Value>) -> String {
         let choice = choice_of_other(form, key)?;
         Some((format!("{choice}: "), typed.to_string()))
     };
-    let others: Vec<(String, String)> = text.split('\n').filter_map(other_of).collect();
+    let others: Vec<(String, String)> = text
+        .split('\n')
+        .filter_map(other_of)
+        .filter(|(_, typed)| !typed.is_empty())
+        .collect();
     text.split('\n')
         .filter_map(|line| match other_of(line) {
             Some((head, typed)) => {
                 let has_picks = text.split('\n').any(|line| line.starts_with(&head));
-                (!has_picks).then(|| format!("{head}{typed}"))
+                (!has_picks && !typed.is_empty()).then(|| format!("{head}{typed}"))
             }
             None => Some(
                 others
                     .iter()
                     .filter(|(head, _)| line.starts_with(head))
-                    .fold(line.to_string(), |line, (_, typed)| {
-                        format!("{line}, {typed}")
+                    .fold(line.to_string(), |line, (head, typed)| {
+                        match line == *head {
+                            true => format!("{line}{typed}"),
+                            false => format!("{line}, {typed}"),
+                        }
                     }),
             ),
         })
@@ -3776,6 +3789,35 @@ mod tests {
             );
 
             assert_eq!(step.answer.as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_empty_value_adds_no_text_and_no_comma_to_the_line_of_its_question() {
+        let schema = json!({"properties":{
+            "q1":{"type":"array","items":{"enum":["fmt"]}},
+            "q1_other":{"type":"string"}}});
+        for (resolution, expected) in [
+            (json!({"content":{"q1":["fmt"],"q1_other":""}}), "q1: fmt"),
+            (json!({"content":{"q1":["fmt"],"q1_other":null}}), "q1: fmt"),
+            (json!({"content":{"q1":[],"q1_other":"lint"}}), "q1: lint"),
+            (json!({"content":{"q1":null,"q1_other":"lint"}}), "q1: lint"),
+            (json!({"content":{"q1_other":""}}), ""),
+            (json!({"content":{"q1_other":null}}), ""),
+            (
+                json!({"answer":{"text":"q1: \nq1_other: lint"}}),
+                "q1: lint",
+            ),
+            (json!({"answer":{"text":"q1: fmt\nq1_other: "}}), "q1: fmt"),
+            (json!({"answer":{"text":"q1_other: "}}), ""),
+        ] {
+            let mut payload = resolution.clone();
+            payload["question_id"] = json!("q");
+            payload["action"] = json!("accept");
+
+            let step = closed_question(schema.clone(), payload);
+
+            assert_eq!(step.answer.as_deref(), Some(expected), "{resolution}");
         }
     }
 
