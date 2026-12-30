@@ -603,6 +603,9 @@ impl Series {
     /// An hour with no rise has lost the order of its samples, and stays one.
     /// `quarters` is oldest first.
     fn quarter(&mut self, quarters: &[Rollup]) {
+        if quarters.is_empty() {
+            return;
+        }
         let mut split = Vec::new();
         for hour in &self.rollups {
             let from = quarters.partition_point(|quarter| quarter.start < hour.start);
@@ -2208,6 +2211,25 @@ mod tests {
         // An hour that lost the order of its samples stays whole, at its end.
         assert_eq!(xincrease(None, "15m", hour + 3 * QUARTER_MS), None);
         assert_eq!(xincrease(None, "15m", hour + HOUR_MS), Some(3.0));
+    }
+
+    #[test]
+    fn a_series_with_no_quarter_rows_sends_no_quartered() {
+        let hour = Rollup {
+            start: 0,
+            width: HOUR_MS,
+            min: 1.0,
+            max: 4.0,
+            sum: 5.0,
+            count: 2.0,
+            first: 1.0,
+            last: 4.0,
+            rise: Some(3.0),
+        };
+        let mut series = Series::new(labels(&[(NAME, "c")]), Vec::new(), vec![hour]);
+        series.quarter(&[]);
+        let sent = serde_json::to_value(&series).unwrap();
+        assert_eq!(sent.get("quartered"), None, "{sent}");
     }
 
     #[test]

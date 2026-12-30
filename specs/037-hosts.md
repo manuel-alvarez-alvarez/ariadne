@@ -1829,7 +1829,9 @@ picker, the Hosts screen and one stream per host — is spec
   rows of a host
   (`::xincrease_on_all_reads_the_quarter_rows_of_another_host`) and a series
   from a daemon with none
-  (`promql.rs::tests::a_series_from_a_daemon_with_no_quarter_rows_still_reads`). A step past
+  (`promql.rs::tests::a_series_from_a_daemon_with_no_quarter_rows_still_reads`). A series
+  with no quarter rows sends no `quartered`
+  (`promql.rs::tests::a_series_with_no_quarter_rows_sends_no_quartered`). A step past
   the end ends the range
   (`::all_ends_a_range_whose_step_is_longer_than_time_itself`).
 - Rule 20 (`tests/hosts.rs::query_host_all_reads_the_merged_answer_and_prints_a_host_column`,
