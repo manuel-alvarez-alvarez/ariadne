@@ -1963,12 +1963,16 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
         .method("POST")
         .uri(&uri)
         .header(ariadne_api::SESSION_HEADER, &l.orchestrator)
-        .body(axum::body::Body::empty())
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(r#"{"model":"stub:explain-model"}"#))
         .unwrap();
     l.p.local
         .error(from_orchestrator, StatusCode::FORBIDDEN)
         .await;
-    let answer = l.p.local.error(post(&uri), StatusCode::CONFLICT).await;
+    let answer =
+        l.p.local
+            .error(crate::explanations::start(&uri), StatusCode::CONFLICT)
+            .await;
     assert!(
         answer.error.message.contains("does not exist yet"),
         "{}",
@@ -2153,7 +2157,7 @@ async fn the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers(
     let started: ariadne_api::explanations::ExplanationDto =
         l.p.local
             .json(
-                post(&format!("/v1/tasks/{}/explanations", l.task.id)),
+                crate::explanations::start(&format!("/v1/tasks/{}/explanations", l.task.id)),
                 StatusCode::ACCEPTED,
             )
             .await;
@@ -2179,6 +2183,99 @@ async fn the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers(
     assert_eq!(opened.host, "far");
 }
 
+/// The source passes the body of a start to the worker, whose rules hold: the
+/// worker runs the picked model, refuses what it cannot run, and answers a
+/// kept explanation, which the source tells of too (044).
+#[tokio::test]
+async fn the_start_of_a_far_explanation_reaches_the_worker_with_its_model() {
+    let l = listed().await;
+    worktree_on_worker(&l).await;
+    let uri = format!("/v1/tasks/{}/explanations", l.task.id);
+    let body = json!({"model": "stub:explain-model", "effort": "high"});
+    let started: ariadne_api::explanations::ExplanationDto =
+        l.p.local
+            .json(post_json(&uri, body.clone()), StatusCode::ACCEPTED)
+            .await;
+    let on_worker = l.p.far.store.get_explanation(&started.id).await.unwrap();
+    assert_eq!(on_worker.model, "stub:explain-model");
+    assert_eq!(on_worker.effort.as_deref(), Some("high"));
+    assert_eq!(started.model, on_worker.model);
+    assert_eq!(started.effort, on_worker.effort);
+
+    let gone = post_json(&uri, json!({"model": "gone:model"}));
+    let refusal = l.p.local.error(gone, StatusCode::BAD_REQUEST).await;
+    assert!(refusal.error.message.contains("unknown agent `gone`"));
+
+    let steps = json!([{"title": "All", "body": "It is clearer.", "anchors": []}]);
+    l.p.far
+        .store
+        .finish_explanation(&started.id, &steps)
+        .await
+        .unwrap();
+    let mut events = l.p.local.bus.subscribe();
+    let kept: ariadne_api::explanations::ExplanationDto =
+        l.p.local.json(post_json(&uri, body), StatusCode::OK).await;
+    assert_eq!(kept.id, started.id);
+    assert_eq!(kept.session_id, started.session_id);
+    crate::common::next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::ExplanationUpdated(e) if e.id == kept.id),
+    )
+    .await;
+
+    // The word of the worker's agent on the pick reaches the source too.
+    let mut script = crate::common::acp::script();
+    script["reject_config_value"] = json!("explain-model");
+    l.p.far.agent.reprogram(script);
+    let refused = post_json(&uri, json!({"model": "stub:explain-model"}));
+    let refusal = l.p.local.error(refused, StatusCode::BAD_REQUEST).await;
+    let why = refusal.error.message;
+    assert!(why.contains("does not run the model"), "{why}");
+}
+
+/// A worker whose agent is slow to take the pick answers after the deadline of
+/// an ordinary call to a host. The source still waits, and passes the answer
+/// on (044).
+#[tokio::test]
+async fn a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_host() {
+    let far_call = std::time::Duration::from_secs(2);
+    let local = Timeouts {
+        far_call,
+        ..pair_timeouts()
+    };
+    let p = pair_timed(false, None, local).await;
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let l = listed_on(p).await;
+    worktree_on_worker(&l).await;
+    let socket = l.p.far.at("gate");
+    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut script = crate::common::acp::script();
+    script["new_wait_for"] = json!(socket);
+    l.p.far.agent.reprogram(script);
+
+    let uri = format!("/v1/tasks/{}/explanations", l.task.id);
+    let start = l.p.local.json::<ariadne_api::explanations::ExplanationDto>(
+        crate::explanations::start(&uri),
+        StatusCode::ACCEPTED,
+    );
+    tokio::pin!(start);
+    // The agent runs, so the source's call to the worker is already open.
+    let held = tokio::select! {
+        _ = &mut start => panic!("the start answered before its agent was ready"),
+        held = tokio::time::timeout(TIMEOUT, gate.accept()) => held.unwrap().unwrap(),
+    };
+    let early = tokio::time::timeout(far_call, &mut start).await;
+    assert!(early.is_err(), "the source ended the call: {early:?}");
+
+    drop(held);
+    let started = start.await;
+    let on_worker = l.p.far.store.get_explanation(&started.id).await.unwrap();
+    assert_eq!(
+        started.session_id,
+        format!("far~{}~{}", l.task.id, on_worker.session_id)
+    );
+}
+
 /// The end of the explanation reaches the source with its steps, under the
 /// `far~` id, so a client shows the walkthrough with no read (044).
 async fn the_steps_reach_the_source(p: Pair) {
@@ -2188,7 +2285,7 @@ async fn the_steps_reach_the_source(p: Pair) {
     let started: ariadne_api::explanations::ExplanationDto =
         l.p.local
             .json(
-                post(&format!("/v1/tasks/{}/explanations", l.task.id)),
+                crate::explanations::start(&format!("/v1/tasks/{}/explanations", l.task.id)),
                 StatusCode::ACCEPTED,
             )
             .await;

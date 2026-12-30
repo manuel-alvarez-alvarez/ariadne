@@ -122,6 +122,7 @@ export type TreeEntryDto = Schemas["TreeEntryDto"]
 
 /** The walkthrough of a change an explainer session submits (044). */
 export type ExplanationDto = Schemas["ExplanationDto"]
+export type StartExplanationRequest = Schemas["StartExplanationRequest"]
 
 export type QueuedMessageDto = Schemas["QueuedMessageDto"]
 export type InputAttachment = Schemas["InputAttachment"]

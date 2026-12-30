@@ -25,6 +25,11 @@ pub struct LaunchConfig {
     /// written before the field reads as false.
     #[serde(default)]
     pub plan_mode: bool,
+    /// Whether a model or an effort that the agent does not take ends the
+    /// launch: true for an explainer (044). A launch file written before the
+    /// field reads as false.
+    #[serde(default)]
+    pub pin_required: bool,
 }
 
 /// One standard-input MCP server passed through `session/new` or restore.

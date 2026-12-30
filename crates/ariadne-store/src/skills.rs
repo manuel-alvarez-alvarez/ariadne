@@ -15,7 +15,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::defaults::{BUILTIN_SKILLS, MERGED_SKILLS};
+use crate::defaults::{BUILTIN_SKILLS, EXPLAINER_SKILL, MERGED_SKILLS};
 use crate::query::Filtered;
 use crate::{Change, Result, Skill, Store, StoreError, now};
 
@@ -88,13 +88,17 @@ impl Store {
     /// user's own under a name the catalog gained is adopted rather than
     /// skipped: the row becomes a built-in and its text stays on it as the
     /// override, so a reset of it goes to the shipped document instead of
-    /// being refused for having no default behind it. There is no deliberate
+    /// being refused for having no default behind it. `explainer` is the
+    /// exception: no task agent may load it, so the user's own skill keeps
+    /// its text and its work under another name
+    /// ([`Store::set_aside_own_explainer`]). There is no deliberate
     /// absence for this to overwrite — a built-in refuses deletion
     /// ([`Store::delete_skill`]) — and a deleted skill of the user's own is
     /// not in the catalog, so it stays deleted.
     pub(crate) async fn seed_builtin_skills(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
         let ts = now();
+        self.set_aside_own_explainer(&mut tx, &ts).await?;
         for builtin in &BUILTIN_SKILLS {
             sqlx::query(
                 "INSERT INTO skills (name, document, builtin, created_at, updated_at)
@@ -113,6 +117,74 @@ impl Store {
         self.prune_dropped_builtins(&mut tx, &ts).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Move a skill of the user's own off the name `explainer`, in any case:
+    /// a shipped skill has that name now, and only an explainer session loads
+    /// it (044). The text moves whole but for its own `name` line, and each
+    /// staffing, workflow, column and request that named the skill names it
+    /// by the new name, so a task runs on the text it was staffed on.
+    async fn set_aside_own_explainer(
+        &self,
+        tx: &mut sqlx::SqliteConnection,
+        ts: &str,
+    ) -> Result<()> {
+        let own: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT name, document FROM skills WHERE name = ? COLLATE NOCASE AND builtin = 0",
+        )
+        .bind(EXPLAINER_SKILL)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((old, document)) = own else {
+            return Ok(());
+        };
+        let taken: Vec<String> = sqlx::query_scalar("SELECT name FROM skills")
+            .fetch_all(&mut *tx)
+            .await?;
+        let new = (1..)
+            .map(|n| match n {
+                1 => format!("{EXPLAINER_SKILL}-custom"),
+                n => format!("{EXPLAINER_SKILL}-custom-{n}"),
+            })
+            .find(|name| !taken.iter().any(|held| held.eq_ignore_ascii_case(name)))
+            .expect("a free name");
+
+        sqlx::query("UPDATE skills SET name = ?, document = ?, updated_at = ? WHERE name = ?")
+            .bind(&new)
+            .bind(document.map(|document| renamed_document(&document, &old, &new)))
+            .bind(ts)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE task_agent_skills SET skill_name = ? WHERE skill_name = ?")
+            .bind(&new)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?;
+        for (table, column) in [
+            ("goal_steps", "skills"),
+            ("remote_task_steps", "skills"),
+            ("pull_requests", "review_skills"),
+            ("pull_requests", "babysit_skills"),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET {column} =
+                   (SELECT json_group_array(iif(value = ?1, ?2, value)) FROM json_each({column}))
+                 WHERE ?1 IN (SELECT value FROM json_each({column}))"
+            )))
+            .bind(&old)
+            .bind(&new)
+            .execute(&mut *tx)
+            .await?;
+        }
+        self.rename_skills_in_workflows(tx, |name| {
+            if name == old {
+                new.clone()
+            } else {
+                name.to_string()
+            }
+        })
+        .await
     }
 
     /// Rewrite the staffings of a merged skill to the skill that absorbed it
@@ -147,19 +219,7 @@ impl Store {
     /// to the names that do their work now. Both are read before the prune,
     /// so a workflow or an active goal never names a skill the prune deletes.
     async fn apply_skill_merges_to_documents(&self, tx: &mut sqlx::SqliteConnection) -> Result<()> {
-        let workflows: Vec<(String, String)> =
-            sqlx::query_as("SELECT name, document FROM workflows WHERE document IS NOT NULL")
-                .fetch_all(&mut *tx)
-                .await?;
-        for (name, document) in workflows {
-            if let Some(absorbed) = absorb_workflow_skills(&document) {
-                sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
-                    .bind(absorbed)
-                    .bind(name)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+        self.rename_skills_in_workflows(tx, absorbing_name).await?;
 
         let steps: Vec<(String, i64, String)> =
             sqlx::query_as("SELECT goal_id, ordinal, skills FROM goal_steps")
@@ -169,16 +229,39 @@ impl Store {
             let Ok(names) = serde_json::from_str::<Vec<String>>(&skills) else {
                 continue;
             };
-            if names.iter().all(|n| absorbing_name(n) == n) {
+            if names.iter().all(|n| absorbing_name(n) == *n) {
                 continue;
             }
-            let absorbed = absorbed_names(names.iter().map(String::as_str));
+            let absorbed = renamed_skills(names.iter().map(String::as_str), absorbing_name);
             sqlx::query("UPDATE goal_steps SET skills = ? WHERE goal_id = ? AND ordinal = ?")
                 .bind(serde_json::to_string(&absorbed).expect("skills serialize"))
                 .bind(goal_id)
                 .bind(ordinal)
                 .execute(&mut *tx)
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// Bring the skill names of each workflow document to the names `rename`
+    /// gives them.
+    async fn rename_skills_in_workflows(
+        &self,
+        tx: &mut sqlx::SqliteConnection,
+        rename: impl Fn(&str) -> String,
+    ) -> Result<()> {
+        let workflows: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, document FROM workflows WHERE document IS NOT NULL")
+                .fetch_all(&mut *tx)
+                .await?;
+        for (name, document) in workflows {
+            if let Some(renamed) = renamed_workflow_skills(&document, &rename) {
+                sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
+                    .bind(renamed)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -440,31 +523,57 @@ fn taken(e: sqlx::Error, name: &str) -> StoreError {
 
 /// The name that does a skill's work now: the absorbing skill of a merged
 /// one, or the name itself where nothing merged into another.
-fn absorbing_name(name: &str) -> &str {
+fn absorbing_name(name: &str) -> String {
     MERGED_SKILLS
         .iter()
         .find(|(merged, _)| *merged == name)
         .map_or(name, |(_, into)| into)
+        .to_string()
 }
 
-/// The skill names of a list, each brought to the name that does its work
-/// now. A name the list already holds is dropped, so a column that named
-/// both the merged skill and its absorbing one names the absorbing one once.
-fn absorbed_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+/// The document of a skill that moves from the name `old` to `new`: its own
+/// `name` line follows, and every other line stays as it was.
+fn renamed_document(document: &str, old: &str, new: &str) -> String {
+    let mut fences = 0;
+    document
+        .split('\n')
+        .map(|line| {
+            fences += usize::from(line.trim_end() == "---");
+            let own = fences == 1
+                && line
+                    .strip_prefix("name:")
+                    .is_some_and(|name| name.trim().trim_matches(['"', '\'']) == old);
+            if own {
+                format!("name: {new}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The skill names of a list, each brought to the name `rename` gives it. A
+/// name the list already holds is dropped, so a column that named both a
+/// merged skill and its absorbing one names the absorbing one once.
+fn renamed_skills<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    rename: impl Fn(&str) -> String,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in names {
-        let name = absorbing_name(name);
-        if !out.iter().any(|held| held == name) {
-            out.push(name.to_string());
+        let name = rename(name);
+        if !out.contains(&name) {
+            out.push(name);
         }
     }
     out
 }
 
-/// A workflow document with each `skills:` line brought to the names that do
-/// the work now, or `None` where no line names a merged skill. Every other
-/// line stays as it was, indentation included.
-fn absorb_workflow_skills(document: &str) -> Option<String> {
+/// A workflow document with each `skills:` line brought to the names
+/// `rename` gives, or `None` where no name of it moves. Every other line
+/// stays as it was, indentation included.
+fn renamed_workflow_skills(document: &str, rename: impl Fn(&str) -> String) -> Option<String> {
     let mut changed = false;
     let lines: Vec<String> = document
         .split('\n')
@@ -478,14 +587,14 @@ fn absorb_workflow_skills(document: &str) -> Option<String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .collect();
-            if names.iter().all(|n| absorbing_name(n) == *n) {
+            if names.iter().all(|n| rename(n) == *n) {
                 return line.to_string();
             }
             changed = true;
             format!(
                 "{}skills: {}",
                 &line[..indent],
-                absorbed_names(names).join(", ")
+                renamed_skills(names, &rename).join(", ")
             )
         })
         .collect();

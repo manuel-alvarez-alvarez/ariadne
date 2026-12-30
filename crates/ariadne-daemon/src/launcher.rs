@@ -18,11 +18,12 @@ use ariadne_store::{
     TaskFilter,
 };
 
-use crate::acp::{AcpLaunch, AcpRuntime};
+use crate::acp::{AcpLaunch, AcpRuntime, Setup};
 use crate::acp_discovery::AgentRegistry;
 use crate::agents::{
     SpawnCtx, SpawnPlan, handoff_text, link_skills, plan_resume, plan_spawn, prompts,
 };
+use crate::attention;
 use crate::branch::BranchWatchers;
 use crate::config::Config;
 use crate::gitwt::GitManager;
@@ -135,12 +136,13 @@ impl Launcher {
     /// launch the way any task agent's skill does. A review session is
     /// staffed by the daemon, so its skill is named in code too (029). A
     /// column's agent loads what it was staffed with, its column's skills
-    /// where it was staffed with none. An explainer loads none (044): its
-    /// work is its briefing's to say.
+    /// where it was staffed with none. An explainer is staffed by nobody, and
+    /// its skill is named in code as well (044).
     async fn skills_of(&self, session: &AgentSession) -> Result<Vec<ariadne_store::Skill>> {
         let seat = session.seat().context("a staffed session needs a seat")?;
         if seat == Seat::Explainer {
-            return Ok(Vec::new());
+            let skill = ariadne_store::defaults::EXPLAINER_SKILL;
+            return Ok(vec![self.store.get_skill(skill).await?]);
         }
         if let Some(pull_request_id) = &session.pull_request_id {
             // A review or a keeper staffed as an operation's agent loads
@@ -2442,10 +2444,12 @@ impl Launcher {
         &self,
         new: NewExplanation,
         briefing: String,
-    ) -> Result<Explanation> {
+    ) -> Result<StartedExplainer> {
         let worktree = PathBuf::from(&new.worktree_path);
         let (explanation, session) = self.store.start_explanation(new).await?;
+        let setup = self.acp.follow_setup(&session.id);
         if let Err(e) = self.spawn(&session, worktree, briefing).await {
+            self.acp.report_setup(&session.id, Setup::Ended);
             let why = format!("the explainer did not start: {e:#}");
             self.store.fail_explanation(&explanation.id, &why).await?;
             self.store
@@ -2453,10 +2457,45 @@ impl Launcher {
                 .await?;
             return Err(e);
         }
-        self.store
-            .get_explanation(&explanation.id)
-            .await
-            .map_err(Into::into)
+        Ok(StartedExplainer {
+            explanation,
+            session,
+            setup,
+        })
+    }
+
+    /// Wait until the agent of a started explainer took the picked model and
+    /// effort. An agent that does not take them ends here, whether it refuses
+    /// the pick, ends, asks for a login or needs too long: its explanation
+    /// fails, and the reason is the error.
+    pub(crate) async fn explainer_ready(&self, started: StartedExplainer) -> Result<Explanation> {
+        let StartedExplainer {
+            explanation,
+            session,
+            setup,
+        } = started;
+        let limit = self.acp.timeouts().explainer_setup;
+        let why = match tokio::time::timeout(limit, setup).await {
+            Ok(Ok(Setup::Ready)) => {
+                return Ok(self.store.get_explanation(&explanation.id).await?);
+            }
+            Ok(Ok(Setup::PinRefused(why))) => {
+                self.end_explainer(&session, &why).await?;
+                return Err(PinRefused(why).into());
+            }
+            Ok(Ok(Setup::LoginRequired(why))) => {
+                format!("its agent needs you to sign in, then to start again: {why}")
+            }
+            Ok(Ok(Setup::Ended) | Err(_)) => {
+                attention::last_session_error(&self.store, &session.id)
+                    .await?
+                    .unwrap_or_else(|| "it ended before it was ready".into())
+            }
+            Err(_) => format!("its agent did not take the model and the effort in {limit:?}"),
+        };
+        let why = format!("the explainer did not start: {why}");
+        self.end_explainer(&session, &why).await?;
+        Err(anyhow!(why))
     }
 
     /// Cut a detached worktree at `head` for an explanation of a change that
@@ -2559,6 +2598,25 @@ const EXPLANATION_CUT_PREFIX: &str = "explain-";
 /// Remove a worktree cut for an explanation. Git runs inside it, which needs
 /// no repository row. Where Git cannot, as with its repository gone from
 /// disk, the directory goes alone. A failure waits for the next start.
+/// An explainer whose agent is on its way up ([`Launcher::explainer_ready`]).
+pub(crate) struct StartedExplainer {
+    explanation: Explanation,
+    session: AgentSession,
+    setup: tokio::sync::oneshot::Receiver<Setup>,
+}
+
+/// The agent does not run the model or the effort of a start, for this reason.
+#[derive(Debug)]
+pub(crate) struct PinRefused(String);
+
+impl std::fmt::Display for PinRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PinRefused {}
+
 async fn remove_cut(git: &GitManager, worktree: &Path) {
     if !worktree.exists() {
         return;

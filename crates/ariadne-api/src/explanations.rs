@@ -72,6 +72,14 @@ pub struct ExplanationDto {
     pub head_sha: String,
     /// The explainer session.
     pub session_id: String,
+    /// The model it ran on, `<agent>:<model>`. Empty from a host that keeps
+    /// none.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub model: String,
+    /// The effort it ran at, or none for the agent's own.
+    #[serde(default)]
+    pub effort: Option<String>,
     pub status: ExplanationStatus,
     /// The steps in reading order; empty until the status is `done`.
     pub steps: Vec<StepDto>,
@@ -79,6 +87,19 @@ pub struct ExplanationDto {
     pub error: Option<String>,
     pub created_at: String,
     pub ended_at: Option<String>,
+}
+
+/// Body of `POST /v1/tasks/{id}/explanations` and of
+/// `POST /v1/pull-requests/{id}/explanations`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartExplanationRequest {
+    /// The model to explain with, `<agent>:<model>`.
+    #[schema(example = "claude-acp:claude-opus-4-5")]
+    pub model: String,
+    /// The effort to explain at. Absent, or `default`, is the agent's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// Body of `PUT /v1/explanations/{id}`.

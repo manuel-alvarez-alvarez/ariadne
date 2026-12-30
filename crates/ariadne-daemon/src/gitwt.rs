@@ -4,19 +4,19 @@
 //! Shells out to `git` — worktree support in libgit2/gitoxide is weak and the
 //! CLI is the canonical implementation.
 
-use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, Weak};
-
-static WORKTREE_REGISTRATIONS: LazyLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> =
-    LazyLock::new(Mutex::default);
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+
+use crate::keyed_lock::KeyedLocks;
+
+static WORKTREE_REGISTRATIONS: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
 
 /// Git's own hash of the empty tree: the "before" of a branch that starts from
 /// no commit at all.
@@ -416,21 +416,7 @@ impl GitManager {
                 );
             }
             let common = std::fs::canonicalize(String::from_utf8(output.stdout)?.trim())?;
-            let lock = {
-                let mut locks = WORKTREE_REGISTRATIONS
-                    .lock()
-                    .expect("worktree registration locks");
-                locks.retain(|_, value| value.strong_count() > 0);
-                match locks.get(&common).and_then(Weak::upgrade) {
-                    Some(lock) => lock,
-                    None => {
-                        let lock = Arc::new(tokio::sync::Mutex::new(()));
-                        locks.insert(common, Arc::downgrade(&lock));
-                        lock
-                    }
-                }
-            };
-            Some(lock.lock_owned().await)
+            Some(WORKTREE_REGISTRATIONS.lock(common).await)
         } else {
             None
         };

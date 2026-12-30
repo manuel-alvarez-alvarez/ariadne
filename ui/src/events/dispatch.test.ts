@@ -1158,6 +1158,7 @@ describe("explanation_updated", () => {
     subject_id,
     head_sha: "a".repeat(40),
     session_id: "session-explainer",
+    model: "codex-acp:gpt-5.5",
     status: "done" as const,
     steps: [],
     created_at: "2026-12-28T10:00:00Z",

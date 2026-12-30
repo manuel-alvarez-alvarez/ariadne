@@ -405,7 +405,7 @@ async fn route(
         request
     };
     let mut connection = Connection::new(state, &reference.host);
-    let client = super::tasks::far_client(state, &reference.host)?;
+    let mut client = super::tasks::far_client(state, &reference.host)?;
     let protocol: ariadne_api::tasks::RemoteTaskProtocol = client
         .get_json("/v1/remote-tasks/protocol")
         .await
@@ -473,6 +473,11 @@ async fn route(
             );
         }
         bytes = serde_json::to_vec(&edit).unwrap();
+    }
+    if suffix == "explanations" {
+        // The worker answers once its agent took the pick (044).
+        let timeouts = state.hosts.timeouts();
+        client = client.with_request_timeout(timeouts.explainer_setup + timeouts.far_call);
     }
     let response = client
         .forward(method, &target, content_type.as_deref(), bytes)

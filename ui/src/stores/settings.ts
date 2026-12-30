@@ -91,6 +91,14 @@ interface SettingsState {
   showDisabledModels: boolean
   setShowDisabledModels: (show: boolean) => void
   /**
+   * What the last explanation of a change was started on: `<agent>:<model>`
+   * and its effort, each `""` for none. The picker of the next one opens on
+   * them. See `features/tasks/explain-control.tsx`.
+   */
+  explainModel: string
+  explainEffort: string
+  setExplainPin: (pin: { model: string; effort: string }) => void
+  /**
    * The host the header's host picker selected: a host's name from
    * `GET /v1/hosts`, or `""` for All. Read it through `useHostFilter`, which
    * resolves All to the hosts it means.
@@ -129,6 +137,9 @@ export const useSettingsStore = create<SettingsState>()(
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       showDisabledModels: false,
       setShowDisabledModels: (showDisabledModels) => set({ showDisabledModels }),
+      explainModel: "",
+      explainEffort: "",
+      setExplainPin: ({ model, effort }) => set({ explainModel: model, explainEffort: effort }),
       hostFilter: "",
       setHostFilter: (hostFilter) => set({ hostFilter }),
     }),
@@ -161,6 +172,8 @@ export const useSettingsStore = create<SettingsState>()(
         panelWidth: state.panelWidth,
         sessionFactsOpen: state.sessionFactsOpen,
         showDisabledModels: state.showDisabledModels,
+        explainModel: state.explainModel,
+        explainEffort: state.explainEffort,
         hostFilter: state.hostFilter,
       }),
       onRehydrateStorage: () => (state) => {

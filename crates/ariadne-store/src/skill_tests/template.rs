@@ -96,7 +96,7 @@ fn no_skill_names_a_timer_or_a_poll() {
 /// the outside guidance holds a skill to. One number per skill, rather than
 /// a budget per skill, lets a skill grow for a reason of its own without a
 /// change here first. The total still bounds the catalog: 70,000 is
-/// eleven skills at about 6,300 each, so no one skill can take the
+/// twelve skills at about 5,800 each, so no one skill can take the
 /// whole room. The description cap belongs to the catalog test above.
 #[test]
 fn skill_size_caps_hold() {
@@ -164,7 +164,7 @@ fn no_skill_repeats_what_every_session_is_told_by_the_mcp_server() {
 
 #[test]
 fn every_skill_obeys_the_template() {
-    assert_eq!(BUILTIN_SKILLS.len(), 11);
+    assert_eq!(BUILTIN_SKILLS.len(), 12);
     assert_eq!(
         MERGED_SKILLS,
         [
@@ -469,9 +469,10 @@ fn ariadne_words_in(document: &str) -> Vec<String> {
 }
 
 /// Fails where the skill `name`'s `document` names Ariadne, a tool of its
-/// MCP server, or an Ariadne word of [`WORD_LIST`].
+/// MCP server, or an Ariadne word of [`WORD_LIST`]. The `name` line of the
+/// frontmatter is the skill's own name and no use of a word.
 pub(super) fn assert_names_no_ariadne_word(name: &str, document: &str) {
-    let found = ariadne_words_in(document);
+    let found = ariadne_words_in(&document.replacen(&format!("---\nname: {name}\n"), "---\n", 1));
     assert!(
         found.is_empty(),
         "the {name} skill names Ariadne words: {found:?}"
@@ -508,6 +509,12 @@ fn the_review_skills_name_no_ariadne_word() {
         let caught = std::panic::catch_unwind(|| assert_names_no_ariadne_word("sample", sample));
         assert!(caught.is_err(), "the helper passes {sample}");
     }
+    // A skill's own name is no use of a word, and the same word in its text is.
+    let named = |text: &str| format!("---\nname: explainer\n---\n{text}\n");
+    assert_names_no_ariadne_word("explainer", &named("Explain the change."));
+    let used = named("The explainer reads it.");
+    let caught = std::panic::catch_unwind(|| assert_names_no_ariadne_word("explainer", &used));
+    assert!(caught.is_err(), "the helper passes a word of the text");
     // A plain word is no Ariadne word.
     assert!(ariadne_words_in("Return the work to the requester at this stage.").is_empty());
 }

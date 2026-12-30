@@ -8,6 +8,7 @@ const skills = [
   { name: "merge", summary: "Rebase, run the suite and land the branch." },
   { name: "orchestration", summary: "The orchestrator's own skill." },
   { name: "pr-reviewer", summary: "What a reviewer pull request session loads." },
+  { name: "explainer", summary: "What an explanation of a change loads." },
 ]
 
 const HEAD = "workflow demo\n  develop[Develop]\n    Build it.\n"
@@ -153,11 +154,12 @@ describe("workflowCompletionsAt", () => {
     ])
   })
 
-  it("never offers orchestration or pr-reviewer", () => {
+  it("never offers orchestration, pr-reviewer or explainer", () => {
     const match = completionsAt("    skills: ")
     const labels = match?.options.map((o) => o.label) ?? []
     expect(labels).not.toContain("orchestration")
     expect(labels).not.toContain("pr-reviewer")
+    expect(labels).not.toContain("explainer")
   })
 
   it("offers skill names after a comma, excluding the one the line already names", () => {

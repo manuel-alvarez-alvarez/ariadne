@@ -70,6 +70,40 @@ has the rule and its limits.
 A skill you make needs no Ariadne word. It gets the rules of the seat and no
 supplement, whatever its name. Write it in plain words, as for any harness.
 
+The skill `explainer` is one you can edit as any other, but no task agent
+loads it. The daemon loads it when you ask for an explanation of a change.
+
+## Explain a change
+
+The Diff tab of a task and the Changes tab of a pull request have an
+**Explain** control. It starts a fresh agent session that reads the change and
+writes a walkthrough of it. The session changes no file.
+
+1. Click **Explain** and pick a model of the host, and an effort where the
+   model has one. The app opens the picker on your last pick.
+2. Click **Start explanation**. The control links the session while it runs.
+3. Move over the steps with Previous and Next. Click the control to see the
+   list of the steps and the model that wrote them.
+
+Each step is a card in the diff, at the lines it is about. A lamp marks each
+file that a step is about.
+
+Ariadne keeps each finished explanation. If you ask again for the same change
+on the same model and effort, it shows the kept one and starts no session. To
+get another one, click **Explain with another model** in the list of the steps.
+If new commits change the head, the control shows that the explanation is
+outdated and offers to explain again. If the agent refuses the model or the
+effort, the start fails and shows the reason. The explanation does not run on
+another model. The start also fails where the agent needs you to sign in, or
+does not answer in 60 seconds.
+
+To change how explanations are written, edit the skill `explainer` with
+`ariadne skill set` or on the Skills screen. The next start loads your text.
+If you had a skill of your own called `explainer`, Ariadne moves it to the
+first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
+tasks and workflows then use that name, and `ariadne skill ls` lists it.
+[Spec 044](../specs/044-explanations.md) has the rules.
+
 ## Sessions and attention
 
 A session is the conversation an ACP agent holds for the orchestrator, for

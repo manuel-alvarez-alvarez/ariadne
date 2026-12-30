@@ -327,6 +327,9 @@ impl Drop for RelayProcess {
 
 struct Inner {
     places: Option<Places>,
+    /// Who waits on the setup of a launch, by Ariadne session id
+    /// ([`AcpRuntime::follow_setup`]).
+    setups: Mutex<HashMap<String, oneshot::Sender<Setup>>>,
     store: Store,
     timeouts: Timeouts,
     /// Where the agents write the transcripts a launch reads its usage from.
@@ -992,6 +995,19 @@ struct RunningAgent {
     ended: Reaped,
 }
 
+/// How the setup of a launch went, for who follows it
+/// ([`AcpRuntime::follow_setup`]).
+pub(crate) enum Setup {
+    /// The agent runs what it was asked to.
+    Ready,
+    /// The agent waits for the user to sign in, for this reason.
+    LoginRequired(String),
+    /// The agent does not take the model or the effort, for this reason.
+    PinRefused(String),
+    /// The agent ended before it was ready.
+    Ended,
+}
+
 /// What waits for the driver to be between turns, in order, ahead of the
 /// next prompt.
 enum Change {
@@ -1128,6 +1144,7 @@ impl AcpRuntime {
                 running: Mutex::new(HashMap::new()),
                 user_resumed: Mutex::default(),
                 held_kills: Mutex::default(),
+                setups: Mutex::default(),
                 gateways: Mutex::default(),
                 ending: Mutex::new(HashMap::new()),
                 branches: Mutex::default(),
@@ -1495,6 +1512,30 @@ impl AcpRuntime {
             };
             let _ = tokio::time::timeout(grace, stopped).await;
         })
+    }
+
+    pub(crate) fn timeouts(&self) -> &Timeouts {
+        &self.inner.timeouts
+    }
+
+    /// Follow the setup of the session's next launch, asked for before it. The
+    /// receiver answers once, and errs where the launch starts no agent.
+    pub(crate) fn follow_setup(&self, session_id: &str) -> oneshot::Receiver<Setup> {
+        let (follower, setup) = oneshot::channel();
+        self.setups().insert(session_id.to_string(), follower);
+        setup
+    }
+
+    /// Tell who follows the setup of the session how it went. Only the first
+    /// report of a launch counts.
+    pub(crate) fn report_setup(&self, session_id: &str, setup: Setup) {
+        if let Some(follower) = self.setups().remove(session_id) {
+            let _ = follower.send(setup);
+        }
+    }
+
+    fn setups(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Setup>>> {
+        self.inner.setups.lock().expect("launch setups lock")
     }
 
     /// Mark the session as one whose kill waits on its turn. False where a
@@ -3362,6 +3403,7 @@ impl AcpRuntime {
                     .await;
             }
         }
+        self.report_setup(&launch.session_id, Setup::Ended);
         turn.lock().await.available_commands = None;
         // A question still open has nobody left to answer it.
         for question in questions.drain() {
@@ -4129,6 +4171,9 @@ impl Rpc {
         let login =
             serde_json::to_value(self.login_methods.as_ref()).expect("login methods are JSON");
         let mut publish_methods = true;
+        let why = sink.without_key(format!("{reason:#}"));
+        sink.runtime
+            .report_setup(&sink.session_id, Setup::LoginRequired(why));
         loop {
             let (reply, answer) = oneshot::channel();
             *self.outbound.login.lock().expect("ACP login lock") = Some(LoginWait {
@@ -5608,30 +5653,30 @@ async fn run_protocol(
     }
     let mut options = setup.config_options;
     if !rpc.on_gateway {
-        options = pin_or_fall_back(
+        options = pin_launch(
             rpc,
             &session_id,
             options,
             &["model"],
             &["model"],
-            "model",
-            &config.model,
+            ("model", &config.model),
+            config.pin_required,
         )
-        .await;
+        .await?;
     }
     if let Some(effort) = &config.effort
         && !rpc.on_gateway
     {
-        options = pin_or_fall_back(
+        options = pin_launch(
             rpc,
             &session_id,
             options,
             &["thought_level"],
             &["effort", "reasoning", "thought_level"],
-            "effort",
-            effort,
+            ("effort", effort),
+            config.pin_required,
         )
-        .await;
+        .await?;
     }
     if rpc.default_mode {
         options = enter_default_mode(rpc, &session_id, options, setup.modes.as_mut()).await?;
@@ -5685,6 +5730,9 @@ async fn run_protocol(
             .await;
     }
 
+    rpc.sink
+        .runtime
+        .report_setup(&rpc.sink.session_id, Setup::Ready);
     rpc.sink
         .emit("session_start", json!({"session_id": session_id}))
         .await;
@@ -6294,7 +6342,8 @@ fn option_values(options: &[v1::SessionConfigOption]) -> Vec<Value> {
         .collect()
 }
 
-/// Pin one option of a launch, or carry on without it.
+/// Pin one option of a launch, or carry on without it where the pin is not
+/// `required`.
 ///
 /// A launch whose pin does not land — the agent offers no such option,
 /// refuses the value, fails the call, or settles on another value — runs on
@@ -6302,20 +6351,32 @@ fn option_values(options: &[v1::SessionConfigOption]) -> Vec<Value> {
 /// conversation ran on. A `session.pin_fallback` event names the pin and what
 /// the agent runs instead. The row keeps the pin, so the next launch asks for
 /// it again.
-async fn pin_or_fall_back(
+///
+/// A `required` pin that does not land is the error of the launch instead.
+async fn pin_launch(
     rpc: &mut Rpc,
     session_id: &str,
     options: Vec<v1::SessionConfigOption>,
     categories: &[&str],
     names: &[&str],
-    label: &str,
-    value: &str,
-) -> Vec<v1::SessionConfigOption> {
+    (label, value): (&str, &str),
+    required: bool,
+) -> Result<Vec<v1::SessionConfigOption>> {
     let Unpinned { options, error } =
         match set_pinned_option(rpc, session_id, options, categories, names, label, value).await {
-            Ok(options) => return options,
+            Ok(options) => return Ok(options),
             Err(unpinned) => unpinned,
         };
+    if required {
+        // A new error: the driver reports a protocol error in the agent's
+        // words alone, which name neither the option nor the value.
+        let why = format!("the agent does not run the {label} `{value}`: {error:#}");
+        let why = rpc.sink.without_key(why);
+        rpc.sink
+            .runtime
+            .report_setup(&rpc.sink.session_id, Setup::PinRefused(why.clone()));
+        bail!(why);
+    }
     let running = find_config_option(&options, categories, names)
         .and_then(current_value)
         .map(str::to_string);
@@ -6333,7 +6394,7 @@ async fn pin_or_fall_back(
             }),
         )
         .await;
-    options
+    Ok(options)
 }
 
 /// A pin that did not land, and the options as the agent last reported
@@ -8200,6 +8261,7 @@ mod tests {
                         resume_session_id: None,
                         mcp_servers: vec![],
                         plan_mode: false,
+                        pin_required: false,
                     },
                     repository_id: "repo".into(),
                     repository_path: String::new(),
@@ -8359,6 +8421,7 @@ mod tests {
                 resume_session_id: None,
                 mcp_servers: vec![],
                 plan_mode: false,
+                pin_required: false,
             },
             repository_id: String::new(),
             repository_path: String::new(),

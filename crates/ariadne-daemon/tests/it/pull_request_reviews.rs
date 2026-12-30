@@ -3469,7 +3469,7 @@ async fn reads_with_no_worktree_share_one_fetch_of_the_base() {
     u.refused().await;
     let refusal =
         u.h.error(
-            crate::common::post(&u.uri("explanations")),
+            crate::explanations::start(&u.uri("explanations")),
             StatusCode::CONFLICT,
         )
         .await;
@@ -3700,7 +3700,7 @@ async fn the_reads_of_a_review_task_answer_the_change_of_its_request() {
 
     let started: Value = h
         .json(
-            post_json(&format!("/v1/tasks/{task}/explanations"), json!({})),
+            crate::explanations::start(&format!("/v1/tasks/{task}/explanations")),
             StatusCode::ACCEPTED,
         )
         .await;
@@ -3820,7 +3820,7 @@ async fn a_review_task_whose_range_is_not_known_answers_the_range_error() {
             assert_eq!(refusal.code, "range_unknown");
             assert!(refusal.message.contains(why), "{}", refusal.message);
         }
-        let start = post_json(&format!("/v1/tasks/{task}/explanations"), json!({}));
+        let start = crate::explanations::start(&format!("/v1/tasks/{task}/explanations"));
         let refusal = h.error(start, StatusCode::CONFLICT).await.error;
         assert!(refusal.message.contains(why), "{}", refusal.message);
     };

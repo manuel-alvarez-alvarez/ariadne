@@ -2475,7 +2475,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The newest explanation of the request's change. */
+        /** The explanation of the request's change that the user asked for last. */
         get: operations["explanations_of_pull_request"];
         put?: never;
         post?: never;
@@ -2497,7 +2497,9 @@ export interface paths {
         /**
          * Start an explanation of the request's change: a fresh explainer session
          *     in the worktree of its reviewer, or of the task that opened it, or in one
-         *     cut at the head of the request.
+         *     cut at the head of the request, on the model of the body. A kept
+         *     explanation of the same change, model and effort is answered instead, with
+         *     no session.
          */
         post: operations["explanations_start_of_pull_request"];
         delete?: never;
@@ -3565,7 +3567,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The newest explanation of the task's change. */
+        /** The explanation of the task's change that the user asked for last. */
         get: operations["explanations_of_task"];
         put?: never;
         post?: never;
@@ -3586,8 +3588,9 @@ export interface paths {
         put?: never;
         /**
          * Start an explanation of the task's change: a fresh explainer session in
-         *     the task's worktree, or in one cut at the head of the change, on the pin
-         *     of the task's first column.
+         *     the task's worktree, or in one cut at the head of the change, on the model
+         *     of the body. A kept explanation of the same change, model and effort is
+         *     answered instead, with no session.
          */
         post: operations["explanations_start_of_task"];
         delete?: never;
@@ -5157,12 +5160,19 @@ export interface components {
         /** @description One explanation of a change. */
         ExplanationDto: {
             created_at: string;
+            /** @description The effort it ran at, or none for the agent's own. */
+            effort?: string | null;
             ended_at?: string | null;
             /** @description Why it failed. */
             error?: string | null;
             /** @description The head of the change at the start, which `new` lines are lines of. */
             head_sha: string;
             id: string;
+            /**
+             * @description The model it ran on, `<agent>:<model>`. Empty from a host that keeps
+             *     none.
+             */
+            model: string;
             /** @description The explainer session. */
             session_id: string;
             status: components["schemas"]["ExplanationStatus"];
@@ -7185,8 +7195,9 @@ export interface components {
              */
             name: string;
             /**
-             * @description The seat this skill serves. An `orchestrator` skill cannot staff a
-             *     task agent.
+             * @description The seat this skill serves. A `task` skill staffs a task agent. Of
+             *     the others, only `pr-reviewer` does, on the task of a review
+             *     operation.
              */
             seat: components["schemas"]["SkillSeat"];
             /**
@@ -7204,10 +7215,11 @@ export interface components {
             path: string;
         };
         /**
-         * @description Where a skill is used: by the orchestrator, or to staff a task agent.
+         * @description Where a skill is used: by the orchestrator, to staff a task agent, or by a
+         *     session the daemon starts itself.
          * @enum {string}
          */
-        SkillSeat: "orchestrator" | "task" | "pull_request";
+        SkillSeat: "orchestrator" | "task" | "pull_request" | "explainer";
         /** @description An agent whose command is unavailable on the worker. */
         SkippedAgentDto: {
             command: string;
@@ -7231,6 +7243,19 @@ export interface components {
             column: string;
             id: string;
             task_id: string;
+        };
+        /**
+         * @description Body of `POST /v1/tasks/{id}/explanations` and of
+         *     `POST /v1/pull-requests/{id}/explanations`.
+         */
+        StartExplanationRequest: {
+            /** @description The effort to explain at. Absent, or `default`, is the agent's own. */
+            effort?: string | null;
+            /**
+             * @description The model to explain with, `<agent>:<model>`.
+             * @example claude-acp:claude-opus-4-5
+             */
+            model: string;
         };
         /** @description One step of a turn, tagged by `type`. */
         StepDto: (components["schemas"]["MessageStepDto"] & {
@@ -11333,8 +11358,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartExplanationRequest"];
+            };
+        };
         responses: {
+            /** @description a kept explanation of the same change, model and effort */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            /** @description the explainer started */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -11342,6 +11381,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
+            };
+            /** @description an empty model, or a model or an effort the host or its agent cannot run */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {
@@ -11355,8 +11401,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, there is no model, or no worktree can be cut */
+            /** @description one runs already, no worktree can be cut, or the agent does not start */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a body with no model */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13566,8 +13619,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartExplanationRequest"];
+            };
+        };
         responses: {
+            /** @description a kept explanation of the same change, model and effort */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplanationDto"];
+                };
+            };
+            /** @description the explainer started */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -13575,6 +13642,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ExplanationDto"];
                 };
+            };
+            /** @description an empty model, or a model or an effort the host or its agent cannot run */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {
@@ -13588,8 +13662,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, there is no change or model, its range is not known, or no worktree can be cut */
+            /** @description one runs already, there is no change, its range is not known, no worktree can be cut, or the agent does not start */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a body with no model */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

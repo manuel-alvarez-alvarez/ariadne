@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -124,8 +124,9 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    `keeper` seat text is the session's that keeps a request of the user's
    own asked for by hand (032). Neither text ties a plain word: one block
    of their session rules does (rule 21). The `explainer` seat text is the
-   session's that explains one change (044). It loads no skill, so it has no
-   index and no ties. Its briefing alone says to read, submit once and stop.
+   session's that explains one change (044). It says what the user picked and
+   when the session ends, and it ties no word. The `explainer` skill says how to
+   read and explain, and that the session writes nothing. The briefing names the change and says to explain it.
 4. The skill index is one line per skill — its name, the summary its
    frontmatter states, and the path of its document in the run directory — and
    the instruction to read a document before doing the work it covers. That
@@ -210,6 +211,9 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      `pr-reviewer` says, and that `pr-reviewer` ends the round: the
      `reviewer` seat's `code-review` supplement alone, which names no step
      call;
+   - how an explainer reads the diff and submits its steps, for `explainer`:
+     `get_diff` and `submit_explanation`: that seat's `explainer` supplement
+     alone;
    - the `merge_commit` value of the call that passes the work, and the
      `fail_step` call for a failed check, for `merge`: the `agent` seat's
      `merge` supplement alone;
@@ -306,7 +310,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
     the seat text, so it is capped like one: each pair of skill and seat has
     a cap of its own, and one total holds them all (rule 21). The
     orchestrator seat's `orchestration` supplement is capped at 1,850, and
-    the total at 5,900, the eight caps with a sentence of room: it holds every call and model rule the skill
+    the total at 6,080, the nine caps with a sentence of room: it holds every call and model rule the skill
     dropped, and the seat still pays less than the 1,750 its seat text once
     carried with the playbook in it. A pair with no
     cap fails the test, so a new supplement argues its cap first.
@@ -439,10 +443,11 @@ they describe (003, 030) — what a skill is (017), and the switch itself
       `orchestration` every session. The agent loads every task skill and
       `pr-babysit`, as staffed. The reviewer loads `pr-reviewer` and the
       keeper loads `pr-babysit` every session, and each also loads any
-      task skill the user picks (029, 032). No skill states a tie.
+      task skill the user picks (029, 032). The explainer loads `explainer`
+      alone, which uses no word that needs a tie. No skill states a tie.
     - Each supplement has a cap of its own and obeys the STE rules of rule
       11, the same as a default text (rule 13).
-    - Eight ship, and `coding`, `documentation`, `research` and `spec-writing`
+    - Nine ship, and `coding`, `documentation`, `research` and `spec-writing`
       have none, since each skill holds no Ariadne rule of its own: the seat
       text owns their report call and the tie of the requester. No skill
       holds a call below. Each call is in the supplement named, and the skill
@@ -464,6 +469,8 @@ they describe (003, 030) — what a skill is (017), and the switch itself
         to the `Repo:` path, and holds the `complete_step`
         call with its `merge_commit` and the `fail_step` call for a failed
         check.
+      - The `explainer` supplement of the `explainer` seat holds the
+        `get_diff` call with its two filters, and the `submit_explanation` call.
       - The `conflict-resolution` supplement of the `agent` seat holds the
         `complete_step` call for where no skill invoked it.
       - `architecture-review` has none: the agent seat text and the request
