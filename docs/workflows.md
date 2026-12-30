@@ -224,8 +224,9 @@ ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id> --workflow develop-review-pr
 ```
 
-In the desktop app, the goal dialog's workflow picker starts at the first
-picked repository's default workflow; picking another replaces it. A
+In the desktop app, the workflow of a new goal starts at the workflow of your
+last goal, else at the first picked repository's default. Pick another to
+replace it. A
 goal's workflow is fixed once the goal is created, and a repository's later
 change to its own default changes no goal already running.
 

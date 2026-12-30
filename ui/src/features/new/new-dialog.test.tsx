@@ -1,0 +1,295 @@
+// @vitest-environment jsdom
+
+/**
+ * The New dialog as a form: its kinds, what each kind shows and sends, what
+ * stops a create, and its keys.
+ */
+
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, expect, it } from "vitest"
+
+import { aGoal, aModel, anEffort, aRepository, aSkill, aTask, aWorkflow } from "@/test/fixtures"
+import { errorResponse, jsonResponse } from "@/test/harness"
+import { BOX, LOCAL, type SeenRequest, stubHosts } from "@/test/hosts"
+import {
+  choose,
+  closed,
+  describeWork,
+  dialog,
+  forgetChoices,
+  openNewDialog,
+  pickModel,
+  pickRepository,
+  shown,
+  submit,
+} from "@/test/new-dialog-kit"
+
+const REPO = aRepository({ path: "/work/ariadne", default_workflow: "build-test" })
+const WORKFLOW = aWorkflow({
+  name: "build-test",
+  steps: [
+    { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
+    { id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] },
+    { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+  ],
+})
+const MODEL = aModel({
+  id: "codex-acp:gpt-5.5",
+  agent_id: "codex-acp",
+  efforts: [anEffort({ id: "low" }), anEffort({ id: "high", default: true })],
+})
+
+const refuse = () => errorResponse(409, "conflict", "host lacks repository acme/ariadne")
+const created = (row: unknown) => (_url: URL, request: Request) =>
+  request.method === "POST" ? jsonResponse(row, 201) : undefined
+
+function stubDaemon(answers: Record<string, unknown> = {}) {
+  return stubHosts(
+    {
+      local: {
+        "/v1/repositories": [REPO, aRepository({ id: "other", path: "/work/website" })],
+        "/v1/workflows": [WORKFLOW],
+        "/v1/models": [MODEL],
+        "/v1/skills": [aSkill({ name: "coding", seat: "task" })],
+        "/v1/acp-agents": [],
+        "/v1/goals": created(aGoal()),
+        "/v1/tasks": created(aTask({ goal_id: null })),
+        ...answers,
+      },
+    },
+    [LOCAL, BOX],
+  )
+}
+
+const posted = (seen: SeenRequest[]) => seen.filter((one) => one.method === "POST")
+const sent = (seen: SeenRequest[]) => JSON.parse(posted(seen)[0]?.body ?? "null")
+const settings = () =>
+  [...document.querySelectorAll('[data-slot="new-settings"] label')].map((one) => one.textContent)
+
+beforeEach(forgetChoices)
+
+it("has a switch of the three kinds, no title field, and the focus in the description", async () => {
+  stubDaemon()
+  openNewDialog()
+
+  const box = await dialog("goal")
+  const kinds = within(box).getByRole("tablist", { name: "What to start" })
+  expect(
+    within(kinds)
+      .getAllByRole("tab")
+      .map((tab) => tab.getAttribute("aria-label")),
+  ).toEqual(["Session", "Task", "Goal"])
+  expect(within(box).queryByRole("textbox", { name: "Title" })).toBeNull()
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(box).getByRole("textbox", { name: "Description" })),
+  )
+})
+
+it("shows the settings of each kind in its row", async () => {
+  stubDaemon()
+  openNewDialog({ kind: "session" })
+  await dialog("session")
+  expect(settings()).toEqual(["Repository", "Model", "Host"])
+
+  fireEvent.click(screen.getByRole("tab", { name: "Task" }))
+  await dialog("task")
+  expect(settings()).toEqual(["Repository", "Workflow", "Host"])
+
+  fireEvent.click(screen.getByRole("tab", { name: "Goal" }))
+  await dialog("goal")
+  expect(settings()).toEqual(["Repositories", "Workflow", "Model", "Host"])
+})
+
+it("staffs a task with no workflow with one agent, and one agent for each column of a workflow", async () => {
+  stubDaemon()
+  openNewDialog({ kind: "task" })
+
+  expect(await shown("combobox", "Workflow")).toContain("No workflow")
+  expect(await screen.findByRole("button", { name: "Agent runs on" })).toBeTruthy()
+  expect(screen.getAllByRole("button", { name: /runs on$/ })).toHaveLength(1)
+
+  await choose("Workflow", "build-test")
+  expect(await screen.findByRole("button", { name: "Build runs on" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Test runs on" })).toBeTruthy()
+  expect(screen.getAllByRole("button", { name: /runs on$/ })).toHaveLength(2)
+  expect(screen.getByText("Worked by the agent of Build.")).toBeTruthy()
+})
+
+it("creates a session as a task with no goal, no workflow and no skills", async () => {
+  const seen = stubDaemon()
+  openNewDialog({ kind: "session" })
+  await pickRepository(/^\/work\/ariadne/)
+  await pickModel(MODEL.id, "high")
+  describeWork("Look at the logs")
+  submit("session")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(posted(seen)[0]?.url.pathname).toBe("/v1/tasks")
+  expect(sent(seen)).toEqual({
+    description: "Look at the logs",
+    repo_id: REPO.id,
+    agents: [{ skills: [], model: MODEL.id, effort: "high" }],
+  })
+})
+
+it("creates a task with an agent for each column that has its own", async () => {
+  const seen = stubDaemon()
+  openNewDialog({ kind: "task" })
+  await pickRepository(/^\/work\/ariadne/)
+  await choose("Workflow", "build-test")
+  await pickModel(MODEL.id, "low", "Build runs on")
+  await pickModel(MODEL.id, undefined, "Test runs on")
+  describeWork("Fix the typo")
+  submit("task")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(sent(seen)).toEqual({
+    description: "Fix the typo",
+    repo_id: REPO.id,
+    workflow: "build-test",
+    agents: [
+      { step: "build", skills: ["coding"], model: MODEL.id, effort: "low" },
+      { step: "test", skills: ["testing"], model: MODEL.id },
+    ],
+  })
+})
+
+it("creates a goal with the first repository's default workflow, and no title", async () => {
+  const seen = stubDaemon()
+  openNewDialog({ kind: "goal" })
+  await pickRepository(/^\/work\/ariadne/)
+  await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("build-test"))
+  await pickModel(MODEL.id)
+  describeWork("Ship it")
+  submit("goal")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(posted(seen)[0]?.url.pathname).toBe("/v1/goals")
+  expect(sent(seen)).toEqual({
+    description: "Ship it",
+    model: MODEL.id,
+    repository_ids: [REPO.id],
+    workflow: "build-test",
+  })
+})
+
+it("names each required setting with no value, and creates nothing", async () => {
+  const seen = stubDaemon()
+  const user = userEvent.setup({ delay: null })
+  openNewDialog({ kind: "session" })
+  const create = await screen.findByRole("button", { name: "Create session" })
+  await screen.findByText("Write a description. Pick a repository. Choose a model.")
+  expect((create as HTMLButtonElement).disabled).toBe(true)
+
+  await user.type(screen.getByRole("textbox", { name: "Description" }), "Look")
+  await user.keyboard("{Meta>}{Enter}{/Meta}")
+  expect(screen.getByText("Pick a repository. Choose a model.")).toBeTruthy()
+
+  fireEvent.click(screen.getByRole("tab", { name: "Task" }))
+  await choose("Workflow", "build-test")
+  expect(await screen.findByText(/Choose a model for Build and Test\.$/)).toBeTruthy()
+  expect(posted(seen)).toEqual([])
+})
+
+it.each([
+  ["session", "/v1/tasks"],
+  ["goal", "/v1/goals"],
+] as const)("keeps a refused %s open with all its values", async (kind, path) => {
+  stubDaemon({
+    [path]: (_url: URL, one: Request) => (one.method === "POST" ? refuse() : undefined),
+  })
+  openNewDialog({ kind })
+  await pickRepository(/^\/work\/ariadne/)
+  await pickModel(MODEL.id, "high")
+  describeWork("Far work")
+  submit(kind)
+
+  expect(await screen.findByText(/host lacks repository acme\/ariadne/)).toBeTruthy()
+  const box = await dialog(kind)
+  expect(within(box).getByRole("textbox", { name: "Description" })).toHaveProperty(
+    "value",
+    "Far work",
+  )
+  expect(within(box).getByTitle("/work/ariadne")).toBeTruthy()
+  expect(await shown("button", "Model")).toContain("gpt-5.5 · high")
+  // The next edit takes the refusal down.
+  describeWork("Far work, again")
+  expect(screen.queryByText(/host lacks repository/)).toBeNull()
+})
+
+it("picks the kind with Cmd or Ctrl and a digit, from the description and from a picker", async () => {
+  stubDaemon()
+  const user = userEvent.setup({ delay: null })
+  openNewDialog({ kind: "goal" })
+  await dialog("goal")
+  await user.click(screen.getByRole("textbox", { name: "Description" }))
+  await user.keyboard("{Meta>}1{/Meta}")
+  await dialog("session")
+  await user.keyboard("{Control>}2{/Control}")
+  await dialog("task")
+
+  await user.click(await screen.findByRole("button", { name: "Agent runs on" }))
+  await user.click(await screen.findByRole("searchbox", { name: "Search models" }))
+  await user.keyboard("{Meta>}3{/Meta}")
+  await dialog("goal")
+})
+
+it("leaves the kind alone while it asks about a draft", async () => {
+  stubDaemon()
+  const user = userEvent.setup({ delay: null })
+  openNewDialog({ kind: "goal" })
+  await dialog("goal")
+  await user.type(screen.getByRole("textbox", { name: "Description" }), "Draft")
+  await user.keyboard("{Escape}")
+  await screen.findByRole("dialog", { name: "Discard changes?" })
+  await user.keyboard("{Meta>}1{/Meta}")
+  await user.click(screen.getByRole("button", { name: "Keep editing" }))
+  expect(await dialog("goal")).toBeTruthy()
+})
+
+it("creates with Cmd+Enter", async () => {
+  const seen = stubDaemon()
+  const user = userEvent.setup({ delay: null })
+  openNewDialog({ kind: "session" })
+  await pickRepository(/^\/work\/ariadne/)
+  await pickModel(MODEL.id)
+  await user.type(screen.getByRole("textbox", { name: "Description" }), "Go")
+  await user.keyboard("{Meta>}{Enter}{/Meta}")
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+})
+
+it("picks the one repository of a task by search", async () => {
+  stubDaemon()
+  const user = userEvent.setup({ delay: null })
+  openNewDialog({ kind: "task" })
+
+  const field = await screen.findByRole("combobox", { name: "Repository" })
+  expect(field.textContent).toContain("Select a repository…")
+  await user.click(field)
+  await user.type(await screen.findByPlaceholderText("Search repositories…"), "website")
+  expect(screen.queryByRole("option", { name: /^\/work\/ariadne/ })).toBeNull()
+  await user.click(screen.getByRole("option", { name: /^\/work\/website/ }))
+
+  // One pick closes the search and leaves the folder in the field.
+  expect(screen.queryByPlaceholderText("Search repositories…")).toBeNull()
+  expect(screen.getByTitle("/work/website").textContent).toBe("website")
+})
+
+it("says a list that did not load, and reads it again", async () => {
+  let answers = 0
+  stubDaemon({
+    "/v1/models": () =>
+      ++answers === 1 ? errorResponse(500, "boom", "no catalog") : jsonResponse([MODEL]),
+  })
+  openNewDialog({ kind: "session" })
+
+  expect(await screen.findByText(/no catalog/)).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /retry/i }))
+  await pickModel(MODEL.id)
+  expect(screen.queryByText(/no catalog/)).toBeNull()
+})

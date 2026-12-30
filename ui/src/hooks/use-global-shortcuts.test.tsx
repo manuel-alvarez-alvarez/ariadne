@@ -18,7 +18,7 @@ import { useGlobalShortcuts } from "./use-global-shortcuts"
 const handlers = {
   onOpenPalette: vi.fn(),
   onOpenSettings: vi.fn(),
-  onNewGoal: vi.fn(),
+  onNew: vi.fn(),
   onOpenShortcuts: vi.fn(),
   onNavigate: vi.fn(),
   onToggleSidebar: vi.fn(),

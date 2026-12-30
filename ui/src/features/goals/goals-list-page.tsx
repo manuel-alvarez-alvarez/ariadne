@@ -17,8 +17,8 @@ import {
   SearchIcon,
   TargetIcon,
 } from "lucide-react"
-import { useMemo, useState } from "react"
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
+import { useMemo } from "react"
+import { useSearchParams } from "react-router-dom"
 
 import { useHostLists } from "@/api"
 import { EmptyState } from "@/components/empty-state"
@@ -37,14 +37,14 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CreateStandaloneTaskDialog } from "@/features/tasks/create-standalone-task-dialog"
-import { NEW_GOAL_SHORTCUT } from "@/hooks/use-global-shortcuts"
+import type { NewKind } from "@/features/new/choices"
+import { useOpenNew } from "@/features/new/open-new-context"
+import { NEW_SHORTCUT } from "@/hooks/use-global-shortcuts"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { keySequenceLabel } from "@/lib/shortcuts"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { goalPanelTo, taskPanelFrom } from "@/routes/paths"
-import { CreateGoalDialog } from "./create-goal-dialog"
+import { useSettingsStore } from "@/stores/settings"
 import {
   DEFAULT_GOAL_STATUS_FILTER,
   NO_STATUS_FILTER,
@@ -61,6 +61,13 @@ import { useStatusFilter } from "./use-status-filter"
 
 const ACTIVE_FILTER = readStatusFilter(new URLSearchParams({ status: DEFAULT_GOAL_STATUS_FILTER }))
 const FINISHED_FILTER = GOAL_STATUSES.filter(isTerminalGoalStatus)
+
+/** The New menu: the kinds of the New dialog, in the order of its switch. */
+const NEW_ITEMS = [
+  { kind: "session", label: "Session", icon: TAB_ICONS.sessions },
+  { kind: "task", label: "Task", icon: ListPlusIcon },
+  { kind: "goal", label: "Goal", icon: TargetIcon },
+] as const satisfies readonly { kind: NewKind; label: string; icon: typeof TargetIcon }[]
 
 function sameFilter(a: StatusFilter, b: StatusFilter): boolean {
   return serializeStatusFilter(a) === serializeStatusFilter(b)
@@ -88,10 +95,9 @@ function emptyBoardCopy(filter: StatusFilter): { title: string; description: str
 export function GoalsListPage() {
   const [search, setSearch] = useSearchParams()
   const { statuses, filterBy } = useStatusFilter()
-  const [createOpen, setCreateOpen] = useState(false)
-  const [createTaskOpen, setCreateTaskOpen] = useState(false)
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const openNew = useOpenNew()
+  /** The kind `N` opens the New dialog on, whose item shows the chord. */
+  const lastKind = useSettingsStore((state) => state.lastNewKind)
   const query = search.get("q") ?? ""
   function setQuery(value: string) {
     const next = new URLSearchParams(search)
@@ -126,11 +132,6 @@ export function GoalsListPage() {
   const all = statuses.length === 0
   const finished = sameFilter(statuses, FINISHED_FILTER)
   const custom = !active && !all && !finished
-
-  /** The goal just created opens its own panel, on its host — no hunting for it on the board. */
-  function openGoal(goalId: string, host: string) {
-    setSearch(goalPanelTo(search, goalId, host).search)
-  }
 
   // The board owns the scrolling (its headers stick to it), so the screen is a
   // fixed-height column rather than a page that grows: `h-full` against the
@@ -210,20 +211,21 @@ export function GoalsListPage() {
                 <ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuItem
-                  aria-keyshortcuts={NEW_GOAL_SHORTCUT.key}
-                  onClick={() => setCreateOpen(true)}
-                >
-                  <TargetIcon />
-                  Goal
-                  <kbd aria-hidden className="ml-auto font-sans text-xs text-muted-foreground">
-                    {keySequenceLabel(NEW_GOAL_SHORTCUT)}
-                  </kbd>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setCreateTaskOpen(true)}>
-                  <ListPlusIcon />
-                  Task
-                </DropdownMenuItem>
+                {NEW_ITEMS.map(({ kind, label, icon: Icon }) => (
+                  <DropdownMenuItem
+                    key={kind}
+                    aria-keyshortcuts={kind === lastKind ? NEW_SHORTCUT.key : undefined}
+                    onClick={() => openNew({ kind })}
+                  >
+                    <Icon />
+                    {label}
+                    {kind === lastKind ? (
+                      <kbd aria-hidden className="ml-auto font-sans text-xs text-muted-foreground">
+                        {keySequenceLabel(NEW_SHORTCUT)}
+                      </kbd>
+                    ) : null}
+                  </DropdownMenuItem>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -292,7 +294,7 @@ export function GoalsListPage() {
               title={empty.title}
               description={empty.description}
               action={
-                <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+                <Button variant="outline" size="sm" onClick={() => openNew({ kind: "goal" })}>
                   <PlusIcon />
                   New goal
                 </Button>
@@ -300,21 +302,6 @@ export function GoalsListPage() {
             />
           ) : undefined
         }
-      />
-
-      <CreateStandaloneTaskDialog
-        open={createTaskOpen}
-        onOpenChange={setCreateTaskOpen}
-        onCreated={(task) => {
-          const target = taskPanelFrom(pathname, search, task.id)
-          void navigate(target, { replace: target.replace })
-        }}
-      />
-
-      <CreateGoalDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(goal) => openGoal(goal.id, goal.host)}
       />
     </div>
   )

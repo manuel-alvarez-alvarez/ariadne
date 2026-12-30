@@ -1,39 +1,39 @@
-import { z } from "zod"
-
-import type { AgentAssignment, CreateStandaloneTaskRequest, WorkflowStepDto } from "@/api"
-import { modelRefField } from "@/features/models/model-ref"
+import {
+  type AgentAssignment,
+  type CreateStandaloneTaskRequest,
+  LOCAL_HOST,
+  type WorkflowStepDto,
+} from "@/api"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
 import { isShared } from "./steps"
 
 /** The workflow field's value for a task that runs no workflow. */
 export const NO_WORKFLOW = "-"
 
-export const standaloneTaskSchema = z.object({
-  title: z.string().trim().min(1, "Give the task a title."),
-  description: z.string(),
-  repo_id: z.string().min(1, "Choose a repository."),
-  workflow: z.string(),
-  host: z.string(),
-  // One row per column of the workflow; one row with no `step` without one.
-  agents: z.array(
-    z.object({
-      step: z.string(),
-      skills: z.string(),
-      model: modelRefField(),
-      effort: z.string(),
-    }),
-  ),
-})
+/** One agent of the task: a column's, or the only one, whose `step` is empty. */
+interface StaffedAgent {
+  step: string
+  /** Comma-separated names. */
+  skills: string
+  model: string
+  effort: string
+}
 
-export type StandaloneTaskValues = z.infer<typeof standaloneTaskSchema>
+interface StandaloneTaskValues {
+  /** Left out, the daemon names the task from its description. */
+  title?: string
+  description: string
+  repo_id: string
+  workflow: string
+  host: string
+  agents: StaffedAgent[]
+}
 
 /**
  * The staffing rows of a workflow's columns, or the one row of no workflow. A
  * column with `session:` has no agent of its own, so it has no row.
  */
-export function staffingRows(
-  steps: readonly WorkflowStepDto[] | null,
-): StandaloneTaskValues["agents"] {
+export function staffingRows(steps: readonly WorkflowStepDto[] | null): StaffedAgent[] {
   if (steps === null) return [{ step: "", skills: "", model: "", effort: "" }]
   return steps
     .filter((step) => !isShared(step))
@@ -56,11 +56,11 @@ export function toCreateStandaloneTaskRequest(
     ...(agent.effort.trim() ? { effort: agent.effort.trim() } : {}),
   }))
   return {
-    title: values.title.trim(),
+    ...(values.title ? { title: values.title } : {}),
     description: values.description,
     repo_id: values.repo_id,
     ...(workflow ? { workflow } : {}),
     agents,
-    ...(values.host && values.host !== "local" ? { host: values.host } : {}),
+    ...(values.host && values.host !== LOCAL_HOST ? { host: values.host } : {}),
   }
 }

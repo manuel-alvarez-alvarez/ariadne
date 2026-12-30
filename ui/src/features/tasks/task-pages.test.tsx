@@ -447,7 +447,6 @@ it("reads one page for the palette, and every page once a search is typed, past 
       open
       onOpenChange={nothing}
       onOpenSettings={nothing}
-      onNewGoal={nothing}
       onOpenLogs={nothing}
       onOpenShortcuts={nothing}
       onToggleSidebar={nothing}

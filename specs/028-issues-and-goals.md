@@ -1,7 +1,7 @@
 ---
 id: issues-and-goals
 status: current
-updated: 2026-12-02
+updated: 2026-12-30
 areas: [api, daemon, store, cli, ui, prompts]
 commits: []
 tests:
@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-cli/src/commands/issue.rs
   - crates/ariadne-cli/src/cli/tests.rs
   - ui/src/features/issues/issues-page.test.tsx
+  - ui/src/features/new/last-choices.test.tsx
   - ui/src/features/forge/forge-tables.browser.test.tsx
   - crates/ariadne-daemon/tests/it/pull_requests.rs
   - ui/src/events/dispatch.test.ts
@@ -39,7 +40,7 @@ The CLI and desktop conventions are in 014 and 015.
    - Below 60rem of table, a row folds into lines: the issue across the row, then the labels, then the assignees with the age and row menu at the end of the line. A row with no label takes no line for it. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
 7. Each repository fetch (026 rule 6) reads the open issues too, and publishes `issues_changed` with the repository id where they moved since that fetch worker's last read (012). A webhook delivery of an issue event wakes that fetch (027). The desktop reads that repository's issue lists again on the event, both assignment filters; the issues of other repositories stay.
 8. A text box narrows the Issues tab to the words of the number, title, body, labels or assignees, kept in the URL. `issues_changed` reads them again on its own. Refresh, offered only while a repository in view polls or its webhook is down (026), reads the issues from the forge again.
-9. Create goal in an issue’s row menu opens the existing dialog with its title, body, issue URL, and repository. The description ends with a blank line and `Issue: <url>`. The goal panel links to the issue.
+9. Create goal in an issue’s row menu opens the New dialog on Goal (015 rules 146 and 148) with the issue's body, repository and host. The description ends with a blank line and `Issue: <url>`. The dialog shows no title field; the create sends the issue's title and URL. The model and its effort come from the choices of the last goal, where the host of the issue has them. The goal panel links to the issue.
 
 ## Acceptance criteria
 
@@ -49,6 +50,7 @@ The CLI and desktop conventions are in 014 and 015.
 - The CLI issue list selects the repository and assignment filter (`issue.rs::issue_ls_uses_the_repository_and_assignment_filter`).
 - The CLI accepts issue creation and issue listing flags (`cli/tests.rs::an_issue_can_supply_the_goal_title_and_repository`).
 - The Issues screen lists an issue with its facts in the order of rule 6 and opens a filled goal dialog (`issues-page.test.tsx::lists forge issues with their facts and fills the goal dialog from a chosen issue`).
+- A goal from an issue takes only the model from the saved choices and sends the issue's title and URL (`last-choices.test.tsx::fills a goal from an issue, with the saved model alone, and sends its title and URL`, `::leaves the model of an issue's goal empty where its host does not have the saved one`).
 - In Chromium and WebKit, a wide issue row lays its columns left to right in that order with nothing scrolled and every part inside its cell, and at the narrowest Forge width, in the light and the dark theme, it folds into its lines with no cell outside its row, a login with no break in it and a long host name included; the keyboard meets its controls in the order it reads (`forge-tables.browser.test.tsx::lays a wide issue row in one order of columns, with nothing scrolled`, `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`, `::folds each issue row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`).
 - Both Forge tables share one type scale and one inset (`forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`).
 - It asks for the issues assigned to me first, and for every open one once the switch is off, and Refresh reads them again (`issues-page.test.tsx::asks for issues assigned to me first, and for every open one once the switch is off`).
@@ -61,5 +63,5 @@ The CLI and desktop conventions are in 014 and 015.
 `crates/ariadne-daemon/src/forge/`, `crates/ariadne-daemon/src/http/issues.rs`,
 `crates/ariadne-api/src/issues.rs`, `crates/ariadne-store/migrations/0001_init.sql`,
 `crates/ariadne-cli/src/commands/issue.rs`, `crates/ariadne-daemon/src/forge/poll.rs`,
-`ui/src/features/issues/issues-page.tsx`, `ui/src/features/forge/forge-table.tsx`,
+`ui/src/features/issues/issues-page.tsx`, `ui/src/features/new/`, `ui/src/features/forge/forge-table.tsx`,
 `ui/src/events/dispatch.ts`.

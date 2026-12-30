@@ -17,6 +17,7 @@ import type { IssueDto, PullRequestDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { IssuesPage } from "@/features/issues/issues-page"
+import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { daemonFetch } from "@/test/browser-setup"
 import { aForge, aRepository } from "@/test/fixtures"
@@ -130,7 +131,13 @@ async function mount(
           initialEntries={[tab === "pulls" ? "/forge/pull-requests" : "/forge/issues?assigned=all"]}
         >
           <div data-testid="overview" className="bg-background" style={{ width: `${width}px` }}>
-            {tab === "pulls" ? <PullRequestsPage /> : <IssuesPage />}
+            {tab === "pulls" ? (
+              <PullRequestsPage />
+            ) : (
+              <NewDialogProvider>
+                <IssuesPage />
+              </NewDialogProvider>
+            )}
             <PanelLocation />
             {panels ? <DetailPanels /> : null}
           </div>

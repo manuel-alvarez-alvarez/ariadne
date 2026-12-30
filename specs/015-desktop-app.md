@@ -822,7 +822,8 @@ Out: the daemon endpoints themselves (012).
     held ⌘ chords (⌘K, ⌘,) are not: they fire from a field or a session's
     console too, the same as every browser's own ⌘K, but neither fires
     while a dialog or a menu is up. A focused trigger for a closed row menu
-    passes these chords to the window.
+    passes these chords to the window. `n` opens the New dialog (rule 146), which
+    binds ⌘1, ⌘2 and ⌘3 of its own while it is the top dialog.
 30. The agents screen has one tab per agent of the selected hosts, named by its
     agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents` reports
     on any of them, the configs first in the daemons' order. 043 rule 50 says
@@ -1381,16 +1382,17 @@ Out: the daemon endpoints themselves (012).
     picker, and sends `agents`, seat `agent` and the column's `step` each, on
     create and on edit, where an edit replaces the whole list; a goal with no
     steps gets no staffing row at all.
-The goal and task forms start with title and Markdown description. They place host,
-repositories, workflow, agent settings, and dependencies in that order where applicable.
+The task form starts with title and Markdown description. It places repository,
+agent settings, and dependencies in that order where applicable. Rule 146 gives the
+order of the New dialog.
 The repository picker searches paths. Goals retain pick order; a new task picks one
 repository, and an edited task shows its assigned repository without allowing changes.
 Required model pickers name the agent that needs a model and prevent submission until
 all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows the sole repository and names agents that need models`,
 `::selects one repository and closes the search`).
 
-42. The goal dialog has a workflow picker over the catalog, defaulted to the
-    first picked repository's `default_workflow`, and sends `workflow` in
+42. The New dialog on Goal has a workflow picker over the catalog, defaulted to
+    the first picked repository's `default_workflow`, and sends `workflow` in
     place of a landing, or nothing where none is picked; it has no landing
     select. The repository dialog requires a default workflow — refusing to
     register or save without one picked — and has no default landing select.
@@ -1812,23 +1814,19 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     and `None` (rule 143), a board with no task to show says the same while the
     read of a host failed or is pending. The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
-    goal lives on one host. The goal dialog has no host select: its model
-    picker (rule 14) has the host column while a named host is listed, and
-    stays the last field. The picker opens on the picked host when the app can
-    reach it, else on `local`. Its repositories, workflows and models read that
-    host. A host change in the picker reloads them for the new host, keeps the
-    picked repositories and clears the workflow (rule 79). The dialog shows no sync warning
-    (rule 79). Tests in
-    `ui/src/features/goals/create-goal-hosts.test.tsx`: “defaults the goal dialog to the
-    picked host, and reads that host only”, “reloads the lists of the new host
-    when the goal dialog's host changes”, “keeps the
-    picked repository when the host changes, and creates on the new host's
-    checkout of it”, “clears the model and the effort when the goal dialog's host
-    changes”, “sends no effort for a model picked again after the goal dialog's host changes”, “shows no sync warning for a picked host whose sync is
-    failed, and creates”, “opens the goal dialog on local under All”; and in
-    `ui/src/features/unreachable-hosts.test.tsx`: “opens the goal dialog on
-    local when the picked host cannot be reached”, “lists an unreachable host
-    in the goal dialog's model picker as a disabled row with its reason”.
+    goal lives on one host. The New dialog on Goal (rule 146) reads the
+    repositories, workflows and models of its host, and rule 148 says which host
+    it opens on. A host change reloads them for the new host, keeps the picked
+    repositories and clears the workflow (rule 79). The dialog shows no sync
+    warning (rule 79). The host list of a goal shows an unreachable host as a
+    disabled row with its reason. That of a session or a task shows the ready
+    hosts alone (rule 87). Tests in `ui/src/features/new/new-dialog-hosts.test.tsx`:
+    “opens a goal on the header's pick, and reads that host only”, “opens on
+    local under All”, “opens a %s on local where the picked host cannot be
+    reached”, “lists an unreachable host for a goal as a disabled row with its
+    reason”, “offers the ready hosts alone to a task”, “clears the model and the
+    effort when the host changes, in each agent row”, “creates on a picked host
+    whose sync failed, with no warning”.
 59. The attention strip, its count in the shell and in the window title, and its
     toasts read every reachable host for each host pick, and merge their items.
     Each row names its host whenever a named host is listed, under any pick;
@@ -1901,7 +1899,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     carries its host, names it whenever a named host is listed, under any pick
     (not rule 74's no-host row under one pick), and opens on it. "Open console" and "Open web console"
     act on the open goal, task or session. "Open console" calls the desktop app's `open_console`
-    with `host` set to NAME, or null for `local`. "New task" is
+    with `host` set to NAME, or null for `local`. "New task in this goal" is
     offered for the open goal, read on the host of its `?host=` under any pick.
 65. The skills, workflows, learned permissions, AI permission, agents and
     repositories screens write `local`, and the host picker does not change
@@ -1988,9 +1986,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
       them. Under rule 74 it names each host that lists it. Create goal opens
-      the goal dialog on the picked host if that host has the repository, else
-      on `local`, else on the first host that has it. The dialog has the
-      repository of that host selected.
+      the New dialog on Goal, on the picked host if that host has the repository,
+      else on `local`, else on the first host that has it. The dialog has the
+      repository of that host selected (rule 148).
     - With one selected host, each host's rows show as they come.
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
@@ -2008,7 +2006,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     “shows one row for an issue two hosts list, with its newest facts” proves
     the issue match;
     “opens Create goal under the pick %j on a host with the repository” proves
-    the goal dialog host and repository.
+    the host and the repository of the New dialog.
     `pull-requests-page.test.tsx` and `issues-page.test.tsx` prove one host.
     A pull request panel opens from the `?pr=` and `?host=` of its row's host.
     It shows the work of every host by rule 76.
@@ -2051,7 +2049,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     the host that keeps, with its repository id” and “links the task that
     keeps the request on the host of the task” in `hosts.test.tsx` for the
     hidden starts. `pull-request-panel.test.tsx` proves local starts.
-    Rule 69 gives the host of a goal dialog filled from an issue.
+    Rule 69 gives the host of a goal that starts from an issue.
 71. The daemon logs drawer has a host select, shown only with a named host. It
     lists the hosts of the picker, and a host the app cannot reach is a disabled
     option with its reason. It defaults to the picked host when the app can
@@ -2162,7 +2160,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     and keeps the other hosts' work”. `pull-request-panel.test.tsx` proves the
     panel with `local` alone.
 
-79. The goal dialog sends only what the chosen host has, and says where the
+79. The New dialog on Goal sends only what the chosen host has, and says where the
     new goal is. A change of host clears the workflow, the model and the
     effort. It keeps the picked repositories: each becomes the new host's
     checkout of the same forge repository, matched as 037 rule 26 matches. One
@@ -2175,9 +2173,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     whatever its sync state, and the goal can be created. The toast after a create on a named host names the host. When the
     pick leaves the new goal's host out, the toast has a "Show all hosts"
     action that sets the pick to All hosts.
-    A goal created from the board opens its own panel there. It replaces the
-    panel that was open, with its tab and its session, and keeps the board's
-    filters.
+    Rule 147 says what opens after the create.
 
 ### Connection recovery
 
@@ -2193,7 +2189,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
       board's table and warnings, the agents screen's ACP status, Hosts column, tooltip and flags
-      dialog, the models table, a repository's checkouts, the goal dialog, the
+      dialog, the models table, a repository's checkouts, the New dialog, the
       AI card, the logs drawer's and the Permissions screen's unreachable host
       messages and the review and babysit dialogs' host select. `hostTitle`
       and `RefreshWarning` take the host as a `HostLabel`. Only a key, an id,
@@ -2242,28 +2238,28 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     dialog do not change. A far task with no goal is on the board once: where
     the board reads its source host and its worker host, it shows the
     source's row and not the worker's copy.
-85. The board header has one "New" button with a menu of two items. "Goal"
-    opens the goal dialog and shows the `N` hint. "Task" opens the task dialog
-    for a task with no goal. The command palette has a "New task" entry, which
-    opens the same task dialog. Where a goal is open, the goal's own "New
-    task" keeps its name and the palette's entry for a task with no goal is
-    "Add a task outside any goal".
-86. The dialog for a task with no goal asks for a repository, and refuses to
-    create the task without one. Its repository field is the searchable field
-    of the goal dialog, with one pick, which closes the search. Its workflow picker starts on "No workflow",
-    its first entry. With a workflow it shows one staffing row for each column
-    of that workflow. With "No workflow" it shows one staffing row with no
-    column, and sends one agent with no `step` and no `workflow`. It has no
-    `depends_on` field.
-87. The dialog's host picker lists the `ready` hosts and starts on `local`, this
-    machine. It sits directly above the staffing rows. Each row's model picker
-    offers the models of the picked host (its `GET /v1/models`), and a host
-    change clears the picked model and effort of every row. The repositories
-    and workflows stay `local`'s, so a host change keeps the picked repository
-    and workflow. The daemon refuses a host with no checkout of the repository
-    before it creates the task (037 rule 95). The dialog posts to `POST /v1/tasks` of the
-    settings daemon, with `host` only for a host other than `local`, and shows
-    the daemon's reason where the daemon refuses the host.
+85. The board header has one "New" button with a menu of three items: Session,
+    Task and Goal. Each one opens the New dialog (rule 146) on its kind, and the
+    kind of the last create shows the `N` hint. The command palette has "New
+    session", "New task" and "New goal", which do the same. Where a goal is
+    open, the palette also offers "New task in this goal", the task form of
+    that goal.
+86. A task with no goal takes one repository, and the New dialog refuses to
+    create the task without one. Its repository field searches, and a pick
+    closes the search. Its workflow picker starts on "No workflow", its first
+    entry. With a workflow it shows one agent row for each column of that
+    workflow. With "No workflow" it shows one agent row with no column, and
+    sends one agent with no `step` and no `workflow`. It has no `depends_on`
+    field. A session is the same request with no workflow and the default skills.
+87. The host list of a session and of a task holds the `ready` hosts. Each agent
+    row's model picker offers the models of the picked host (its `GET
+    /v1/models`), and a host change clears the picked model and effort of every
+    row. The repositories and workflows stay `local`'s, so a host change keeps
+    the picked repository and workflow. The daemon refuses a host with no
+    checkout of the repository before it creates the task (037 rule 95). The
+    dialog posts to `POST /v1/tasks` of the settings daemon, with `host` only
+    for a host other than `local`, and shows the daemon's reason where the
+    daemon refuses the host.
 88. The panel of a task with no goal has no goal breadcrumb and reads no goal.
     It shows the task's own `steps`, or no columns for a task with no workflow.
 
@@ -3426,9 +3422,8 @@ content blocks that are not text.
       reason, for example "Held: memory 92 %".
     - The header host picker shows each host's pressure dot, one dot in the
       colour of the worst level, and a summary line under its name, for
-      example "CPU 40% · Mem 72% · Disk 120 GB free". The host column of the
-      goal dialog's model picker and the host select of the dialog for a
-      task with no goal (rule 87) show the same dot and line. A host with no
+      example "CPU 40% · Mem 72% · Disk 120 GB free". The host list of the
+      New dialog (rule 146) shows the same dot and line. A host with no
       stats shows neither. In the select, the line shows in the list and not
       in the trigger.
     - A held host stays selectable in each of them. Its row shows the note
@@ -3446,8 +3441,7 @@ content blocks that are not text.
     `::repaints the meters and the Held badge from host_updated, with no new read`,
     `::draws one pressure dot of the worst level and the summary line of each host in the header picker`,
     `::keeps a held host selectable in the header picker, with the note that new work waits`,
-    `ui/src/features/goals/create-goal-hosts.test.tsx::shows each host of the goal dialog's host column with its dot and summary line, and keeps a held host selectable`,
-    `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::shows the dot and summary line of each host in the host select, and a held host stays selectable with its note`,
+    `ui/src/features/new/new-dialog-hosts.test.tsx::shows the load of each host in the list, and keeps a held host selectable`,
     `ui/src/features/tasks/task-card.test.tsx::shows why a task waits on a held host, in the daemon's words`,
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
@@ -3568,7 +3562,7 @@ content blocks that are not text.
      with an empty `stacked_on` shows no badge, and a `task_updated` event
      that empties it takes the badge away without a reload.
 131. Shared columns. A workflow column with `session:` has no agent of its
-     own. The task form and the standalone task form show no model, effort or
+     own. The task form and the New dialog show no model, effort or
      skills input for it, and its row says "Worked by the agent of <title>",
      with the title of the column it names. The forms send no agent for it.
      The task panel's step track and the board card's step dots show, on that
@@ -3773,7 +3767,7 @@ content blocks that are not text.
       Pull requests open their panel from the row or the first menu item,
       **Open**. Closing a panel opened from the menu returns focus to the
       trigger. The first menu opening loads the request's actions. The Issues
-      menu offers **Create goal** with the existing issue prefill. Rows already
+      menu offers **Create goal**, which opens the New dialog on the issue (rule 148). Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
     - Hosts and gateway models scroll sideways with the menu
@@ -3992,7 +3986,95 @@ content blocks that are not text.
      - Each row shows one time in the list: under its original task, or at its
        own place, and never at both.
 
+146. The New dialog starts a session, a task or a goal. One dialog serves the
+     three, and the shell mounts it over any screen.
+     - A switch at its top has Session, Task and Goal. While the dialog is on
+       top, ⌘1, ⌘2 and ⌘3 (Ctrl elsewhere) pick them, from a field too.
+       ⌘Enter creates.
+     - `N` opens it on the kind of the last create, and on Goal before the
+       first one. An entry that names a kind opens it on that kind (rule 85).
+     - The dialog has no title field. It opens with the focus in the
+       description, and the daemon names the work (012).
+     - One compact row under the description holds the settings. Session has
+       repository, model with effort, and host. Goal has repositories,
+       workflow, model with effort, and host. Task has repository, workflow and
+       host, with its agent rows under them (rule 86).
+     - A required setting with no value is named under the form, and stops the
+       create. A create that the daemon refuses keeps the dialog open with all
+       its values and the reason.
+     - No setting is cut off at the narrowest window of the app, 900 by 600
+       pixels. The effort of a model shows whole where its name does not.
+147. After a create, a task opens its panel over the screen. A session opens its
+     console, and a goal the console of its orchestrator, on the host of each.
+     - A starting state stands until the agent runs. It says why where the
+       daemon has recorded a reason or the host is held. The user can leave it,
+       and then nothing opens by itself, or open the task or goal at once.
+     - The task or goal opens with its reason, in a warning that stays, when the
+       task fails or is cancelled, or when the daemon gives up on the
+       orchestrator. An orchestrator that the daemon starts again is waited for.
+     - The wait ends after one minute. A session that is still starting then
+       opens its console. Else the task or goal opens with its reason.
+148. The New dialog opens on the choices of the last create of its kind.
+     - Session, Task and Goal each keep their own repositories, workflow, host,
+       and models with their efforts. Task keeps its agent rows for each
+       workflow. `ariadne.settings` holds them, so they survive a restart. The
+       app saves them only after a create succeeds.
+     - Each value is the user's own edit, else the saved choice, else the
+       default. A saved choice counts only while the lists of its host have it
+       and it is turned on. Else the setting is empty or on its default, and the
+       saved choice never reaches a create. After the user changes the host of a
+       goal, the saved repositories on screen count as picks, and the saved
+       workflow does not fill the field (rule 79).
+     - The dialog opens on the host of the header's pick. Under All it opens on
+       the saved host, else on `local`. An unreachable host gives way to
+       `local`. A saved model of another host is not used.
+     - From an issue, the dialog takes the description, repository and host of
+       the issue, and sends its title and URL. It takes only the model and its
+       effort from the saved choices, where the host has them.
+     - A change of kind keeps the description and each edit that the new kind
+       also uses. The saved choices of the new kind fill the other settings.
+       Skills are a setting of Task alone: a session never takes them.
+     - A filled setting is no edit. A dialog with no edit closes with no
+       question.
+
 ## Acceptance criteria
+
+- Rule 146: `ui/src/features/new/new-dialog.test.tsx::has a switch of the three kinds, no title field, and the focus in the description`,
+  `::shows the settings of each kind in its row`,
+  `::names each required setting with no value, and creates nothing`,
+  `::picks the kind with Cmd or Ctrl and a digit, from the description and from a picker`,
+  `::leaves the kind alone while it asks about a draft`,
+  `::creates with Cmd+Enter`,
+  `::says a list that did not load, and reads it again`,
+  `::keeps a refused %s open with all its values`,
+  `ui/src/components/app-shell.test.tsx::opens the New dialog on N, on Goal at first and then on the kind of the last create`,
+  and, in Chromium and WebKit, `ui/src/features/new/new-dialog.browser.test.tsx::shows every setting of a %s whole at the narrowest window`,
+  `::shows the effort of a long model whole, and reaches the last agent row by scrolling`,
+  `::opens with the keyboard in the description, and changes kind with its chord`.
+- Rule 147: `ui/src/features/new/starting.test.tsx::opens the panel of a created task over the screen`,
+  `::shows a starting state until the agent of a session is up, then opens its console`,
+  `::opens the console of a goal's orchestrator on the goal's host`,
+  `::shows the task with its reason when the start of a session fails`,
+  `::waits through an orchestrator the daemon starts again, and shows the goal once it gives up`,
+  `::waits for the recorded reason of an orchestrator that is flagged before its item is read`,
+  `::ends the wait after one minute with %s, and shows the goal with its reason`,
+  `::opens nothing by itself once the user leaves the wait`,
+  `::opens the task at once where the user asks for it`.
+- Rule 148: `ui/src/features/new/last-choices.test.tsx::opens on Goal at first, then on the kind of the last create, with its choices`,
+  `::keeps the choices in the app's settings across a restart`,
+  `::saves nothing of a create the daemon refuses`,
+  `::remembers the agent rows of a task for each workflow`,
+  `::drops %s, and does not create with it`,
+  `::drops a saved model that is turned off, and an effort its model no longer has`,
+  `::puts a saved workflow that is gone back on its default, and a saved skill that is gone on the column's`,
+  `::opens on the saved host under All, and on the header's pick where there is one`,
+  `::fills a goal from an issue, with the saved model alone, and sends its title and URL`,
+  `::leaves the model of an issue's goal empty where its host does not have the saved one`,
+  `::keeps the description and the changed settings through a change of kind, and fills the others`,
+  `::keeps the skills of a task's agent out of a session, and shows them again on Task`,
+  `::keeps a changed model on its own host through a change of kind`,
+  `::does not take No workflow of a task for a goal's own choice`,
+  `::closes an untouched dialog with no question, and asks about a changed setting`.
 
 - Rule 145, in `ui/src/features/goals/goal-board-pairs.test.tsx`:
   `shows the review, then the babysit, directly under their original task in its goal, with Tree %s`,
@@ -4202,7 +4284,7 @@ content blocks that are not text.
   `::marks the control of a failed explanation of an earlier head, and keeps its reason`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
-  `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
+  `ui/src/features/new/new-dialog.test.tsx::creates a task with an agent for each column that has its own`,
   `ui/src/features/tasks/workflow-steps.test.tsx::shows the shared agent and its session on a column that names another column's session`.
 - Rule 130: `ui/src/features/tasks/task-card.test.tsx::shows a Stacked on badge with the upstream title`,
   `::shows the first upstream title and a count of the others, with the full list as its name`,
@@ -4317,8 +4399,8 @@ content blocks that are not text.
   (`ui/src/features/goals/goal-board.test.tsx::adds a goal-less task's row when its task_created event arrives`; `::moves a task's row into its goal when its task_updated event arrives`).
 - The board shows goal-less rows with no goal, keeps them when the goals request fails, and shows the empty state alone with no goal and no task
   (`ui/src/features/goals/goals-list-page.test.tsx::shows the rows of goal-less tasks on a board with no goals at all`; `::keeps the rows of goal-less tasks when the goals request fails`; `::shows only the empty state on a board with no goals and no tasks`; `ui/src/features/goals/goal-board.test.tsx::shows only the empty state when the board has no goal and no task`).
-- The header has one New menu: Goal opens the goal dialog and shows the `N` hint, and Task opens the goal-less task dialog
-  (`ui/src/features/goals/goals-list-page.test.tsx::offers one New menu: Goal opens the goal dialog with its N hint, Task the goal-less task dialog`; `::opens the goal-less task dialog from the Task item of the New menu`).
+- The header has one New menu with the three kinds, and the kind of the last create shows the `N` hint
+  (`ui/src/features/goals/goals-list-page.test.tsx::shows the N chord on the kind of the last create in the New menu`).
 - The task lists come in pages of short rows (rule 57b): the first screen with
   1,200 tasks on each host reads one page of each list
   (`ui/src/features/tasks/task-pages.test.tsx::reads one page of each host's tasks for the first screen, with 1,200 tasks on each`),
@@ -4360,18 +4442,21 @@ content blocks that are not text.
   `::names a session of a task that no loaded page has by the title of its own row`,
   `::keeps the title of a session row through an event, which has none`,
   `::names the task of a sessions filter from the single task route`).
-- The palette offers New task for a task with no goal, and a distinct entry beside a goal's own
-  (`ui/src/features/command-palette/command-palette.test.tsx::offers a task with no goal over a screen with no goal open, and opens its dialog`; `::offers the goal-less task beside the goal's own when a goal is open`).
-- The dialog offers "No workflow" first with one row and no column, one row per column with a workflow, no dependency field, and the ready hosts starting on this machine
-  (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::offers No workflow first, and one staffing row with no column under it`; `::staffs one row for each column of the picked workflow`; `::has no dependency field`; `::offers the ready hosts, starting on this machine`; `::shows the host picker directly above the staffing rows`; `::offers the models of the picked host in each staffing row`; `::clears the picked model and effort of each row when the host changes`).
+- The palette opens the New dialog on each kind, and has an entry of its own for a task in the open goal
+  (`ui/src/features/command-palette/command-palette.test.tsx::opens the New dialog on its kind from %s, over an open goal too`).
+- The New dialog staffs a task with no workflow with one agent and no column, and a workflow with one agent per column
+  (`ui/src/features/new/new-dialog.test.tsx::staffs a task with no workflow with one agent, and one agent for each column of a workflow`),
+  offers the ready hosts (`ui/src/features/new/new-dialog-hosts.test.tsx::offers the ready hosts alone to a task`),
+  and clears each model with a host change (`::clears the model and the effort when the host changes, in each agent row`).
 - A host change keeps the picked repository (rule 87)
-  (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::keeps the picked repository when the host changes`),
+  (`ui/src/features/new/new-dialog-hosts.test.tsx::runs a task of local's repository on the picked host`),
   and the daemon refuses a host that lacks it, with no task created
   (`far_tasks/source_references.rs::a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository`).
-- The dialog picks its repository by search in the goal dialog's field
-  (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::picks the repository by search in the field the goal dialog uses`).
-- The dialog posts the repository, the one agent and no workflow, and refuses a missing repository
-  (`ui/src/features/tasks/create-standalone-task-dialog.test.tsx::creates the task in the repository with no workflow, on this machine`; `::asks for a repository before it creates anything`; `::shows the daemon's reason when it refuses the host`).
+- The dialog picks its repository by search
+  (`ui/src/features/new/new-dialog.test.tsx::picks the one repository of a task by search`).
+- A session is a task with the repository, one agent, no workflow and no goal
+  (`ui/src/features/new/new-dialog.test.tsx::creates a session as a task with no goal, no workflow and no skills`),
+  and the dialog shows the reason of a refused host (`ui/src/features/new/new-dialog-hosts.test.tsx::shows the daemon's reason when it refuses the host of a task`).
 - The panel of a goal-less task has no goal breadcrumb or goal query, and no columns without a workflow
   (`ui/src/features/tasks/task-panel.test.tsx::draws a goal-less task by its own columns and reads no goal`; `::shows no columns for a goal-less task with no workflow`).
 
@@ -4533,11 +4618,11 @@ content blocks that are not text.
   (`ui/src/features/agents/agents-hosts.test.tsx::makes one tab and one row of an agent and a model two hosts share, with no switcher chips`,
   `::reads local beside the picked host, and shows local's rank and switch`,
   `::shows only local when a named host goes down`).
-- The palette rows name their host (rule 64), and "New task" reads the open
+- The palette rows name their host (rule 64), and "New task in this goal" reads the open
   goal on its host
   (`ui/src/features/command-palette/hosts.test.tsx::names local on a local row under All`,
   `::names the host of every row under one picked host`,
-  `::offers New task for the open goal on its own host under another pick`).
+  `::offers a new task in the open goal on its own host under another pick`).
 - The palette searches every reachable host, opens a row on its host and
   opens the console with its host
   (`ui/src/features/command-palette/hosts.test.tsx::lists the tasks of every selected host, and opens a row on its own host`,
@@ -4791,13 +4876,14 @@ content blocks that are not text.
   the test removes its browser environment
   (`ui/src/features/goals/attention-alerts.test.tsx::raises one toast for an agent that gets stuck on another screen`).
 - Unused declared dependencies, exports only tests import, and orphan source files fail `npm run check:unused`.
-- The goal dialog offers a workflow picker and no landing select
-  (`ui/src/features/goals/create-goal-dialog.test.tsx::offers a workflow and no landing`),
+- The New dialog on Goal offers a workflow picker and no landing select
+  (`ui/src/features/new/new-dialog.test.tsx::shows the settings of each kind in its row`,
+  `::creates a goal with the first repository's default workflow, and no title`),
   and the task form renders one staffing row per workflow column, with none
   for a goal with no workflow
   (`ui/src/features/tasks/task-form-dialog.test.tsx::renders one staffing row for each workflow column`).
 - A model reference is refused unless it has text on both sides of exactly
-  one colon, which is what the goal dialog's and the task form's own model
+  one colon, which is what the New dialog's and the task form's own model
   fields both reuse
   (`ui/src/features/models/model-ref.test.ts::refuses an empty model`,
   `::refuses one half on its own by showing where the other goes`,
@@ -4839,10 +4925,10 @@ content blocks that are not text.
   `::moves across the columns with the arrow keys`,
   `::closes on Escape, and leaves the form dialog open`).
 - Every form that pins a model picks it through this picker: the task form,
-  the goal dialog, the switch dialog, and the review and
+  the New dialog, the switch dialog, and the review and
   babysit dialogs
   (`ui/src/features/tasks/task-form-dialog.test.tsx::pins a column's model and effort through the three-column picker`,
-  `ui/src/features/issues/issues-page.test.tsx::submits a goal dialog opened from an issue with the issue's data and the model picked`,
+  `ui/src/features/new/new-dialog.test.tsx::creates a goal with the first repository's default workflow, and no title`,
   `ui/src/features/sessions/session-actions.test.tsx::opens the switch dialog, posts its pin, and follows a successor`,
   `ui/src/features/pull-requests/pull-request-panel.test.tsx::starts and stops a review of a Dependabot request without a review assignment`,
   `::starts and stops babysitting a Dependabot request without a review assignment`).
@@ -5620,8 +5706,8 @@ content blocks that are not text.
   `::reads only the picked host, and names no host on its goals or tasks`,
   `::opens a goal's panel on the host its link names`,
   `::shows a question a remote host's stream delivers, and answers it on that host`,
-  `ui/src/features/goals/create-goal-hosts.test.tsx::defaults the goal dialog to the picked host, and reads that host only`,
-  `::opens the goal dialog on local under All`).
+  `ui/src/features/new/new-dialog-hosts.test.tsx::opens a goal on the header's pick, and reads that host only`,
+  `::opens on local under All`).
 
 - The screens that write `local` say so and show no host sync
   (`ui/src/components/local-note.test.tsx::says it shows and writes local, and shows no sync of the named hosts`);
@@ -5641,10 +5727,10 @@ content blocks that are not text.
   `::names the failed host beside a host that answered with no agents`,
   `::names every host whose agents failed, each with a retry, when none answered`).
 - A host the app cannot reach is named, with its reason, in each dialog, card
-  and error state (rule 75): the goal dialog's default and disabled option
-  (`ui/src/features/unreachable-hosts.test.tsx::opens the goal dialog on local when the picked host cannot be reached`,
-  `::lists an unreachable host in the goal dialog as a disabled option with its reason`);
-  the AI tab (`::shows the reason of an unreachable host on the AI tab, with no skeleton`);
+  and error state (rule 75): the default and the disabled row of the New dialog
+  (`ui/src/features/new/new-dialog-hosts.test.tsx::opens a %s on local where the picked host cannot be reached`,
+  `::lists an unreachable host for a goal as a disabled row with its reason`);
+  the AI tab (`ui/src/features/unreachable-hosts.test.tsx::shows the reason of an unreachable host on the AI tab, with no skeleton`);
   an error of a named host and the hint for `local` alone
   (`::shows an error state, with the host's reason and no URL hint, when a named host's goals fail`,
   `::shows the daemon hint only for local, on a table of a named host`);
@@ -5677,18 +5763,19 @@ content blocks that are not text.
   `::keeps the header's host when it drops and returns, says why, and neither switches the iframe nor reloads it`); the iframe's datasources point at
   `/v1/hosts/{host}/` (`ui/dashboard/src/datasource-api.test.ts::points both datasources at the named host, or at all of them`,
   `ui/dashboard/src/page-params.test.ts::reads the daemon, the dashboard and the theme off the query string`).
-- The goal dialog follows rule 79
-  (`ui/src/features/goals/create-goal-hosts.test.tsx::clears the model and the effort when the goal dialog's host changes`,
-  `::keeps the picked repository when the host changes, and creates on the new host's checkout of it`,
-  `::refuses to create on a host with %s in place of the picked one, and keeps the pick`,
-  `::removes a picked repository that the new host lacks`,
+- The New dialog on Goal follows rule 79
+  (`ui/src/features/new/new-dialog-hosts.test.tsx::clears the model and the effort when the host changes, in each agent row`,
+  `::keeps the picked repository of a goal when the host changes, and creates on that host's checkout`,
+  `::refuses a goal on a host with %s in place of the picked one, and keeps the pick`,
+  `::starts the workflow of a goal again when the host changes from the saved one`,
+  `::keeps and names a saved repository that the new host lacks, and creates nothing until it is removed`,
   `::matches a repository with no forge to none on another host, and names its path`,
   `::matches one checkout to one of two picks made on different hosts, and names the other`,
   `ui/src/features/repositories/pairing.test.ts::leaves a checkout to the repository of the pick's host that is on its branch, picked or not`,
-  `ui/src/features/goals/create-goal-hosts.test.tsx::shows no sync warning for a picked host whose sync is failed, and creates`,
-  `::shows no sync warning for a picked host whose sync is pending, and creates`,
-  `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`,
-  `ui/src/features/goals/goals-list-page.test.tsx::opens a created goal on itself over the panel of %s, and keeps the filter`).
+  `ui/src/features/new/new-dialog-hosts.test.tsx::names a picked host that goes down or away, and creates nothing on another one`,
+  `::keeps the create disabled while the hosts load, and shows no host`,
+  `::creates on a picked host whose sync failed, with no warning`,
+  `::names the host of a goal created on a named host, and offers all hosts when the pick leaves it out`).
 
 
 Stepper acceptance for rule 22f:

@@ -6,12 +6,10 @@ import { expect, it } from "vitest"
 import { HostPicker } from "@/components/host-picker"
 import { LocalNote } from "@/components/local-note"
 import { AgentsPage } from "@/features/agents/agents-page"
-import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { HostsPage } from "@/features/hosts/hosts-page"
 import { PermissionsPage } from "@/features/permissions/permissions-page"
 import { RepositoriesPage } from "@/features/repositories/repositories-page"
 import { SkillsPage } from "@/features/skills/skills-page"
-import { CreateStandaloneTaskDialog } from "@/features/tasks/create-standalone-task-dialog"
 import { WorkflowsPage } from "@/features/workflows/workflows-page"
 import { useSettingsStore } from "@/stores/settings"
 import { stubHosts } from "@/test/hosts"
@@ -65,17 +63,6 @@ it.each([
   const { container } = render(<RouterProvider router={router} />, { wrapper })
   expect(container.querySelector(`[aria-label="${label}"][data-slot="skeleton"]`)).toBeTruthy()
   if (_name === "hosts") expect(container.querySelectorAll("tbody tr")).toHaveLength(3)
-})
-
-it.each([
-  ["goal", CreateGoalDialog],
-  ["task", CreateStandaloneTaskDialog],
-])("keeps the %s form host unresolved while hosts load", (_name, Dialog) => {
-  stubHosts({ local: { "/v1/hosts": () => undefined } })
-  const { baseElement } = render(<Dialog open onOpenChange={() => {}} />, { wrapper })
-  expect(
-    baseElement.querySelector('[aria-label="Loading hosts"][data-slot="skeleton"]'),
-  ).toBeTruthy()
 })
 
 it("shows the host rows while the saved setups load", async () => {

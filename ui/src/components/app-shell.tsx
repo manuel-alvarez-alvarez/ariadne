@@ -17,7 +17,7 @@
  * know whether it is framed by the real shell or mounted on its own in a test.
  *
  * It also binds the app's global chords and mounts what they open — the command
- * palette, the settings dialog, the create-goal dialog and the keyboard cheat
+ * palette, the settings dialog, the New dialog and the keyboard cheat
  * sheet — because all of them have to work from every screen, over any panel.
  *
  * The sidebar folds down to an icon rail, from the header's own button or the
@@ -50,13 +50,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { CommandPalette } from "@/features/command-palette/command-palette"
 import { AttentionAlerts } from "@/features/goals/attention-alerts"
 import { AttentionPopover } from "@/features/goals/attention-strip"
-import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
+import { NewDialogProvider } from "@/features/new/new-dialog-provider"
+import { useOpenNew } from "@/features/new/open-new-context"
 import { DaemonLogsDrawer } from "@/features/system/daemon-logs-drawer"
 import { OpenHostLogsContext } from "@/features/system/open-logs-context"
 import { PALETTE_SHORTCUT, useGlobalShortcuts } from "@/hooks/use-global-shortcuts"
 import { cn } from "@/lib/format"
 import { shortcutLabel } from "@/lib/shortcuts"
-import { paths } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
 
 /** What a route declares so the header can name the screen it is framing. */
@@ -105,12 +105,19 @@ function AriadneMark() {
 }
 
 export function AppShell() {
+  return (
+    <NewDialogProvider>
+      <Shell />
+    </NewDialogProvider>
+  )
+}
+
+function Shell() {
   const [inspectorWidth, reserve] = useState(0)
   const { pinned, setPinned } = useInspectorPin()
   const inspectorLayout = useMemo(() => ({ reserve, pinned, setPinned }), [pinned, setPinned])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [createGoalOpen, setCreateGoalOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   // The host a screen asked the logs of; null opens the picker's.
   const [logsHost, setLogsHost] = useState<Host | null>(null)
@@ -125,7 +132,8 @@ export function AppShell() {
 
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
-  const openCreateGoal = useCallback(() => setCreateGoalOpen(true), [])
+  const openNew = useOpenNew()
+  const openLastNew = useCallback(() => openNew({}), [openNew])
   const openLogs = useCallback(() => {
     setLogsHost(null)
     setLogsOpen(true)
@@ -139,7 +147,7 @@ export function AppShell() {
   useGlobalShortcuts({
     onOpenPalette: openPalette,
     onOpenSettings: openSettings,
-    onNewGoal: openCreateGoal,
+    onNew: openLastNew,
     onOpenShortcuts: openShortcuts,
     onNavigate: goToScreen,
     onToggleSidebar: toggleSidebar,
@@ -298,7 +306,6 @@ export function AppShell() {
             open={paletteOpen}
             onOpenChange={setPaletteOpen}
             onOpenSettings={openSettings}
-            onNewGoal={openCreateGoal}
             onOpenLogs={openLogs}
             onOpenShortcuts={openShortcuts}
             onToggleSidebar={toggleSidebar}
@@ -308,13 +315,6 @@ export function AppShell() {
           {/* `?` from anywhere, and a palette row for the people who reach for the
             palette first; the sheet is where every other chord is written down. */}
           <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-          {/* The shell's, like settings: "New goal" has to work from the palette,
-            from `N`, and on screens with no create button of their own. */}
-          <CreateGoalDialog
-            open={createGoalOpen}
-            onOpenChange={setCreateGoalOpen}
-            onCreated={(goal) => void navigate(paths.goal(goal.id, goal.host))}
-          />
         </div>
       </PageHeaderContext.Provider>
     </InspectorLayoutContext.Provider>

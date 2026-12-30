@@ -9,7 +9,7 @@ import { TunnelSettings } from "@/features/repositories/tunnel-settings"
 import { WebhookPill } from "@/features/repositories/webhook-pill"
 import { aForge, aTask } from "@/test/fixtures"
 import { daemonFetch, renderScreen } from "@/test/harness"
-import { CreateStandaloneTaskDialog } from "./create-standalone-task-dialog"
+import { openNewDialog } from "@/test/new-dialog-kit"
 import { EditTaskDialog } from "./task-form-dialog"
 import { TaskSummary } from "./task-summary"
 
@@ -25,11 +25,13 @@ it("shows a skeleton for the tunnel switch until its query answers", () => {
   skeleton("Loading tunnel")
   expect(screen.queryByRole("switch")).toBeNull()
 })
-it("shows skeletons for standalone repository and workflow fields", () => {
+it("shows skeletons for every setting of the New dialog until its lists answer", () => {
   pending()
-  renderScreen(<CreateStandaloneTaskDialog open onOpenChange={() => {}} />)
+  openNewDialog({ kind: "goal" })
   skeleton("Loading repositories")
   skeleton("Loading workflows")
+  skeleton("Loading models")
+  skeleton("Loading hosts")
 })
 it("shows skeletons for task fields until goal detail answers", () => {
   pending()

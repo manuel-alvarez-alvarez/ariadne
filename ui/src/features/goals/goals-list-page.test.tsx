@@ -13,13 +13,14 @@
  * mounted board shows any of it.
  */
 
-import { cleanup, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it } from "vitest"
 
 import { type GoalDto, qk } from "@/api"
+import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useSettingsStore } from "@/stores/settings"
-import { aGoal, aModel, aRepository, aTask, aTaskPage } from "@/test/fixtures"
+import { aGoal, aRepository, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { GoalsListPage } from "./goals-list-page"
 
@@ -45,7 +46,12 @@ function goalRequests(): (string | null)[] {
 }
 
 function renderBoard(entry: string) {
-  return renderScreen(<GoalsListPage />, { route: entry }).location
+  return renderScreen(
+    <NewDialogProvider>
+      <GoalsListPage />
+    </NewDialogProvider>,
+    { route: entry },
+  ).location
 }
 
 /** The icon button opens the menu for a selection no segment names. */
@@ -390,68 +396,33 @@ it("shows terminal tasks when leaving the Active filter", async () => {
   expect(await screen.findByText("Completed task")).toBeTruthy()
 })
 
-it("offers one New menu: Goal opens the goal dialog with its N hint, Task the goal-less task dialog", async () => {
-  const user = userEvent.setup({ delay: null })
-  renderBoard("/goals")
-
-  expect(screen.queryByRole("button", { name: "New goal" })).toBeNull()
-  expect(screen.queryByRole("button", { name: "New task" })).toBeNull()
-  await user.click(await screen.findByRole("button", { name: "New" }))
-  const goal = await screen.findByRole("menuitem", { name: "Goal" })
-  expect(goal.getAttribute("aria-keyshortcuts")).toBe("n")
-  expect(goal.textContent).toContain("N")
-  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["GoalN", "Task"])
-  await user.click(goal)
-  expect(await screen.findByRole("dialog", { name: "New goal" })).toBeTruthy()
-})
-
 it.each([
-  ["a session of another goal", "goal=g-old&tab=sessions&session=s-old&host=box"],
-  ["a task", "task=t-old&tab=diff"],
-  ["a pull request", "pr=p-old"],
-])("opens a created goal on itself over the panel of %s, and keeps the filter", async (_, open) => {
-  const user = userEvent.setup({ delay: null })
-  const model = aModel()
-  const answers: Record<string, unknown> = {
-    "/v1/repositories": [aRepository({ path: "/src/new-repo" })],
-    "/v1/models": [model],
-  }
-  daemonFetch.mockImplementation(async (input, init) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input))
-    const method = input instanceof Request ? input.method : init?.method
-    if (pathname === "/v1/goals" && method === "POST") {
-      return jsonResponse(aGoal({ id: "g-new" }), 201)
-    }
-    return jsonResponse(answers[pathname] ?? [])
-  })
-  const seen = renderBoard(`/goals?status=active&${open}`)
-
-  await user.click(await screen.findByRole("button", { name: "New" }))
-  await user.click(await screen.findByRole("menuitem", { name: "Goal" }))
-  const dialog = await screen.findByRole("dialog", { name: "New goal" })
-  await user.click(await within(dialog).findByRole("button", { name: "Orchestrator runs on" }))
-  await user.click(
-    within(await screen.findByRole("listbox", { name: "Models" })).getByText(model.id),
-  )
-  await user.keyboard("{Escape}")
-  await user.click(await within(dialog).findByRole("combobox", { name: "Repositories" }))
-  await user.click(await screen.findByText(/new-repo/))
-  await user.keyboard("{Escape}")
-  await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "New")
-  await user.click(within(dialog).getByRole("button", { name: "Create goal" }))
-
-  await waitFor(() => expect(seen.url).toBe("/goals?status=active&goal=g-new"))
-})
-
-it("opens the goal-less task dialog from the Task item of the New menu", async () => {
+  ["Session", "New session"],
+  ["Task", "New task"],
+  ["Goal", "New goal"],
+])("opens the New dialog on %s from its item of the New menu", async (item, title) => {
   const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
   await user.click(await screen.findByRole("button", { name: "New" }))
-  await user.click(await screen.findByRole("menuitem", { name: "Task" }))
+  await user.click(await screen.findByRole("menuitem", { name: item }))
+  expect(await screen.findByRole("dialog", { name: title })).toBeTruthy()
+})
 
-  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
-  expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy()
+it("shows the N chord on the kind of the last create in the New menu", async () => {
+  const user = userEvent.setup({ delay: null })
+  useSettingsStore.setState({ lastNewKind: "task" })
+  renderBoard("/goals")
+
+  await user.click(await screen.findByRole("button", { name: "New" }))
+  const task = await screen.findByRole("menuitem", { name: "Task" })
+  expect(task.getAttribute("aria-keyshortcuts")).toBe("n")
+  expect(screen.getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
+    "Session",
+    "TaskN",
+    "Goal",
+  ])
+  useSettingsStore.setState({ lastNewKind: "goal" })
 })
 
 it("shows the rows of goal-less tasks on a board with no goals at all", async () => {
