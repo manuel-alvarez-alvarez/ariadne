@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { screen, waitFor, within } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useRef, useState } from "react"
 import { describe, expect, it, vi } from "vitest"
@@ -61,23 +61,6 @@ describe("HeaderActions", () => {
     renderScreen(<HeaderActions menuLabel="More" actions={[action("Edit", { primary: true })]} />)
 
     expect(names()).toEqual(["Edit"])
-  })
-
-  it("names the group of a primary action", () => {
-    renderScreen(
-      <HeaderActions
-        menuLabel="More"
-        actions={[
-          action("New turn", { primary: true, group: "Review" }),
-          action("New turn", { primary: true, group: "Babysit" }),
-        ]}
-      />,
-    )
-
-    for (const name of ["Review", "Babysit"])
-      expect(
-        within(screen.getByRole("group", { name })).queryByRole("button", { name: "New turn" }),
-      ).not.toBeNull()
   })
 
   it("returns the focus to the control that opened a dialog", async () => {

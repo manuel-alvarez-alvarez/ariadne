@@ -101,7 +101,7 @@ it("closes the panel on Escape from the focus tooltip of its first button", asyn
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={onClose} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  const button = screen.getByRole("button", { name: "Open console" })
+  const button = screen.getByRole("button", { name: "More task actions" })
   await waitFor(() => expect(document.activeElement).toBe(button))
   await waitFor(() =>
     expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull(),

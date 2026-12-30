@@ -232,10 +232,8 @@ it.each([
       route: "/forge/pull-requests?pr=pull-42&host=box",
     },
   )
-  const start = await screen.findByRole("button", { name: `Start ${action}` })
-  // The start waits until every host that has the repository answered.
-  await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false))
-  fireEvent.click(start)
+  // The menu shows once every host that has the repository answered.
+  fireEvent.click(await headerMenuItem("More pull request actions", `Start ${action}`))
   const dialog = await screen.findByRole("dialog", { name: title })
   fireEvent.click(within(dialog).getByRole("button", { name: "Model" }))
   fireEvent.click(await screen.findByText("stub:review-model"))
@@ -335,7 +333,8 @@ it("links the task that keeps the request on the host of the task", async () => 
   const link = await screen.findByRole("link", { name: /the author of task/ })
   expect(link.getAttribute("href")).toContain("task=task-9")
   expect(link.getAttribute("href")).toContain("host=box")
-  expect(screen.queryByRole("button", { name: "Start babysit" })).toBeNull()
+  expect(await headerMenuItem("More pull request actions", "New babysit turn")).toBeTruthy()
+  expect(screen.queryByRole("menuitem", { name: "Start babysit" })).toBeNull()
 })
 
 it("links the babysit task on the host that babysits", async () => {
@@ -354,7 +353,7 @@ it("links the babysit task on the host that babysits", async () => {
   expect(link.getAttribute("href")).toContain("host=box")
 })
 
-it("sends New turn and Stop review to the host that reviews, with its repository id", async () => {
+it("sends New review turn and Stop review to the host that reviews, with its repository id", async () => {
   const seen = twoCopies(
     {},
     { review_asked: true },
@@ -369,12 +368,9 @@ it("sends New turn and Stop review to the host that reviews, with its repository
   renderScreen(<PullRequestPanel id="repo-local:42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=repo-local%3A42",
   })
-  fireEvent.click(
-    await within(await screen.findByRole("group", { name: "Review" })).findByRole("button", {
-      name: "New turn",
-    }),
-  )
-  expect(screen.queryByRole("button", { name: "Start review" })).toBeNull()
+  const turn = await headerMenuItem("More pull request actions", "New review turn")
+  expect(screen.queryByRole("menuitem", { name: "Start review" })).toBeNull()
+  fireEvent.click(turn)
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/review-round", "POST"),
@@ -391,7 +387,7 @@ it("sends New turn and Stop review to the host that reviews, with its repository
   )
 })
 
-it("sends New turn and Stop babysit to the host that keeps, with its repository id", async () => {
+it("sends New babysit turn and Stop babysit to the host that keeps, with its repository id", async () => {
   const seen = twoCopies(
     {},
     { babysit_asked: true },
@@ -406,12 +402,9 @@ it("sends New turn and Stop babysit to the host that keeps, with its repository 
   renderScreen(<PullRequestPanel id="repo-local:42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=repo-local%3A42",
   })
-  fireEvent.click(
-    await within(await screen.findByRole("group", { name: "Babysit" })).findByRole("button", {
-      name: "New turn",
-    }),
-  )
-  expect(screen.queryByRole("button", { name: "Start babysit" })).toBeNull()
+  const turn = await headerMenuItem("More pull request actions", "New babysit turn")
+  expect(screen.queryByRole("menuitem", { name: "Start babysit" })).toBeNull()
+  fireEvent.click(turn)
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/keeper-turn", "POST"),
@@ -486,12 +479,12 @@ it("warns of a host it cannot read, by name and reason, and keeps the other host
 })
 
 it.each([
-  ["review", "Start review", { review_asked: true }],
-  ["babysit", "Start babysit", { babysit_asked: true }],
-  ["babysit by a task", "Start babysit", { origin_task_id: "task-9" }],
-] as const)(
+  ["review", { review_asked: true }, ["Stop review", "New review turn", "Start babysit"]],
+  ["babysit", { babysit_asked: true }, ["Start review", "Stop babysit", "New babysit turn"]],
+  ["babysit by a task", { origin_task_id: "task-9" }, ["Start review", "New babysit turn"]],
+])(
   "starts no %s while box has not answered, and none once box holds the work",
-  async (_work, start, work) => {
+  async (_work, work, items) => {
     let answered = false
     const seen = twoCopies(
       {},
@@ -510,13 +503,15 @@ it.each([
         route: "/forge/pull-requests?pr=repo-local%3A42",
       },
     )
-    expect(await screen.findByLabelText("Loading review actions")).toBeTruthy()
-    expect(screen.getByLabelText("Loading babysit actions")).toBeTruthy()
-    expect(screen.queryByRole("button", { name: start })).toBeNull()
+    expect(await screen.findByLabelText("Loading pull request actions")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "More pull request actions" })).toBeNull()
     expect(screen.queryByRole("dialog")).toBeNull()
     answered = true
     await queryClient.invalidateQueries({ queryKey: qk.pullRequests.detail("box", "repo-box:42") })
-    await waitFor(() => expect(screen.queryByRole("button", { name: start })).toBeNull())
+    fireEvent.click(await screen.findByRole("button", { name: "More pull request actions" }))
+    expect(
+      (await screen.findAllByRole("menuitem")).map((item) => item.getAttribute("aria-label")),
+    ).toEqual(items)
     expect(seen.some((request) => request.method === "PUT")).toBe(false)
   },
 )
@@ -546,14 +541,14 @@ it.each([
         route: "/forge/pull-requests?pr=repo-local%3A42",
       },
     )
-    const button = await screen.findByRole("button", { name: start })
-    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false))
-    fireEvent.click(button)
+    fireEvent.click(await headerMenuItem("More pull request actions", start))
     await screen.findByRole("dialog", { name: title })
     holds = true
     await queryClient.invalidateQueries({ queryKey: qk.pullRequests.detail("box", "repo-box:42") })
     await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull())
-    expect(screen.queryByRole("button", { name: start })).toBeNull()
+    fireEvent.click(await screen.findByRole("button", { name: "More pull request actions" }))
+    await screen.findAllByRole("menuitem")
+    expect(screen.queryByRole("menuitem", { name: start })).toBeNull()
     expect(seen.some((request) => request.method === "PUT")).toBe(false)
   },
 )
@@ -581,9 +576,7 @@ it.each([
       <PullRequestPanel id="repo-local:42" onClose={() => {}} />,
       { route: "/forge/pull-requests?pr=repo-local%3A42" },
     )
-    const button = await screen.findByRole("button", { name: start })
-    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false))
-    fireEvent.click(button)
+    fireEvent.click(await headerMenuItem("More pull request actions", start))
     const dialog = await screen.findByRole("dialog", { name: title })
     hold = true
     void queryClient.invalidateQueries({ queryKey: qk.pullRequests.detail("box", "repo-box:42") })

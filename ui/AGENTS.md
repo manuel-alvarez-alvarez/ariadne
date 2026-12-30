@@ -1066,8 +1066,8 @@ Build each header from the shared parts (spec 015, rule 149). Each path is under
 
 | Part | Use |
 | --- | --- |
-| `HeaderActions` (`header-actions.tsx`) | The actions of a panel, a section, a card or a screen header. Mark at most two actions `primary`. Mark each destructive one `destructive`: it goes in the menu. Pass `controlRef` to the `finalFocus` of the dialog an action opens. Use `size="icon"` in the screen header alone. |
-| `PanelHeader` (`panel-header.tsx`) | The header of a panel in the pane: the breadcrumb with the ancestor alone, the title, `actions` and the frame controls. |
+| `HeaderActions` (`header-actions.tsx`) | The actions of a panel, a section, a card or a screen header. In a panel of the pane, mark no action `primary`: each one goes in the menu. In another header, mark at most two. Mark each destructive one `destructive`: it goes in the menu. Pass `controlRef` to the `finalFocus` of the dialog an action opens. Use `size="icon"` in the screen header alone. |
+| `PanelHeader` (`panel-header.tsx`) | The header of a panel in the pane: the breadcrumb with the ancestor alone, the title, the menu (`actions`) and the frame controls. Add no other icon to its title row. |
 | `PaneTabsList` (`pane-tabs.tsx`) | The tabs of a panel. They stay in view while the body scrolls. |
 | `OverlayHeader` (`ui/overlay-header.tsx`) | The header of each sheet and each dialog, with its Close. Put a control of the header in `actions`. `DialogContent` and `SheetContent` draw no Close. |
 | `EditorActions` (`editor-actions.tsx`) | Save, Discard and the overflow menu of a document editor, in the screen header. |

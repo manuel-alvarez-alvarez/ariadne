@@ -188,7 +188,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 
 10aa. `pr review <repo> <number> --again` calls the round route in rule 8.
     It conflicts with `--model`, `--effort`, `--skill`, `--attach` and `--stop`.
-    The request panel offers **New turn** beside **Stop review** in the **Review** group while review is asked.
+    The request panel offers **New review turn** after **Stop review** in its menu while review is asked (015, rule 50).
     It shows the daemon's refusal text.
 
 10b. A review ask makes one task of the review operation, with no goal,

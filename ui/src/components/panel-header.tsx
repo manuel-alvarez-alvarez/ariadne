@@ -12,8 +12,8 @@
  *   task's or a session's own panel; a task, for one of its sessions. It names
  *   the ancestor alone: the title is on the next line;
  * - the title, which always truncates to one line with the full text as its
- *   `title` attribute, a control before it where the panel has one, then the
- *   panel's own actions, then Pin, Expand and Close;
+ *   `title` attribute, then the one menu with the panel's own actions, then
+ *   Pin, Expand and Close, and no other icon;
  * - the dense meta row: the entity's status first, then its id, then when it
  *   was made and when it last moved.
  *
@@ -32,7 +32,6 @@ export function PanelHeader({
   breadcrumb,
   title,
   titleHidden = false,
-  lead,
   actions,
   status,
   id,
@@ -48,9 +47,7 @@ export function PanelHeader({
   title: string
   /** Keeps the title for a screen reader, while the body says that it loads or failed. */
   titleHidden?: boolean
-  /** A control in the title's line, before the title. */
-  lead?: ReactNode
-  /** What can be done to the entity, before the controls of the frame. */
+  /** The menu of what can be done to the entity, before the controls of the frame. */
   actions?: ReactNode
   /** The entity's own status badge, or badges, leading the meta row. */
   status?: ReactNode
@@ -84,7 +81,6 @@ export function PanelHeader({
         </nav>
       ) : null}
       <div className="col-start-1 flex min-w-0 items-center gap-2">
-        {lead}
         <h2
           id={titleId}
           className={cn(HEADER_TITLE, titleHidden ? "sr-only" : "min-w-0 flex-1 truncate")}
