@@ -6,7 +6,7 @@ import { page } from "vitest/browser"
 
 import type { AiGatewayDto, AiGatewayModelDto } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { frames } from "@/test/browser-console"
+import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { AiGatewaysPage } from "./ai-gateways-page"
 
