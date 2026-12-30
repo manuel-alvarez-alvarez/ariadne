@@ -133,7 +133,11 @@ function FoldingFilters({ filters }: { filters: readonly PageHeaderFilter[] }) {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(measure)
     })
-    for (const element of [strip, button, ...items]) observer.observe(element)
+    // A popup can render this from its own observer. Observing then would add
+    // notifications the browser cannot deliver in that frame.
+    frame = requestAnimationFrame(() => {
+      for (const element of [strip, button, ...items]) observer.observe(element)
+    })
     const popups = new MutationObserver(measure)
     for (const item of items) {
       popups.observe(item, { attributeFilter: ["aria-expanded"], subtree: true })
