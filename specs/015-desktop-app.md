@@ -930,7 +930,17 @@ Out: the daemon endpoints themselves (012).
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
-    one, and it never shows a cost.
+    one.
+31a. A cost shows beside the token figure: on the goal line, the task row,
+    the task card, the task and goal panel facts, the session panel facts and
+    the sessions table. It is the `cost_usd` of the `usage` object of the
+    figure (012). `formatCost` (`ui/src/lib/format.ts`) spells the amount as
+    the CLI does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the
+    units of the token counts from $1000, such as `$1.2k`. Past `$999T` it
+    reads `>$999T`, so that no amount makes a long figure. An
+    estimated cost (`cost_estimated`) starts with `~`, its accessible text says "estimated
+    cost", and the figure's hover marks its `Cost` row "estimate". An empty
+    cost shows no figure and no zero.
 32. Every session outside a cancelled goal offers Switch beside its session
     actions. Its dialog starts on the session's pin, checks the pin's
     `<agent>:<model>` shape, and posts its model and optional effort to
@@ -1186,7 +1196,9 @@ Out: the daemon endpoints themselves (012).
     the token figure, the PR link and the last activity. The board is one
     grid and each row takes its columns, so the columns align from row to
     row. The board has no line of column names. The token column is as wide
-    as the largest token figure, so no board width cuts a figure. The row has
+    as the largest token figure, so no board width cuts a figure. Below
+    54rem the cost (rule 31a) is on a second line under the tokens, on the
+    goal line and on the task row, and the line keeps its height. The row has
     no border and no fill. Pointer hover and keyboard focus give it a soft
     tint. It is one link to `?task=` with one tab stop, and the PR link is a
     real anchor outside it with no tab stop. The row ends in the menu button of
@@ -1302,15 +1314,18 @@ Out: the daemon endpoints themselves (012).
     short row (012): the card and the board row read the whole task from
     `GET /v1/tasks/{id}` when the pointer or the focus first comes to them. A
     tooltip shows a Skeleton for the agent until that read answers, and
-    "agent not loaded" when it fails. Row 3 is anchored at the card bottom and is one line: the
-    task's token figure (`↑input share ↓output`, including zero, rendered by
+    "agent not loaded" when it fails. Row 3 is anchored at the card bottom. It is one line where its
+    parts fit, and two lines on a narrow card where they do not (below): the
+    task's token figure, with its cost (rule 31a), (`↑input share ↓output`, including zero, rendered by
     the goal line's own `TokenFigure` at every width; its hover names
     Input and Output and lists one row per workflow step, and it is not a tab
     stop) at the left, then, when the task has a `pr_url`, a compact PR link
     (icon and `#number`; a real anchor outside the card's link with no tab stop,
     and the hidden hints still name the request), then last activity at the
-    right end. A review or babysit task shows its goal's request through its `pr_url` (012 rule 3). The PR link and the time never overlap; the
-    token figure is cut first. The time shortens ("3 minutes ago" to "3m") and truncates as the card narrows. Last
+    right end. A review or babysit task shows its goal's request through its `pr_url` (012 rule 3). The PR link and the time never overlap. The
+    token figure gives way first: it goes onto a second line, with its cost,
+    before any part of the cost is cut. The link and the time stay on the
+    last line. The time shortens ("3 minutes ago" to "3m") and truncates as the card narrows. Last
     activity is the latest of the task's `updated_at` and the
     `last_activity_at` of every session of that task, previous ones included
     (read from the shared sessions query, which the event stream already
@@ -2845,6 +2860,10 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     side touches the right edge, at least 16 CSS pixels from the left side,
     and shows the context meter, the session tokens and the cost: a bar of 8
     cells, the share and the context size, `↑1.2M 89.1% ↓45k`, and `$1.42`.
+    The cost is the `usage.cost_usd` of the session (rule 31a), not the total
+    that the agent reports, and its accessible name says `Cost: $1.42` or
+    `Cost: ~$1.42, estimated`
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::marks an estimated cost of the session as an estimate, and shows no figure for an empty one`).
     The tokens are the figure of the app (`components/token-figure.tsx`,
     `cachedShare`). A fact the state does not have is left out. The model
     shows by the name of its config option where there is one. The share
@@ -4835,6 +4854,30 @@ content blocks that are not text.
 - The token figures share one column sized to the largest figure, the
   goal's total directly above its rows', and no cell cuts a figure
   (`ui/src/features/goals/goal-board.test.tsx::puts the token figures in one column, the goal's total over its rows', never cut`).
+- A cost shows beside each token figure, an estimate has its mark and its
+  words, and an empty cost shows nothing (rule 31a)
+  (`ui/src/lib/format.test.ts::spells %s the way the CLI spells it`,
+  `::marks an estimate, and spells nothing for an empty cost`,
+  `::spells nothing for a host whose daemon keeps no cost`;
+  `ui/src/components/token-figure.test.tsx::shows the cost after the tokens, and names it`,
+  `::marks an estimate, and says it in the name and in the hint`,
+  `::says no estimate in the hint of a cost that is not one`,
+  `::shows no figure, no zero and no hint line for an empty cost`;
+  `ui/src/features/goals/goal-board.test.tsx::shows the cost beside the tokens of the goal line and of its task row, with no figure for an empty one`;
+  `ui/src/features/tasks/task-card.test.tsx::shows the cost beside the tokens of a card, and says it to the link's description`,
+  `::shows no cost figure on a card whose cost is empty`;
+  `ui/src/features/sessions/sessions-page.test.tsx::shows the cost beside the tokens of a session, and no figure for an empty one`;
+  `ui/src/features/sessions/session-detail-view.test.tsx::shows the cost beside the tokens of the session panel`).
+- In a browser, a card from 16rem up, with a pull request link and the widest
+  figure, keeps the figure and its cost whole, and a wide card draws them on
+  one line (rules 31a and 39)
+  (`ui/src/features/tasks/task-card.browser.test.tsx::keeps the whole figure and cost of a %s card`,
+  `::draws the cost on the line of the tokens where the card has room`).
+- In a browser, a board of 33.9rem with the widest cost, a state badge and
+  five steps keeps each figure whole and never scrolls sideways, and a wide
+  board draws the cost on the line of the tokens (rules 31a and 39)
+  (`ui/src/features/goals/goal-board.browser.test.tsx::keeps each figure whole at its narrowest width, with a cost of %s and badges`,
+  `::draws the cost on the line of the tokens where the board has room`).
 - From 33.9rem wide up, the board never scrolls sideways; below that it
   scrolls sideways and cuts no column. It hides whole columns by its own
   container width: step names, then last activity, host and PR link, all
@@ -5409,9 +5452,9 @@ drop of a status fact in a browser (rule 99b): the jsdom tests give the
 widths, and the browser test of rule 89 only shows that both rows stay whole
 and in order from 560 to 240 CSS pixels.
 
-The tests run in jsdom and measure no layout. No test proves that the board's
-columns fit at 33.9rem, the floor of rule 39. The test of rule 39 reads the
-classes that set the floor and the hide widths, not the drawn widths.
+The jsdom test of rule 39 reads the classes that set the floor and the hide
+widths, not the drawn widths. The browser test proves the fit at 33.9rem, but
+no test proves the width at which each column hides.
 
 ## Sources
 

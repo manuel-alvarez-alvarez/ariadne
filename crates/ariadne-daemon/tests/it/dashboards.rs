@@ -235,6 +235,154 @@ async fn no_panel_query_in_the_shipped_dashboard_gives_nan_over_an_empty_range()
     }
 }
 
+/// The cost panels name the counter as the store exports it, `ariadne.cost`
+/// in USD as `ariadne_cost_total` (035), and give the charge itself: here the
+/// one export of a model that spent once, read just after it and at the last
+/// instant its window holds it.
+#[tokio::test]
+async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
+    let h = harness().await;
+    let spend = MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(0),
+        value: 1.0,
+    };
+    let spend = std::slice::from_ref(&spend);
+    h.telemetry_store
+        .write_metrics_from_zero(spend, spend)
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    for name in ["cost-over-time", "cost-by-model"] {
+        let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
+            ["plugin"]["spec"]["query"]
+            .as_str()
+            .expect("a query string")
+            .replace("${repo:regexliteral}", ".*")
+            .replace("${model:regexliteral}", ".*")
+            .replace("$__range", "5m")
+            .replace("$bucket", "5m");
+        for time in [format!("{}", Q + 1), format!("{}.999", Q + 299)] {
+            let data = instant_query(&h, &promql, &time).await;
+            let cost = data["result"][0]["value"][1].as_str();
+            assert_eq!(cost, Some("1"), "{name} at {time}: {data}");
+        }
+    }
+}
+
+/// Past the raw retention an hour reads its rollup, which keeps what the
+/// hour charged across a restart of the daemon.
+#[tokio::test]
+async fn the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart() {
+    let h = harness().await;
+    let spend = |offset: i64, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(offset),
+        value,
+    };
+    // $5, then a new process of the daemon spends $3, in one hour.
+    for point in [spend(60, 5.0), spend(120, 3.0)] {
+        let point = std::slice::from_ref(&point);
+        h.telemetry_store
+            .write_metrics_from_zero(point, point)
+            .await
+            .unwrap();
+    }
+    // That process still holds its total when the raw samples expire.
+    h.telemetry_store
+        .write_metrics(&[spend(7200, 3.0)])
+        .await
+        .unwrap();
+    h.telemetry_store
+        .enforce_retention(&at(7200), &at(3600), &at(0), &at(-86_400))
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    for name in ["cost-over-time", "cost-by-model"] {
+        let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
+            ["plugin"]["spec"]["query"]
+            .as_str()
+            .expect("a query string")
+            .replace("${repo:regexliteral}", ".*")
+            .replace("${model:regexliteral}", ".*")
+            .replace("$__range", "4h")
+            .replace("$bucket", "4h");
+        let data = instant_query(&h, &promql, &(Q + 3 * 3600).to_string()).await;
+        let cost = data["result"][0]["value"][1].as_str();
+        assert_eq!(cost, Some("8"), "{name}: {data}");
+    }
+}
+
+/// Consecutive windows of an hour each give that hour's charge, from the raw
+/// samples and then from the rollups, also the charge that shows first in the
+/// first sample of its hour.
+#[tokio::test]
+async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups() {
+    let h = harness().await;
+    let spend = |offset: i64, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(offset),
+        value,
+    };
+    // $5 in hour one, $3 in hour two, and then nothing.
+    let first = [spend(60, 5.0)];
+    h.telemetry_store
+        .write_metrics_from_zero(&first, &first)
+        .await
+        .unwrap();
+    for point in [spend(3660, 8.0), spend(7260, 8.0)] {
+        h.telemetry_store.write_metrics(&[point]).await.unwrap();
+    }
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    let charges = async |range: &str, times: &[i64]| {
+        let mut charges = Vec::new();
+        for name in ["cost-over-time", "cost-by-model"] {
+            let promql =
+                dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]["plugin"]
+                    ["spec"]["query"]
+                    .as_str()
+                    .expect("a query string")
+                    .replace("${repo:regexliteral}", ".*")
+                    .replace("${model:regexliteral}", ".*")
+                    .replace("$__range", range)
+                    .replace("$bucket", range);
+            for time in times {
+                let data = instant_query(&h, &promql, &(Q + time).to_string()).await;
+                charges.push(data["result"][0]["value"][1].as_str().map(String::from));
+            }
+        }
+        charges
+    };
+    let expected = ["5", "3", "5", "3"].map(|charge| Some(charge.to_string()));
+    let hours = [3600, 7200];
+    assert_eq!(charges("1h", &hours).await, expected, "from raw samples");
+
+    h.telemetry_store
+        .enforce_retention(&at(7200), &at(7200), &at(0), &at(-86_400))
+        .await
+        .unwrap();
+    assert_eq!(charges("1h", &hours).await, expected, "from the rollups");
+    // A window that starts inside an hour counts from the end of the hour before.
+    let three = [Some("3".to_string()), Some("3".to_string())];
+    assert_eq!(charges("1h", &[7800]).await, three, "at ten past the hour");
+    assert_eq!(charges("30m", &[7200]).await, three, "over half an hour");
+}
+
 #[tokio::test]
 async fn every_named_series_of_the_shipped_dashboard_carries_the_host() {
     let h = harness().await;

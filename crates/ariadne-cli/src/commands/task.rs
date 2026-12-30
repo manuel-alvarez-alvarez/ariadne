@@ -26,7 +26,7 @@ use crate::error::Failure;
 use crate::output::listing::Listing;
 use crate::output::{
     Column, Format, Kv, UNCAPPED, age, col, dash, empty_state, local_time, moment, ok_id_line,
-    pager, print, print_json, print_kv, print_list, status_line, usage_block, usage_cell, view,
+    pager, print, print_json, print_kv, print_list, spend_cell, status_line, usage_block, view,
     yes_no,
 };
 use ariadne_console::Since;
@@ -821,7 +821,7 @@ fn ls_row(t: &TaskRowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
         age(&t.created_at, now),
         yes_no(t.stalled, "-"),
         yes_no(t.pr_url.is_some(), "-"),
-        usage_cell(&t.usage),
+        spend_cell(&t.usage),
         t.branch.clone(),
     ]
 }

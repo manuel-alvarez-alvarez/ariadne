@@ -73,6 +73,13 @@ export const BOARD_LINE = "col-span-full grid grid-cols-subgrid items-center"
 
 /** The token column, which a goal's own line puts its total in too. */
 export const TOKEN_CELL = "col-start-5 pl-3 whitespace-nowrap"
+/**
+ * The board's token figure: the cost beside the tokens, and under them, at the
+ * right, on a board too narrow for one line of both (below 54rem). The cost
+ * then widens no column, and a row is two lines of this text high already.
+ */
+export const BOARD_FIGURE =
+  "@max-[54rem]/board:grid @max-[54rem]/board:grid-cols-[auto_auto] @max-[54rem]/board:justify-end @max-[54rem]/board:gap-y-0 @max-[54rem]/board:[&_[data-cost]]:col-span-2 @max-[54rem]/board:[&_[data-cost]]:justify-self-end"
 
 /** Step names hide first: the board's widest width that still drops them. */
 const STEP_NAMES = "@max-[60rem]/board:[&_[data-step-name]]:hidden"
@@ -211,6 +218,7 @@ export function TaskRow({
         {/* Never cut: the column is as wide as the widest figure. */}
         <span data-column="tokens" className={TOKEN_CELL}>
           <TokenFigure
+            className={BOARD_FIGURE}
             usage={task.usage}
             rows={looked.task && stepUsageRows(looked.task.usage, (step) => stepTitle(steps, step))}
             tabIndex={NOT_A_STOP}

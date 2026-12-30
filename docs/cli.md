@@ -88,7 +88,9 @@ ariadne session ls --status running --attention
 ```
 
 Its columns are `id`, `title`, `status`, `goal`, `task`, `seat`, `agent`,
-`model`, `age` and `tokens`; add `directory` with `--columns`. The `seat`
+`model`, `age` and `tokens`; add `directory` with `--columns`. The `tokens`
+column also shows the [cost](configuration.md#where-the-cost-shows), such as
+`↑1.2M 89.1% ↓45k $1.42`. The `seat`
 column names a column agent's workflow column beside its seat, `agent ·
 develop`; every other seat names only itself. By default, the table holds only the
 last 7 days of activity. Use `--since` or `--until` to set an activity bound.
@@ -309,8 +311,10 @@ the model and the mode. The host is the host of the task, or `local` for this
 daemon. The right side touches the right edge. It shows the context window
 that the agent uses, the tokens of the session and the cost. The tokens read
 as the desktop app and the tables of the CLI show them: what went in, the
-share of it that the prompt cache served, and what came out. The cost and the
-tokens are what the agent reported. The share of the context and its bar show
+share of it that the prompt cache served, and what came out. They are what the
+agent reported. The cost is the
+[cost of the session](configuration.md#where-the-cost-shows), such as
+`~$1.42 est.` for an [estimate](configuration.md#an-estimate). The share of the context and its bar show
 in yellow from 80% and in red from 95%. A session whose agent reports no
 context size shows no bar and no share, but still shows its tokens. A fact
 that the agent does not report does not show.

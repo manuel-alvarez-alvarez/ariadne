@@ -48,6 +48,7 @@ import { stepTitle } from "@/features/tasks/steps"
 import {
   BOARD_COLUMNS,
   BOARD_CONTAINER,
+  BOARD_FIGURE,
   BOARD_LINE,
   boardDotsWidth,
   TaskRow,
@@ -588,6 +589,7 @@ function GoalLine({
           who spent it. */}
       <span data-column="tokens" className={cn(TOKEN_CELL, "text-muted-foreground")}>
         <TokenFigure
+          className={BOARD_FIGURE}
           usage={goal.usage.total}
           rows={goalUsageRows(goal.usage, (step) => stepTitle(goal.steps, step))}
         />

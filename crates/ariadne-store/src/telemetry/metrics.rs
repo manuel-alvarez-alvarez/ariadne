@@ -13,6 +13,7 @@ use std::future::Future;
 use std::hash::{Hash, Hasher};
 
 use ariadne_core::id::new_id;
+use chrono::{DateTime, TimeDelta};
 use serde_json::Value;
 use sqlx::{QueryBuilder, Row, SqliteConnection};
 
@@ -98,6 +99,9 @@ pub struct RollupPoint {
     pub count: i64,
     pub first: f64,
     pub last: f64,
+    /// What a counter rose within the hour, each value after a reset
+    /// included. `None` in a row from before the store kept it.
+    pub rise: Option<f64>,
 }
 
 /// An inclusive time range, both ends RFC 3339.
@@ -124,7 +128,7 @@ fn canonical_labels(labels: &Value) -> (String, String) {
 
 /// The hour of a canonical timestamp: the bucket `metric_rollups_1h` groups
 /// raw samples into.
-fn hour_bucket(ts: &str) -> String {
+pub(super) fn hour_bucket(ts: &str) -> String {
     format!("{}:00:00.000Z", &ts[..13])
 }
 
@@ -142,6 +146,19 @@ impl TelemetryStore {
     /// of one writer at one time are one export: every series the writer
     /// holds then. Only a value that changed is stored.
     pub async fn write_metrics(&self, points: &[MetricPoint]) -> Result<()> {
+        self.write_metrics_from_zero(points, &[]).await
+    }
+
+    /// [`Self::write_metrics`], with a zero one millisecond before each of
+    /// `starts`: the first points of counters that their process starts.
+    /// `increase()` reads the change between two samples, so without the zero
+    /// it never counts that first value. The zeros and the points are written
+    /// in one transaction.
+    pub async fn write_metrics_from_zero(
+        &self,
+        points: &[MetricPoint],
+        starts: &[MetricPoint],
+    ) -> Result<()> {
         if points.is_empty() {
             return Ok(());
         }
@@ -154,6 +171,9 @@ impl TelemetryStore {
                 .push(point);
         }
         let mut tx = self.w().begin().await?;
+        for point in starts {
+            start_at_zero(&mut tx, point).await?;
+        }
         for ((writer, ts), points) in &exports {
             let known: Option<(String, Option<String>)> = sqlx::query_as(
                 "SELECT newest_ts, rolled_before FROM metric_writers WHERE writer = ?",
@@ -268,7 +288,7 @@ impl TelemetryStore {
         let since = normalize_timestamp(&range.since)?;
         let until = normalize_timestamp(&range.until)?;
         Ok(sqlx::query_as::<_, RollupPoint>(
-            "SELECT hour, min, max, sum, count, first, last FROM metric_rollups_1h
+            "SELECT hour, min, max, sum, count, first, last, rise FROM metric_rollups_1h
              WHERE series_id = ? AND hour >= ? AND hour <= ? ORDER BY hour",
         )
         .bind(series_id)
@@ -344,6 +364,22 @@ impl TelemetryStore {
             .await?
             .rows_affected())
     }
+}
+
+/// Write the zero that the counter of `point` held one millisecond before it.
+async fn start_at_zero(connection: &mut SqliteConnection, point: &MetricPoint) -> Result<()> {
+    let id = series_id(connection, point).await?;
+    let first = DateTime::parse_from_rfc3339(&normalize_timestamp(&point.timestamp)?)
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    let before = normalize_timestamp(&(first - TimeDelta::milliseconds(1)).to_rfc3339())?;
+    insert_sample(connection, &id, &before, 0.0, false).await?;
+    // The export then stores its value, also where the series held the same
+    // one before the restart of its writer.
+    sqlx::query("DELETE FROM metric_live WHERE series_id = ?")
+        .bind(&id)
+        .execute(connection)
+        .await?;
+    Ok(())
 }
 
 /// The series `point` belongs to, made at its first point.
@@ -568,6 +604,16 @@ const HOURLY_MARK: &str = "UPDATE metric_samples INDEXED BY idx_metric_samples_u
 /// limit of 32,766.
 const ROLLUPS_PER_STATEMENT: usize = 500;
 
+/// What a counter rose from `previous` to `value`: a lower value is a counter
+/// that started again from zero.
+fn risen(previous: f64, value: f64) -> f64 {
+    if value < previous {
+        value
+    } else {
+        value - previous
+    }
+}
+
 /// One `(series, hour)` of a pass.
 struct Group {
     min: f64,
@@ -576,6 +622,7 @@ struct Group {
     count: i64,
     first: f64,
     last: f64,
+    rise: f64,
     first_ts: String,
     last_ts: String,
 }
@@ -589,6 +636,7 @@ impl Group {
             count: 0,
             first: value,
             last: value,
+            rise: 0.0,
             first_ts: ts.to_string(),
             last_ts: ts.to_string(),
         }
@@ -604,6 +652,7 @@ impl Group {
             self.first_ts = ts.to_string();
         }
         if ts >= self.last_ts.as_str() {
+            self.rise += risen(self.last, value);
             self.last = value;
             self.last_ts = ts.to_string();
         }
@@ -684,6 +733,8 @@ where
         .collect();
 
     let mut hours: Vec<(&str, String, Group)> = Vec::new();
+    // The hours a late sample lands in: their rise is read again in order.
+    let mut late_hours: BTreeSet<(&str, String)> = BTreeSet::new();
     for id in ids {
         let carry = carried.get(id).map(|(ts, value)| (ts.as_str(), *value));
         let since = carry.map_or("", |(ts, _)| ts);
@@ -723,6 +774,7 @@ where
         // Stable, and an end sorts before a sample of the same time.
         changes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
         let (points, held) = densify(start, &changes, times);
+        late_hours.extend(late.iter().map(|(ts, _)| (id, hour_bucket(ts))));
 
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         for &(ts, value) in late.iter().chain(&points) {
@@ -756,8 +808,17 @@ where
             }
         }
     }
+    // Asked before the write: it changes the rise of a row.
+    let mut late = Vec::new();
+    for (id, hour) in late_hours {
+        let lost = lost_order(connection, id, &hour).await?;
+        late.push((id, hour, lost));
+    }
     for chunk in hours.chunks(ROLLUPS_PER_STATEMENT) {
         write_rollups(connection, chunk).await?;
+    }
+    for (id, hour, lost) in late {
+        read_rise_again(connection, id, &hour, lost).await?;
     }
     // The writer lock is held since before the read, so these are its rows.
     sqlx::query(HOURLY_MARK)
@@ -774,6 +835,79 @@ where
     Ok(rolled)
 }
 
+/// The end of the times of `hour`: `~` sorts after each digit and colon.
+fn hour_end(hour: &str) -> String {
+    format!("{}~", &hour[..13])
+}
+
+/// Whether the raw samples that say in which order the row of `hour` moved are
+/// gone. A row that lost its rise never gets it back. An hour with no raw
+/// sample can also be one where no value changed: its export times, which go
+/// with the raw samples, tell the two apart.
+async fn lost_order(connection: &mut SqliteConnection, id: &str, hour: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM metric_rollups_1h
+              WHERE series_id = ?1 AND hour = ?2
+                AND (rise IS NULL OR (
+                    NOT EXISTS (SELECT 1 FROM metric_samples
+                                 WHERE series_id = ?1 AND rolled_up = 1 AND ts >= ?2 AND ts < ?3)
+                    AND (rise > 0 OR NOT EXISTS (
+                        SELECT 1 FROM metric_exports AS export
+                          JOIN metric_series AS series ON series.writer = export.writer
+                         WHERE series.id = ?1 AND export.hour = substr(?2, 1, 13))))))",
+    )
+    .bind(id)
+    .bind(hour)
+    .bind(hour_end(hour))
+    .fetch_one(connection)
+    .await?)
+}
+
+/// The rise of an hour with a late sample: that of its stored samples in
+/// their order, from the hour's first value. The rises of two groups of
+/// samples that overlap do not add up. Where the order is `lost`, the row
+/// keeps no rise.
+async fn read_rise_again(
+    connection: &mut SqliteConnection,
+    id: &str,
+    hour: &str,
+    lost: bool,
+) -> Result<()> {
+    let mut rise = None;
+    if !lost {
+        let (mut previous, last_ts): (f64, String) = sqlx::query_as(
+            "SELECT first, last_ts FROM metric_rollups_1h WHERE series_id = ?1 AND hour = ?2",
+        )
+        .bind(id)
+        .bind(hour)
+        .fetch_one(&mut *connection)
+        .await?;
+        let values: Vec<f64> = sqlx::query_scalar(
+            "SELECT value FROM metric_samples
+              WHERE series_id = ?1 AND ts >= ?2 AND ts <= ?3 ORDER BY ts, rowid",
+        )
+        .bind(id)
+        .bind(hour)
+        .bind(last_ts)
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut total = 0.0;
+        for value in values {
+            total += risen(previous, value);
+            previous = value;
+        }
+        rise = Some(total);
+    }
+    sqlx::query("UPDATE metric_rollups_1h SET rise = ?3 WHERE series_id = ?1 AND hour = ?2")
+        .bind(id)
+        .bind(hour)
+        .bind(rise)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// Add each group to its hourly row, many rows in one statement.
 async fn write_rollups(
     connection: &mut SqliteConnection,
@@ -781,7 +915,7 @@ async fn write_rollups(
 ) -> Result<()> {
     let mut query = QueryBuilder::new(
         "INSERT INTO metric_rollups_1h
-                (series_id, hour, min, max, sum, count, first, last, first_ts, last_ts) ",
+                (series_id, hour, min, max, sum, count, first, last, rise, first_ts, last_ts) ",
     );
     query.push_values(groups, |mut row, (series_id, hour, group)| {
         row.push_bind(*series_id)
@@ -792,6 +926,7 @@ async fn write_rollups(
             .push_bind(group.count)
             .push_bind(group.first)
             .push_bind(group.last)
+            .push_bind(group.rise)
             .push_bind(&group.first_ts)
             .push_bind(&group.last_ts);
     });
@@ -806,7 +941,12 @@ async fn write_rollups(
             last = CASE WHEN excluded.last_ts > metric_rollups_1h.last_ts
                 THEN excluded.last ELSE metric_rollups_1h.last END,
             first_ts = MIN(metric_rollups_1h.first_ts, excluded.first_ts),
-            last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts)",
+            last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts),
+            -- The two rises, and the step from the row to the group after it.
+            -- A late group is not after it: `read_rise_again` settles that row.
+            rise = metric_rollups_1h.rise + excluded.rise + CASE
+                WHEN excluded.first < metric_rollups_1h.last THEN excluded.first
+                ELSE excluded.first - metric_rollups_1h.last END",
     );
     query.build().execute(connection).await?;
     Ok(())
@@ -884,6 +1024,187 @@ mod tests {
     use super::*;
     use crate::telemetry::labels::MatchOp;
     use serde_json::json;
+
+    /// A rollup keeps the rise within its hour, over a reset of the counter,
+    /// whether one pass or two roll the hour.
+    #[tokio::test]
+    async fn a_rollup_keeps_the_rise_of_its_hour() {
+        let end = "2026-01-01T02:00:00.000Z";
+        for passes in [vec![end], vec!["2026-01-01T00:02:30.000Z", end]] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            for (minute, value) in [(1, 1.0), (2, 5.0), (3, 0.0), (4, 3.0)] {
+                let ts = format!("2026-01-01T00:{minute:02}:00.000Z");
+                store
+                    .write_metrics(&[point("spend", json!({}), &ts, value)])
+                    .await
+                    .unwrap();
+            }
+            for cutoff in &passes {
+                store.rollup_old_samples(cutoff).await.unwrap();
+            }
+
+            let id = store.list_series(&[]).await.unwrap().remove(0).id;
+            let range = TimeRange {
+                since: "2026-01-01T00:00:00Z".into(),
+                until: end.into(),
+            };
+            let rollups = store.read_rollups(&id, range).await.unwrap();
+            assert_eq!(rollups[0].rise, Some(7.0), "{passes:?}");
+        }
+    }
+
+    /// Late samples between the samples of a rolled hour: the rise is that of
+    /// the samples in their order. Where the raw samples of the hour are
+    /// gone, the order is not known, and the row keeps no rise.
+    #[tokio::test]
+    async fn a_late_sample_within_a_rolled_hour_gives_the_rise_in_order() {
+        for (raw_cutoff, rise) in [("2025-01-01", Some(5.0)), ("2026-01-01", None)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            let write = async |ts: &str, value: f64| {
+                let ts = format!("2026-01-01T{ts}:00.000Z");
+                let point = point("spend", json!({}), &ts, value);
+                store.write_metrics(&[point]).await.unwrap();
+            };
+            write("00:01", 1.0).await;
+            write("00:04", 5.0).await;
+            write("03:00", 5.0).await;
+            store
+                .rollup_old_samples("2026-01-01T02:00:00Z")
+                .await
+                .unwrap();
+            if raw_cutoff == "2026-01-01" {
+                store
+                    .delete_old_samples("2026-01-01T01:00:00Z")
+                    .await
+                    .unwrap();
+            }
+            // A counter that started again, between the two samples.
+            write("00:02", 0.0).await;
+            write("00:03", 2.0).await;
+            store
+                .rollup_old_samples("2026-01-01T02:00:00Z")
+                .await
+                .unwrap();
+
+            let id = store.list_series(&[]).await.unwrap().remove(0).id;
+            let range = TimeRange {
+                since: "2026-01-01T00:00:00Z".into(),
+                until: "2026-01-01T00:59:00Z".into(),
+            };
+            let rollups = store.read_rollups(&id, range).await.unwrap();
+            assert_eq!(rollups[0].rise, rise, "raw samples before {raw_cutoff}");
+        }
+    }
+
+    /// An hour where the counter did not move can have no raw sample of its
+    /// own. A late sample there gives the rise while the raw samples are kept,
+    /// and no rise once they are gone, also after a second late sample.
+    #[tokio::test]
+    async fn a_late_sample_within_a_flat_rolled_hour_gives_no_rise_once_its_order_is_lost() {
+        let end = "2026-01-01T02:00:00Z";
+        let lost: &[&[_]] = &[&[("02", 1.0)], &[("03", 2.0)]];
+        let after_the_last_export: &[&[_]] = &[&[("30", 3.0), ("31", 1.0)]];
+        for (samples_before, hour, passes, expected) in [
+            (
+                "2025-01-01T00:00:00Z",
+                "01",
+                after_the_last_export,
+                (5.0, 1.0, Some(4.0)),
+            ),
+            (end, "01", lost, (1.0, 5.0, None)),
+            (end, "00", lost, (1.0, 5.0, None)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            let write = async |ts: &str, value: f64| {
+                let ts = format!("2026-01-01T{ts}:00.000Z");
+                let point = point("spend", json!({}), &ts, value);
+                store.write_metrics(&[point]).await.unwrap();
+            };
+            let retain = async || {
+                let kept = "2025-01-01T00:00:00Z";
+                store
+                    .enforce_retention(end, samples_before, kept, kept)
+                    .await
+                    .unwrap();
+            };
+            for ts in ["00:04", "01:04", "03:00"] {
+                write(ts, 5.0).await;
+            }
+            retain().await;
+
+            for late in passes {
+                for (minute, value) in *late {
+                    write(&format!("{hour}:{minute}"), *value).await;
+                }
+                retain().await;
+
+                let id = store.list_series(&[]).await.unwrap().remove(0).id;
+                let range = TimeRange {
+                    since: format!("2026-01-01T{hour}:00:00Z"),
+                    until: format!("2026-01-01T{hour}:59:00Z"),
+                };
+                let rollup = store.read_rollups(&id, range).await.unwrap().remove(0);
+                assert_eq!(
+                    (rollup.first, rollup.last, rollup.rise),
+                    expected,
+                    "hour {hour}, raw samples kept from {samples_before}, late {late:?}"
+                );
+            }
+        }
+    }
+
+    /// The zero and the value are one export: a write that stops between
+    /// them leaves the store as it was.
+    #[tokio::test]
+    async fn a_stopped_write_keeps_neither_the_zero_nor_the_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+            .await
+            .unwrap();
+        let point = |second: u32, value: f64| MetricPoint {
+            name: "spend".into(),
+            kind: MetricKind::Counter,
+            unit: Some("USD".into()),
+            description: None,
+            labels: json!({}),
+            timestamp: format!("2026-01-01T00:00:{second:02}.000Z"),
+            value,
+        };
+        store.write_metrics(&[point(1, 1.0)]).await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER stop BEFORE INSERT ON metric_samples WHEN NEW.value = 2
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END",
+        )
+        .execute(store.w())
+        .await
+        .unwrap();
+
+        let next = point(2, 2.0);
+        let stopped = store
+            .write_metrics_from_zero(std::slice::from_ref(&next), std::slice::from_ref(&next))
+            .await;
+
+        assert!(stopped.is_err());
+        let samples: Vec<f64> = sqlx::query_scalar("SELECT value FROM metric_samples")
+            .fetch_all(store.r())
+            .await
+            .unwrap();
+        assert_eq!(samples, [1.0]);
+        let live: Vec<f64> = sqlx::query_scalar("SELECT value FROM metric_live")
+            .fetch_all(store.r())
+            .await
+            .unwrap();
+        assert_eq!(live, [1.0]);
+    }
     use std::sync::Arc;
     use tokio::sync::Notify;
 

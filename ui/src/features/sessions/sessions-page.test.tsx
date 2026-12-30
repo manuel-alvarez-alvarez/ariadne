@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import { screen } from "@testing-library/react"
+import { screen, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 
-import { aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aSession, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
 import { SessionsPage } from "./sessions-page"
@@ -17,6 +17,7 @@ const BUILD = aSession({
   model: AGENT_A,
   worktree_path: "/work/alpha/build",
   last_activity_at: "2026-11-10T12:00:00Z",
+  usage: aTokenUsage({ cost_usd: 1.42, cost_estimated: true }),
 })
 const DOCS = aSession({
   id: "01JSESS0000000000000000002",
@@ -55,6 +56,16 @@ async function shownTitles(route: string): Promise<{ build: boolean; docs: boole
 
 it("lists every Ariadne session when no filter is set", async () => {
   expect(await shownTitles("/sessions")).toEqual({ build: true, docs: true })
+})
+
+it("shows the cost beside the tokens of a session, and no figure for an empty one", async () => {
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+  const build = await screen.findByRole("row", { name: "Build the parser" })
+  expect(within(build).getByText("~$1.42")).toBeTruthy()
+  expect(build.textContent).toContain("out, estimated cost ~$1.42")
+  const docs = screen.getByRole("row", { name: "Write the docs" })
+  expect(docs.textContent).not.toContain("$")
+  expect(docs.textContent).not.toContain("cost")
 })
 
 it("narrows the rows to the sessions of one agent", async () => {

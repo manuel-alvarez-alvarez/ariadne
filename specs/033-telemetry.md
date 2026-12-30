@@ -1,7 +1,7 @@
 ---
 id: telemetry
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [store, daemon, cli, ui, scripts]
 commits: []
 tests:
@@ -66,7 +66,7 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    per bucket, labelled `le` with that bucket's upper bound or `+Inf`),
    `<name>_sum` and `<name>_count` — each with cumulative bucket counts.
    `metric_rollups_1h` holds one row per series per UTC hour: min, max, sum,
-   count, first and last. `log_records` holds one row per log record: id,
+   count, first, last and rise (rule 4). `log_records` holds one row per log record: id,
    event timestamp, observed timestamp, severity number, severity text,
    body, service, scope, target, attributes as JSON, trace id, span id;
    indexed by time and by service and time. `service` is always the
@@ -129,18 +129,30 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
     not change the value that the pass carries forward.
 3f. Samples from before change-only storage read as they are stored. The
     migration ends each series of that time, so no export repeats them.
+3g. A counter in USD that a process starts holds zero one millisecond before
+    its first value, so `increase()` counts that value, also where it is the
+    only one. The metric exporter gives the zero with the export, and the
+    store writes the two in one transaction
+    (`TelemetryStore::write_metrics_from_zero`). A write that stops keeps
+    neither. Other counters get no zero.
 
 ### Retention
 
 4. A daemon job, `ariadne_daemon::telemetry::retention`, runs once an hour
    (`Timeouts::telemetry_retention`). Each run rolls every raw metric
    sample older than an hour into its `metric_rollups_1h` row and marks that
-   raw sample as represented. Each export counts once in the row, also where
+   raw sample as represented. Beside min, max, sum, count, first and last,
+   the row keeps `rise`: what a counter rose within the hour, each value
+   after a reset included. Each export counts once in the row, also where
    it stored no sample (rule 3d). The pass reads the new samples by the
    partial index of rule 2. It marks them with one statement, and writes
    many hourly rows in one statement. A repeated rollup ignores represented samples,
-   while a late sample merges with the preserved hourly summary. Raw samples
-   remain until it deletes samples older than
+   while a late sample merges with the preserved hourly summary. A late
+   sample can fall between samples that the row already counts, so the pass
+   reads the rise of that hour again from its samples in their order. Where
+   the raw samples of the hour are gone, the row keeps no rise from then on,
+   also where the counter had not moved in that hour. Raw samples
+   remain until it deletes, by whole hours, samples older than
    `telemetry_samples_days` (default 7), log records older than
    `telemetry_logs_days` (default 14), and rollups older than
    `telemetry_rollups_days` (default 365). It removes series metadata only
@@ -235,6 +247,11 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `ariadne-store::telemetry::metrics::tests::an_export_of_unchanged_series_stores_no_row`.
   All instruments of one collection have one time:
   `ariadne-daemon::telemetry::metrics_exporter::tests::every_instrument_of_one_export_has_the_same_time`.
+- A counter in USD reads zero just before its first value, also after a
+  restart of its process, and another counter gets no zero (rule 3g)
+  (`ariadne-daemon::telemetry::metrics_exporter::tests::a_counter_in_usd_reads_zero_just_before_its_first_export`).
+- A write that stops between the zero and the value keeps neither (rule 3g)
+  (`ariadne-store::telemetry::metrics::tests::a_stopped_write_keeps_neither_the_zero_nor_the_value`).
 - A read gives each export its point, ends a series that an export does not
   hold, and keeps writers apart (rules 3c and 3d):
   `ariadne-store::telemetry::metrics::tests::an_unchanged_series_reads_a_point_at_every_export`,
@@ -281,6 +298,15 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `::a_writer_waiting_after_rollup_selection_keeps_its_raw_sample`,
   `::delete_old_samples_removes_a_raw_sample_that_was_never_rolled_up`,
   `::delete_old_rollups_keeps_only_the_rollup_within_its_cutoff`.
+- A rollup keeps the rise of a counter within its hour, over a reset, also
+  where two passes roll the hour (rule 4)
+  (`ariadne-store::telemetry::metrics::tests::a_rollup_keeps_the_rise_of_its_hour`).
+- A late sample within a rolled hour gives the rise of the samples in order,
+  and no rise where the raw samples of the hour are gone (rule 4)
+  (`ariadne-store::telemetry::metrics::tests::a_late_sample_within_a_rolled_hour_gives_the_rise_in_order`,
+  `::a_late_sample_within_a_flat_rolled_hour_gives_no_rise_once_its_order_is_lost`).
+- Raw samples go by whole hours (rule 4)
+  (`ariadne-store::telemetry::retention::tests::retention_deletes_raw_samples_by_whole_hours`).
 - One retention pass rolls up before raw retention deletes, so a sample stays
   queryable as raw data until its configured cutoff:
   `ariadne-store::telemetry::retention::tests::one_pass_rolls_up_and_then_deletes_raw_samples_past_retention`,

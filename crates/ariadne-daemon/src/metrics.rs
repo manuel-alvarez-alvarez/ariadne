@@ -256,37 +256,42 @@ pub fn record_permission(decided_by: &str, answer: &str, tool_name: &str, waited
     seconds("ariadne.permission.wait").record(waited, &[kv("decided_by", decided_by)]);
 }
 
-/// Record what one usage write moved, by kind: the step each counter rose,
-/// as the write's own transaction measured it. A counter that fell moved by
-/// zero, so the counter never goes down.
-pub async fn record_tokens(store: &Store, session_id: &str, moved: TokenUsage) {
+/// Record what one usage write moved: the tokens by kind, and the cost in
+/// USD that it added, as the write's own transaction measured them. A counter
+/// that fell and a cost below zero record nothing, so no counter goes down.
+pub async fn record_usage(store: &Store, session_id: &str, moved: TokenUsage) {
     let deltas = [
         ("input", moved.input_tokens),
         ("cached_input", moved.cached_input_tokens),
         ("output", moved.output_tokens),
     ];
-    if deltas.iter().all(|(_, delta)| *delta == 0) {
+    let cost = moved.cost_usd.filter(|cost| *cost > 0.0);
+    if cost.is_none() && deltas.iter().all(|(_, delta)| *delta == 0) {
         return;
     }
     let Ok(session) = store.get_session(session_id).await else {
         return;
     };
-    let repo = session_repo(store, &session).await;
-    let column = step(store, &session).await;
+    let labels = [
+        kv("model", session.model.clone()),
+        kv("seat", seat(&session)),
+        kv("repo", session_repo(store, &session).await),
+        kv("step", step(store, &session).await),
+    ];
     let tokens = counter("ariadne.tokens");
     for (kind, delta) in deltas {
         if delta > 0 {
-            tokens.add(
-                delta,
-                &[
-                    kv("kind", kind),
-                    kv("model", session.model.clone()),
-                    kv("seat", seat(&session)),
-                    kv("repo", repo.clone()),
-                    kv("step", column.clone()),
-                ],
-            );
+            let mut of_kind = vec![kv("kind", kind)];
+            of_kind.extend_from_slice(&labels);
+            tokens.add(delta, &of_kind);
         }
+    }
+    if let Some(cost) = cost {
+        meter()
+            .f64_counter("ariadne.cost")
+            .with_unit("USD")
+            .build()
+            .add(cost, &labels);
     }
 }
 

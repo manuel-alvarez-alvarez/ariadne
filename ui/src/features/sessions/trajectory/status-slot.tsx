@@ -32,7 +32,7 @@
  */
 
 import type { SessionStatus, TrajectorySnapshotDto } from "@/api"
-import { cachedShare, formatTokens } from "@/lib/format"
+import { cachedShare, formatCost, formatTokens } from "@/lib/format"
 
 import { FactRow, type StateWord, type StatusFact, StatusRow } from "../console/status"
 import { SessionChoices } from "./session-settings"
@@ -262,9 +262,16 @@ function detailFacts(session: SessionState): { left: StatusFact[]; right: Status
     hint: `Input ${formatTokens(usage.input_tokens)}, cached ${cachedShare(usage)}, output ${formatTokens(usage.output_tokens)}`,
     drop: ROW2.tokens,
   })
-  if (session.cost) {
-    const cost = money(session.cost)
-    right.push({ key: "cost", text: cost, name: `Cost: ${cost}`, drop: ROW2.cost })
+  const cost = formatCost(usage)
+  if (cost) {
+    const estimate = usage.cost_estimated ? ", estimated" : ""
+    right.push({
+      key: "cost",
+      text: cost,
+      name: `Cost: ${cost}${estimate}`,
+      hint: usage.cost_estimated ? "Estimated cost" : undefined,
+      drop: ROW2.cost,
+    })
   }
   return { left, right }
 }
@@ -284,13 +291,4 @@ function optionName(session: SessionState, category: string, fallback: string | 
   return (
     option.values.find((one) => one.value === option.current_value)?.name ?? option.current_value
   )
-}
-
-/** An amount in its currency, as `$0.42`; a code the browser does not know reads as `0.42 XYZ`. */
-function money({ amount, currency }: { amount: number; currency: string }): string {
-  try {
-    return new Intl.NumberFormat("en", { style: "currency", currency }).format(amount)
-  } catch {
-    return `${amount.toFixed(2)} ${currency}`
-  }
 }

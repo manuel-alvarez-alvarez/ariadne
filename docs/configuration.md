@@ -545,9 +545,34 @@ has, and tries again one day later. To stop the download, set
 
 The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
 the cost that the agent reports, or a cost from the tokens and these prices. A
-later price does not change a stored cost. `usage.cost_estimated` is true where a
-part of the cost is from the usage of an earlier release. See
+later price does not change a stored cost. See
 [spec 012](../specs/012-http-api-events-and-usage.md).
+
+### Where the cost shows
+
+Ariadne shows the cost in USD beside the tokens, such as `$1.42`:
+
+- in the `tokens` column of `ariadne goal ls`, `task ls` and `session ls`;
+- in the usage block of `ariadne goal inspect`, `task inspect` and
+  `session inspect`, whose JSON output carries `usage.cost_usd`;
+- in the status row of the console;
+- on the goal line, the task row, the task card, the goal and task panels and
+  the sessions of the desktop app;
+- in the cost panels of the [dashboard](metrics.md#the-dashboard).
+
+A cost below one cent reads `<$0.01`, a cost from $1000 reads as `$1.2k`, and a
+cost past `$999T` reads `>$999T`.
+
+### An estimate
+
+A cost that starts with `~`, such as `~$1.42`, is an estimate. The CLI and the
+console also write `est.` after it: `~$1.42 est.`. A part of it is
+for usage from before Ariadne kept costs. The daemon computed that part one
+time, after the upgrade, from the stored tokens and the price of the session's
+model. `usage.cost_estimated` is true for such a cost.
+
+An empty cost shows nothing, not `$0.00`. No model of that usage has a price,
+and no agent reported a cost.
 
 A developer makes the shipped snapshot again with
 `cargo run -p ariadne-daemon --example price-snapshot`.

@@ -355,8 +355,13 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
       },
     ],
     context: { used: 50_000, size: 200_000 },
-    cost: { amount: 0.42, currency: "USD" },
-    usage: aTokenUsage({ input_tokens: 1200, output_tokens: 340, cached_input_tokens: 600 }),
+    cost: { amount: 7, currency: "USD" },
+    usage: aTokenUsage({
+      input_tokens: 1200,
+      output_tokens: 340,
+      cached_input_tokens: 600,
+      cost_usd: 0.42,
+    }),
   }
   renderConsole(snapshot, "running")
 
@@ -404,6 +409,25 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
   const line = details.querySelector("[data-row=details]") as HTMLElement
   for (const name of ["whitespace-nowrap", "overflow-hidden", "h-4"])
     expect(line.className).toContain(name)
+})
+
+it("marks an estimated cost of the session as an estimate, and shows no figure for an empty one", () => {
+  const facts = (cost_usd: number | null, cost_estimated: boolean) => {
+    const snapshot = aSnapshot([aTurn()])
+    snapshot.session = {
+      ...snapshot.session,
+      cost: { amount: 7, currency: "USD" },
+      usage: aTokenUsage({ cost_usd, cost_estimated }),
+    }
+    renderConsole(snapshot)
+    const shown = within(screen.getByRole("region", { name: "Session details" }))
+      .queryAllByRole("listitem")
+      .map((fact) => fact.getAttribute("aria-label"))
+    cleanup()
+    return shown.filter((name) => name?.startsWith("Cost"))
+  }
+  expect(facts(1.42, true)).toEqual(["Cost: ~$1.42, estimated"])
+  expect(facts(null, false)).toEqual([])
 })
 
 it("counts the subagents that run now in row 1", () => {
@@ -480,7 +504,7 @@ function allFacts(): TrajectorySnapshotDto {
     ...snapshot.session,
     model: "opus",
     context: { used: 10, size: 100 },
-    cost: { amount: 1, currency: "USD" },
+    usage: aTokenUsage({ cost_usd: 1 }),
   }
   return snapshot
 }

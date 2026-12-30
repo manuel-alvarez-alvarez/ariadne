@@ -1,7 +1,7 @@
 ---
 id: 036
 status: current
-updated: 2026-10-21
+updated: 2026-12-30
 areas: [store, daemon, api, cli, docs, ui]
 commits: []
 tests:
@@ -48,7 +48,7 @@ message protocol are spec 015's.
     Save after writing the document through the daemon's `PUT`, Cancel by
     discarding the edit. A legend shows a value where one helps the reader:
     each pie chart's legend is a table with its slice value and percent; the
-    per-bucket time series (tasks, tokens, turns and attention over time)
+    per-bucket time series (tasks, tokens, cost, turns and attention over time)
     show the sum of each series; the lead-time trend shows the mean and the
     max of each series. The daemon-health charts keep a plain list legend,
     with no values.
@@ -83,6 +83,11 @@ message protocol are spec 015's.
     use the same tokens. The font is Geist, from the package's own bundle. The
     chart series colours stay the default Perses palette. A `theme` message
     from the host switches the mode and, with it, the tokens.
+15. Spend shows the cost with time (`Cost per $bucket`, stacked by model) and
+    the cost of each model in the range (`Cost by model`). Both read
+    `ariadne_cost_total` (035) in USD, under the `repo` and `model`
+    variables. Both give the charges themselves, also of a cost that a model
+    recorded one time only (033 rule 3g, 034 rule 11).
 
 ## Acceptance criteria
 
@@ -135,6 +140,15 @@ message protocol are spec 015's.
     proves the series colours.
 11. `page.test.tsx::switches to the matching theme tokens on a theme message`
     proves the mode switch of rule 14.
+12. `shipped-dashboard.test.ts::%s draws the cost of each model in USD, under both variables`
+    proves the two panels of rule 15, and
+    `dashboards.rs::the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter`
+    proves that their queries read the exported counter and give a single
+    spend as it is, just after its export and at the last instant of the
+    window. `dashboards.rs::the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart`
+    proves that both keep the charges of an hour past the raw retention, and
+    `::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`
+    that consecutive hours each keep their own.
 
 ## Sources
 

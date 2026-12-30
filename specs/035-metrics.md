@@ -1,7 +1,7 @@
 ---
 id: metrics
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [daemon, store, docs]
 commits: []
 tests:
@@ -93,6 +93,7 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.sessions.ended` | counter | | `status`, `seat`, `model`, `step`, `attention_reason` | change hook, the first committed row of a launch that is no longer live |
 | `ariadne.session.lifetime` | histogram | s | `seat`, `model`, `step` | the same, from the launch (or the creation) to the end |
 | `ariadne.tokens` | counter | | `kind` (`input`, `cached_input`, `output`), `model`, `seat`, `repo`, `step` | each usage write, ACP and ingestion, by the delta it adds |
+| `ariadne.cost` | counter | USD | `model`, `seat`, `repo`, `step` | each usage write, ACP and ingestion, by the cost it adds |
 | `ariadne.switches` | counter | | `reason`, `automatic`, `same_agent`, `from_model`, `to_model` | `Launcher::switch_session`, before the pin moves |
 | `ariadne.permissions` | counter | | `decided_by`, `answer`, `tool_name` | each ACP permission answer, by its stable tool identity |
 | `ariadne.permission.wait` | histogram | s | `decided_by` | the same, from the request to the answer |
@@ -102,6 +103,11 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 
 11. A usage write records the delta of each kind. A delta below zero records
     nothing, so spend moves while a turn runs and never goes down.
+11a. A usage write records in `ariadne.cost` the cost that the store says it
+    added (012). An addition of zero or below records nothing. Thus, after a
+    reported cost corrects a computed one down, the counter is above the
+    stored cost. The startup backfill (012) is not a usage write, so its
+    estimates are not counted.
 12. `landed` is whether the task carries the commit its change landed as.
     `model` of a task is the model of the agent of its first column with
     `gate: committed` (030), or, where the workflow names no such column, the
@@ -189,6 +195,9 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 - Usage writes count their deltas by kind, model, seat and repository, and a
   smaller total counts nothing
   (`metrics.rs::usage_writes_count_their_deltas_and_never_go_down`).
+- Usage writes count the cost they add in USD, under the same labels as the
+  tokens, and a correction down counts nothing
+  (`metrics.rs::usage_writes_count_the_cost_they_add_and_never_go_down`).
 - Reports racing on one source count each step once
   (`metrics.rs::racing_usage_reports_count_each_step_once`), and a usage
   write answers the step it moved

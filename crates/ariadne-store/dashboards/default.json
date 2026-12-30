@@ -283,6 +283,24 @@
             {
               "x": 0,
               "y": 9,
+              "width": 16,
+              "height": 9,
+              "content": {
+                "$ref": "#/spec/panels/cost-over-time"
+              }
+            },
+            {
+              "x": 16,
+              "y": 9,
+              "width": 8,
+              "height": 9,
+              "content": {
+                "$ref": "#/spec/panels/cost-by-model"
+              }
+            },
+            {
+              "x": 0,
+              "y": 18,
               "width": 6,
               "height": 8,
               "content": {
@@ -291,7 +309,7 @@
             },
             {
               "x": 6,
-              "y": 9,
+              "y": 18,
               "width": 6,
               "height": 8,
               "content": {
@@ -300,7 +318,7 @@
             },
             {
               "x": 12,
-              "y": 9,
+              "y": 18,
               "width": 6,
               "height": 8,
               "content": {
@@ -309,7 +327,7 @@
             },
             {
               "x": 18,
-              "y": 9,
+              "y": 18,
               "width": 6,
               "height": 8,
               "content": {
@@ -1355,6 +1373,111 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "(sum by (model) (increase(ariadne_tokens_total{kind=~\"input|output\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))) > 0",
+                    "seriesNameFormat": "{{model}} {{host}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "cost-over-time": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Cost per $bucket",
+            "description": "The cost in USD that the usage added, stacked by model."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "legend": {
+                "position": "right",
+                "mode": "table",
+                "values": ["sum"]
+              },
+              "yAxis": {
+                "format": {
+                  "unit": "usd",
+                  "decimalPlaces": 2
+                },
+                "min": 0
+              },
+              "visual": {
+                "display": "bar",
+                "stack": "all",
+                "palette": {
+                  "mode": "categorical"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (model) (increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "seriesNameFormat": "{{model}} {{host}}",
+                    "minStep": "$bucket"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "cost-by-model": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Cost by model",
+            "description": "Each model's cost in USD in the range."
+          },
+          "plugin": {
+            "kind": "PieChart",
+            "spec": {
+              "calculation": "last-number",
+              "format": {
+                "unit": "usd",
+                "decimalPlaces": 2
+              },
+              "legend": {
+                "position": "bottom",
+                "mode": "table",
+                "size": "small",
+                "values": ["abs", "relative"]
+              },
+              "mode": "value",
+              "radius": 70,
+              "showLabels": false,
+              "sort": "desc",
+              "colorPalette": [
+                "#56B4E9",
+                "#009E73",
+                "#0072B2",
+                "#CC79A7",
+                "#F0E442",
+                "#E69F00",
+                "#D55E00",
+                "#7E57C2",
+                "#26A69A",
+                "#8D6E63",
+                "#EC407A",
+                "#9CCC65"
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "(sum by (model) (increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))) > 0",
                     "seriesNameFormat": "{{model}} {{host}}"
                   }
                 }

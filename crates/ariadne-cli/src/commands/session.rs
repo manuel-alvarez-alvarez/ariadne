@@ -24,7 +24,7 @@ use crate::cli::values::Spelling;
 use crate::output::listing::{Count, Listing, Note};
 use crate::output::{
     Column, Format, Kv, UNCAPPED, age, at, col, dash, empty_state, moment, ok_id_line, print,
-    print_kv, short_id, status_line, tokens, usage_block, usage_cell, view,
+    print_kv, short_id, spend_cell, status_line, tokens, usage_block, view,
 };
 use ariadne_console::Since;
 
@@ -560,7 +560,7 @@ fn session_row(
             .as_deref()
             .or(session.created_at.as_deref())
             .map_or_else(String::new, |at| age(at, now)),
-        session.usage.as_ref().map_or_else(String::new, usage_cell),
+        session.usage.as_ref().map_or_else(String::new, spend_cell),
         session.working_directory.clone().unwrap_or_default(),
     ]
 }
