@@ -34,6 +34,7 @@ interface PageFilters {
 interface TaskFilters extends PageFilters {
   goal?: string
   status?: TaskStatus
+  live?: true
 }
 
 interface SessionFilters extends PageFilters {

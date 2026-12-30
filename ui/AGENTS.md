@@ -449,7 +449,8 @@ infinite query.
 A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
 it with `useTaskLists` (`features/tasks/queries.ts`), and read a field that the
 row does not have from `taskQueryOptions`. Its `partial` names the hosts with
-pages left: do not count their tasks or call their list empty. Put `MoreTasks`
+pages left: do not count their tasks or call their list empty. A view that hides
+the work of ended goals passes `live`, so no page holds only hidden tasks. Put `MoreTasks`
 at the end of a list, and call `useEveryTaskPage` only in a view that needs
 every task (spec 015, rule 57b).
 
@@ -546,10 +547,10 @@ task of a page that is not loaded to that page. `patchSessionLists` keeps the
 | event | effect |
 |---|---|
 | `goal_created` | patch `goals.detail`, invalidate `goals.lists` |
-| `goal_updated` | patch `goals.detail`, invalidate `goals.lists` |
+| `goal_updated` | patch `goals.detail`, invalidate `goals.lists`; a completed or cancelled goal also invalidates the `live` entry of `tasks.lists`, which leaves out its tasks |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes no task whose cached `goals.detail` is completed or cancelled; refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |

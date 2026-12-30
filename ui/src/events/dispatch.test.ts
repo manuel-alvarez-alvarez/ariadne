@@ -259,7 +259,7 @@ describe("task events", () => {
 })
 
 describe("task lists", () => {
-  type Filters = { goal?: string; status?: TaskStatus }
+  type Filters = { goal?: string; status?: TaskStatus; live?: true }
 
   /** A task list with every task on its one page. */
   function list(...tasks: TaskDto[]): TaskPages {
@@ -341,6 +341,57 @@ describe("task lists", () => {
     expect(ids(client, { status: "in_progress" })).toEqual(["01C", "01B"])
     expect(client.getQueryData(qk.tasks.list("local", { goal: "other" }))).toBe(elsewhere)
   })
+
+  it("keeps an ended task of a goal in the live list, and takes out one with no goal", () => {
+    const client = new QueryClient()
+    const alone = aTask({ id: "01A", goal_id: null, status: "in_progress" })
+    const ofGoal = aTask({ id: "01B", goal_id: "goal", status: "in_progress" })
+    client.setQueryData(qk.tasks.list("local", { live: true }), list(alone, ofGoal))
+
+    moved(client, { ...ofGoal, status: "finished" })
+    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
+
+    moved(client, { ...alone, status: "failed" })
+    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
+    moved(client, { ...alone, status: "cancelled" })
+    expect(ids(client, { live: true })).toEqual(["01B"])
+    moved(client, { ...alone, status: "ready" })
+    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
+  })
+
+  it.each(["completed", "cancelled"] as const)(
+    "keeps the tasks of a goal that is %s out of the live list when they move after it",
+    (status) => {
+      const client = new QueryClient()
+      const other = aTask({ id: "01A", goal_id: "other" })
+      const late = aTask({ id: "01B", goal_id: GOAL.id, status: "cancelled" })
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
+      client.setQueryData(qk.tasks.list("local", { live: true }), list(other))
+
+      moved(client, late)
+
+      expect(ids(client, { live: true })).toEqual(["01A"])
+      expect(pages(client, { live: true })?.pages[0]?.total).toBe(1)
+    },
+  )
+
+  it.each(["completed", "cancelled"] as const)(
+    "reads the live lists alone again when a goal is %s, and none while a goal goes on",
+    (status) => {
+      const client = new QueryClient()
+      const live = qk.tasks.list("local", { live: true })
+      client.setQueryData(live, list(TASK))
+      client.setQueryData(qk.tasks.list("local"), list(TASK))
+      const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
+
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status: "active" } })
+      expect(stale(live)).toBe(false)
+
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
+      expect(stale(live)).toBe(true)
+      expect(stale(qk.tasks.list("local"))).toBe(false)
+    },
+  )
 
   /** A list of two pages, "05" and "04" then "03" and "02", with more behind them. */
   function twoPages(): TaskPages {

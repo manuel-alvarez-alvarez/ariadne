@@ -36,6 +36,7 @@ import {
   type AcpAgentDto,
   cacheExplanation,
   type DomainEvent,
+  type GoalDto,
   type Host,
   type HostDto,
   hostBaseUrl,
@@ -92,6 +93,11 @@ export function dispatchDomainEvent(
     case "goal_updated": {
       queryClient.setQueryData(qk.goals.detail(host, event.data.id), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
+      // The `live` task lists leave out the tasks of an ended goal, and a task
+      // row does not say that its goal ended: their pages are read again.
+      if (event.data.status === "completed" || event.data.status === "cancelled") {
+        void queryClient.invalidateQueries({ queryKey: qk.tasks.list(host, { live: true }) })
+      }
       // The orchestrator's own confirmed-turn and give-up evidence rides on
       // this same event (`Goal::orchestrator_answered_failed_task_ids`,
       // `Goal::orchestrator_given_up_at`) — both a failed task's own item
@@ -442,6 +448,19 @@ function invalidateWatchedPullRequest(
 interface TaskListKeyFilters {
   goal?: string
   status?: string
+  live?: true
+}
+
+/**
+ * Whether the daemon's `live` list holds a task. The row of a task does not say
+ * whether its goal ended, so the cached goal says it: the tasks of a cancelled
+ * goal still move after the event of the goal. A task of a goal that is not in
+ * the cache counts as live.
+ */
+function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
+  if (!task.goal_id) return task.status !== "finished" && task.status !== "cancelled"
+  const goal = queryClient.getQueryData<GoalDto>(qk.goals.detail(host, task.goal_id))
+  return goal?.status !== "completed" && goal?.status !== "cancelled"
 }
 
 /**
@@ -485,7 +504,8 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
     const belongs =
       (!filters.goal || task.goal_id === filters.goal) &&
-      (!filters.status || task.status === filters.status)
+      (!filters.status || task.status === filters.status) &&
+      (!filters.live || isLive(queryClient, host, task))
     const next = patchTaskPages(list, taskRow(task), belongs)
     if (next !== list) queryClient.setQueryData(query.queryKey, next)
   }
@@ -502,7 +522,7 @@ interface SessionListKeyFilters {
 /**
  * Write a started or moved session into every cached sessions list, in place.
  *
- * This is the one list the dispatcher patches rather than refetches. A list
+ * Like the task lists, these are patched rather than refetched. A list
  * holds every session the host ever ran (`all: true`), so a refetch reads the
  * whole history page by page, and sessions move several times a second while
  * agents work. Refetching on each move kept the daemon answering the same

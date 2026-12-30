@@ -13275,6 +13275,11 @@ export interface operations {
             query?: {
                 /** @description List tasks without a goal. */
                 no_goal?: boolean;
+                /**
+                 * @description List the tasks of the goals that are planning or active, ended tasks
+                 *     too, and the tasks with no goal that are neither finished nor cancelled.
+                 */
+                live?: boolean;
                 /** @description Filter by goal id. */
                 goal?: string | null;
                 /** @description Filter by status. */

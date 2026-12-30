@@ -43,6 +43,12 @@ import {
 interface TaskListFilters {
   goal?: string
   status?: TaskStatus
+  /**
+   * Only the tasks of planning and active goals, ended ones too, and the tasks
+   * with no goal that are neither finished nor cancelled. A host with an older
+   * Ariadne does not know it, and lists every task.
+   */
+  live?: true
 }
 
 /** The most `GET /v1/tasks` hands back in one page. */
@@ -63,6 +69,7 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
               query: {
                 goal: filters.goal,
                 status: filters.status,
+                live: filters.live,
                 limit: PAGE_LIMIT,
                 cursor: pageParam ?? undefined,
               },
@@ -118,7 +125,8 @@ export function useTaskLists(hosts: readonly Host[], filters: TaskListFilters = 
     },
     pages,
     hasNextPage,
-    isFetching: results.some((result) => result.isFetching),
+    // A host with no page left keeps nobody waiting.
+    isFetching: results.some((result) => result.hasNextPage && result.isFetching),
     isFetchingNextPage,
     fetchNextPage: () => {
       for (const result of results) {

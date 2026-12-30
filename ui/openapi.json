@@ -6784,6 +6784,15 @@
             }
           },
           {
+            "name": "live",
+            "in": "query",
+            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and the tasks with no goal that are neither finished nor cancelled.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "goal",
             "in": "query",
             "description": "Filter by goal id.",
