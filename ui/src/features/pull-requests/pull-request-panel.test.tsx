@@ -543,7 +543,7 @@ it("browses the change of a request a session works on, one file at a time", asy
   })
   await screen.findByText("#42 Fix widgets")
 
-  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "Changes" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "Diff" }))
 
   expect(await screen.findByText("after the review began")).toBeTruthy()
   expect(screen.getByText("1 file changed")).toBeTruthy()
@@ -566,7 +566,7 @@ it("says that the repository holds no commit of the request, with Start review b
     route: "/forge/pull-requests?pr=pull-42&tab=changes",
   })
 
-  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  const changes = await screen.findByRole("tabpanel", { name: "Diff" })
   expect(
     await within(changes).findByText("The repository holds no commit of this request"),
   ).toBeTruthy()
@@ -581,7 +581,7 @@ it("shows the daemon's reason for a range it cannot tell, not that no commit is 
     route: "/forge/pull-requests?pr=pull-42&tab=changes",
   })
 
-  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  const changes = await screen.findByRole("tabpanel", { name: "Diff" })
   expect(await within(changes).findByText("Could not load the change")).toBeTruthy()
   // The sentence that the stub gives for the daemon's.
   expect(within(changes).getByText(/The task has no branch yet/)).toBeTruthy()
@@ -600,7 +600,7 @@ it("reads no change of a request Ariadne does not work on, and says why", async 
     route: "/forge/pull-requests?pr=repo%3A42&tab=changes",
   })
 
-  const changes = await screen.findByRole("tabpanel", { name: "Changes" })
+  const changes = await screen.findByRole("tabpanel", { name: "Diff" })
   expect(
     await within(changes).findByText("The change shows after a review or babysit session starts"),
   ).toBeTruthy()
@@ -608,7 +608,7 @@ it("reads no change of a request Ariadne does not work on, and says why", async 
 })
 
 /**
- * The Changes tab of a request, with the app's own cache: a read stays fresh
+ * The Diff tab of a request, with the app's own cache: a read stays fresh
  * until something invalidates it.
  */
 async function openChanges() {
@@ -686,7 +686,7 @@ it("reads the change again when its tab opens again", async () => {
   const changes = await openChanges()
 
   await user.click(screen.getByRole("tab", { name: "Description" }))
-  await user.click(screen.getByRole("tab", { name: "Changes" }))
+  await user.click(screen.getByRole("tab", { name: "Diff" }))
 
   await waitFor(() => expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 2, files: 0 }))
 })

@@ -51,6 +51,7 @@ import {
 import {
   Activity,
   FactGap,
+  ForgeLink,
   HostMark,
   ITEM_CELL,
   Item,
@@ -241,11 +242,13 @@ export function IssuesPage() {
               <TableCell className={ITEM_CELL}>
                 <Item
                   title={
-                    <ItemTitle
-                      href={row.issue.url}
-                      name={`#${row.issue.number} ${row.issue.title}`}
-                    >
-                      {row.issue.title}
+                    <ItemTitle>
+                      <ForgeLink
+                        href={row.issue.url}
+                        name={`#${row.issue.number} ${row.issue.title}`}
+                      >
+                        {row.issue.title}
+                      </ForgeLink>
                     </ItemTitle>
                   }
                   facts={
