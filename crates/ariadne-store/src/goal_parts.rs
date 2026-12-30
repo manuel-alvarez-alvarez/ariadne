@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use ariadne_core::Seat;
 
 use crate::task_parts::{IDS, ids_json};
-use crate::usage::{SUMS, usage_of};
+use crate::usage::{SUMS, UsageRow};
 use crate::{AgentUsage, GoalStep, Result, SeatUsage, Store, TaskParts};
 
 /// What [`Store::goal_parts`] read, keyed by goal id. A goal with nothing in
@@ -73,22 +73,21 @@ impl Store {
                 .push(step);
         }
 
-        let seats: Vec<(String, String, i64, i64, i64)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                "SELECT s.goal_id, s.seat, {SUMS}
-                   FROM agent_sessions s
-              LEFT JOIN session_usage u ON u.session_id = s.id
-                  WHERE s.goal_id IN ({IDS})
-               GROUP BY s.goal_id, s.seat
-               ORDER BY s.goal_id, s.seat"
-            )))
-            .bind(&ids)
-            .fetch_all(self.r())
-            .await?;
-        for (goal_id, seat, input, cached, output) in seats {
-            parts.seats.entry(goal_id).or_default().push(SeatUsage {
-                seat: seat.parse::<Seat>().expect("valid seat in db"),
-                usage: usage_of((input, cached, output)),
+        let seats: Vec<SeatRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.goal_id, s.seat, {SUMS}
+               FROM agent_sessions s
+          LEFT JOIN session_usage u ON u.session_id = s.id
+              WHERE s.goal_id IN ({IDS})
+           GROUP BY s.goal_id, s.seat
+           ORDER BY s.goal_id, s.seat"
+        )))
+        .bind(&ids)
+        .fetch_all(self.r())
+        .await?;
+        for row in seats {
+            parts.seats.entry(row.goal_id).or_default().push(SeatUsage {
+                seat: row.seat.parse::<Seat>().expect("valid seat in db"),
+                usage: row.usage.into(),
             });
         }
 
@@ -119,7 +118,12 @@ impl Store {
             let token_usage = |value: &serde_json::Value| ariadne_core::TokenUsage {
                 input_tokens: value["input_tokens"].as_u64().unwrap_or_default(),
                 cached_input_tokens: value["cached_input_tokens"].as_u64().unwrap_or_default(),
+                cache_write_input_tokens: value["cache_write_input_tokens"]
+                    .as_u64()
+                    .unwrap_or_default(),
                 output_tokens: value["output_tokens"].as_u64().unwrap_or_default(),
+                cost_usd: value["cost_usd"].as_f64(),
+                cost_estimated: value["cost_estimated"].as_bool().unwrap_or_default(),
             };
             parts
                 .seats
@@ -188,4 +192,13 @@ impl Store {
         }
         Ok(parts)
     }
+}
+
+/// A grouped row of a goal: the seat that spent it, and the sums.
+#[derive(sqlx::FromRow)]
+struct SeatRow {
+    goal_id: String,
+    seat: String,
+    #[sqlx(flatten)]
+    usage: UsageRow,
 }

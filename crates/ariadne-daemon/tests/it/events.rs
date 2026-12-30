@@ -1265,6 +1265,7 @@ fn tokens(input_tokens: u64, cached_input_tokens: u64, output_tokens: u64) -> To
         input_tokens,
         cached_input_tokens,
         output_tokens,
+        ..TokenUsageDto::default()
     }
 }
 

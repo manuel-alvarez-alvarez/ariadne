@@ -194,6 +194,9 @@ async fn main() -> Result<()> {
     let config = std::sync::Arc::new(config);
     agent_registry.discover().await;
     agent_registry.start_set().await;
+    // Once the agents have said what their aliases run, and before a session
+    // that is still live writes usage of its own.
+    prices.backfill(&store).await;
     let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
         store.clone(),
         events.clone(),
@@ -216,6 +219,7 @@ async fn main() -> Result<()> {
                 std::env::current_exe()?,
                 config.session_place.map(|place| place.as_str().to_string()),
             )
+            .with_prices(prices.clone())
             .with_exhausted_patterns(config.exhausted_patterns.clone())
             .with_portable_config(config.clone())
             .with_ai_permissions(ai_permissions.clone())

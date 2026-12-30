@@ -125,6 +125,7 @@ async fn authorization_starts_one_saved_workflow_without_a_source_connection() {
                 input_tokens: 12,
                 cached_input_tokens: 3,
                 output_tokens: 4,
+                ..ariadne_core::TokenUsage::default()
             },
         )
         .await

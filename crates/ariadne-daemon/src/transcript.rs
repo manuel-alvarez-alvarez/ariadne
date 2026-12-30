@@ -15,7 +15,7 @@
 //! launch spent: a resumed conversation's file already holds what earlier
 //! launches spent, and each of them reports under a source of its own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -55,7 +55,7 @@ impl TranscriptHomes {
 }
 
 /// One launch's reading of its session's transcript.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LaunchTranscript {
     homes: TranscriptHomes,
     internal_session_id: String,
@@ -66,7 +66,7 @@ pub(crate) struct LaunchTranscript {
     found: Option<Found>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Found {
     Codex(CodexRollout),
     Claude(ClaudeTranscript),
@@ -92,9 +92,10 @@ impl LaunchTranscript {
         transcript
     }
 
-    /// What this launch has spent so far, or `None` where no transcript of
-    /// the session is found.
-    pub(crate) fn usage(&mut self) -> Option<TokenUsage> {
+    /// What this launch has spent so far by model, or `None` where no
+    /// transcript of the session is found. A model the transcript does not
+    /// name has an empty name.
+    pub(crate) fn usage(&mut self) -> Option<BTreeMap<String, TokenUsage>> {
         if self.found.is_none() {
             self.find();
         }
@@ -102,6 +103,42 @@ impl LaunchTranscript {
             Found::Codex(rollout) => Some(rollout.read()),
             Found::Claude(transcript) => Some(transcript.read()),
         }
+    }
+
+    /// What each model had spent when this launch had spent `past` in all: the
+    /// first point of the transcript that holds that much. `None` where there is
+    /// no such point. The reading itself does not move.
+    pub(crate) fn usage_at(&self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let mut reading = self.clone();
+        if reading.found.is_none() {
+            reading.find();
+        }
+        match reading.found.as_mut()? {
+            Found::Codex(rollout) => rollout.read_to(past),
+            Found::Claude(transcript) => transcript.read_to(past),
+        }
+    }
+
+    /// The total cost that the conversation held when this launch began, by the
+    /// last `cost-state` line before it. Claude Code writes one where its
+    /// process ends in order, and a resume takes its total up from the last one,
+    /// or from zero where there is none: measured on Claude Code 2.1.355 on
+    /// 2026-12-30. To be asked before the first reading.
+    pub(crate) fn carried_usd(&self) -> Option<f64> {
+        let Some(Found::Claude(transcript)) = &self.found else {
+            return None;
+        };
+        let mut before = Vec::new();
+        File::open(&transcript.main.path)
+            .and_then(|file| file.take(transcript.main.offset).read_to_end(&mut before))
+            .ok()?;
+        before
+            .rsplit(|&b| b == b'\n')
+            .filter(|line| line.windows(12).any(|part| part == b"\"cost-state\""))
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .find(|line| line.get("type").and_then(Value::as_str) == Some("cost-state"))?
+            .get("totalCostUSD")?
+            .as_f64()
     }
 
     /// Look the file up; one found on a resume is read to its end as the
@@ -129,11 +166,19 @@ impl LaunchTranscript {
         let found = self.found.insert(found);
         if baseline {
             match found {
-                Found::Codex(rollout) => rollout.tail.skip_to_end(),
+                Found::Codex(rollout) => rollout.take_baseline(),
                 Found::Claude(transcript) => transcript.take_baseline(),
             }
         }
     }
+}
+
+/// Whether `usage` holds at least the tokens of `past`, whose cache writes
+/// nobody counted.
+pub(crate) fn holds(usage: &TokenUsage, past: &TokenUsage) -> bool {
+    usage.input_tokens >= past.input_tokens
+        && usage.cached_input_tokens >= past.cached_input_tokens
+        && usage.output_tokens >= past.output_tokens
 }
 
 /// Claude Code's project directory for `cwd`: the real path, with every
@@ -176,7 +221,7 @@ fn codex_rollout(dir: &Path, id: &str) -> Option<PathBuf> {
 /// A file read a line at a time as it grows: each read hands back the whole
 /// lines written since the last, and keeps a line still being written for
 /// the next.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Tail {
     path: PathBuf,
     offset: u64,
@@ -211,17 +256,21 @@ impl Tail {
             .filter_map(|line| serde_json::from_slice(line).ok())
             .collect()
     }
-
-    /// Pass over every whole line written so far, without parsing one.
-    fn skip_to_end(&mut self) {
-        self.new_bytes();
-    }
 }
 
-/// A Codex rollout. Each `token_count` line carries the running total of
-/// the process that wrote it, and a resume starts that total again from
-/// zero in the same file, so the lines fall into segments: this launch's
-/// figure is the last total of each segment, summed.
+/// A Codex rollout. Each `token_count` line carries a running total, and this
+/// launch's figure is what its lines add to it. What a line adds is of the
+/// model that the last `turn_context` line names.
+///
+/// A resume carries the total on, or starts it again from zero in the same
+/// file, by the version of Codex. A total that starts again is its line's own
+/// `last_token_usage`, the last request alone. In 104690 `token_count` lines
+/// read on 2026-12-30, 337 of the 340 totals that started again were that, and
+/// 2 of them were above the total before.
+///
+/// Codex also writes a total again where nothing was spent. A total equal to
+/// the last one is of a new request only where a turn began since and the model
+/// answered in it: none of the 10 repeats of a first request's total was.
 ///
 /// `input_tokens` already holds `cached_input_tokens`, and `output_tokens`
 /// already holds `reasoning_output_tokens`, so neither pair is added. Nor is
@@ -230,50 +279,136 @@ impl Tail {
 /// output_tokens` and `cache_write_input_tokens` always 0. A cache write is
 /// part of the prompt, so it stays inside `input_tokens`, and
 /// `cached_input_tokens` counts cache reads only.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct CodexRollout {
     tail: Tail,
-    /// The segments that have ended, summed.
-    ended: TokenUsage,
-    /// The last total of the segment being written.
+    /// What each model has spent.
+    #[serde(default)]
+    models: BTreeMap<String, TokenUsage>,
+    /// The model of the turn being written.
+    #[serde(default)]
+    model: String,
+    /// The last total written, an earlier launch's included.
     current: Option<TokenUsage>,
+    /// Whether a turn began since that total was first written.
+    #[serde(default)]
+    began: bool,
+    /// Whether the model answered in that turn: the next total is of a new
+    /// request, also where it is equal to the last one.
+    #[serde(default)]
+    answered: bool,
 }
 
 impl CodexRollout {
     fn new(path: PathBuf) -> Self {
         Self {
             tail: Tail::new(path),
-            ended: TokenUsage::default(),
+            models: BTreeMap::new(),
+            model: String::new(),
             current: None,
+            began: false,
+            answered: false,
         }
     }
 
-    fn read(&mut self) -> TokenUsage {
+    /// Take what the file holds as an earlier launch's: its last total and its
+    /// model stay, for the lines this launch adds.
+    fn take_baseline(&mut self) {
+        self.read();
+        self.models.clear();
+    }
+
+    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         for line in self.tail.new_lines() {
-            let Some(total) = line
-                .get("payload")
-                .filter(|payload| {
-                    payload.get("type").and_then(Value::as_str) == Some("token_count")
-                })
-                .and_then(|payload| payload.pointer("/info/total_token_usage"))
-            else {
-                continue;
-            };
-            let count = |key: &str| total.get(key).and_then(Value::as_u64).unwrap_or(0);
-            let total = TokenUsage {
-                input_tokens: count("input_tokens"),
-                cached_input_tokens: count("cached_input_tokens"),
-                output_tokens: count("output_tokens"),
-            };
-            if let Some(last) = self.current
-                && (total.input_tokens < last.input_tokens
-                    || total.output_tokens < last.output_tokens)
-            {
-                self.ended += last;
-            }
-            self.current = Some(total);
+            self.take(&line);
         }
-        self.ended + self.current.unwrap_or_default()
+        self.models.clone()
+    }
+
+    /// Read until this launch has spent `past`.
+    fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let lines = self.tail.new_lines();
+        lines.iter().find(|line| {
+            self.take(line);
+            holds(&self.models.values().sum(), past)
+        })?;
+        Some(self.models.clone())
+    }
+
+    fn take(&mut self, line: &Value) {
+        let Some(payload) = line.get("payload") else {
+            return;
+        };
+        let text = |value: &Value, key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kind = text(payload, "type");
+        match (text(line, "type").as_str(), kind.as_str()) {
+            ("turn_context", _) => {
+                if let Some(model) = payload.get("model").and_then(Value::as_str) {
+                    self.model = model.to_string();
+                }
+                (self.began, self.answered) = (true, false);
+            }
+            ("event_msg", "task_started") => (self.began, self.answered) = (true, false),
+            ("response_item", "message") => {
+                self.answered |= self.began && text(payload, "role") == "assistant";
+            }
+            ("response_item", kind) => {
+                self.answered |= self.began && (kind == "reasoning" || kind.ends_with("_call"));
+            }
+            (_, "token_count") => self.take_total(payload),
+            _ => {}
+        }
+    }
+
+    fn take_total(&mut self, payload: &Value) {
+        let usage = |path: &str| payload.pointer(path).map(codex_token_usage);
+        let Some(total) = usage("/info/total_token_usage") else {
+            return;
+        };
+        let request_alone = usage("/info/last_token_usage") == Some(total);
+        if self.current == Some(total) && !(request_alone && self.answered) {
+            // Nothing was spent. The turn goes on, and its answer can be next.
+            return;
+        }
+        let last = self
+            .current
+            .filter(|last| {
+                !request_alone
+                    && total.input_tokens >= last.input_tokens
+                    && total.output_tokens >= last.output_tokens
+            })
+            .unwrap_or_default();
+        *self.models.entry(self.model.clone()).or_default() += TokenUsage {
+            input_tokens: total.input_tokens - last.input_tokens,
+            cached_input_tokens: total
+                .cached_input_tokens
+                .saturating_sub(last.cached_input_tokens),
+            cache_write_input_tokens: total
+                .cache_write_input_tokens
+                .saturating_sub(last.cache_write_input_tokens),
+            output_tokens: total.output_tokens - last.output_tokens,
+            ..TokenUsage::default()
+        };
+        self.current = Some(total);
+        (self.began, self.answered) = (false, false);
+    }
+}
+
+/// One usage object of a Codex `token_count` line.
+fn codex_token_usage(usage: &Value) -> TokenUsage {
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    TokenUsage {
+        input_tokens: count("input_tokens"),
+        cached_input_tokens: count("cached_input_tokens"),
+        cache_write_input_tokens: count("cache_write_input_tokens"),
+        output_tokens: count("output_tokens"),
+        ..TokenUsage::default()
     }
 }
 
@@ -281,14 +416,15 @@ impl CodexRollout {
 /// written over as many lines as it has content blocks, each with the same
 /// usage, so requests are counted once each by `message.id`
 /// ([`claude_request_usage`]).
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct ClaudeTranscript {
     main: Tail,
     subagents_dir: PathBuf,
     subagents: Vec<Tail>,
     /// The requests written before this launch: an earlier launch's.
     baseline: HashSet<String>,
-    requests: HashMap<String, TokenUsage>,
+    /// The model and the usage of each request, by its id.
+    requests: HashMap<String, (String, TokenUsage)>,
 }
 
 impl ClaudeTranscript {
@@ -308,7 +444,30 @@ impl ClaudeTranscript {
             .extend(self.requests.drain().map(|(id, _)| id));
     }
 
-    fn read(&mut self) -> TokenUsage {
+    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
+        for line in self.new_lines() {
+            self.take(&line);
+        }
+        self.models()
+    }
+
+    /// Read until this launch has spent `past`. The files take turns by the time
+    /// each line was written, as they did while the launch ran.
+    fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let mut lines = self.new_lines();
+        lines.sort_by_cached_key(|line| {
+            line.get("timestamp")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        });
+        lines
+            .iter()
+            .find(|line| self.take(line) && holds(&self.models().values().sum(), past))?;
+        Some(self.models())
+    }
+
+    fn new_lines(&mut self) -> Vec<Value> {
         if let Ok(entries) = std::fs::read_dir(&self.subagents_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -321,27 +480,40 @@ impl ClaudeTranscript {
                 }
             }
         }
-        let lines: Vec<Value> = std::iter::once(&mut self.main)
+        std::iter::once(&mut self.main)
             .chain(self.subagents.iter_mut())
             .flat_map(Tail::new_lines)
-            .collect();
-        for line in lines {
-            if line.get("type").and_then(Value::as_str) != Some("assistant") {
-                continue;
-            }
-            let (Some(id), Some(usage)) = (
-                line.pointer("/message/id").and_then(Value::as_str),
-                line.pointer("/message/usage"),
-            ) else {
-                continue;
-            };
-            if self.baseline.contains(id) {
-                continue;
-            }
-            self.requests
-                .insert(id.to_string(), claude_request_usage(usage));
+            .collect()
+    }
+
+    /// Answers whether the line changed what the launch spent.
+    fn take(&mut self, line: &Value) -> bool {
+        if line.get("type").and_then(Value::as_str) != Some("assistant") {
+            return false;
         }
-        self.requests.values().sum()
+        let (Some(id), Some(usage)) = (
+            line.pointer("/message/id").and_then(Value::as_str),
+            line.pointer("/message/usage"),
+        ) else {
+            return false;
+        };
+        if self.baseline.contains(id) {
+            return false;
+        }
+        let model = line
+            .pointer("/message/model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let request = (model.to_string(), claude_request_usage(usage));
+        self.requests.insert(id.to_string(), request.clone()) != Some(request)
+    }
+
+    fn models(&self) -> BTreeMap<String, TokenUsage> {
+        let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
+        for (model, usage) in self.requests.values() {
+            *models.entry(model.clone()).or_default() += *usage;
+        }
+        models
     }
 }
 
@@ -349,16 +521,18 @@ impl ClaudeTranscript {
 /// `assistant` line.
 ///
 /// Input is `input_tokens` + `cache_read_input_tokens` +
-/// `cache_creation_input_tokens`, and cached is the cache reads alone.
-pub(crate) fn claude_request_usage(usage: &Value) -> TokenUsage {
+/// `cache_creation_input_tokens`, cached is the cache reads alone, and the
+/// cache writes are `cache_creation_input_tokens`.
+fn claude_request_usage(usage: &Value) -> TokenUsage {
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let cached_input_tokens = count("cache_read_input_tokens");
+    let cache_write_input_tokens = count("cache_creation_input_tokens");
     TokenUsage {
-        input_tokens: count("input_tokens")
-            + cached_input_tokens
-            + count("cache_creation_input_tokens"),
+        input_tokens: count("input_tokens") + cached_input_tokens + cache_write_input_tokens,
         cached_input_tokens,
+        cache_write_input_tokens,
         output_tokens: count("output_tokens"),
+        ..TokenUsage::default()
     }
 }
 
@@ -376,6 +550,11 @@ mod tests {
             claude: dir.join("claude"),
             opencode: dir.join("opencode"),
         }
+    }
+
+    /// What every model of the transcript has spent together.
+    fn spent(transcript: &mut LaunchTranscript) -> Option<TokenUsage> {
+        Some(transcript.usage()?.values().sum())
     }
 
     fn token_count(input: u64, cached: u64, output: u64) -> String {
@@ -416,11 +595,12 @@ mod tests {
         );
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 340,
                 cached_input_tokens: 220,
                 output_tokens: 34,
+                ..TokenUsage::default()
             })
         );
     }
@@ -430,15 +610,181 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
-        assert_eq!(transcript.usage(), Some(TokenUsage::default()));
+        assert_eq!(spent(&mut transcript), Some(TokenUsage::default()));
         append(&rollout(dir.path()), &[token_count(40, 20, 4)]);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 40,
                 cached_input_tokens: 20,
                 output_tokens: 4,
+                ..TokenUsage::default()
             })
+        );
+    }
+
+    /// A `token_count` line whose last request spent `request`, of a total that
+    /// holds it.
+    fn token_count_after(total: [u64; 3], request: [u64; 3]) -> String {
+        let usage = |[input, cached, output]: [u64; 3]| {
+            json!({"input_tokens": input, "cached_input_tokens": cached,
+                   "output_tokens": output})
+        };
+        json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": usage(total), "last_token_usage": usage(request)}}})
+        .to_string()
+    }
+
+    /// Codex 0.179.0 takes the total up from the last line of the rollout. The
+    /// first line of the resumed launch then holds what the launch before spent.
+    #[test]
+    fn a_resumed_codex_total_that_carries_on_leaves_the_earlier_launch_out() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        append(
+            &rollout(dir.path()),
+            &[token_count_after([340, 220, 34], [40, 20, 4])],
+        );
+        assert_eq!(
+            spent(&mut transcript),
+            Some(TokenUsage {
+                input_tokens: 40,
+                cached_input_tokens: 20,
+                output_tokens: 4,
+                ..TokenUsage::default()
+            })
+        );
+    }
+
+    /// An earlier Codex starts the total again, and its first request can be
+    /// larger than all that the launch before spent.
+    #[test]
+    fn a_resumed_codex_total_that_starts_again_above_the_last_one_counts_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 200, 30)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        let first = token_count_after([500, 400, 50], [500, 400, 50]);
+        append(&rollout(dir.path()), &[first.clone(), first]);
+        assert_eq!(
+            spent(&mut transcript),
+            Some(TokenUsage {
+                input_tokens: 500,
+                cached_input_tokens: 400,
+                output_tokens: 50,
+                ..TokenUsage::default()
+            })
+        );
+    }
+
+    fn turn(model: &str) -> [String; 2] {
+        [
+            json!({"type": "turn_context", "payload": {"model": model}}).to_string(),
+            json!({"type": "response_item", "payload": {"type": "message", "role": "assistant"}})
+                .to_string(),
+        ]
+    }
+
+    /// The first request of the resumed launch spends what the first request
+    /// of the launch before did, to the token.
+    #[test]
+    fn a_resumed_codex_total_equal_to_the_last_one_is_a_new_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = token_count_after([300, 200, 30], [300, 200, 30]);
+        append(&rollout(dir.path()), &turn("gpt-one"));
+        append(&rollout(dir.path()), std::slice::from_ref(&first));
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        // Codex can write the last total again when a turn begins.
+        let [began, answered] = turn("gpt-two");
+        append(&rollout(dir.path()), &[began, first.clone()]);
+        assert_eq!(spent(&mut transcript), Some(TokenUsage::default()));
+
+        // The answer of that same turn. Its total twice is one request.
+        append(&rollout(dir.path()), &[answered, first.clone(), first]);
+        assert_eq!(
+            transcript.usage().unwrap()["gpt-two"],
+            TokenUsage {
+                input_tokens: 300,
+                cached_input_tokens: 200,
+                output_tokens: 30,
+                ..TokenUsage::default()
+            }
+        );
+    }
+
+    /// A daemon from before the costs read 300 tokens of this rollout. All of
+    /// them are of the first model, whatever was written since.
+    #[test]
+    fn the_past_usage_of_a_codex_launch_is_what_its_total_was_spent_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = rollout(dir.path());
+        append(&path, &turn("gpt-one"));
+        append(&path, &[token_count(100, 0, 1), token_count(300, 0, 3)]);
+        append(&path, &turn("gpt-two"));
+        append(&path, &[token_count(301, 0, 3)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let past = |input| TokenUsage {
+            input_tokens: input,
+            output_tokens: 3,
+            ..TokenUsage::default()
+        };
+        assert_eq!(
+            transcript.usage_at(&past(300)),
+            Some([("gpt-one".to_string(), past(300))].into())
+        );
+        assert_eq!(transcript.usage_at(&past(302)), None, "it never got there");
+        assert_eq!(
+            spent(&mut transcript),
+            Some(past(301)),
+            "the reading is as it was"
+        );
+    }
+
+    /// The subagent's first request came between the two of the main file. The
+    /// past usage holds its cache writes, which the past counters do not name.
+    #[test]
+    fn the_past_usage_of_a_claude_launch_follows_the_times_of_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        let line = |time: &str, id: &str, model: &str, usage: [u64; 2]| {
+            json!({"type": "assistant", "timestamp": time, "message": {
+                "id": id, "model": model, "usage": {
+                    "input_tokens": usage[0], "cache_creation_input_tokens": usage[1]}}})
+            .to_string()
+        };
+        append(
+            &project.join("abc.jsonl"),
+            &[
+                line("2026-12-30T10:00:00.000Z", "msg_1", "opus", [1, 99]),
+                line("2026-12-30T10:00:02.000Z", "msg_3", "opus", [1, 0]),
+            ],
+        );
+        append(
+            &project.join("abc/subagents/agent-a.jsonl"),
+            &[
+                line("2026-12-30T10:00:01.000Z", "msg_2", "haiku", [10, 40]),
+                line("2026-12-30T10:00:03.000Z", "msg_4", "haiku", [7, 0]),
+            ],
+        );
+        let transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let past = TokenUsage {
+            input_tokens: 150,
+            ..TokenUsage::default()
+        };
+        let of = |input_tokens, cache_write_input_tokens| TokenUsage {
+            input_tokens,
+            cache_write_input_tokens,
+            ..TokenUsage::default()
+        };
+        assert_eq!(
+            transcript.usage_at(&past),
+            Some(
+                [
+                    ("opus".to_string(), of(100, 99)),
+                    ("haiku".to_string(), of(50, 40))
+                ]
+                .into()
+            )
         );
     }
 
@@ -448,11 +794,12 @@ mod tests {
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
         append(&rollout(dir.path()), &[token_count(40, 20, 4)]);
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 40,
                 cached_input_tokens: 20,
                 output_tokens: 4,
+                ..TokenUsage::default()
             })
         );
     }
@@ -486,13 +833,34 @@ mod tests {
             ],
         );
         assert_eq!(
-            transcript.usage(),
+            spent(&mut transcript),
             Some(TokenUsage {
                 input_tokens: 333,
                 cached_input_tokens: 300,
+                cache_write_input_tokens: 30,
                 output_tokens: 7,
+                ..TokenUsage::default()
             })
         );
+    }
+
+    #[test]
+    fn a_resumed_claude_launch_carries_the_last_total_its_conversation_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        let file = project.join("abc.jsonl");
+        let saved = |usd: f64| json!({"type": "cost-state", "totalCostUSD": usd}).to_string();
+        let open = |resumed| {
+            LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), resumed).carried_usd()
+        };
+        append(&file, &[assistant("msg_1", 1, 0, 0, 1)]);
+        assert_eq!(open(true), None, "a killed process saved nothing");
+        append(
+            &file,
+            &[saved(1.5), saved(3.0), assistant("msg_2", 1, 0, 0, 1)],
+        );
+        assert_eq!(open(true), Some(3.0));
+        assert_eq!(open(false), None, "nothing is before a new conversation");
     }
 
     #[test]
@@ -509,16 +877,16 @@ mod tests {
             .unwrap()
             .write_all(head.as_bytes())
             .unwrap();
-        assert_eq!(transcript.usage().unwrap().input_tokens, 1);
+        assert_eq!(spent(&mut transcript).unwrap().input_tokens, 1);
         append(&path, &[rest.to_string()]);
-        assert_eq!(transcript.usage().unwrap().input_tokens, 9);
+        assert_eq!(spent(&mut transcript).unwrap().input_tokens, 9);
     }
 
     #[test]
     fn no_transcript_reads_as_none() {
         let dir = tempfile::tempdir().unwrap();
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
-        assert_eq!(transcript.usage(), None);
+        assert_eq!(spent(&mut transcript), None);
     }
 
     #[test]

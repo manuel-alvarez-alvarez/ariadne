@@ -519,6 +519,7 @@ async fn a_replayed_unfinished_stop_keeps_a_newer_usage_write_of_the_same_source
                     input_tokens: input,
                     cached_input_tokens: 4,
                     output_tokens: 3,
+                    ..TokenUsage::default()
                 },
             )
             .await

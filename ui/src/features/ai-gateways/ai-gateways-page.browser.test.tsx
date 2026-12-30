@@ -6,6 +6,7 @@ import { page } from "vitest/browser"
 
 import type { AiGatewayDto, AiGatewayModelDto } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { AiGatewaysPage } from "./ai-gateways-page"
 
@@ -111,6 +112,9 @@ it("keeps the coding controls of a gateway's models inside the narrowest screen"
   for (const element of [trigger, screen.getByText("coding", { exact: true })]) {
     expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(right)
   }
+  // WebKit holds the frames back after a viewport change, and the menu opens in
+  // a frame: on a slow machine it opened later than `findByRole` waits.
+  await frames()
   await user.click(trigger)
   const remove = await screen.findByRole("menuitem", { name: "Remove from coding" })
   await expect.poll(() => remove.getBoundingClientRect().right).toBeLessThanOrEqual(right)

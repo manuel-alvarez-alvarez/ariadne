@@ -19,7 +19,7 @@ It gives the price of each model that one of these agents runs.
 In: the source of the prices, the shipped snapshot, the daily fetch, the price
 lookup and `GET /v1/prices`.
 
-Out: the cost of a session, a task or a goal. The stored token usage (012). The
+Out: the cost of a session, a task or a goal, and the stored token usage (012). The
 CLI, the desktop app and the metrics. A second price source.
 
 ## Behavior

@@ -93,6 +93,7 @@ mod trajectory;
 mod trajectory_acp;
 mod transcript_usage;
 mod unknown_fields;
+mod usage_cost;
 mod workflows;
 
 mod kept_requests;

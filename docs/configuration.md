@@ -543,6 +543,12 @@ has, and tries again one day later. To stop the download, set
 `GET /v1/prices` gives the table, in USD for each million tokens. See
 [spec 045](../specs/045-model-prices.md).
 
+The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
+the cost that the agent reports, or a cost from the tokens and these prices. A
+later price does not change a stored cost. `usage.cost_estimated` is true where a
+part of the cost is from the usage of an earlier release. See
+[spec 012](../specs/012-http-api-events-and-usage.md).
+
 A developer makes the shipped snapshot again with
 `cargo run -p ariadne-daemon --example price-snapshot`.
 

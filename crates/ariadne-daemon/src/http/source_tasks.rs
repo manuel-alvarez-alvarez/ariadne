@@ -68,7 +68,7 @@ pub(super) async fn create(
         "workflow": (!request.workflow.name.is_empty()).then_some(&request.workflow.name), "steps": request.workflow.steps,
         "status":"pending","step":null,"branch":"","agents":[],"depends_on":dependencies,
         "worktree_path":null,"stalled":false,"merge_commit":null,"pr_url":null,"reason":null,
-        "usage":{"total":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0},"agents":[]},
+        "usage":ariadne_api::tasks::TaskUsageDto::default(),
         "created_at":timestamp,"updated_at":timestamp});
     state
         .store

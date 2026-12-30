@@ -1,7 +1,7 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
@@ -36,6 +36,11 @@ tests:
   - crates/ariadne-daemon/tests/it/hosts.rs
   - crates/ariadne-daemon/tests/it/transcript_usage.rs
   - crates/ariadne-daemon/src/transcript.rs
+  - crates/ariadne-daemon/src/acp.rs
+  - crates/ariadne-daemon/tests/it/usage_cost.rs
+  - crates/ariadne-daemon/tests/it/coding_models.rs
+  - crates/ariadne-store/tests/usage_cost.rs
+  - crates/ariadne-core/src/models.rs
   - crates/ariadne-daemon/tests/it/trajectory.rs
   - crates/ariadne-daemon/tests/it/explanations.rs
 ---
@@ -43,17 +48,17 @@ tests:
 # HTTP API, event stream and usage
 
 The daemon's surface: what it listens on, the shape of a reply, the stream
-clients follow, the agent events it records, and the token accounting behind
-every row.
+clients follow, the agent events it records, and the token and cost accounting
+behind every row.
 
 ## Scope
 
 In: the transports, the DTO and error envelope, OpenAPI, the SSE stream and
 its guarantees, how an agent event is ingested and summarized, the agent flag
-and daemon log endpoints, and how token usage is rolled up.
+and daemon log endpoints, and how token usage and its cost are rolled up.
 
 Out: the CLI that consumes this (014), the desktop app that consumes it (015),
-and the ACP runtime that reports the agent events (021).
+the ACP runtime that reports the agent events (021), and the price table (045).
 
 ## Behavior
 
@@ -236,7 +241,10 @@ and the ACP runtime that reports the agent events (021).
 14. An event may carry an `ariadne_usage`: the cumulative totals of one
     transcript, named by its `source`. A report with a missing, fractional or
     negative counter, or an empty source, is dropped, and its event still
-    lands. The ACP runtime also writes a launch's totals straight to the
+    lands. An absent `cache_write_input_tokens` reads as zero, because an event
+    of an earlier release has none. The report of a `stop` also has `models`, the
+    tokens and the price of each model, and `reported`, the last cost the agent
+    reported in the turn (rule 15). The ACP runtime also writes a launch's totals straight to the
     store while a turn runs (rule 16), under the same source its `stop`
     uses.
 15. Token usage is kept per session and per source, and a source replaces
@@ -244,8 +252,87 @@ and the ACP runtime that reports the agent events (021).
     the goal; every session of one column agent groups together; a session that
     has reported nothing reads as zeros; and usage goes when its session
     does. A session also carries its latest context-window `used` and `size`
-    pair from an ACP `usage_update`; both stay null when no update arrived,
-    and a reported `cost` is neither stored nor exposed. A goal's DTO, alone
+    pair from an ACP `usage_update`; both stay null when no update arrived.
+
+    The `usage` of each session, task and goal has these fields:
+
+    | Field | What it holds |
+    | --- | --- |
+    | `input_tokens` | every prompt token: fresh, cache read and cache write |
+    | `cached_input_tokens` | the cache reads, a part of the input |
+    | `cache_write_input_tokens` | the cache writes, a part of the input |
+    | `output_tokens` | every token the model wrote, its reasoning included |
+    | `cost_usd` | the cost in USD, or null where no part has one |
+    | `cost_estimated` | true where a part of the cost is a backfilled one |
+
+    The cost of a source follows these rules:
+    - **Computed.** Fresh input, cache reads, cache writes and output each take
+      their own price (045). Fresh input is the input less the two cache counters,
+      so no token is counted two times.
+    - **Fixed.** The store keeps, for each model of a source, the tokens that have
+      their price. A write adds the price of what each model gained since, at the
+      price of that time. It never prices the earlier tokens again, so a later
+      price change does not change a stored cost.
+    - **Reported.** A cost in USD that an agent reports in a `usage_update`
+      replaces the computed cost of its launch. The tokens that the launch adds
+      after it are computed on top, until the next report replaces the cost again.
+      A cost in another currency is not stored here.
+    - **Carried on.** The agent reports the total of its conversation, and a
+      resumed conversation can carry on that total or start again at zero. Claude
+      Code writes a `cost-state` line with its `totalCostUSD` at the end of its
+      transcript where its process ends in order. A resume takes the total up from
+      the last such line, or from zero where there is none. The last line before
+      the launch is thus what the total held when the launch began, and the cost
+      of the launch is the total less that. A killed process leaves no line, so
+      the total can hold less than the earlier launches spent.
+    - **Carried on, by the figures.** Where the transcript has no such line, which
+      an older Claude Code never writes, or is not found, the figures say what the
+      total holds. The total carries on where it is not below the last total, and
+      where the tokens it counts beyond those of this launch are more than half of
+      the tokens of the last total. Where the agent names no token count, the same
+      test uses USD. Where no usage of the launch was read, the total is the
+      launch's own. Each write of the launch tests it again, and the end of the
+      first turn with its usage settles the figures of the test. Tokens that
+      arrive after a report that had no usage are the tokens of that report, and
+      add no cost.
+    - **Earlier spend.** The cost of a launch whose total carries on by the
+      figures is the total less what the earlier launches spent of it. That is the
+      last total they reported, the computed cost of what that launch spent after
+      it, and the cost of each launch since that reported nothing. The cost of the
+      session is then the total. Where the earlier computed cost was too high, the
+      cost of the launch is below zero and corrects it. The store numbers the
+      launches of a session as they are made (`session_launches`), and this is
+      their order: the id of a launch follows the clock, which can go back. The
+      last word of a launch can arrive after the first report of the launch that
+      replaced it (rule 12), so each write settles the reported totals of the
+      whole session again.
+    - **No price.** A model with no price adds no cost. A source with no priced
+      model and no reported cost has an empty cost, not zero.
+
+    A total adds only the parts that have a cost. The store answers each usage
+    write with the tokens and the cost that it added to the session. That cost is
+    below zero where a reported cost is less than the computed one.
+
+    At the first start after the upgrade, the daemon gives each source from
+    before there were costs one cost. It uses the three stored counters and the
+    price of the session's model, and it sets `cost_estimated`. A source whose
+    model has no price keeps an empty cost. The backfill runs one time for each
+    source, changes no token counter and deletes no row. Where the agent of the
+    model does not answer that start, its aliases name no model, so its sources
+    keep an empty cost.
+
+    A launch that still runs after the upgrade keeps its estimate and
+    `cost_estimated`, and only what it spends after the upgrade is computed. When
+    the daemon takes the launch over, it reads the transcript, or the prompt
+    responses that the relay kept, up to the first point that holds the past
+    counters. A response that the daemon still has to process counts here too: the
+    daemon before can have stored its usage. The lines of a Claude transcript and its subagents' files are in the
+    order of their `timestamp`. What each model spent up to that point, by kind of
+    token, is the past usage, and gets no other price. Where there is no such
+    point, the totals of the first write after the upgrade are the past usage. A
+    reported cost replaces the estimate of its launch.
+
+    A goal's DTO, alone
     or in `GET /v1/goals`, is built from one batched read of every goal it
     answers (`Store::goal_parts`): its repositories, columns, seat usage and
     each task's agents, skills and usage, in a fixed number of queries
@@ -262,28 +349,44 @@ and the ACP runtime that reports the agent events (021).
       `payload.info.total_token_usage`. Its `input_tokens` already holds the
       cache reads (`cached_input_tokens`) and any cache writes, and its
       `output_tokens` the reasoning, so nothing is added to either. A resume
-      starts the running total again in the same file, so a launch sums the
-      last total of each segment it wrote.
+      carries the running total on in the same file, or starts it again, by the
+      version of Codex. A launch counts what each line adds to the total before
+      it, the last total of the earlier launch included. A total starts again
+      where it falls, or where it is the line's own `last_token_usage`. A total
+      equal to the one before it repeats it and adds nothing, except where it is
+      the line's own `last_token_usage` and the model answered in a turn that
+      began since: it is then the first request of a new total. A repeat does not
+      end the turn. Cache writes are
+      `cache_write_input_tokens`. The tokens are of the model that the last
+      `turn_context` line before them names, and take its price.
     - A Claude Code transcript, `$CLAUDE_CONFIG_DIR` (else `~/.claude`)
       `/projects/<slug>/<id>.jsonl` and its subagents'
       `<slug>/<id>/subagents/agent-*.jsonl`, where the slug is the worktree's
       real path with every character but an ASCII letter or digit made a
       `-`: each `assistant` request once by `message.id`, input as
       `input_tokens` + `cache_read_input_tokens` +
-      `cache_creation_input_tokens`, and cached input as the cache reads.
+      `cache_creation_input_tokens`, cached input as the cache reads, and cache
+      writes as `cache_creation_input_tokens`. Each request takes the price of its
+      own `message.model`, a subagent's request included.
     A launch that resumes a conversation counts only what the file gains
     after the launch starts: the rest is an earlier launch's, under its own
     source. The transcript is read again every `Timeouts::transcript_poll`
     while a turn runs, and written to the store at once, and once more at
     the turn's end, onto its `stop` event.
-    Where no transcript is found by the end of a turn, the launch falls back
-    to the prompt response for the rest of its life: its well-formed
+    Where no transcript is found by the end of a turn, or where it holds nothing
+    of the launch while the prompt responses do, the launch falls back to the
+    prompt response for the rest of its life: its well-formed
     `_meta.quota.token_count`, or its `usage` where quota is absent or
     malformed, as what that one turn spent (ACP). It adds cache reads and
     cache writes to input, records only the cache reads as cached input (a
     cache write is a token the model read for the first time, not a cache
-    hit), adds the turn to the launch's earlier turns, and attaches the
-    launch's totals to the turn's `stop` event. A launch never reports both.
+    hit), records the cache writes (`cachedWriteTokens`, or
+    `cacheWriteInputTokens` in Codex's quota) as cache writes, adds the turn to the
+    launch's earlier turns, and attaches the launch's totals to the turn's `stop`
+    event. A launch never reports both.
+    Tokens that name no model, such as those of a prompt response, take the
+    price of the session's model. A session on an AI gateway takes no price of
+    the table for any model (045, rule 24).
     The cached share that the web and the CLI show is cached input over
     input, to one decimal place, and the two spell it alike
     (`ui/src/lib/format.test.ts`,
@@ -758,8 +861,7 @@ Each route reads a head commit against a base.
   what a list shows (`::a_row_holds_only_what_a_list_shows`).
 - The session entry of an agent names its column
   (`workflow_steps.rs::a_sessions_step_is_its_staffed_agents_column`).
-- A context update changes the session DTO before its turn ends and carries no
-  cost
+- A context update changes the session DTO before its turn ends
   (`acp_console.rs::context_updates_keep_the_sessions_window_current_while_it_runs`).
 - The ACP runtime maps standard and quota prompt usage, adds up one launch's
   turns, adds a resumed launch, leaves a silent response at zero, and rolls
@@ -768,6 +870,86 @@ Each route reads a head commit against a base.
   `::a_prompt_without_usage_keeps_zero_totals_and_records_stop`,
   `::resumed_prompt_usage_adds_a_new_launch_total`,
   `acp.rs::prompt_usage_maps_each_adapter_shape_and_prefers_quota`).
+- The transcript readers and the prompt response fill the cache-write counter
+  (`transcript_usage.rs::a_claude_session_counts_each_request_once_with_its_subagents`,
+  `acp_console.rs::standard_prompt_usage_adds_up_a_launchs_turns_and_rolls_up`,
+  `acp.rs::prompt_usage_maps_each_adapter_shape_and_prefers_quota`).
+- A new session of each agent reads a cost: a claude request at the price of its
+  own model, a subagent's included, and the task and the goal the sum
+  (`it/usage_cost.rs::a_claude_session_costs_each_request_at_the_price_of_its_own_model`),
+  a codex rollout at the price of the model it names
+  (`::a_codex_session_costs_at_the_price_of_the_model_its_rollout_names`), and an
+  antigravity response at the price of the session's model
+  (`::an_antigravity_session_costs_its_responses_at_the_price_of_its_model`). A
+  resumed codex session prices no token of the launch before
+  (`::a_resumed_codex_session_prices_no_token_of_the_launch_before`).
+- A cost that claude reports replaces the computed one
+  (`it/usage_cost.rs::a_cost_that_claude_reports_replaces_the_computed_one`,
+  `ariadne-store/tests/usage_cost.rs::a_reported_cost_replaces_the_computed_cost_of_its_launch`),
+  leaves the counters
+  (`::a_cost_reported_without_counters_leaves_the_counters`), counts one time
+  where a resume carries its total on
+  (`::a_total_that_carries_on_after_a_resume_counts_once`,
+  `::a_total_carried_on_over_the_upgrade_counts_once`), and adds up where a
+  resume starts it again
+  (`::a_total_that_starts_again_after_a_resume_adds_up`). A total that carries on
+  holds what was spent after the last report
+  (`::a_total_that_carries_on_holds_what_was_spent_after_the_last_report`) and a
+  launch that reported nothing
+  (`::a_total_that_carries_on_holds_a_launch_that_reported_nothing`). A total
+  reported before its usage keeps its amount until the usage arrives
+  (`::a_total_reported_before_its_usage_keeps_its_amount_until_the_usage_tells`,
+  `it/usage_cost.rs::a_restarted_total_reported_before_its_usage_adds_to_the_launch_before`),
+  also where the turn is cut before it
+  (`::a_total_of_an_interrupted_turn_with_no_usage_adds_to_the_launch_before`).
+  The saved total of the conversation says what a total carries on, with no usage
+  read (`::a_total_of_an_interrupted_turn_holds_what_the_conversation_saved`,
+  `transcript.rs::a_resumed_claude_launch_carries_the_last_total_its_conversation_saved`,
+  `ariadne-store/tests/usage_cost.rs::a_total_holds_what_the_agent_says_it_carried_on`).
+  A launch with a lower id than the one it resumes comes after it
+  (`::a_resumed_launch_with_a_lower_id_comes_after_the_one_it_resumes`), the late
+  usage of an earlier launch counts one time
+  (`ariadne-store/tests/usage_cost.rs::the_late_usage_of_an_earlier_launch_counts_once`),
+  and the end of a turn settles it
+  (`ariadne-store/tests/usage_cost.rs::the_end_of_a_turn_settles_what_earlier_launches_spent`).
+  A report seen again
+  changes no cost
+  (`::a_report_seen_again_after_a_newer_one_changes_no_cost`).
+- Each kind of token takes its own price, and no token counts two times
+  (`ariadne-core/src/models.rs::each_token_is_priced_once_at_the_price_of_its_kind`).
+  Each model of a launch takes its own price
+  (`ariadne-store/tests/usage_cost.rs::each_model_of_a_launch_takes_its_own_price`).
+- A write prices only what it adds, and a later price changes no stored cost
+  (`ariadne-store/tests/usage_cost.rs::a_write_prices_what_it_adds_and_a_later_price_changes_no_stored_cost`).
+- A model with no price has an empty cost
+  (`it/usage_cost.rs::a_session_whose_model_has_no_price_has_an_empty_cost`,
+  `coding_models.rs::a_model_of_a_gateway_takes_no_price_of_the_vendor_model_it_is_named_after`),
+  and a total adds only the parts that have one
+  (`ariadne-store/tests/usage_cost.rs::a_model_with_no_price_gets_no_cost_and_a_total_adds_the_rest`,
+  `ariadne-core/src/models.rs::a_sum_has_the_cost_of_the_parts_that_have_one`).
+- The upgrade gives past usage one estimated cost, one time, and changes no
+  counter and no row
+  (`ariadne-store/tests/usage_cost.rs::an_upgrade_gives_past_usage_one_estimated_cost_and_changes_no_counter`,
+  `it/usage_cost.rs::the_daemon_gives_past_usage_its_cost_when_it_starts`), at the
+  price of what the session's alias runs
+  (`::past_usage_takes_the_price_of_what_the_alias_of_its_session_runs`). The
+  first start settles all of it, also where an agent does not answer
+  (`::the_first_start_settles_all_past_usage_when_an_agent_does_not_answer`), and
+  the task and the goal that hold it have an estimated cost
+  (`::a_task_and_a_goal_that_hold_past_usage_have_an_estimated_cost`).
+- A launch that outlives the upgrade keeps its estimate and prices only the rest,
+  until a report replaces it
+  (`ariadne-store/tests/usage_cost.rs::a_launch_that_outlives_the_upgrade_keeps_its_estimate_and_prices_the_rest`,
+  `::a_first_write_with_no_price_keeps_the_estimate_of_past_usage`,
+  `::the_first_write_after_the_upgrade_prices_only_the_new_tokens`,
+  `::past_usage_that_cannot_be_told_apart_is_never_priced_again`,
+  `it/usage_cost.rs::a_launch_that_outlives_the_upgrade_pays_for_its_new_requests_alone`,
+  `::an_antigravity_launch_that_outlives_the_upgrade_pays_for_its_new_turn_alone`,
+  `transcript.rs::the_past_usage_of_a_codex_launch_is_what_its_total_was_spent_on`,
+  `::the_past_usage_of_a_claude_launch_follows_the_times_of_its_files`).
+- A resumed launch whose transcript holds nothing of it counts its prompt
+  responses
+  (`it/usage_cost.rs::a_resumed_launch_with_nothing_in_its_transcript_counts_its_prompt_responses`).
 - A Codex session stores its rollout's `total_token_usage`, not its prompt
   response (`transcript_usage.rs::a_codex_session_stores_its_rollouts_total_not_its_prompt_response`);
   a Claude session counts each request once, its subagents' included
@@ -783,6 +965,9 @@ Each route reads a head commit against a base.
   adds, a line still being written waits for its end, no
   file reads as no figure, and the Claude project is named after the real path
   (`transcript.rs::a_codex_restart_inside_one_launch_adds_its_segments`,
+  `::a_resumed_codex_total_that_carries_on_leaves_the_earlier_launch_out`,
+  `::a_resumed_codex_total_that_starts_again_above_the_last_one_counts_whole`,
+  `::a_resumed_codex_total_equal_to_the_last_one_is_a_new_request`,
   `::a_resumed_launch_counts_only_what_it_appends`,
   `::a_rollout_that_first_appears_after_a_resumed_launch_starts_is_all_new`,
   `::a_resumed_claude_launch_counts_only_the_requests_it_adds`,
@@ -807,7 +992,7 @@ Each route reads a head commit against a base.
   (`docs.rs::swagger_serves_its_page_assets_and_the_daemons_schema`).
 - Every endpoint is in the OpenAPI document
   (`acp_console.rs::the_cancel_endpoint_is_in_the_openapi_document`,
-  `acp_terminal.rs::the_terminal_endpoint_is_in_the_openapi_document`,
+  `acp_terminal.rs::the_terminal_endpoint_and_its_messages_are_in_the_openapi_document`,
   `doctor.rs::endpoint_is_in_the_openapi_document`,
   `models.rs::endpoint_is_in_the_openapi_document_with_nothing_to_filter_by`).
 - A `config.toml` that names an unknown key stops the daemon
@@ -876,6 +1061,19 @@ hash; such a worktree's transcript is not found, and the launch falls back.
 A Claude Code resume that writes a new file under a new id is not followed
 either.
 
+Claude bills a cache write that lives one hour at two times the input price.
+The price table has only the price of a five-minute one, so the computed cost
+of such a write is too low. The next cost that claude reports corrects it. A
+backfilled cost stays too low, because the usage of an earlier release has no
+cache-write counter and prices those tokens as fresh input.
+
+Where the transcript of a resumed claude conversation is not found, its saved
+total is not known. If such a launch reports a cost and ends before any of its
+usage is read, all of that total is its cost.
+
+Where claude does not answer the first start after the upgrade, the past
+sessions on its aliases keep an empty cost.
+
 ## Sources
 
 `crates/ariadne-api/`, `crates/ariadne-daemon/src/http/`,
@@ -883,4 +1081,5 @@ either.
 `crates/ariadne-daemon/src/http/events.rs`,
 `crates/ariadne-daemon/src/bus.rs`, `crates/ariadne-store/src/events.rs`,
 `crates/ariadne-store/src/usage.rs`,
-`crates/ariadne-daemon/src/transcript.rs`.
+`crates/ariadne-daemon/src/transcript.rs`,
+`crates/ariadne-daemon/src/prices.rs`.

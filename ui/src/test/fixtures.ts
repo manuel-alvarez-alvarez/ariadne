@@ -31,6 +31,7 @@ import type {
   TaskDto,
   TaskPageDto,
   TaskRowDto,
+  TokenUsage,
   WorkflowDto,
 } from "@/api"
 import { type TaskPages, taskPage, taskRow } from "@/api/task-rows"
@@ -69,8 +70,21 @@ export function aWorkflow(overrides: Partial<WorkflowDto> = {}): WorkflowDto {
   }
 }
 
+/** What a row has spent: no tokens and no cost, but for the overrides. */
+export function aTokenUsage(overrides: Partial<TokenUsage> = {}): TokenUsage {
+  return {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    cache_write_input_tokens: 0,
+    output_tokens: 0,
+    cost_usd: null,
+    cost_estimated: false,
+    ...overrides,
+  }
+}
+
 /** A row nobody has reported tokens for, which is how every fixture starts. */
-const NO_TOKENS = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 }
+const NO_TOKENS = aTokenUsage()
 
 export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
   return {
