@@ -11,6 +11,7 @@ import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/h
 
 import { openRowMenu } from "@/test/row-menu"
 import { SessionActions } from "./session-actions"
+import { SessionPanelHeader } from "./session-detail-view"
 import { SessionsList } from "./sessions-list"
 
 const SESSION = aSession({ id: "01JSESS000000000000000OLD" })
@@ -138,4 +139,47 @@ it("draws Switch as an icon and Kill session in the menu, and Kill session still
       screen.getByRole("button", { name: "More session actions" }),
     ),
   )
+})
+
+it("copies the session id from one button of the panel heading, with no menu", async () => {
+  stubDaemon(() => jsonResponse(SESSION))
+  const user = userEvent.setup({ delay: null })
+  renderScreen(<SessionPanelHeader host="local" session={SESSION} />)
+
+  expect(screen.queryByRole("button", { name: "Actions" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Copy session id" }))
+
+  expect(await navigator.clipboard.readText()).toBe(SESSION.id)
+})
+
+it.each([
+  ["running", "Switch"],
+  ["exited", "Resume session"],
+] as const)(
+  "opens the console of a session that is %s, on its host, from an icon button beside %s",
+  async (status, neighbour) => {
+    stubDaemon(() => jsonResponse(SESSION))
+    const user = userEvent.setup({ delay: null })
+    renderScreen(<SessionActions host="box" session={aSession({ id: SESSION.id, status })} />)
+
+    const open = screen.getByRole("button", { name: "Open console" })
+    expect(open.textContent).toBe("")
+    expect(open.nextElementSibling).toBe(screen.getByRole("button", { name: neighbour }))
+    await user.click(open)
+
+    // A browser tab has no terminal: it copies the command the desktop app runs.
+    expect(await navigator.clipboard.readText()).toBe(`ariadne attach ${SESSION.id} --host box`)
+  },
+)
+
+it("keeps Switch in the menu of a session that ended", async () => {
+  stubDaemon(() => jsonResponse(SESSION))
+  const user = userEvent.setup({ delay: null })
+  renderScreen(<SessionActions host="local" session={aSession({ status: "exited" })} />)
+
+  expect(screen.queryByRole("button", { name: "Switch" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "More session actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Switch" }))
+
+  expect(await screen.findByRole("dialog", { name: "Switch session" })).not.toBeNull()
 })

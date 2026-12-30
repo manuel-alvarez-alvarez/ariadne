@@ -14,10 +14,11 @@
  * Two shapes, because ids come in two kinds:
  *
  * - {@link CopyableId} for a value that is only ever wanted as itself — a
- *   branch, a path, a sha, an agent's session id. One click, and the tooltip that names
+ *   branch, a path, a sha, a session id, whose panel has its own console
+ *   button. One click, and the tooltip that names
  *   the button flips to "Copied" under the pointer: no toast, nothing that
  *   moves the layout, and it lives and dies with the value it belongs to.
- * - {@link CopyableIdMenu} for goal, task and session ids, which are usually
+ * - {@link CopyableIdMenu} for goal and task ids, which are usually
  *   wanted *inside* a command line (`@/lib/clipboard`). There the button
  *   opens a menu of those, and since the menu — and the thing that was clicked
  *   — is gone by the time the copy lands, the feedback is a toast naming

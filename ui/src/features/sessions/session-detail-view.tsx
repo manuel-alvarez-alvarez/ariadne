@@ -52,7 +52,7 @@ import { type ReactNode, useCallback, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
 import { api, type Host, qk, type SessionDto, type TrajectorySnapshotDto, unwrap } from "@/api"
-import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
+import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
@@ -69,7 +69,6 @@ import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { sessionMenuEntries } from "@/lib/clipboard"
 import { cn, SEAT_LABELS } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
@@ -86,7 +85,6 @@ import {
 } from "./session-display"
 import { modeName } from "./trajectory/status-slot"
 import { TrajectoryConsole } from "./trajectory/trajectory-console"
-import { useWebConsole } from "./web-console"
 
 /**
  * The session panel's own header: the breadcrumb back to whichever goal or
@@ -113,7 +111,6 @@ export function SessionPanelHeader({
   /** Where to go once a switch creates a successor session. */
   onSwitched?: (session: SessionDto) => void
 }) {
-  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
   const { cancelled } = useSessionGoalCancelled(host, session)
   const attention = shownAttention(session)
   const showHost = usePanelShowsHost()
@@ -143,13 +140,7 @@ export function SessionPanelHeader({
           {showHost && !factsOpen ? <HostLabel host={host} /> : null}
         </>
       }
-      id={
-        <CopyableIdMenu
-          value={session.id}
-          label="session id"
-          entries={sessionMenuEntries(session.id, host, webConsole)}
-        />
-      }
+      id={<CopyableId value={session.id} label="session id" />}
       stamps={
         <>
           <span>started</span>

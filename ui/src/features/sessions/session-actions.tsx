@@ -1,7 +1,8 @@
 /**
- * Kill and resume, the two things the UI can do *to* a session.
+ * Kill and resume, the two things the UI can do *to* a session, beside the
+ * buttons that open it in a terminal and switch it.
  *
- * Both are named with what they act on, like the goal's and the task's: these
+ * Kill and resume are named with what they act on, like the goal's and the task's: these
  * sit in the same corner of a panel that is itself dismissible, and a bare
  * verb there reads as being about the panel.
  *
@@ -16,7 +17,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowRightLeftIcon, PlayIcon, SkullIcon } from "lucide-react"
+import { ArrowRightLeftIcon, PlayIcon, SkullIcon, TerminalIcon } from "lucide-react"
 import { type ComponentProps, useRef, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -37,6 +38,7 @@ import { modelRefField } from "@/features/models/model-ref"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { taskQueryOptions } from "@/features/tasks/queries"
+import { openConsole } from "@/lib/clipboard"
 import { describeError, shortId } from "@/lib/format"
 
 import { useKillSession, useResumeSession, useSwitchSession } from "./queries"
@@ -257,12 +259,21 @@ export function SessionActions({
   const live = isLiveStatus(session.status)
   const control = useRef<HTMLButtonElement>(null)
 
-  const actions: HeaderAction[] = []
+  const actions: HeaderAction[] = [
+    {
+      label: "Open console",
+      icon: <TerminalIcon />,
+      primary: true,
+      onSelect: () => void openConsole(session.id, host),
+    },
+  ]
   if (!goalCancelled)
     actions.push({
       label: "Switch",
       icon: <ArrowRightLeftIcon />,
-      primary: true,
+      // A header has two icons at most: once the session ended, Resume takes
+      // this place and Switch is in the menu.
+      primary: live,
       onSelect: () => setSwitchOpen(true),
     })
   actions.push(

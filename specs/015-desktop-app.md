@@ -980,6 +980,13 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
+    The session panel shows Open console as its first icon, for each status of
+    the session. The second icon is Switch on a live session. On an ended one
+    it is Resume session, and Switch is in the menu (rule 149). Open console does what "Open console" does in rule 64, on the host of the
+    session. The panel heading copies the session id from one button, with no menu beside the id
+    (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from an icon button beside %s`,
+    `::keeps Switch in the menu of a session that ended`,
+    `::copies the session id from one button of the panel heading, with no menu`).
 33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
     `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
     is `null`.
@@ -3244,9 +3251,10 @@ content blocks that are not text.
      tooltip of its own may add to the name, and a `mark` is a dot with text
      for a screen reader. It is a `Button`: it keeps `aria-pressed`, `pending`
      and `disabled`.
-     - The goal actions New task and Complete goal, the session actions Switch
-       and Resume session, and each overflow menu trigger (More goal actions,
-       More task actions, More session actions) use it. Cancel goal,
+     - The goal actions New task and Complete goal, the session actions Open
+       console, Switch (on a live session) and Resume session, and each overflow
+       menu trigger (More goal actions, More task actions, More session actions)
+       use it. Cancel goal,
        Delete goal, Cancel task and Kill session are in those menus (rule 149)
        and keep their confirmation.
        The task menu explains what a retry keeps.
