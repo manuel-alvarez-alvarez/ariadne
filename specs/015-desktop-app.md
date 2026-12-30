@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -3582,7 +3582,8 @@ content blocks that are not text.
        lines. A new ask opens the file again, the same range of it included.
        The steps of rule 133 use this hook, with a card to scroll to.
      - With a `409` from the daemon, a task shows the daemon's own words, the
-       empty state of a branch that does not exist yet. A pull request shows
+       empty state of a branch that does not exist yet. A review or babysit
+       task shows the change of its request (012). A pull request shows
        "The repository holds no commit of this request", with the panel's
        Start review action beside it:
        `ui/src/features/pull-requests/pull-request-panel.test.tsx::says that the repository holds no commit of the request, with Start review beside it`.

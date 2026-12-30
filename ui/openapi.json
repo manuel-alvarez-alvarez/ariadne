@@ -6986,7 +6986,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.\nThe task's explainer reads the change as its explanation started on it.",
+        "summary": "Diff of the task branch against its base (`git diff base...branch`), or,\nonce the task is merged, the diff its merge commit brought into the base.\nA task that reviews or babysits a pull request answers the request's diff.\nThe task's explainer reads the change as its explanation started on it.",
         "operationId": "diff",
         "parameters": [
           {
@@ -7036,7 +7036,8 @@
           "400": {},
           "403": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -7150,7 +7151,8 @@
           },
           "400": {},
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },
@@ -7521,7 +7523,8 @@
             }
           },
           "404": {},
-          "409": {}
+          "409": {},
+          "502": {}
         }
       }
     },

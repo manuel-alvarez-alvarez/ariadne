@@ -39,7 +39,7 @@ pub(super) async fn start_of_task(
 ) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
     only_the_user(&state, &headers).await?;
     let task = state.store.get_task(&id).await?;
-    let change = task_subject(&state, &id).await?;
+    let change = task_subject(&state, &id, true).await?;
     let pin = first_column_pin(&state, &task)
         .await?
         .ok_or_else(|| no_model("the task has no agent on its first column"))?;

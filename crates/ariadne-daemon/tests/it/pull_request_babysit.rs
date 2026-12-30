@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, answer, request_harness, stub_forge_cli};
 use crate::common::{
-    Harness, RUNS_OUT, TIMEOUT, as_session, assert_quiet, eventually, harness, post_json, put_json,
-    sh,
+    Harness, RUNS_OUT, TIMEOUT, as_session, assert_quiet, eventually, get, harness, post_json,
+    put_json, sh,
 };
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::forge::poll::Mode;
@@ -2424,4 +2424,31 @@ async fn the_news_for_an_idle_keeper_waits_for_a_place_under_the_agent_limit() {
 #[tokio::test]
 async fn the_news_for_a_revived_keeper_waits_for_a_place_under_the_agent_limit() {
     the_news_waits_for_a_place(true).await;
+}
+
+/// The task of a babysit cuts no branch, so its reads answer the change of
+/// its request.
+#[tokio::test]
+async fn the_reads_of_a_babysit_task_answer_the_change_of_its_request() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let asked: Value = h
+        .json(
+            babysit(&repo, 1, json!({"asked": true, "model": PIN})),
+            StatusCode::OK,
+        )
+        .await;
+    idle_keeper(&h, asked["id"].as_str().expect("a row")).await;
+    let task = babysit_task(&h, &repo).await.id;
+
+    let tree: Value = h.get(&format!("/v1/tasks/{task}/tree")).await;
+    assert_eq!(tree["head_sha"], head);
+    assert_eq!(tree["base_sha"], sh(&path, "git merge-base main fix"));
+    let (status, body) = h.send(get(&format!("/v1/tasks/{task}/diff"))).await;
+    let diff = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    assert!(diff.contains("+v2"), "{diff}");
 }

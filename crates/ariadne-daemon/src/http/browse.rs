@@ -12,13 +12,13 @@ use ariadne_api::browse::{
     DiffQuery, FileContentsDto, FileQuery, TreeEntryChange, TreeEntryDto, TreeEntryKind,
     WorktreeTreeDto,
 };
-use ariadne_store::ExplanationSubject;
+use ariadne_store::{ExplanationSubject, PullRequestRow};
 
 use super::AppState;
 use super::channel::{task_base, unresolved};
 use super::error::{ApiError, ApiResult, Json};
 use super::explanations::pinned_diff;
-use super::pull_requests::{diff_path, read_change};
+use super::pull_requests::{diff_path, let_go_change, read_change};
 use crate::gitwt::{DiffView, EMPTY_TREE, path_bytes};
 
 /// The largest file whose text is served.
@@ -38,9 +38,28 @@ pub(super) struct Subject {
 
 /// The change of a task: its branch against [`task_base`], or, once it is
 /// merged, its merge commit against that commit's first parent — after the
-/// merge the branch is contained in the base, and it can be gone.
-pub(super) async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subject> {
+/// merge the branch is contained in the base, and it can be gone. The task of
+/// an operation on a request (029, 032) cuts no branch: its change is the
+/// request's. A read of one file needs no base, so it takes `with_base` false,
+/// and a request's base is then neither read nor fetched.
+pub(super) async fn task_subject(
+    state: &AppState,
+    id: &str,
+    with_base: bool,
+) -> ApiResult<Subject> {
     let task = state.store.get_task(id).await?;
+    if let Some(link) = state.store.task_pull_request(id).await? {
+        let row = state
+            .store
+            .pull_request_by_number(&link.repository_id, link.number)
+            .await?;
+        return match row {
+            // A task's change is open to every caller, so none is named here:
+            // the reads of a request refuse the sessions of another one.
+            Some(row) => pull_subject(state, &HeaderMap::new(), &row, with_base).await,
+            None => let_go_change(state, &link, with_base).await,
+        };
+    }
     let repo = state.store.get_repository(&task.repo_id).await?;
     let dir = PathBuf::from(&repo.path);
     let git = &state.launcher.git;
@@ -80,13 +99,12 @@ pub(super) async fn task_subject(state: &AppState, id: &str) -> ApiResult<Subjec
 async fn pull_subject(
     state: &AppState,
     headers: &HeaderMap,
-    id: &str,
+    row: &PullRequestRow,
     with_base: bool,
 ) -> ApiResult<Subject> {
-    let row = state.store.get_pull_request(id).await?;
-    let read = read_change(state, headers, &row).await?;
+    let read = read_change(state, headers, row).await?;
     let base = match with_base {
-        true => read.base(state, &row).await?,
+        true => read.base(state, row).await?,
         false => String::new(),
     };
     Ok(Subject {
@@ -235,10 +253,11 @@ fn kind(mode: &str) -> TreeEntryKind {
 
 /// Diff of the task branch against its base (`git diff base...branch`), or,
 /// once the task is merged, the diff its merge commit brought into the base.
+/// A task that reviews or babysits a pull request answers the request's diff.
 /// The task's explainer reads the change as its explanation started on it.
 #[utoipa::path(get, path = "/v1/tasks/{id}/diff", tag = "tasks",
     params(("id" = String, Path, description = "task id"), DiffQuery),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409)))]
+    responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn diff(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -249,31 +268,34 @@ pub(super) async fn diff(
     if let Some(diff) = pinned_diff(&state, &headers, &subject, &query).await? {
         return Ok(diff);
     }
-    task_subject(&state, &id).await?.diff(&state, &query).await
+    task_subject(&state, &id, true)
+        .await?
+        .diff(&state, &query)
+        .await
 }
 
 /// The files at the head of the task's change, and the ones it deleted.
 #[utoipa::path(get, path = "/v1/tasks/{id}/tree", tag = "tasks",
     params(("id" = String, Path, description = "task id")),
-    responses((status = 200, body = WorktreeTreeDto), (status = 404), (status = 409)))]
+    responses((status = 200, body = WorktreeTreeDto), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn tree(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<WorktreeTreeDto>> {
-    let subject = task_subject(&state, &id).await?;
+    let subject = task_subject(&state, &id, true).await?;
     Ok(Json(subject.tree(&state).await?))
 }
 
 /// One file at the head of the task's change.
 #[utoipa::path(get, path = "/v1/tasks/{id}/files", tag = "tasks",
     params(("id" = String, Path, description = "task id"), FileQuery),
-    responses((status = 200, body = FileContentsDto), (status = 400), (status = 404), (status = 409)))]
+    responses((status = 200, body = FileContentsDto), (status = 400), (status = 404), (status = 409), (status = 502)))]
 pub(super) async fn file(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<FileQuery>,
 ) -> ApiResult<Json<FileContentsDto>> {
-    let subject = task_subject(&state, &id).await?;
+    let subject = task_subject(&state, &id, false).await?;
     Ok(Json(subject.file(&state, query.path.as_deref()).await?))
 }
 
@@ -286,7 +308,8 @@ pub(super) async fn pull_request_tree(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<WorktreeTreeDto>> {
-    let subject = pull_subject(&state, &headers, &id, true).await?;
+    let row = state.store.get_pull_request(&id).await?;
+    let subject = pull_subject(&state, &headers, &row, true).await?;
     Ok(Json(subject.tree(&state).await?))
 }
 
@@ -300,6 +323,7 @@ pub(super) async fn pull_request_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<FileContentsDto>> {
-    let subject = pull_subject(&state, &headers, &id, false).await?;
+    let row = state.store.get_pull_request(&id).await?;
+    let subject = pull_subject(&state, &headers, &row, false).await?;
     Ok(Json(subject.file(&state, query.path.as_deref()).await?))
 }

@@ -3652,3 +3652,122 @@ async fn a_file_read_needs_no_base_and_no_forge() {
     )
     .await;
 }
+
+/// What the task reads answer for `task`: the tree and the whole diff.
+async fn task_change(h: &Harness, task: &str) -> (Value, String) {
+    let tree: Value = h.get(&format!("/v1/tasks/{task}/tree")).await;
+    let (status, body) = h.send(get(&format!("/v1/tasks/{task}/diff"))).await;
+    let diff = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    (tree, diff)
+}
+
+/// The task of a review cuts no branch, so its reads answer the change of its
+/// request, to a session of another task too, and the change can be explained
+/// from the task.
+#[tokio::test]
+async fn the_reads_of_a_review_task_answer_the_change_of_its_request() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let head = push(&path);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let task = session.task_id.clone().unwrap();
+
+    let (tree, diff) = task_change(&h, &task).await;
+    assert_eq!(tree["head_sha"], head);
+    assert_eq!(tree["base_sha"], sh(&path, "git merge-base main fix"));
+    assert!(
+        diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
+        "{diff}"
+    );
+    let file: Value = h.get(&format!("/v1/tasks/{task}/files?path=b.txt")).await;
+    assert_eq!(file["head_sha"], head);
+    assert_eq!(file["text"], "b\n");
+
+    let stranger = h.lone_session("stranger").await;
+    let read: Value = h
+        .json(
+            get_as(&format!("/v1/tasks/{task}/tree"), &stranger.id),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(read, tree);
+
+    let started: Value = h
+        .json(
+            post_json(&format!("/v1/tasks/{task}/explanations"), json!({})),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    assert_eq!(started["head_sha"], head);
+    h.flush_scheduler().await;
+    assert!(h.session_status(&session).await.is_live());
+}
+
+/// A merge takes the request's row and its worktree and leaves the task. Its
+/// reads still answer what the merge brought, and fetch a head the
+/// repository lost from the ref the forge keeps.
+#[tokio::test]
+async fn the_reads_of_a_finished_review_task_outlive_the_row_of_its_request() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let task = session.task_id.clone().unwrap();
+    let base = sh(&path, "git merge-base main fix");
+    let commit = "git -c user.email=t@t -c user.name=t";
+    sh(
+        &path,
+        &format!("{commit} merge -q --no-ff -m land fix && git push -q origin main"),
+    );
+    let merge = sh(&path, "git rev-parse main");
+    // The head the forge alone holds: one more commit than the checkout has.
+    let bare = h.at("widgets-origin.git");
+    let far = sh(
+        &path,
+        &format!(
+            "cd {} && far=$({commit} commit-tree '{head}^{{tree}}' -p {head} -m far) && \
+             git update-ref refs/pull/1/head $far && echo $far",
+            bare.display()
+        ),
+    );
+    let merged = |head: &str| {
+        let mut answers = script(&Shown {
+            state: "MERGED",
+            ..Shown::open(head)
+        });
+        for answer in answers.as_array_mut().unwrap() {
+            if answer["args"] == json!(["pr", "view"]) {
+                let mut read: Value =
+                    serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
+                read["mergeCommit"] = json!({"oid": merge});
+                answer["stdout"] = json!(read.to_string());
+            }
+        }
+        answers
+    };
+    stub.reprogram(merged(&head));
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the request's row to go", async || {
+        h.flush_scheduler().await;
+        no_rows(&h).await
+    })
+    .await;
+
+    for head in [&head, &far] {
+        stub.reprogram(merged(head));
+        let (tree, diff) = task_change(&h, &task).await;
+        assert_eq!(tree["head_sha"], **head);
+        assert_eq!(tree["base_sha"], base);
+        assert!(diff.contains("+++ b/a.txt"), "{diff}");
+    }
+}
