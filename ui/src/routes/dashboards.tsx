@@ -5,8 +5,8 @@
  *
  * The header holds a picker over every dashboard the daemon knows
  * (`GET /v1/dashboards`), New dashboard (create empty or copy the picked
- * one), Reset (disabled while the picked one is already the shipped
- * document), and Rename and Delete — both disabled for the built-in
+ * one), and one menu with Reset (disabled while the picked one is already the
+ * shipped document), Rename and Delete — both disabled for the built-in
  * dashboard, which the daemon refuses to delete (409 `dashboard_builtin`).
  * The iframe fills the rest of the screen.
  *
@@ -41,8 +41,9 @@ import { useHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
+import { HeaderActions } from "@/components/header-actions"
+import { HeaderButton } from "@/components/header-button"
 import { PageHeader } from "@/components/page-header"
-import { Button } from "@/components/ui/button"
 import {
   Select,
   SelectContent,
@@ -59,7 +60,6 @@ import {
   useResetDashboard,
 } from "@/features/dashboard/queries"
 import { RenameDashboardDialog } from "@/features/dashboard/rename-dashboard-dialog"
-import { cn } from "@/lib/format"
 import { DASHBOARD_PARAM } from "@/routes/paths"
 import { useBaseUrl, useSettingsStore } from "@/stores/settings"
 
@@ -95,6 +95,7 @@ export function DashboardsPage() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
+  const control = useRef<HTMLButtonElement | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const fallbackName = dashboards.data?.some(
@@ -163,7 +164,7 @@ export function DashboardsPage() {
         actions={
           <>
             <Select value={selectedName ?? ""} onValueChange={(value) => value && select(value)}>
-              <SelectTrigger aria-label="Dashboard" className="w-56">
+              <SelectTrigger aria-label="Dashboard" className="w-56 @max-[48rem]/header:w-32">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -174,35 +175,38 @@ export function DashboardsPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={() => setNewOpen(true)}>
-              <PlusIcon />
-              New dashboard
-            </Button>
-            <Button
+            <HeaderButton
               variant="outline"
-              disabled={!selected || selected.document_is_default || reset.isPending}
-              onClick={() => setConfirmReset(true)}
-            >
-              <Undo2Icon />
-              Reset
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!selected || selected.builtin}
-              onClick={() => setRenameOpen(true)}
-            >
-              <PencilIcon />
-              Rename
-            </Button>
-            <Button
-              variant="outline"
-              className={cn("text-destructive")}
-              disabled={!selected || selected.builtin}
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2Icon />
-              Delete
-            </Button>
+              icon={<PlusIcon />}
+              label="New dashboard"
+              onClick={() => setNewOpen(true)}
+            />
+            <HeaderActions
+              size="icon"
+              menuLabel="More dashboard actions"
+              controlRef={control}
+              actions={[
+                {
+                  label: "Reset",
+                  icon: <Undo2Icon />,
+                  disabled: !selected || selected.document_is_default || reset.isPending,
+                  onSelect: () => setConfirmReset(true),
+                },
+                {
+                  label: "Rename",
+                  icon: <PencilIcon />,
+                  disabled: !selected || selected.builtin,
+                  onSelect: () => setRenameOpen(true),
+                },
+                {
+                  label: "Delete",
+                  icon: <Trash2Icon />,
+                  destructive: true,
+                  disabled: !selected || selected.builtin,
+                  onSelect: () => setConfirmDelete(true),
+                },
+              ]}
+            />
           </>
         }
       />
@@ -240,6 +244,7 @@ export function DashboardsPage() {
       <ConfirmDialog
         open={confirmReset}
         onClose={() => setConfirmReset(false)}
+        finalFocus={control}
         title={selected ? `Reset ${dashboardDisplayName(selected)}?` : "Reset?"}
         description="Throws away what was saved over this dashboard and goes back to the one Ariadne ships."
         confirmLabel="Reset"
@@ -252,6 +257,7 @@ export function DashboardsPage() {
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
+        finalFocus={control}
         title={selected ? `Delete ${dashboardDisplayName(selected)}?` : "Delete?"}
         description="This is permanent. There is no undo."
         confirmLabel="Delete"
@@ -281,6 +287,7 @@ export function DashboardsPage() {
           dashboard={selected}
           open={renameOpen}
           onOpenChange={setRenameOpen}
+          finalFocus={control}
           onRenamed={(dashboard) => select(dashboard.name)}
         />
       ) : null}

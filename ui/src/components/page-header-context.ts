@@ -10,11 +10,18 @@
 
 import { createContext, type ReactNode } from "react"
 
-/** The shell's slots for a screen's foldable filters, fixed actions and title tooltip. */
+/**
+ * The shell's slots for what follows a screen's title, its foldable filters,
+ * its fixed actions and its title tooltip.
+ */
 export interface PageHeaderSlot {
+  leadSlot: HTMLDivElement | null
   filtersSlot: HTMLDivElement | null
   actionsSlot: HTMLDivElement | null
   setDescription: (description: ReactNode) => void
 }
+
+/** For the tabs of a screen header: a narrow header shows their icons alone. */
+export const HEADER_TABS = "@max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
 
 export const PageHeaderContext = createContext<PageHeaderSlot | null>(null)

@@ -10,7 +10,7 @@
  * `document_is_default` gate — not anything Perses draws.
  */
 
-import { act, fireEvent, screen, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -18,6 +18,7 @@ import { type DashboardDto, type HostDto, qk } from "@/api"
 import { useSettingsStore } from "@/stores/settings"
 import { aDashboard } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, LOCAL } from "@/test/hosts"
 import { DashboardsPage } from "./dashboards"
 
@@ -100,7 +101,46 @@ beforeEach(() => {
   })
 })
 
+const MENU = "More dashboard actions"
+
+/** Whether the overflow menu holds the action out of reach; closes the menu again. */
+async function disabled(name: string): Promise<boolean> {
+  const item = await headerMenuItem(MENU, name)
+  const off = item.getAttribute("aria-disabled") === "true"
+  fireEvent.keyDown(item, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  return off
+}
+
 describe("DashboardsPage", () => {
+  it("keeps the picker and New dashboard inline, and the other actions in one menu", async () => {
+    renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
+    await screen.findByTitle("custom dashboard")
+    expect(screen.getByRole("combobox", { name: "Dashboard" })).toBeDefined()
+    expect(
+      screen
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label") ?? button.textContent),
+    ).toEqual(["New dashboard", MENU])
+    await headerMenuItem(MENU, "Reset")
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Reset",
+      "Rename",
+      "Delete",
+    ])
+  })
+
+  it("returns the focus to the menu trigger when a dialog of the menu closes", async () => {
+    const user = userEvent.setup({ delay: null })
+    renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
+    await screen.findByTitle("custom dashboard")
+    await user.click(await headerMenuItem(MENU, "Rename"))
+    await user.click(await screen.findByRole("button", { name: "Cancel" }))
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: MENU })),
+    )
+  })
+
   it("opens the iframe on the shipped default dashboard when the URL names none, even though custom sorts before it, with the daemon, its name and the theme on its own query string", async () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
 
@@ -148,16 +188,14 @@ describe("DashboardsPage", () => {
   it("disables Reset on the shipped document, and enables it once something was saved over it", async () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
-    expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(await disabled("Reset")).toBe(true)
 
     const user = userEvent.setup({ delay: null })
     await user.click(screen.getByRole("combobox", { name: "Dashboard" }))
     await user.click(await screen.findByRole("option", { name: "custom" }))
     await screen.findByTitle("custom dashboard")
 
-    expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    )
+    expect(await disabled("Reset")).toBe(false)
   })
 
   it("asks before it resets a dashboard, then sends the reset", async () => {
@@ -165,7 +203,7 @@ describe("DashboardsPage", () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(await headerMenuItem(MENU, "Reset"))
     const dialog = await screen.findByRole("dialog", { name: "Reset custom?" })
     await user.click(within(dialog).getByRole("button", { name: "Reset" }))
 
@@ -188,11 +226,11 @@ describe("DashboardsPage", () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("On call dashboard")
 
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(await headerMenuItem(MENU, "Reset"))
     expect(await screen.findByRole("dialog", { name: "Reset On call?" })).toBeDefined()
     await user.click(screen.getByRole("button", { name: "Cancel" }))
 
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(await headerMenuItem(MENU, "Delete"))
     expect(await screen.findByRole("dialog", { name: "Delete On call?" })).toBeDefined()
   })
 
@@ -264,11 +302,9 @@ describe("DashboardsPage", () => {
     hostRows = [LOCAL, BOX]
     useSettingsStore.setState({ hostFilter: "box" })
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
-    // Reset is enabled for `custom` once the dashboard list is in: only the hosts hold the iframe back.
+    // The picker names `custom` once the dashboard list is in: only the hosts hold the iframe back.
     await vi.waitFor(() =>
-      expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(
-        false,
-      ),
+      expect(screen.getByRole("combobox", { name: "Dashboard" }).textContent).toContain("custom"),
     )
     expect(screen.queryByTitle("custom dashboard")).toBeNull()
 
@@ -412,23 +448,15 @@ describe("DashboardsPage", () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
 
-    expect((screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    )
-    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    )
+    expect(await disabled("Rename")).toBe(true)
+    expect(await disabled("Delete")).toBe(true)
 
     await user.click(screen.getByRole("combobox", { name: "Dashboard" }))
     await user.click(await screen.findByRole("option", { name: "custom" }))
     await screen.findByTitle("custom dashboard")
 
-    expect((screen.getByRole("button", { name: "Rename" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    )
-    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    )
+    expect(await disabled("Rename")).toBe(false)
+    expect(await disabled("Delete")).toBe(false)
   })
 
   it("creates a dashboard and opens the picker on it", async () => {
@@ -449,7 +477,7 @@ describe("DashboardsPage", () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 
-    await user.click(screen.getByRole("button", { name: "Rename" }))
+    await user.click(await headerMenuItem(MENU, "Rename"))
     const renameDialog = screen.getByRole("dialog", { name: "Rename custom" })
     fireEvent.change(within(renameDialog).getByLabelText("Name"), { target: { value: "" } })
     await user.type(within(renameDialog).getByLabelText("Name"), "on-call")
@@ -464,7 +492,7 @@ describe("DashboardsPage", () => {
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(await headerMenuItem(MENU, "Delete"))
     const confirm = await screen.findByRole("dialog", { name: "Delete custom?" })
     await user.click(within(confirm).getByRole("button", { name: "Delete" }))
 

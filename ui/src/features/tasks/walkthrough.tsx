@@ -6,10 +6,10 @@
  */
 
 import { LightbulbIcon } from "lucide-react"
-
 import type { ExplanationDto, TreeEntryDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { Markdown } from "@/components/markdown"
+import { SectionTitle } from "@/components/section-title"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/format"
 
@@ -121,7 +121,7 @@ export function StepCard({
     >
       <div className="flex items-start gap-1.5 text-sm">
         <LightbulbIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-        <h3 className="min-w-0 flex-1 font-medium break-words">{step.title}</h3>
+        <SectionTitle className="min-w-0 flex-1 break-words">{step.title}</SectionTitle>
         <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground">
           {number}/{count}
         </span>

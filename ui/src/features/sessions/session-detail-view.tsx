@@ -55,10 +55,11 @@ import { api, type Host, qk, type SessionDto, type TrajectorySnapshotDto, unwrap
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
+import { IconButton } from "@/components/icon-button"
+import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { TokenFigure } from "@/components/token-figure"
-import { Button } from "@/components/ui/button"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 // Both read at the module that owns them rather than through their feature's
 // barrel: `@/features/tasks` re-exports the task panel, whose sessions tab
@@ -170,15 +171,13 @@ function SessionFactsToggle() {
   const open = useSettingsStore((state) => state.sessionFactsOpen)
   const setOpen = useSettingsStore((state) => state.setSessionFactsOpen)
   return (
-    <Button
+    <IconButton
       variant="ghost"
-      size="icon-xs"
+      icon={open ? <ChevronDownIcon /> : <ChevronRightIcon />}
+      label={`${open ? "Collapse" : "Expand"} session facts`}
       aria-expanded={open}
-      aria-label={`${open ? "Collapse" : "Expand"} session facts`}
       onClick={() => setOpen(!open)}
-    >
-      {open ? <ChevronDownIcon /> : <ChevronRightIcon />}
-    </Button>
+    />
   )
 }
 
@@ -286,7 +285,10 @@ export function SessionDetailView({
     // While the Console tab shows, only the transcript scrolls: the pane body does not.
     <div
       data-session-detail
-      className={cn("flex h-full min-h-0 flex-col gap-4", tab === "terminal" && "overflow-hidden")}
+      className={cn(
+        "flex flex-col gap-4",
+        tab === "terminal" ? "h-full min-h-0 overflow-hidden" : "min-h-full",
+      )}
     >
       {/* Under the header rather than beside the badge: what to do about a
           blocked agent is a sentence, and the console it is about is below. */}
@@ -388,16 +390,18 @@ export function SessionDetailView({
       {/* `min-h-0 flex-1` so this block, not the view's own height, is what
           grows to fill the panel — and the console tab's content below
           inherits the same contract, which is how it ends up with a real
-          height to hand `TrajectoryConsole` instead of its own fallback. */}
+          height to hand `TrajectoryConsole` instead of its own fallback.
+          The activity tab is as tall as its rows, so its tabs stay in view for
+          all of them. */}
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value as Tab)}
-        className="flex min-h-0 flex-1 flex-col"
+        className={cn("flex flex-1 flex-col", tab === "terminal" && "min-h-0")}
       >
-        <TabsList>
+        <PaneTabsList>
           <TabsTrigger value="terminal" icon={<TAB_ICONS.console />} label="Console" />
           <TabsTrigger value="activity" icon={<TAB_ICONS.activity />} label="Agent activity" />
-        </TabsList>
+        </PaneTabsList>
         <TabsContent value="terminal" className="min-h-0 flex flex-1 flex-col pt-3">
           <TrajectoryConsole
             host={host}

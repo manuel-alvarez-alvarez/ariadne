@@ -15,14 +15,8 @@ import { useEffect, useRef, useState } from "react"
 import { LOCAL_HOST, type SessionDto, useHosts } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { attentionListQueryOptions } from "@/features/goals/attention"
 import { goalQueryOptions } from "@/features/goals/queries"
@@ -110,13 +104,15 @@ export function Starting({
   return (
     <Dialog open onOpenChange={(next) => next || onClose()}>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Starting the {kind}</DialogTitle>
-          <DialogDescription>
-            {goal ? "The console of its orchestrator" : "Its console"} opens when the agent is up on{" "}
-            <HostLabel host={goal ? host : (task.data?.host ?? LOCAL_HOST)} />.
-          </DialogDescription>
-        </DialogHeader>
+        <OverlayHeader
+          title={<>Starting the {kind}</>}
+          description={
+            <>
+              {goal ? "The console of its orchestrator" : "Its console"} opens when the agent is up
+              on <HostLabel host={goal ? host : (task.data?.host ?? LOCAL_HOST)} />.
+            </>
+          }
+        />
         <div role="status" aria-label={`Starting the ${kind}`} className="flex flex-col gap-2">
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="h-4 w-1/2" />

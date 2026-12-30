@@ -18,6 +18,7 @@ import { Link } from "react-router-dom"
 
 import type { ExplanationDto, Host, StartExplanationRequest } from "@/api"
 import { ErrorState } from "@/components/error-state"
+import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -91,24 +92,20 @@ export function ExplainControl({
         </PopoverTrigger>
         {done ? (
           <>
-            <Button
+            <IconButton
               variant={variant}
-              size="icon-sm"
-              aria-label="Previous step"
+              icon={<ChevronUpIcon />}
+              label="Previous step"
               disabled={current <= 0}
               onClick={() => onGo(current - 1)}
-            >
-              <ChevronUpIcon />
-            </Button>
-            <Button
+            />
+            <IconButton
               variant={variant}
-              size="icon-sm"
-              aria-label="Next step"
+              icon={<ChevronDownIcon />}
+              label="Next step"
               disabled={current >= count - 1}
               onClick={() => onGo(current + 1)}
-            >
-              <ChevronDownIcon />
-            </Button>
+            />
           </>
         ) : null}
       </ButtonGroup>

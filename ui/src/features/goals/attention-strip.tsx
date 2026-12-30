@@ -4,15 +4,11 @@ import { BellIcon, ListIcon, RotateCcwIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { HostLabel } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { SESSION_ATTENTION_META } from "@/features/sessions/session-display"
 import { STALLED_META } from "@/features/tasks/stalled"
 import { TASK_STATUS_META } from "@/features/tasks/status"
@@ -35,30 +31,37 @@ export function AttentionPopover() {
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              ref={triggerRef}
-              className="relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-sm text-status-warn-fg @max-[48rem]/header:w-8 @max-[48rem]/header:px-0"
-              aria-label={
-                attention.isPending
-                  ? "Needs attention, loading"
-                  : `Needs attention, ${attention.items.length} items`
-              }
-            />
-          }
-        >
-          <BellIcon aria-hidden className="hidden size-4 @max-[72rem]/header:block" />
-          <span className="@max-[72rem]/header:sr-only">Needs attention</span>
-          <span className="@max-[48rem]/header:absolute @max-[48rem]/header:-top-1 @max-[48rem]/header:-right-1 @max-[48rem]/header:rounded-full @max-[48rem]/header:bg-status-warn-soft @max-[48rem]/header:px-1 @max-[48rem]/header:text-[0.6875rem] @max-[48rem]/header:leading-4 @max-[48rem]/header:font-medium @max-[48rem]/header:tabular-nums">
-            {attention.isPending ? (
-              <Skeleton className="inline-block h-4 w-6" />
-            ) : (
-              attention.items.length || "!"
-            )}
-          </span>
-        </PopoverTrigger>
+        <Tooltip>
+          <PopoverTrigger
+            render={
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    ref={triggerRef}
+                    className="relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-sm text-status-warn-fg @max-[48rem]/header:w-8 @max-[48rem]/header:px-0"
+                    aria-label={
+                      attention.isPending
+                        ? "Needs attention, loading"
+                        : `Needs attention, ${attention.items.length} items`
+                    }
+                  />
+                }
+              />
+            }
+          >
+            <BellIcon aria-hidden className="hidden size-4 @max-[72rem]/header:block" />
+            <span className="@max-[72rem]/header:sr-only">Needs attention</span>
+            <span className="@max-[48rem]/header:absolute @max-[48rem]/header:-top-1 @max-[48rem]/header:-right-1 @max-[48rem]/header:rounded-full @max-[48rem]/header:bg-status-warn-soft @max-[48rem]/header:px-1 @max-[48rem]/header:text-[0.6875rem] @max-[48rem]/header:leading-4 @max-[48rem]/header:font-medium @max-[48rem]/header:tabular-nums">
+              {attention.isPending ? (
+                <Skeleton className="inline-block h-4 w-6" />
+              ) : (
+                attention.items.length || "!"
+              )}
+            </span>
+          </PopoverTrigger>
+          <TooltipContent>Needs attention</TooltipContent>
+        </Tooltip>
         <PopoverContent align="end" className="w-[min(24rem,calc(100vw-1rem))] p-0">
           <header className="flex items-center justify-between border-b px-3 py-2 font-semibold">
             <span>
@@ -173,16 +176,16 @@ function AttentionDrawer({
   const selectClass = "h-8 rounded-md border bg-background px-2 text-sm"
   return (
     <>
-      <SheetHeader>
-        <SheetTitle>Needs attention</SheetTitle>
-        <SheetDescription>
-          {attention.isPending ? (
+      <OverlayHeader
+        title="Needs attention"
+        description={
+          attention.isPending ? (
             <Skeleton className="h-4 w-24" />
           ) : (
             `Showing ${shown.length} of ${attention.items.length}`
-          )}
-        </SheetDescription>
-      </SheetHeader>
+          )
+        }
+      />
       <div className="flex flex-wrap gap-2">
         <label className="flex items-center gap-1 text-xs">
           Goal

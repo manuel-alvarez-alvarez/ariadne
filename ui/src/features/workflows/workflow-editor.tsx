@@ -4,11 +4,12 @@ import { toast } from "sonner"
 
 import type { WorkflowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { EditorActions } from "@/components/editor-actions"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { cn, describeError } from "@/lib/format"
+import { describeError } from "@/lib/format"
 
 import { useDeleteWorkflow, useResetWorkflow, useUpdateWorkflow } from "./queries"
 import { useWorkflowEditing } from "./use-workflow-editing"
@@ -28,6 +29,7 @@ export function WorkflowEditor({
   const [changedElsewhere, setChangedElsewhere] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const control = useRef<HTMLButtonElement | null>(null)
   const name = useRef(workflow.name)
   const synced = useRef(workflow.document)
   const saving = useRef<string | null>(null)
@@ -70,15 +72,46 @@ export function WorkflowEditor({
     setChangedElsewhere(false)
   }
 
+  function save() {
+    saving.current = document
+    update.mutate(
+      { name: workflow.name, body: { document } },
+      {
+        onError: (error) => {
+          saving.current = null
+          toast.error("Could not save workflow", { description: describeError(error) })
+        },
+      },
+    )
+  }
+
   return (
     <div className="grid min-h-0 flex-1 grid-cols-2 gap-4">
+      <EditorActions
+        documentId="workflow-document"
+        dirty={dirty}
+        saving={update.isPending}
+        onSave={save}
+        onDiscard={loadRow}
+        controlRef={control}
+        menuLabel="More workflow actions"
+        action={
+          workflow.builtin
+            ? {
+                label: "Reset",
+                icon: <Undo2Icon />,
+                disabled: reset.isPending,
+                onSelect: () => setConfirmReset(true),
+              }
+            : {
+                label: "Delete",
+                icon: <Trash2Icon />,
+                destructive: true,
+                onSelect: () => setConfirmDelete(true),
+              }
+        }
+      />
       <section aria-label="Workflow editor" className="flex min-h-0 min-w-0 flex-col gap-4">
-        <header className="flex flex-wrap items-baseline gap-2">
-          <h2 className="font-medium text-lg">{workflow.name}</h2>
-          <Badge variant={workflow.builtin ? "secondary" : "outline"}>
-            {workflow.builtin ? "shipped" : "yours"}
-          </Badge>
-        </header>
         {changedElsewhere ? (
           <Alert>
             <RefreshCwIcon />
@@ -94,9 +127,14 @@ export function WorkflowEditor({
           </Alert>
         ) : null}
         <Field className="flex min-h-0 flex-1 flex-col">
-          <FieldLabel id="workflow-document-label" htmlFor="workflow-document">
-            Document
-          </FieldLabel>
+          <div className="flex items-baseline gap-2">
+            <FieldLabel id="workflow-document-label" htmlFor="workflow-document">
+              Document
+            </FieldLabel>
+            <Badge variant={workflow.builtin ? "secondary" : "outline"}>
+              {workflow.builtin ? "shipped" : "yours"}
+            </Badge>
+          </div>
           <WorkflowCodeEditor
             id="workflow-document"
             labelId="workflow-document-label"
@@ -111,53 +149,12 @@ export function WorkflowEditor({
             {describeError(update.error)}
           </p>
         ) : null}
-        <footer className="flex flex-wrap items-center gap-2">
-          <Button
-            disabled={!dirty || update.isPending}
-            onClick={() => {
-              saving.current = document
-              update.mutate(
-                { name: workflow.name, body: { document } },
-                {
-                  onError: (error) => {
-                    saving.current = null
-                    toast.error("Could not save workflow", { description: describeError(error) })
-                  },
-                },
-              )
-            }}
-          >
-            {update.isPending ? "Saving…" : "Save"}
-          </Button>
-          <Button variant="ghost" disabled={!dirty} onClick={loadRow}>
-            Discard
-          </Button>
-          <span className="flex-1" />
-          {workflow.builtin ? (
-            <Button
-              variant="outline"
-              disabled={reset.isPending}
-              onClick={() => setConfirmReset(true)}
-            >
-              <Undo2Icon />
-              Reset
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              className={cn("text-destructive")}
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2Icon />
-              Delete
-            </Button>
-          )}
-        </footer>
       </section>
       <WorkflowPreview parsed={parsed} />
       <ConfirmDialog
         open={confirmReset}
         onClose={() => setConfirmReset(false)}
+        finalFocus={control}
         title={`Reset ${workflow.name}?`}
         description="Discard this workflow document and restore the shipped version."
         confirmLabel="Reset"
@@ -174,6 +171,7 @@ export function WorkflowEditor({
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
+        finalFocus={control}
         title={`Delete ${workflow.name}?`}
         description="Delete this workflow permanently."
         confirmLabel="Delete"

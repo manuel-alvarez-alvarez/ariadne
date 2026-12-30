@@ -20,14 +20,7 @@ import type { AiPermissionsStatusDto, TestAiPermissionResponse } from "@/api"
 import { submitOnChord } from "@/components/form-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Textarea } from "@/components/ui/textarea"
 import { describeError } from "@/lib/format"
 
@@ -267,9 +261,10 @@ export function AiTestPanel({
           }}
           onKeyDown={!status.enabled || test.isPending ? undefined : submitOnChord}
         >
-          <DialogHeader>
-            <div className="flex flex-wrap items-center gap-2 pr-8">
-              <DialogTitle>Test a request</DialogTitle>
+          <OverlayHeader
+            title="Test a request"
+            description="Score one request against the model, without recording anything."
+            actions={
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
                   Examples
@@ -282,11 +277,8 @@ export function AiTestPanel({
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
-            </div>
-            <DialogDescription>
-              Score one request against the model, without recording anything.
-            </DialogDescription>
-          </DialogHeader>
+            }
+          />
 
           <FieldGroup
             data-slot="ai-test-fields"

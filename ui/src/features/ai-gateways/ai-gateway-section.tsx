@@ -16,10 +16,11 @@ import {
 import { useId, useRef, useState } from "react"
 
 import { type AiGatewayDto, ApiError } from "@/api"
-import { RowMenu, RowMenuItem } from "@/components/row-menu"
+import { HeaderActions } from "@/components/header-actions"
+import { IconButton } from "@/components/icon-button"
+import { SectionTitle } from "@/components/section-title"
 import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn, plural } from "@/lib/format"
 import { AiGatewayModels } from "./ai-gateway-models"
@@ -41,31 +42,29 @@ export function AiGatewaySection({
 }: {
   gateway: AiGatewayDto
   /** Each takes the control that the dialog gives the focus back to. */
-  onEdit: (trigger: HTMLButtonElement) => void
+  onEdit: (trigger: HTMLButtonElement | null) => void
   onRemove: (trigger: HTMLButtonElement | null) => void
 }) {
   const { name } = gateway
   const [open, setOpen] = useState(true)
-  const menu = useRef<HTMLButtonElement>(null)
+  const control = useRef<HTMLButtonElement>(null)
   const headingId = useId()
 
   return (
     <section aria-labelledby={headingId} className="min-w-0 overflow-hidden rounded-xl border">
       <header className={cn("flex items-start gap-2 p-3", open && "border-b")}>
-        <Button
+        <IconButton
           variant="ghost"
-          size="icon-sm"
+          icon={open ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          label={`${open ? "Collapse" : "Expand"} ${name}`}
           aria-expanded={open}
-          aria-label={`${open ? "Collapse" : "Expand"} ${name}`}
           onClick={() => setOpen(!open)}
-        >
-          {open ? <ChevronDownIcon /> : <ChevronRightIcon />}
-        </Button>
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <h2 id={headingId} className="font-heading text-base font-semibold wrap-anywhere">
+            <SectionTitle level="h2" id={headingId} className="wrap-anywhere">
               {name}
-            </h2>
+            </SectionTitle>
             <span className="font-mono text-xs break-all text-muted-foreground">
               {gateway.base_url}
             </span>
@@ -85,23 +84,24 @@ export function AiGatewaySection({
             <Badge variant="outline">{gateway.coding_models.length} coding</Badge>
           </div>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Edit ${name}`}
-          onClick={(event) => onEdit(event.currentTarget)}
-        >
-          <PencilIcon />
-          Edit
-        </Button>
-        <RowMenu name={name} triggerRef={menu}>
-          <RowMenuItem
-            label="Remove"
-            icon={<Trash2Icon />}
-            destructive
-            onClick={() => onRemove(menu.current)}
-          />
-        </RowMenu>
+        <HeaderActions
+          menuLabel={`Actions for ${name}`}
+          controlRef={control}
+          actions={[
+            {
+              label: `Edit ${name}`,
+              icon: <PencilIcon />,
+              primary: true,
+              onSelect: () => onEdit(control.current),
+            },
+            {
+              label: "Remove",
+              icon: <Trash2Icon />,
+              destructive: true,
+              onSelect: () => onRemove(control.current),
+            },
+          ]}
+        />
       </header>
       {open ? (
         <div className={BODY}>

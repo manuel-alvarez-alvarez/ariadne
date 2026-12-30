@@ -29,7 +29,6 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
-
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
@@ -41,6 +40,7 @@ import {
   type SyncTone,
   useClock,
 } from "@/components/host-sync-state"
+import { SectionTitle } from "@/components/section-title"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -53,6 +53,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHasNamedHosts } from "@/hooks/use-host-filter"
 import { copyText } from "@/lib/clipboard"
 import { cn, formatAbsolute, plural } from "@/lib/format"
@@ -153,28 +154,34 @@ export function HostPicker() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2 font-normal @max-[72rem]/header:w-8 @max-[72rem]/header:px-0"
-            aria-label="Host"
-            aria-describedby={countId}
-          />
-        }
-      >
-        {shown === ALL ? <ServerIcon /> : <HostDot host={shown} />}
-        <span className="max-w-32 truncate @max-[72rem]/header:sr-only">
-          {shown === ALL ? "All hosts" : shown}
-        </span>
-        {shownHost && shownHost.name !== LOCAL_HOST ? (
-          <span className="@max-[72rem]/header:hidden">
-            <HostSyncIcon host={shownHost} />
+      <Tooltip>
+        <DropdownMenuTrigger
+          render={
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  className="gap-2 font-normal @max-[72rem]/header:w-8 @max-[72rem]/header:px-0"
+                  aria-label="Host"
+                  aria-describedby={countId}
+                />
+              }
+            />
+          }
+        >
+          {shown === ALL ? <ServerIcon /> : <HostDot host={shown} />}
+          <span className="max-w-32 truncate @max-[72rem]/header:sr-only">
+            {shown === ALL ? "All hosts" : shown}
           </span>
-        ) : null}
-        <AttentionCount id={countId} hosts={shownHosts} />
-      </DropdownMenuTrigger>
+          {shownHost && shownHost.name !== LOCAL_HOST ? (
+            <span className="@max-[72rem]/header:hidden">
+              <HostSyncIcon host={shownHost} />
+            </span>
+          ) : null}
+          <AttentionCount id={countId} hosts={shownHosts} />
+        </DropdownMenuTrigger>
+        <TooltipContent>Host</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent
         align="end"
         className="flex max-h-[min(var(--available-height),40rem)] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
@@ -477,13 +484,10 @@ function ProblemGroup({
   const titleId = useId()
   return (
     <section aria-labelledby={titleId} data-group={title} className="flex flex-col gap-1.5">
-      <h3
-        id={titleId}
-        className="flex items-baseline gap-1.5 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase"
-      >
+      <SectionTitle id={titleId} className="flex items-baseline gap-1.5">
         {title}
-        <span className="tabular-nums">{count}</span>
-      </h3>
+        <span className="text-muted-foreground tabular-nums">{count}</span>
+      </SectionTitle>
       {note ? <p className="text-muted-foreground">{note}</p> : null}
       <ul className="flex flex-col gap-2">{children}</ul>
     </section>

@@ -18,6 +18,7 @@ import type { SkillDto } from "@/api"
 import { paths, SKILL_PARAM } from "@/routes/paths"
 import { aSkill } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { TestPageHeader } from "@/test/page-header"
 import { SkillsPage } from "./skills-page"
 
@@ -164,9 +165,11 @@ function row(name: string): HTMLElement {
   return screen.getByRole("option", { name: new RegExp(`^${name}`) })
 }
 
-/** The editor's heading, once the selected skill is up. */
+/** The editor's text box, once the picker names the selected skill. */
 async function editorFor(name: string): Promise<HTMLElement> {
-  return await screen.findByRole("heading", { level: 2, name })
+  const picker = await screen.findByRole("button", { name: "Skill" })
+  await waitFor(() => expect(picker.textContent).toContain(name))
+  return await screen.findByRole("textbox", { name: "Document" })
 }
 
 function selectedOptionName(): string {
@@ -332,7 +335,7 @@ describe("the selection", () => {
     await screen.findByRole("button", { name: "Skill" })
 
     expect(screen.getByText("No skill by that name.")).toBeDefined()
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull()
+    expect(screen.queryByRole("textbox", { name: "Document" })).toBeNull()
 
     // And the way back clears it in place, rather than as another step.
     await user.click(screen.getByRole("button", { name: "Clear selection" }))
@@ -488,7 +491,7 @@ describe("writing and deleting", () => {
     renderPage(paths.skill(MINE.name))
     await editorFor("api-design")
 
-    await user.click(screen.getByRole("button", { name: "Delete" }))
+    await user.click(await headerMenuItem("More skill actions", "Delete"))
     const dialog = await screen.findByRole("dialog", { name: "Delete api-design?" })
     await user.click(within(dialog).getByRole("button", { name: "Delete" }))
 

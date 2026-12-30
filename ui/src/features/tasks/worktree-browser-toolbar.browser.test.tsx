@@ -15,17 +15,13 @@ const NARROWEST = 24 * 16 - 33
 /** The inspector as it opens the first time. */
 const DEFAULT = 576 - 33
 
-/**
- * The width from which the toolbar is one row: 28rem. Before the explanation
- * had one control, a change of one file had one row from 465 px, and one with
- * no changes from 454 px. So no change has more rows than it had.
- */
-const ONE_ROW = 448
-/** From the narrowest inspector to past the widest toolbar, and each side of a wrap. */
+/** The width from which the choice of files and Wrap are inline: 32rem. */
+const INLINE = 512
+/** From the narrowest inspector to past the widest toolbar, and each side of the menu. */
 const WIDTHS = [
   ...Array.from({ length: 26 }, (_, index) => NARROWEST + index * 16),
-  ONE_ROW - 1,
-  ONE_ROW,
+  INLINE - 1,
+  INLINE,
   450,
   ...Array.from({ length: 8 }, (_, index) => 465 + index),
   DEFAULT,
@@ -45,6 +41,21 @@ const TWELVE = Array.from({ length: 12 }, (_, index) => ({
   ...aStep(`Card ${index + 1}`, index + 1),
   body: "What it does.",
 }))
+
+/** A control of the toolbar, also one the width hides, which has no accessible name. */
+function controlOf(toolbar: HTMLElement, name: string): HTMLElement {
+  const found = [...toolbar.querySelectorAll("button")].find(
+    (each) => (each.getAttribute("aria-label") ?? each.textContent) === name,
+  )
+  if (!found) throw new Error(`no ${name} in the toolbar`)
+  return found
+}
+
+/** Whether the toolbar draws a control with this name, inside its own box. */
+function shows(toolbar: HTMLElement, name: string): boolean {
+  const box = controlOf(toolbar, name).getBoundingClientRect()
+  return box.width > 0 && box.right <= toolbar.getBoundingClientRect().right
+}
 
 const never = () => new Promise<never>(() => {})
 const RUNNING = { status: "running", steps: [] }
@@ -139,19 +150,43 @@ it.each(STATES.flatMap((each) => PLACES.map((place) => ({ ...each, ...place })))
       return {
         width: toolbar.offsetWidth,
         height: toolbar.offsetHeight,
-        inside: [row, ...row.children].every((each) => each.scrollWidth <= each.clientWidth),
+        // The count gives way to the controls, and no control leaves the row.
+        inside:
+          row.scrollWidth <= row.clientWidth &&
+          [...row.children].every(
+            (each) => each.getBoundingClientRect().right <= row.getBoundingClientRect().right,
+          ),
+        inline: ["Changed only", "All files", "Wrap"].every((name) => shows(toolbar, name)),
+        menu: shows(toolbar, "More diff options"),
         // The gap of the browser alone is between the toolbar and the files.
         apart: Math.round(between) > 12,
       }
     })
-    // The width alone decides the height, and not the state.
+    // One row at each width, and the width alone decides what is in the menu.
     expect(found).toEqual(
       WIDTHS.map((width) => ({
         width,
-        height: width < ONE_ROW ? 64 : 28,
+        height: 28,
         inside: true,
+        inline: width >= INLINE,
+        menu: width < INLINE,
         apart: notice,
       })),
     )
   },
 )
+
+it("chooses the files and the wrap from the menu of a narrow toolbar", async () => {
+  mount({ files: 2, width: NARROWEST })
+  const toolbar = await screen.findByTestId("diff-toolbar")
+  const trigger = screen.getByRole("button", { name: "More diff options" })
+  const inline = (name: string) => controlOf(toolbar, name)
+  await expect.poll(() => (trigger as HTMLButtonElement).disabled).toBe(false)
+
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "All files" }))
+  await expect.poll(() => inline("All files").getAttribute("aria-pressed")).toBe("true")
+  const wrapped = inline("Wrap").getAttribute("aria-pressed")
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Wrap" }))
+  await expect.poll(() => inline("Wrap").getAttribute("aria-pressed")).not.toBe(wrapped)
+})

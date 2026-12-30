@@ -3,20 +3,17 @@
  * 52). Every control acts on `local`, so each reads `local`'s own agent.
  */
 
-import { useState } from "react"
+import { CircleArrowUpIcon, Trash2Icon } from "lucide-react"
+import { type ReactNode, type RefObject, useState } from "react"
 import { toast } from "sonner"
 
 import type { AcpAgentDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import type { HeaderAction } from "@/components/header-actions"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
 import { formatBytes } from "@/lib/host-load"
@@ -127,10 +124,7 @@ export function AddAgentDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[80vh]">
-        <DialogHeader>
-          <DialogTitle>Add agent</DialogTitle>
-          <DialogDescription>Ariadne installs the agent on local.</DialogDescription>
-        </DialogHeader>
+        <OverlayHeader title="Add agent" description="Ariadne installs the agent on local." />
         <AvailableAgents agents={agents} pending={pending} />
       </DialogContent>
     </Dialog>
@@ -171,47 +165,49 @@ function AvailableAgents({ agents, pending }: { agents: AcpAgentDto[]; pending: 
 }
 
 /**
- * The version, the upgrade and the uninstall of an installed agent. A custom
- * agent has no install record, so it has none of them.
+ * The version, the upgrade and the uninstall of an installed agent, for the
+ * flags row of its tab. A custom agent has no install record, so it has none of
+ * them.
  */
-export function InstallControls({ agent }: { agent: AcpAgentDto }) {
+export function useInstallActions(
+  agent: AcpAgentDto | undefined,
+  /** The control that the uninstall dialog gives the focus back to. */
+  finalFocus: RefObject<HTMLButtonElement | null>,
+): { version: string | null; actions: HeaderAction[]; dialog: ReactNode } {
   const [asking, setAsking] = useState(false)
   const upgrade = useUpgradeAcpAgent()
   const uninstall = useUninstallAcpAgent()
+  if (!agent?.install) return { version: null, actions: [], dialog: null }
   const { install, upgrade_version: newer } = agent
-  if (!install) return null
   const running = agent.operation?.state === "running"
-  return (
-    <div className="flex items-center gap-2">
-      <span className="text-muted-foreground text-sm tabular-nums">
-        {install.version} · {install.kind}
-      </span>
-      {newer ? (
-        <Button
-          size="sm"
-          className="ms-auto"
-          pending={upgrade.isPending}
-          disabled={running}
-          onClick={() => upgrade.mutate(agent.id, failed(`Could not upgrade ${agent.id}`))}
-        >
-          Upgrade to {newer}
-        </Button>
-      ) : null}
-      <Button
-        variant="outline"
-        size="sm"
-        className={newer ? undefined : "ms-auto"}
-        disabled={running}
-        onClick={() => {
-          uninstall.reset()
-          setAsking(true)
-        }}
-      >
-        Uninstall
-      </Button>
+  const actions: HeaderAction[] = []
+  if (newer)
+    actions.push({
+      label: `Upgrade to ${newer}`,
+      icon: <CircleArrowUpIcon />,
+      primary: true,
+      pending: upgrade.isPending,
+      disabled: running,
+      onSelect: () => upgrade.mutate(agent.id, failed(`Could not upgrade ${agent.id}`)),
+    })
+  actions.push({
+    label: "Uninstall",
+    icon: <Trash2Icon />,
+    destructive: true,
+    disabled: running,
+    onSelect: () => {
+      uninstall.reset()
+      setAsking(true)
+    },
+  })
+  return {
+    version: `${install.version} · ${install.kind}`,
+    actions,
+    dialog: (
       <ConfirmDialog
         open={asking}
         onClose={() => setAsking(false)}
+        finalFocus={finalFocus}
         title={`Uninstall ${agent.id}?`}
         description="Ariadne removes the files of this agent. Its flags, pins and model settings stay."
         confirmLabel="Uninstall"
@@ -220,6 +216,6 @@ export function InstallControls({ agent }: { agent: AcpAgentDto }) {
         error={uninstall.error}
         onConfirm={() => uninstall.mutate(agent.id, { onSuccess: () => setAsking(false) })}
       />
-    </div>
-  )
+    ),
+  }
 }

@@ -8,13 +8,15 @@
  * tab is a route of its own (`#/forge/pull-requests`, `#/forge/issues`), so a
  * link and a reload land on the tab, and the panels and filters a tab keeps
  * in its search params stay its own when the other is picked. A pinned panel
- * is the one thing that goes along.
+ * is the one thing that goes along. The tabs follow the title in the header.
  */
 
 import { useContext } from "react"
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 
 import { InspectorLayoutContext } from "@/components/inspector-layout-context"
+import { PageHeaderLead } from "@/components/page-header"
+import { HEADER_TABS } from "@/components/page-header-context"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { carriedPanelSearch, paths } from "@/routes/paths"
@@ -43,28 +45,30 @@ export function ForgePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Tabs
-        value={tab.value}
-        onValueChange={(value) => {
-          const next = TABS.find((each) => each.value === value)
-          if (!next) return
-          const kept = pinned
-            ? carriedPanelSearch(pathname, new URLSearchParams(search), next.to)
-            : ""
-          navigate({ pathname: next.to, search: kept })
-        }}
-      >
-        <TabsList>
-          {TABS.map((each) => (
-            <TabsTrigger
-              key={each.value}
-              value={each.value}
-              icon={<each.icon />}
-              label={each.label}
-            />
-          ))}
-        </TabsList>
-      </Tabs>
+      <PageHeaderLead>
+        <Tabs
+          value={tab.value}
+          onValueChange={(value) => {
+            const next = TABS.find((each) => each.value === value)
+            if (!next) return
+            const kept = pinned
+              ? carriedPanelSearch(pathname, new URLSearchParams(search), next.to)
+              : ""
+            navigate({ pathname: next.to, search: kept })
+          }}
+        >
+          <TabsList aria-label="Forge" className={HEADER_TABS}>
+            {TABS.map((each) => (
+              <TabsTrigger
+                key={each.value}
+                value={each.value}
+                icon={<each.icon />}
+                label={each.label}
+              />
+            ))}
+          </TabsList>
+        </Tabs>
+      </PageHeaderLead>
       <Outlet />
     </div>
   )

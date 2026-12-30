@@ -50,7 +50,7 @@ export function AiGatewaysPage() {
     if (document.activeElement === document.body) addButton.current?.focus()
   }, [data, dialogOpen])
 
-  function openForm(gateway: AiGatewayDto | null, trigger: HTMLButtonElement) {
+  function openForm(gateway: AiGatewayDto | null, trigger: HTMLButtonElement | null) {
     dialogTrigger.current = trigger
     setEditing(gateway)
     setFormOpen(true)

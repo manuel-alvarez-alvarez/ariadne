@@ -80,6 +80,48 @@ it("draws the header, the transcript, the strip, the plan line, the input and tw
   }
 })
 
+it("draws the console bar as one row of equal icon buttons with tooltips, at every width", async () => {
+  stubDaemon()
+  const { snapshot } = fullSession(2)
+  mountConsole({
+    ...snapshot,
+    session: { ...snapshot.session, title: "A session title that no narrow bar has room for" },
+  })
+  const frame = consoleRoot().parentElement as HTMLElement
+  const bar = consoleRoot().querySelector<HTMLElement>('[data-slot="console-bar"]') as HTMLElement
+  const buttons = within(bar).getAllByRole("button")
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Find in transcript",
+    "Previous prompt",
+    "Next prompt",
+    "Expand the console",
+  ])
+
+  for (const width of [560, 360, 240]) {
+    frame.style.width = `${width}px`
+    await frames(2)
+    expect(bar.getBoundingClientRect().height, `at ${width} px`).toBe(36)
+    expect(bar.scrollWidth, `at ${width} px`).toBeLessThanOrEqual(bar.clientWidth)
+    const row = [
+      within(bar).getByRole("status"),
+      within(bar).getByRole("note", { name: "Session title" }),
+      ...buttons,
+    ].map((each) => each.getBoundingClientRect())
+    for (const [index, box] of row.entries()) {
+      const centre = (box.top + box.bottom) / 2 - bar.getBoundingClientRect().top
+      expect(Math.abs(centre - 18), `part ${index} at ${width} px`).toBeLessThan(2)
+      if (index > 0) expect(box.left).toBeGreaterThanOrEqual((row[index - 1] as DOMRect).right)
+    }
+    for (const box of row.slice(2)) expect([box.width, box.height]).toEqual([28, 28])
+  }
+
+  for (const button of buttons) {
+    await userEvent.hover(button)
+    const name = button.getAttribute("aria-label") as string
+    expect(await screen.findByText(name, { selector: "[data-slot=tooltip-content]" })).toBeVisible()
+  }
+})
+
 it("keeps every entry of a long checklist in reach within half of the free height, with no scroll box of its own", async () => {
   stubDaemon()
   mountConsole(fullSession(24).snapshot)

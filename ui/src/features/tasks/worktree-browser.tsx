@@ -25,6 +25,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  EllipsisVerticalIcon,
   FileDiffIcon,
   FileIcon,
   FileMinusIcon,
@@ -41,11 +42,22 @@ import { ApiError, type StartExplanationRequest, type TreeEntryDto } from "@/api
 import { CodeBlock } from "@/components/code-block"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
+import { IconButton } from "@/components/icon-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn, plural } from "@/lib/format"
@@ -444,13 +456,11 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
             short file to a long one does not move the toolbar or the tree. The
             popup is already a flex column (see `dialog.tsx`), so the panes take
             the height the toolbar leaves, and only they scroll. */}
-        <DialogContent
-          showCloseButton={false}
-          className="h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-2rem)]"
-        >
-          <DialogTitle className="sr-only">
-            {subject.kind === "task" ? "Diff of the task branch" : "Diff of the pull request"}
-          </DialogTitle>
+        <DialogContent className="h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-2rem)]">
+          <OverlayHeader
+            hidden
+            title={subject.kind === "task" ? "Diff of the task branch" : "Diff of the pull request"}
+          />
           {toolbar}
           {notices}
           <div
@@ -502,76 +512,81 @@ function Toolbar({
   onExpanded: () => void
   explain: ReactNode
 }) {
-  // Said once: the icon button is named by it and the hint behind it repeats it.
-  const expandLabel = expanded ? "Collapse the diff back into the panel" : "Expand the diff"
-
-  // The width alone decides between one row and two. The one row holds the
-  // widest control of an explanation, and the count gives way to it, so no
-  // state of the control moves what is under the toolbar.
+  // One row at each width. Below 32rem the choice of files and Wrap are in the
+  // menu, and from there they are inline: the width alone decides, so no state
+  // of the explanation moves what is under the toolbar.
   return (
     <div data-testid="diff-toolbar" className="@container">
-      <div className="flex flex-col gap-2 @min-[28rem]:flex-row @min-[28rem]:items-center">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate text-sm text-muted-foreground">
-            {none ? "No changes" : `${plural(count, "file")} changed`}
-          </span>
-          <ButtonGroup aria-label="Files shown" className="shrink-0">
-            <Button
-              variant={view === "changed" ? "secondary" : "ghost"}
-              size="sm"
-              aria-pressed={view === "changed"}
-              onClick={() => onView("changed")}
-            >
-              Changed only
-            </Button>
-            <Button
-              variant={view === "all" ? "secondary" : "ghost"}
-              size="sm"
-              aria-pressed={view === "all"}
-              onClick={() => onView("all")}
-            >
-              All files
-            </Button>
-          </ButtonGroup>
-        </div>
+      <div className="flex items-center gap-1">
+        <span className="min-w-0 truncate text-sm text-muted-foreground">
+          {none ? "No changes" : `${plural(count, "file")} changed`}
+        </span>
+        <ButtonGroup aria-label="Files shown" className="ml-1 shrink-0 @max-[32rem]:hidden">
+          <Button
+            variant={view === "changed" ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={view === "changed"}
+            onClick={() => onView("changed")}
+          >
+            Changed only
+          </Button>
+          <Button
+            variant={view === "all" ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={view === "all"}
+            onClick={() => onView("all")}
+          >
+            All files
+          </Button>
+        </ButtonGroup>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {reading ? (
             <Skeleton aria-label="Loading review comments" className="size-2.5 rounded-full" />
           ) : null}
           {explain}
-          <Tooltip>
-            <TooltipTrigger
+          <IconButton
+            variant={wrap ? "secondary" : "ghost"}
+            className="@max-[32rem]:hidden"
+            icon={<WrapTextIcon />}
+            label="Wrap"
+            tooltip={wrap ? "Stop wrapping long lines" : "Wrap long lines"}
+            aria-pressed={wrap}
+            onClick={onWrap}
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger
               render={
-                <Button
-                  variant={wrap ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  onClick={onWrap}
-                  aria-pressed={wrap}
-                  aria-label="Wrap"
-                />
-              }
-            >
-              <WrapTextIcon />
-            </TooltipTrigger>
-            <TooltipContent>{wrap ? "Stop wrapping long lines" : "Wrap long lines"}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-sm"
-                  onClick={onExpanded}
-                  disabled={!expanded && none && view === "changed"}
-                  aria-pressed={expanded}
-                  aria-label={expandLabel}
+                  className="@min-[32rem]:hidden"
+                  icon={<EllipsisVerticalIcon />}
+                  label="More diff options"
                 />
               }
-            >
-              {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-            </TooltipTrigger>
-            <TooltipContent>{expandLabel}</TooltipContent>
-          </Tooltip>
+            />
+            <DropdownMenuContent align="end" className="w-max min-w-40">
+              <DropdownMenuRadioGroup
+                aria-label="Files shown"
+                value={view}
+                onValueChange={(next: "changed" | "all") => onView(next)}
+              >
+                <DropdownMenuRadioItem value="changed">Changed only</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="all">All files</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={wrap} onCheckedChange={onWrap}>
+                Wrap
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <IconButton
+            variant="ghost"
+            icon={expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+            label={expanded ? "Collapse the diff back into the panel" : "Expand the diff"}
+            disabled={!expanded && none && view === "changed"}
+            aria-pressed={expanded}
+            onClick={onExpanded}
+          />
         </div>
       </div>
     </div>
@@ -622,17 +637,18 @@ function TreePane({
           autoComplete="off"
           className="h-7 min-w-0 flex-1"
         />
-        <Button
+        <IconButton
           variant="ghost"
-          size="icon-sm"
-          aria-label="Previous file"
+          icon={<ChevronUpIcon />}
+          label="Previous file"
           onClick={() => onStep(-1)}
-        >
-          <ChevronUpIcon />
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Next file" onClick={() => onStep(1)}>
-          <ChevronDownIcon />
-        </Button>
+        />
+        <IconButton
+          variant="ghost"
+          icon={<ChevronDownIcon />}
+          label="Next file"
+          onClick={() => onStep(1)}
+        />
       </div>
       {nodes.length === 0 ? (
         <p className="text-sm text-muted-foreground">No file matches “{filter.trim()}”.</p>

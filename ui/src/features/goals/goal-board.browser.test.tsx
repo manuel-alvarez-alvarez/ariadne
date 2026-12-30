@@ -434,27 +434,24 @@ it("joins the marks of a pipeline with a line, and keeps all nine of a long work
   expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
 })
 
-it("keeps the heading and the names of the columns at the top while the rows scroll under them", async () => {
+it("keeps the names of the columns at the top of the board while the rows scroll under them", async () => {
   const goal = aGoal({ status: "active", steps: stepsOf(3) })
   const tasks = Array.from({ length: 40 }, (_, index) =>
     aTask({ id: `task-${String(index).padStart(2, "0")}`, goal_id: goal.id }),
   )
   const board = await mountBoard({ rem: 60, goals: [goal], tasks })
   const head = document.querySelector("[data-board-head]") as HTMLElement
-  const heading = screen.getByRole("heading", { name: /^Tasks/ }).parentElement as HTMLElement
   const at = boxOf(head).top
-  expect(boxOf(heading).top).toBeCloseTo(boxOf(board).top, 0)
-  expect(boxOf(heading).bottom).toBeCloseTo(at, 0)
+  // No line of the count is over them: the screen header has it.
+  expect(board.contains(screen.getByRole("heading", { name: /^Tasks/ }))).toBe(false)
+  expect(at).toBeCloseTo(boxOf(board).top, 0)
 
   await userEvent.wheel(board, { delta: { y: 500 } })
   await expect.poll(() => board.scrollTop).toBeGreaterThan(400)
-  expect(boxOf(heading).top).toBeCloseTo(boxOf(board).top, 0)
   expect(boxOf(head).top).toBeCloseTo(at, 0)
-  // Each is drawn over the row that is under it.
-  for (const line of [heading, head]) {
-    const { left, top, height } = boxOf(line)
-    expect(line.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
-  }
+  // They are drawn over the row that is under them.
+  const { left, top, height } = boxOf(head)
+  expect(head.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
 })
 
 /** A chain of six tasks, each on the one before, and a second task on the first. */

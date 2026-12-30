@@ -16,7 +16,6 @@
  */
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { PlusIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
@@ -26,16 +25,16 @@ import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
-import { IconButton } from "@/components/icon-button"
 import { Markdown } from "@/components/markdown"
+import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { StatusBadge } from "@/components/status-badge"
 import { TabCount } from "@/components/tab-count"
 import { goalUsageRows, TokenFigure } from "@/components/token-figure"
-import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
@@ -115,9 +114,7 @@ export function GoalPanel({
         />
       ) : (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">{error ? `Goal ${goalId}` : "Loading goal"}</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title={error ? `Goal ${goalId}` : "Loading goal"} />
           <PaneBody>
             {error ? (
               <ErrorState
@@ -192,18 +189,14 @@ function GoalView({
       <PanelHeader
         title={goal.title}
         actions={
-          <div className="flex items-center gap-2">
-            {canCreateTask ? (
-              <IconButton
-                icon={<PlusIcon />}
-                label="New task"
-                onClick={() => setNewTaskOpen(true)}
-              />
-            ) : null}
-            {/* Deleting takes the goal out from under this panel, so the
-                panel's own close is what the action ends on. */}
-            <GoalActions host={host} goal={goal} onDeleted={onDeleted} />
-          </div>
+          // Deleting takes the goal out from under this panel, so the panel's
+          // own close is what the action ends on.
+          <GoalActions
+            host={host}
+            goal={goal}
+            onNewTask={canCreateTask ? () => setNewTaskOpen(true) : undefined}
+            onDeleted={onDeleted}
+          />
         }
         status={
           <>
@@ -251,7 +244,7 @@ function GoalView({
         ) : null}
 
         <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-          <TabsList>
+          <PaneTabsList>
             <TabsTrigger value="description" icon={<TAB_ICONS.description />} label="Description" />
             <TabsTrigger value="tasks" icon={<TAB_ICONS.tasks />} label="Tasks">
               <TabCount count={tasks.data?.pages.at(-1)?.total} noun="task" />
@@ -262,7 +255,7 @@ function GoalView({
             <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions">
               <TabCount count={sessions.data?.length} noun="session" />
             </TabsTrigger>
-          </TabsList>
+          </PaneTabsList>
           <TabsContent value="description" className="pt-3">
             {goal.description.trim() ? (
               <Markdown>{goal.description}</Markdown>

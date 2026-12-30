@@ -9,23 +9,16 @@
 import { RotateCcwIcon, Undo2Icon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from "@/api"
 import { IconButton } from "@/components/icon-button"
 import { ReleaseUpdates } from "@/components/release-updates"
+import { SectionTitle } from "@/components/section-title"
 import { TerminalSettings } from "@/components/terminal-settings"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Switch } from "@/components/ui/switch"
 import { TunnelSettings } from "@/features/repositories/tunnel-settings"
 import { useConnection } from "@/hooks/use-connection"
@@ -72,16 +65,13 @@ export function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
         <form onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>Settings</DialogTitle>
-            <DialogDescription>
-              Ariadne Desktop talks to the daemon over HTTP only, so it needs the address the daemon
-              listens on.
-            </DialogDescription>
-          </DialogHeader>
+          <OverlayHeader
+            title="Settings"
+            description="Ariadne Desktop talks to the daemon over HTTP only, so it needs the address the daemon listens on."
+          />
           <div className="flex flex-col gap-6 py-4">
             <section aria-label="Connection recovery" className="rounded-md border p-3 text-sm">
-              <h3 className="font-medium">Connection recovery</h3>
+              <SectionTitle>Connection recovery</SectionTitle>
               <p>
                 Configured address: <span className="font-mono">{baseUrl}</span>
               </p>

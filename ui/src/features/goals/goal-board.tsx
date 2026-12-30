@@ -31,11 +31,12 @@ import {
   useRef,
 } from "react"
 import { Link } from "react-router-dom"
-
 import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
+import { PageHeaderLead } from "@/components/page-header"
 import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
+import { SectionTitle } from "@/components/section-title"
 import { StatusIcon } from "@/components/status-icon"
 import { goalUsageRows } from "@/components/token-figure"
 import { CostTotal, TokenTotal } from "@/components/token-total"
@@ -382,6 +383,23 @@ export function GoalBoard({
   return (
     <>
       {controls}
+      <PageHeaderLead>
+        {/* The count is a badge to the eye and "Tasks (N)" to a screen reader. */}
+        <SectionTitle level="h2" className="flex items-center gap-1.5">
+          <span className="@max-[72rem]/header:sr-only">Tasks</span>{" "}
+          <span className="sr-only">(</span>
+          <Badge variant="secondary" className="tabular-nums" title="Tasks on the board">
+            {pending || tasks.pending.length > 0 || identitiesPending ? (
+              <Skeleton aria-label="Loading task count" className="h-4 w-6" />
+            ) : tasks.hasNextPage ? (
+              `${total} loaded`
+            ) : (
+              total
+            )}
+          </Badge>
+          <span className="sr-only">)</span>
+        </SectionTitle>
+      </PageHeaderLead>
       {/* Outside the frame: the board fills the frame's whole height, so a
           warning inside it would push the board past the frame's bottom edge. */}
       {warnings}
@@ -396,27 +414,10 @@ export function GoalBoard({
           className={cn(
             BOARD_BOX,
             BOARD_CONTAINER,
-            // The keyboard brings no row to a stop under the two sticky lines.
-            "scroll-pt-18 overflow-x-auto overflow-y-auto focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+            // The keyboard brings no row to a stop under the sticky column names.
+            "scroll-pt-7 overflow-x-auto overflow-y-auto focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
           )}
         >
-          <div className="sticky top-0 z-30 flex h-11 items-center justify-between gap-4 bg-background px-4">
-            {/* The count is a badge to the eye and "Tasks (N)" to a screen reader. */}
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              {"Tasks "}
-              <span className="sr-only">(</span>
-              <Badge variant="secondary" className="tabular-nums">
-                {pending || tasks.pending.length > 0 || identitiesPending ? (
-                  <Skeleton aria-label="Loading task count" className="h-4 w-6" />
-                ) : tasks.hasNextPage ? (
-                  `${total} loaded`
-                ) : (
-                  total
-                )}
-              </Badge>
-              <span className="sr-only">)</span>
-            </h2>
-          </div>
           <div
             className={BOARD_LIST}
             style={

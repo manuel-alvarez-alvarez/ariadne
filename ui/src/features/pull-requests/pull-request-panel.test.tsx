@@ -16,6 +16,7 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
 import { aModel, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { pull } from "@/test/pull-request"
 import { asked, aWorktree, stubWorktree } from "@/test/worktree"
 import { PullRequestPanel } from "./pull-request-panel"
@@ -239,7 +240,7 @@ it("starts and stops a review of a Dependabot request without a review assignmen
   await screen.findByText("started")
   await user.click(screen.getByRole("button", { name: /#42 Fix widgets/ }))
   await waitFor(() => expect(location.url).not.toContain("session="))
-  await user.click(await screen.findByRole("button", { name: "Stop review" }, { timeout: 4000 }))
+  await user.click(await headerMenuItem("More pull request actions", "Stop review"))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(await writes[1]?.json()).toEqual({ asked: false })
 })
@@ -379,7 +380,7 @@ it("starts and stops babysitting a Dependabot request without a review assignmen
   await screen.findByText("started")
   await user.click(screen.getByRole("button", { name: /#42 Fix widgets/ }))
   await waitFor(() => expect(location.url).not.toContain("session="))
-  await user.click(await screen.findByRole("button", { name: "Stop babysit" }, { timeout: 4000 }))
+  await user.click(await headerMenuItem("More pull request actions", "Stop babysit"))
   await waitFor(() => expect(writes).toHaveLength(2))
   expect(await writes[1]?.json()).toEqual({ asked: false })
 })
@@ -477,22 +478,18 @@ it("asks for a keeper turn on a task kept request and shows the daemon refusal",
   expect(await screen.findByText(/Nobody keeps this request/)).toBeTruthy()
 })
 
-const names = (group: HTMLElement) =>
+const names = (group: HTMLElement, role: "button" | "menuitem" = "button") =>
   within(group)
-    .getAllByRole("button")
-    .map((button) => button.textContent)
+    .getAllByRole(role)
+    .map((button) => button.getAttribute("aria-label"))
 
-it("groups the review and babysit buttons, each group by what runs", async () => {
+it("draws one New turn icon for each group that runs, and puts each Stop in the menu", async () => {
   daemon(() => ({ ...pull, review_asked: true, babysit_asked: true }))
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual([
-    "Stop review",
-    "New turn",
-  ])
-  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual([
-    "Stop babysit",
-    "New turn",
-  ])
+  expect(names(await screen.findByRole("group", { name: "Review" }))).toEqual(["New turn"])
+  expect(names(screen.getByRole("group", { name: "Babysit" }))).toEqual(["New turn"])
+  await headerMenuItem("More pull request actions", "Stop review")
+  expect(names(screen.getByRole("menu"), "menuitem")).toEqual(["Stop review", "Stop babysit"])
 })
 
 it("shows Start review and Start babysit in their groups when nothing runs", async () => {

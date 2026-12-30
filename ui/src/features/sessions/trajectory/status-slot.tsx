@@ -186,7 +186,8 @@ export function ConsoleSubtitle({ title }: { title?: string | null }) {
       role="note"
       aria-label="Session title"
       title={title}
-      className="min-w-0 truncate font-sans text-xs text-foreground"
+      // The title gives its room to the stream status, which says what is wrong.
+      className="min-w-0 shrink-[99] truncate font-sans text-xs text-foreground"
     >
       {title}
     </p>

@@ -315,6 +315,11 @@ title tooltip, the screen's `filters` and its fixed `actions`. Put primary
 buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
 when a selected tab supplies the controls. Give each control a stable ID.
 Set `active` for a filter whose value differs from its default.
+Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
+title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
+adds its actions with `PageHeaderActions`. A labelled action that folds to its
+icon is a `HeaderButton`. Do not add a body row that holds only tabs, a count or
+Save and Discard (spec 015, rule 149).
 
 The header stays 3rem high. It measures the available space and the actual
 control widths, including when a pinned inspector reduces that space.
@@ -911,8 +916,10 @@ its full width and layout behind it; the shell mounts `DetailPanels` outside
 its row, and a scrim's click closes it the same as the close button does. See
 spec 015 ("Behavior") for the exact width range, defaults and motion a change
 here must keep. `PanelSheet` owns close decisions and focus return, over
-`ui/docked-pane.tsx`, and opens a panel on its first control after the close
-button. The pane holds one panel at a time: a task opened from a goal
+`ui/docked-pane.tsx`, and opens a panel on its own first control, never on
+Pin, Expand or Close (`[data-pane-control]`). `PanelHeader` draws those three at
+the end of its title row, with Close last in tab order. Do not add a row for
+them. The pane holds one panel at a time: a task opened from a goal
 replaces the goal's panel rather than stacking on it, carrying a breadcrumb
 back that reopens the goal in its place, and session drill-downs replace the
 panel outright, header and tabs included. Escape within the pane closes it
@@ -1046,6 +1053,21 @@ language, theme and text, so the console does not parse a text again on a
 render or a remount. A diff keeps its line tints and is not parsed.
 
 ### UI components
+
+Build each header from the shared parts (spec 015, rule 149). Each path is under
+`src/components/`.
+
+| Part | Use |
+| --- | --- |
+| `HeaderActions` (`header-actions.tsx`) | The actions of a panel, a section, a card or a screen header. Mark at most two actions `primary`. Mark each destructive one `destructive`: it goes in the menu. Pass `controlRef` to the `finalFocus` of the dialog an action opens. Use `size="icon"` in the screen header alone. |
+| `PanelHeader` (`panel-header.tsx`) | The header of a panel in the pane: the breadcrumb with the ancestor alone, the title, `actions` and the frame controls. |
+| `PaneTabsList` (`pane-tabs.tsx`) | The tabs of a panel. They stay in view while the body scrolls. |
+| `OverlayHeader` (`ui/overlay-header.tsx`) | The header of each sheet and each dialog, with its Close. Put a control of the header in `actions`. `DialogContent` and `SheetContent` draw no Close. |
+| `EditorActions` (`editor-actions.tsx`) | Save, Discard and the overflow menu of a document editor, in the screen header. |
+| `HEADER_TITLE` (`title-style.ts`) | The style of a screen, pane, sheet or dialog title. The parts above set it. |
+| `SectionTitle` (`section-title.tsx`) | Each `h2` to `h4` inside a screen, a pane or a dialog. A bare heading fails `section-title.test.ts`. |
+
+In a test, open an overflow menu with `headerMenuItem` (`src/test/header-menu.ts`).
 
 Use `DataTable` in `src/components/data-table.tsx` for every application
 table and `RowMenu` in `src/components/row-menu.tsx` for its row actions.

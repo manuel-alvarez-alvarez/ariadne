@@ -5,11 +5,12 @@
  */
 
 import { type RefObject, useEffect } from "react"
-
 import type { AiGatewayModelDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { SectionTitle } from "@/components/section-title"
+import { OverlayHeader } from "@/components/ui/overlay-header"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { When } from "@/components/when"
 import { readModelDetails } from "./ai-gateway-model-details"
 
@@ -50,9 +51,7 @@ export function AiGatewayModelPanel({
       }}
     >
       <SheetContent finalFocus={finalFocus} className="sm:max-w-lg" aria-describedby={undefined}>
-        <SheetHeader>
-          <SheetTitle className="break-all">{model.id}</SheetTitle>
-        </SheetHeader>
+        <OverlayHeader title={model.id} />
         <FactList columns={2}>
           <Fact label="Model ID" className="sm:col-span-2">
             <CopyableId value={model.id} label="model id" wrap className="text-xs" />
@@ -73,7 +72,7 @@ export function AiGatewayModelPanel({
         </FactList>
         {others.length > 0 ? (
           <section aria-label="Other fields" className="flex flex-col gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">Other fields</h3>
+            <SectionTitle>Other fields</SectionTitle>
             <FactList columns={2}>
               {others.map(([name, value]) => (
                 <OtherField key={name} name={name} value={value} />

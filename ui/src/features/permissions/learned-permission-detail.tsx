@@ -24,6 +24,7 @@ import { ErrorState } from "@/components/error-state"
 import { Fact, FactList } from "@/components/fact-list"
 import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import {
   Select,
   SelectContent,
@@ -31,7 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { When } from "@/components/when"
 import { permissionModeLabel } from "@/features/repositories/permission-modes"
@@ -66,9 +67,7 @@ export function LearnedPermissionDetail({
       }}
     >
       <SheetContent finalFocus={finalFocus} className="sm:max-w-lg" aria-describedby={undefined}>
-        <SheetHeader>
-          <SheetTitle>{learned.data ? learned.data.tool_name : `Row ${shortId(id)}`}</SheetTitle>
-        </SheetHeader>
+        <OverlayHeader title={learned.data ? learned.data.tool_name : `Row ${shortId(id)}`} />
 
         {learned.isPending ? (
           <div className="space-y-3">

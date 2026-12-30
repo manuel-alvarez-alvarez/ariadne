@@ -31,6 +31,7 @@ import { CheckIcon, CopyIcon, EllipsisIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 
+import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -279,11 +280,15 @@ function CopyMenu({ entries }: { entries: MenuEntry[] }) {
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="ghost" size="icon-xs" aria-label="Actions" className={TRIGGER_CLASS} />
+          <IconButton
+            variant="ghost"
+            size="icon-xs"
+            icon={<EllipsisIcon />}
+            label="Actions"
+            className={TRIGGER_CLASS}
+          />
         }
-      >
-        <EllipsisIcon />
-      </DropdownMenuTrigger>
+      />
       {/* Sized to its entries rather than to the button that opened it, which
           is 20 pixels wide. */}
       <DropdownMenuContent align="start" className="w-auto min-w-44">

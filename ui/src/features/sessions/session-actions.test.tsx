@@ -122,14 +122,20 @@ it("keeps the selected session when the daemon returns its id", async () => {
   expect(onSwitched).not.toHaveBeenCalled()
 })
 
-it("draws Switch and Kill session as icon-only buttons, and Kill session still asks first", async () => {
+it("draws Switch as an icon and Kill session in the menu, and Kill session still asks first", async () => {
   stubDaemon(() => jsonResponse(SESSION))
   const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={aSession({ status: "running" })} />)
 
   expect(screen.getByRole("button", { name: "Switch" }).textContent).toBe("")
-  const kill = screen.getByRole("button", { name: "Kill session" })
-  expect(kill.textContent).toBe("")
-  await user.click(kill)
+  expect(screen.queryByRole("button", { name: "Kill session" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "More session actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Kill session" }))
   expect(await screen.findByRole("dialog", { name: "Kill this session?" })).not.toBeNull()
+  await user.keyboard("{Escape}")
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "More session actions" }),
+    ),
+  )
 })

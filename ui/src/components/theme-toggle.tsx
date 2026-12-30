@@ -1,7 +1,7 @@
 import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react"
 import { useTheme } from "next-themes"
 
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/icon-button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,11 +22,20 @@ export function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon" aria-label="Change theme" />}
-      >
-        <SunIcon className="dark:hidden" />
-        <MoonIcon className="hidden dark:block" />
-      </DropdownMenuTrigger>
+        render={
+          <IconButton
+            variant="ghost"
+            size="icon"
+            icon={
+              <>
+                <SunIcon className="dark:hidden" />
+                <MoonIcon className="hidden dark:block" />
+              </>
+            }
+            label="Change theme"
+          />
+        }
+      />
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup
           value={theme ?? "system"}
