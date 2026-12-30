@@ -23,6 +23,7 @@ export function taskRow(task: TaskDto): TaskRowDto {
     reason: task.reason,
     branch: task.branch,
     pr_url: task.pr_url,
+    operation: task.operation,
     depends_on: task.depends_on,
     stacked_on: task.stacked_on,
     usage: task.usage.total,

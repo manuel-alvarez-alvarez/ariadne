@@ -194,7 +194,7 @@ Each task opens its panel. The **Group** control at the top right says how the
 tasks stand, and each choice shows the same tasks:
 
 - **Goal** puts the tasks of one goal together under the goal's line. A task
-  with no goal is a row of its own.
+  with no goal is a row of its own, but for a review or babysit (below).
 - **State** has the sections Needs you, Working, Waiting and Done. Done starts
   folded.
 - **None** is one flat list, with what needs you first.
@@ -205,6 +205,11 @@ The **Tree** switch beside it puts a task under a task that it depends on, in
 the same group, and joins the two with lines. The link mark beside a title
 counts the dependencies that no line shows. Point at the mark to see their
 titles.
+
+A review or babysit of a pull request stands under the task that opened the
+request. A line joins the two, with **Tree** on or off. Under **State**, the two
+can be in different sections. The row then has a mark that links to that task
+([rule 145](../specs/015-desktop-app.md)).
 
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.

@@ -7639,6 +7639,7 @@ export interface components {
             /** @description The source progress is stale after a loss of the host. */
             host_unreachable?: boolean;
             id: string;
+            operation?: components["schemas"]["PrOperation"] | null;
             /** @description The pull or merge request of the task (`TaskDto.pr_url`). */
             pr_url?: string | null;
             /** @description Why the task ended, or why it waits (`TaskDto.reason`). */

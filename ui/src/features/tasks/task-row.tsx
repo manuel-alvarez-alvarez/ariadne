@@ -3,7 +3,9 @@
  * `board-columns.tsx`: the state icon, the title and the attention badge, the
  * goal where no goal line stands over the row, the host, the workflow as a mini pipeline, the tokens, the cost, the last
  * activity, the pull request and the row's menu. On a board drawn as a tree,
- * the row is indented under the task it depends on, and lines join the two.
+ * the row is indented under the task it depends on, and lines join the two. A
+ * review or babysit row is indented under its original task in the same way,
+ * on every board; where it stands apart, a mark links to that task.
  *
  * The row has no border and no fill; hover and keyboard focus tint it. Like
  * the {@link TaskCard} it is one link to the task panel and one tab stop.
@@ -35,6 +37,7 @@ import { cn } from "@/lib/format"
 import { paths, useTaskPanelTo } from "@/routes/paths"
 import { BOARD_LINE, COLUMN, rowStart } from "./board-columns"
 import { type Dependency, DependencyMark } from "./dependency-mark"
+import { OriginalMark, type OriginalTask } from "./original-mark"
 import { Pipeline } from "./pipeline"
 import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
@@ -87,6 +90,8 @@ export function TaskRow({
   place,
   under,
   dependencies = [],
+  original,
+  apart = false,
   showHost = false,
   activeOnly = false,
 }: {
@@ -103,12 +108,16 @@ export function TaskRow({
   goal?: HostRow<GoalDto>
   /** The row stands under a line of its group, so it starts further in. */
   inset?: boolean
-  /** Where the row stands on a board drawn as a tree. */
+  /** Where the row stands in a tree: of dependencies, or under its original task. */
   place?: TreePlace
   /** The title of the dependency that the row stands under. */
   under?: string
   /** The other tasks it depends on, which its mark counts. */
   dependencies?: readonly Dependency[]
+  /** The task that opened the request of this review or babysit. */
+  original?: OriginalTask
+  /** The row does not stand under its original task, so a mark links to it. */
+  apart?: boolean
   /**
    * Name the row's host also where the task runs on that host itself, on a
    * board that shows more than one host.
@@ -137,6 +146,7 @@ export function TaskRow({
   if (solo) hints.push(`Model ${solo.model}; reasoning effort ${solo.effort ?? "default"}`)
 
   if (goal) hints.push(`Goal ${goal.title}`)
+  if (original) hints.push(`Original task ${original.title}`)
   if (under) hints.push(`Under ${under}, which it depends on`)
   if (dependencies.length > 0)
     hints.push(`Depends on ${dependencies.map(({ id, title }) => title ?? id).join(", ")}`)
@@ -164,7 +174,8 @@ export function TaskRow({
         <span
           data-column="title"
           style={{ paddingLeft: `${rowStart(inset) + (place?.level ?? 0) * LEVEL_REM}rem` }}
-          className={cn(COLUMN.title, "@container flex items-center gap-2")}
+          // The mark of an original task stands over the end of the cell.
+          className={cn(COLUMN.title, "@container flex items-center gap-2", apart && "pr-6")}
         >
           <span data-column="state" className="flex shrink-0">
             <StatusIcon
@@ -235,6 +246,11 @@ export function TaskRow({
 
       {/* A real anchor cannot sit inside the row's link, so each is the row's
           own cell, laid over the link's line in its column. */}
+      {apart && original && (
+        <span className={cn(COLUMN.title, "relative z-10 row-start-1 flex justify-self-end")}>
+          <OriginalMark {...original} />
+        </span>
+      )}
       {goal && (
         <span data-column="goal" className={cn(COLUMN.goal, "relative z-10 row-start-1 flex")}>
           <Tooltip>

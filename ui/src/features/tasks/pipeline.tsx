@@ -7,7 +7,8 @@
  * which run from left to right and back in turn.
  *
  * A task with no workflow has no step to mark: the cell names the model of its
- * one agent instead.
+ * one agent instead. A review or babysit is named by its operation beside the
+ * mark of its one column, at every width and in every state.
  *
  * Each mark's tooltip says what the step is and who works it, which only the
  * whole task has (`useLookedAtTask`). The marks sit inside the row's link, so
@@ -25,6 +26,8 @@ import { describedSteps, soloAgent, type TrackStep } from "./steps"
 import { type StepState, stepState } from "./workflow-steps"
 
 const NOT_A_STOP = -1
+
+const OPERATION_NAMES = { review: "Review", babysit: "Babysit" } as const
 
 const MARK: Record<StepState, string> = {
   // A ring inside the mark, not a border, which would keep a small mark at 2 px.
@@ -143,6 +146,8 @@ export function Pipeline({
   }
   const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
+  const operation = task.operation ? OPERATION_NAMES[task.operation] : undefined
+  const name = operation ?? steps[current]?.title
   const { perLine } = marksLayout(steps.length)
   return (
     <>
@@ -152,7 +157,7 @@ export function Pipeline({
         className={cn(
           "grid shrink-0 items-center [--room:100cqw]",
           // From this width on the name of the step stands beside the marks.
-          current >= 0 && "@min-[60rem]/board:[--room:calc(100cqw-4rem)]",
+          !operation && current >= 0 && "@min-[60rem]/board:[--room:calc(100cqw-4rem)]",
         )}
       >
         {steps.map((step, index) => {
@@ -203,12 +208,15 @@ export function Pipeline({
           )
         })}
       </ol>
-      {current >= 0 && (
+      {name !== undefined && (
         <span
           data-step-name
-          className="ml-2 min-w-0 truncate text-foreground @max-[60rem]/board:hidden"
+          className={cn(
+            "ml-2 min-w-0 truncate text-foreground",
+            !operation && "@max-[60rem]/board:hidden",
+          )}
         >
-          {steps[current]?.title}
+          {name}
         </span>
       )}
     </>

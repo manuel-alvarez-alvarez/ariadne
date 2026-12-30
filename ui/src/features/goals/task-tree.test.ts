@@ -94,3 +94,43 @@ it("carries the line of a level past the rows that stand between two of its task
     ["B", [false]],
   ])
 })
+
+/** `p>A` and `b>A` are the review and the babysit of A. */
+const paired = (...rows: string[]) =>
+  taskTree(
+    rows.map((row) => {
+      const [name = "", original] = row.split(">")
+      const [key = "", dependsOn = ""] = name.split(":")
+      const operation = key.startsWith("p") ? ("review" as const) : ("babysit" as const)
+      return {
+        key,
+        dependsOn: dependsOn.split(" ").filter(Boolean),
+        pairedWith: original ? { key: original, operation } : undefined,
+      }
+    }),
+  )
+
+it("puts a review and a babysit under their original task, the review first, before its dependents", () => {
+  const placed = paired("C: A", "b>A", "p>A", "A", "q>elsewhere")
+  expect(placed.map(({ row, place }) => "-".repeat(place.level) + row.key)).toEqual([
+    "A",
+    "-p",
+    "-b",
+    "-C",
+    "q",
+  ])
+  expect(placed.map(({ parent }) => parent?.key)).toEqual([undefined, "A", "A", "A", undefined])
+})
+
+it("indents a review one level under an original task at the deepest level, and joins past it", () => {
+  const chain = ["F: E", "p>E", "E: D", "D: C", "C: B", "B: A", "A"]
+  const placed = paired(...chain).slice(4)
+  expect(placed.map(({ row, place }) => [row.key, place.level, place.join, place.stem])).toEqual([
+    ["E", 4, "turn", true],
+    ["p", 5, "turn", false],
+    ["F", 4, "straight", false],
+  ])
+  // The line from E to F goes on past the review.
+  expect(placed[1]?.place.through).toEqual([false, false, false, false, true])
+  expect(placed[2]?.parent?.key).toBe("E")
+})

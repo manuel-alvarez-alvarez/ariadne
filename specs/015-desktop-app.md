@@ -1190,9 +1190,11 @@ Out: the daemon endpoints themselves (012).
     list, and each shown task is one full-width row. Active hides finished
     and cancelled tasks; All, Finished and custom filters show every task in
     each matching goal. Progress counts use all tasks, and show only where all
-    tasks are loaded (rule 57b).
+    tasks are loaded (rule 57b). Rule 145 keeps its review and babysit rows out
+    of these counts.
     Rule 141 states the rows and the columns of the board, rule 142 its
-    widths, rule 143 its `Group` control and rule 144 its `Tree` switch. The
+    widths, rule 143 its `Group` control, rule 144 its `Tree` switch and rule
+    145 its review and babysit rows. The
     groups and the goal lines below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
@@ -1217,7 +1219,8 @@ Out: the daemon endpoints themselves (012).
     `ui/src/features/goals/goal-panel.test.tsx::shows the goal's state in the pane as a pill with its word`).
     The rows of one goal are adjacent, in a named group (`<goal>: Tasks`). A gap
     separates one group from the next. A task with no goal is a group of one
-    row. Each task row names its host by rule 74, in a goal or not, and a goal
+    row, but for a review or babysit that stands under its original task (rule
+    145). Each task row names its host by rule 74, in a goal or not, and a goal
     line names none.
     The groups sort in three bands: the groups that need the user, then the
     live groups, then the finished or cancelled groups. A goal needs the user
@@ -1226,7 +1229,8 @@ Out: the daemon endpoints themselves (012).
     itself in this order, because Ariadne still tries to recover it (009);
     `State` and `None` do count it (rule 143). In a band, the group with the newest
     `updated_at` is first. A task with no goal sorts by its own state and its
-    own `updated_at`, by the same rule.
+    own `updated_at`, by the same rule. A review or babysit under its original
+    task has no place of its own in this order (rule 145).
     Each goal has one goal line above its rows, visible at rest, with no
     hover and no focus. The line has no background, no border and no dashed
     line, and the board draws no frame around the rows of a goal. The goal
@@ -2200,7 +2204,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     room, and the description holds the full name. The label follows
     `task_updated` through the goal task list without a reload.
 84. The goals board shows each task whose `goal_id` is null, from every host
-    the board reads, under `Goal` (rule 143) as a group of one row (rule 39). The "Active" toggle and
+    the board reads, under `Goal` (rule 143) as a group of one row (rule 39). A
+    review or babysit with a shown original task is the exception: it stands in
+    the group of that task (rule 145). The "Active" toggle and
     the title search narrow these rows as they narrow the goals. A board with
     no goal and no task shows the empty state alone, with its "New goal"
     action. A `task_created` or `task_updated` event adds or moves a row, also
@@ -3819,6 +3825,7 @@ content blocks that are not text.
        little room, then the dependency mark of rule 144.
      - Workflow: a mini pipeline, with one mark for each step of the workflow
        and a line between each two marks, then the name of the current step. A
+       review or babysit row names its operation there instead (rule 145). A
        done step is a check, the current step a filled mark, and a later step
        a ring. No mark folds away. Rule 142 says up to how many steps each
        mark keeps this form and its tooltip. The tooltip of a mark gives the step, its
@@ -3839,14 +3846,15 @@ content blocks that are not text.
        the Tokens and Cost columns. The app adds up no usage of tasks, goals
        or sessions, and so shows no total of the whole board.
      - A row is one link to `?task=` with one tab stop. The goal link, the PR
-       link and the menu button of rule 129 are outside that link and take no
-       tab stop.
+       link, the menu button of rule 129 and the mark of rule 145 are outside
+       that link and take no tab stop.
 142. The widths of the goals board. The board is one grid, and each line takes
      its columns, so the columns align from line to line. From 33.9rem wide up,
      the board never scrolls sideways. Below 33.9rem it scrolls sideways and
      cuts no column more. It is a CSS container, so its own width decides the
      columns, and a pinned inspector narrows it like a narrow window.
-     - Below 60rem the name of the current step hides. Below 54rem the Goal
+     - Below 60rem the name of the current step hides, but not the operation
+       name of rule 145. Below 54rem the Goal
        column hides, below 50rem Host, below 46rem Updated, and below 40rem PR. A hidden column
        hides whole, with its name, and takes no width.
      - The title, the state icon, the pipeline marks, the tokens and the cost
@@ -3886,6 +3894,8 @@ content blocks that are not text.
        other tasks in progress, `Waiting` the pending and ready ones, and
        `Done` the finished and cancelled ones. The task with the newest
        activity is first in its section.
+     - Under `State` and `None`, rule 145 moves a review or babysit row from
+       this order to directly under its original task.
      - A section line has a fold chevron, the name and the number of its
        tasks, "N loaded" while a host has more pages (rule 57b). A section
        with no task does not show. `Done` starts folded.
@@ -3909,7 +3919,8 @@ content blocks that are not text.
      - Lines join the two rows: from under the state icon of the upper row to
        the state icon of the lower one, past the attention blocks between
        them. The lower row is indented by one level, 1rem. The indent grows
-       for four levels at most, and a deeper task stands at the fourth. There
+       for four levels at most, and a deeper task stands at the fourth. Rule
+       145 has the one exception. There
        the two icons are in one column, so a straight line joins a task to its
        dependency when that is the row directly above. When other rows stand
        between them, no line is drawn, and the task's mark counts that
@@ -3923,7 +3934,63 @@ content blocks that are not text.
        hidden description gives the parent and the counted tasks too. The mark
        takes no tab stop.
 
+145. A review or babysit row of the goals board stands under its original
+     task. Such a row is a task with an `operation` (012). Its original task is
+     the shown task with the same `pr_url` and no `operation`.
+     - The app pairs the two through `pr_url` only. An id is unique on one host.
+     - Where two shown tasks have that `pr_url`, the row takes its own host's
+       task. Else it takes the first one.
+     - Under `Goal` and `None` (rule 143), the row shows directly under its
+       original task, in the group of that task. It folds with that group.
+     - Under `State`, it does so where the two are in the same section. Else it
+       stays in its own section, at the place of its activity.
+     - A row apart from its original task has a mark at the end of the Task
+       cell. The mark is a link to the panel of that task. Its tooltip and its
+       accessible name name the task. It takes no tab stop.
+     - A review and a babysit of one request both show, the review first.
+     - With `Tree` (rule 144) on or off, a tree line joins the row to its
+       original task. The row is indented one level, also past the fourth level
+       of rule 144.
+     - With `Tree` on, these rows show before the tasks that depend on the
+       original task.
+     - A row with no shown original task keeps the place of rule 143. A row
+       whose original task the status filter hides is one of these.
+     - The progress count of a goal does not count these rows under its tasks.
+     - A row under a task of a goal can need the user (rule 39). The goal then
+       sorts as a goal that needs the user. The same applies to the group of a
+       task with no goal.
+     - The hidden description of the row gives "Original task <title>".
+     - The Workflow cell names the operation, `Review` or `Babysit`, at each
+       board width and in each task status. Rules 141 and 142 show a step name
+       instead, only for a current step on a wide board.
+     - Each row shows one time in the list: under its original task, or at its
+       own place, and never at both.
+
 ## Acceptance criteria
+
+- Rule 145, in `ui/src/features/goals/goal-board-pairs.test.tsx`:
+  `shows the review, then the babysit, directly under their original task in its goal, with Tree %s`,
+  `shows them directly under their original task in the flat list, with Tree %s`,
+  `shows them under their original task where the two are in one section of State, with Tree %s`,
+  `leaves a row in its own section of State, with a mark that links to its original task, with Tree %s`,
+  `keeps the place of a row that has no shown original task`,
+  `keeps the place of a row whose original task the board hides`,
+  `does not count a review or babysit row in the progress of its original task's goal`,
+  `names the operation in the Workflow cell of a %s review or babysit`,
+  `sorts a goal first when a review under one of its tasks needs the user`,
+  `shows each task in one row under %s, with Tree %s` and
+  `puts the row that it builds from a task event under its original task`;
+  the pairs, in `ui/src/features/goals/pairs.test.ts`:
+  `takes the original task that the row's own host lists, else the first of the request` and
+  `pairs no row without a pull request`;
+  the order and the levels, in `ui/src/features/goals/task-tree.test.ts`:
+  `puts a review and a babysit under their original task, the review first, before its dependents` and
+  `indents a review one level under an original task at the deepest level, and joins past it`;
+  the indent, the lines, the mark and the cell in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `indents a review and a babysit one level under their original task, with lines, with Tree %s under %s at %srem, past the blocks of %s`,
+  `keeps the mark of an original task in the Task column, over a link of its own, at %srem` and
+  `indents a review one level past the fourth, under an original task that stands there`.
 
 - Rule 144, in `ui/src/features/goals/goal-board-tree.test.tsx`:
   `draws no tree until the switch is on, and counts every dependency of a task`,
@@ -4206,7 +4273,8 @@ content blocks that are not text.
 - A goal task list follows a `task_updated` change to its host and reachability
   without a reload (`ui/src/features/tasks/task-card.test.tsx::updates the goal task host label from task_updated without a reload`).
 
-- Each goal-less task is a group of one row, in no goal's group
+- Each goal-less task is a group of one row, in no goal's group, but for a
+  review or babysit of rule 145
   (`ui/src/features/goals/goal-board.test.tsx::draws each goal-less task as a group of one row, in no goal's group`).
 - A goal-less task's row names its host by rule 74, as a goal's task row does, `local`
   included. Where the rows name no host, the row names none for a task that runs on its own host

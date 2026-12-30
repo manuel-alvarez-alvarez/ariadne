@@ -2,9 +2,11 @@
  * The goals board: one dense table of task rows under one line that names its
  * columns. Its `Group` control says how the rows stand: the rows of one goal
  * adjacent under the goal's own line, where a task with no goal is a group of
- * one row; in sections by state; or as one flat list. Each form shows the same
- * tasks. With `Tree` on, a task stands under a task of its group that it
- * depends on (`task-tree.ts`).
+ * one row, but for a review or babysit; in sections by state; or as one flat
+ * list. Each form shows the same tasks. With `Tree` on, a task stands under a
+ * task of its group that it depends on (`task-tree.ts`). A review or babysit
+ * row stands under its original task (`pairs.ts`), in the group of that task;
+ * by state, only where the two are in one section.
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
@@ -90,8 +92,9 @@ import {
   orderGroups,
   stateSections,
 } from "./groups"
+import { originalsOf } from "./pairs"
 import { GOAL_STATUS_META, isTerminalGoalStatus } from "./status"
-import { type Placed, taskTree } from "./task-tree"
+import { taskTree } from "./task-tree"
 
 /**
  * The board's own scrollport: sticky only works against the box that scrolls.
@@ -150,6 +153,11 @@ function useBoardTasks(hosts: readonly Host[], activeOnly: boolean) {
   return { ...read, rows }
 }
 
+/** Whether the board shows a goal's task: `Active` hides the ended ones. */
+function isShown(task: TaskRowDto, activeOnly: boolean): boolean {
+  return !activeOnly || (task.status !== "finished" && task.status !== "cancelled")
+}
+
 /** One task as the board draws it. */
 interface BoardRow {
   /** Ids are only unique on the host that minted them. */
@@ -163,12 +171,19 @@ interface BoardRow {
   goal?: HostRow<GoalDto>
   /** The keys of the tasks it depends on, which its own daemon lists. */
   dependsOn: string[]
+  /** The task that opened the request of this review or babysit. */
+  original?: BoardRow
 }
 
-/** One group of the list by goal: a goal with its tasks, or one task with no goal. */
-type BoardGroup =
-  | { kind: "goal"; key: string; goal: HostRow<GoalDto>; rows: BoardRow[] }
-  | { kind: "task"; key: string; row: BoardRow }
+/**
+ * One group of the list by goal: a goal with its tasks, or one task with no
+ * goal. `paired` are the reviews and babysits of those tasks, which no count of
+ * the group's own tasks takes in.
+ */
+type BoardGroup = { key: string; paired: BoardRow[] } & (
+  | { kind: "goal"; goal: HostRow<GoalDto>; rows: BoardRow[] }
+  | { kind: "task"; row: BoardRow }
+)
 
 export function GoalBoard({
   hosts,
@@ -245,8 +260,7 @@ export function GoalBoard({
   // Folding swaps the goal's rows for its summary, so the fold button is mounted
   // again: the goal it was on takes the keyboard back.
   const refocus = useRef<string | null>(null)
-  const visible = (task: TaskRowDto) =>
-    !activeOnly || (task.status !== "finished" && task.status !== "cancelled")
+  const visible = (task: TaskRowDto) => isShown(task, activeOnly)
   // A far task with no goal is listed by its source and by its worker, both
   // with no goal: the board shows the source's copy alone.
   const daemonIds = useDaemonIdentities(true)
@@ -264,34 +278,41 @@ export function GoalBoard({
       ).map((row) => boardRow(row)),
     [tasks.rows, daemonIds, identitiesLoading, runsOnSelected, activeOnly, query],
   )
-  // Active work first: what is asking for a person, then what is still
-  // running, then what is done with — goals and goal-less tasks by one rule.
-  const groups = useMemo(() => {
+  // The tasks the board shows, in every form of the list: those of a folded
+  // goal too. A review or babysit has no goal, and takes its original task here.
+  const { shown, groups } = useMemo(() => {
+    const goalTasks = goals.flatMap((goal) =>
+      (byGoal.get(rowKey(goal.host, goal.id)) ?? []).filter((row) => isShown(row.task, activeOnly)),
+    )
+    const originals = originalsOf([...goalTasks, ...noGoal])
+    const goalless = noGoal.map((row) => ({ ...row, original: originals.get(row.key) }))
+    const pairedWith = (rows: readonly BoardRow[]) => {
+      const keys = new Set(rows.map((row) => row.key))
+      return goalless.filter((row) => row.original && keys.has(row.original.key))
+    }
+    // Active work first: what is asking for a person, then what is still
+    // running, then what is done with — goals and goal-less tasks by one rule.
     const all: BoardGroup[] = [
       ...goals.map((goal): BoardGroup => {
         const key = rowKey(goal.host, goal.id)
-        return { kind: "goal", key, goal, rows: byGoal.get(key) ?? [] }
+        const rows = byGoal.get(key) ?? []
+        return { kind: "goal", key, goal, rows, paired: pairedWith(rows) }
       }),
-      ...noGoal.map((row): BoardGroup => ({ kind: "task", key: row.key, row })),
+      ...goalless
+        .filter((row) => !row.original)
+        .map((row): BoardGroup => ({ kind: "task", key: row.key, row, paired: pairedWith([row]) })),
     ]
-    return orderGroups(all, (group) =>
-      groupOrder(group, attentionByHost.get(groupHost(group)) ?? NO_BOARD_ATTENTION),
-    )
-  }, [goals, byGoal, noGoal, attentionByHost])
-  // The tasks the board shows, in every form of the list: those of a folded
-  // goal too.
-  const shown = [
-    ...goals.flatMap((goal) =>
-      (byGoal.get(rowKey(goal.host, goal.id)) ?? []).filter((row) => visible(row.task)),
-    ),
-    ...noGoal,
-  ]
+    return {
+      shown: [...goalTasks, ...goalless],
+      groups: orderGroups(all, (group) => groupOrder(group, attentionByHost)),
+    }
+  }, [goals, byGoal, noGoal, activeOnly, attentionByHost])
   const total = shown.length
   // The Workflow column is as wide as the widest marks of any workflow it shows.
-  const marksWidth = boardMarksWidth([
-    ...goals.map((goal) => goal.steps.length),
-    ...noGoal.map((row) => row.steps.length),
-  ])
+  const marksWidth = boardMarksWidth(
+    [...goals.map((goal) => goal.steps.length), ...noGoal.map((row) => row.steps.length)],
+    noGoal.some((row) => !!row.task.operation),
+  )
   const namesHost = shown.some((row) => rowNamesHost(row.task, showHost))
   const rowProps = { attentionOf: attention, titles, tree, showHost, activeOnly }
 
@@ -392,7 +413,7 @@ export function GoalBoard({
                 if (group.kind === "task")
                   return (
                     <div key={group.key} className={BOARD_LINE}>
-                      <BoardRows rows={[group.row]} {...rowProps} />
+                      <BoardRows rows={[group.row, ...group.paired]} {...rowProps} />
                     </div>
                   )
                 const { goal } = group
@@ -403,6 +424,7 @@ export function GoalBoard({
                     key={group.key}
                     goal={goal}
                     rows={group.rows}
+                    paired={group.paired}
                     unread={unread.has(goal.host)}
                     visible={visible}
                     collapsed={collapsed}
@@ -546,12 +568,26 @@ function BoardRows({
   /** No goal line stands over the rows, so each names its goal. */
   namesGoal?: boolean
 }) {
-  const placed: (Partial<Placed<BoardRow>> & { row: BoardRow })[] = tree
-    ? taskTree(rows)
-    : rows.map((row) => ({ row }))
-  return placed.map(({ row, parent, place }) => {
-    const { key, host, task, steps, goal } = row
+  const keys = new Set(rows.map((row) => row.key))
+  // Without the tree no task stands under a dependency; a review or babysit
+  // stands under its original task either way.
+  const placed = taskTree(
+    rows.map((row) => ({
+      ...row,
+      dependsOn: tree ? row.dependsOn : [],
+      pairedWith:
+        row.original && row.task.operation
+          ? { key: row.original.key, operation: row.task.operation }
+          : undefined,
+    })),
+  )
+  return placed.map(({ row, parent, place: at }) => {
+    const { key, host, task, steps, goal, original } = row
     const own = attentionOf(host)
+    const nested = !!original && keys.has(original.key)
+    // With the tree off, only a row with a line of its own has a place.
+    const place = tree || at.level > 0 || at.stem ? at : undefined
+    const under = nested ? undefined : parent?.task
     return (
       <Fragment key={key}>
         <TaskRow
@@ -563,10 +599,14 @@ function BoardRows({
           goal={namesGoal ? goal : undefined}
           inset={inset}
           place={place}
-          under={parent?.task.title}
+          under={under?.title}
           dependencies={(task.depends_on ?? [])
-            .filter((id) => id !== parent?.task.id)
+            .filter((id) => id !== under?.id)
             .map((id) => ({ id, title: titles.get(rowKey(host, id)) }))}
+          original={
+            original && { host: original.host, id: original.task.id, title: original.task.title }
+          }
+          apart={!!original && !nested}
           showHost={showHost}
           activeOnly={activeOnly}
         />
@@ -595,6 +635,7 @@ function Placeholder({ text }: { text: string }) {
 function GoalGroup({
   goal,
   rows,
+  paired,
   unread,
   visible,
   collapsed,
@@ -604,6 +645,8 @@ function GoalGroup({
 }: RowProps & {
   goal: HostRow<GoalDto>
   rows: BoardRow[]
+  /** The reviews and babysits of the goal's tasks. */
+  paired: BoardRow[]
   /**
    * The goal's host has not given its tasks, or has pages of them left: the
    * goal's counts are not known, and an empty goal is not "No tasks".
@@ -651,7 +694,7 @@ function GoalGroup({
       {collapsed ? null : shown.length === 0 ? (
         <Placeholder text={placeholderText(goal, tasks, unread)} />
       ) : (
-        <BoardRows rows={shown} inset {...rowProps} />
+        <BoardRows rows={[...shown, ...paired]} inset {...rowProps} />
       )}
     </div>
   )
@@ -875,10 +918,6 @@ function BoardSkeleton() {
   )
 }
 
-function groupHost(group: BoardGroup): Host {
-  return group.kind === "goal" ? group.goal.host : group.row.host
-}
-
 /**
  * Where a group sorts. A goal asks for a person when its orchestrator is
  * blocked, one of its agents is, or one of its tasks failed — the
@@ -886,21 +925,23 @@ function groupHost(group: BoardGroup): Host {
  * it never disagree about what is stuck. A task with no goal takes the same
  * rule by its own state.
  */
-function groupOrder(group: BoardGroup, attention: BoardAttention): GroupOrder {
-  const flagged = (task: TaskRowDto) =>
-    attention.byTask.has(task.id) || taskAttentionReason(task) !== null
+function groupOrder(group: BoardGroup, attention: ReadonlyMap<Host, BoardAttention>): GroupOrder {
+  const of = (host: Host) => attention.get(host) ?? NO_BOARD_ATTENTION
+  // A review or babysit may be listed by another host than its group's.
+  const flagged = ({ host, task }: BoardRow) =>
+    of(host).byTask.has(task.id) || taskAttentionReason(task) !== null
   if (group.kind === "task") {
     const { task } = group.row
     return {
-      needsAttention: flagged(task),
+      needsAttention: [group.row, ...group.paired].some(flagged),
       terminal: task.status === "finished" || task.status === "cancelled",
       updatedAt: task.updated_at,
       id: task.id,
     }
   }
-  const { goal, rows } = group
+  const { goal, rows, paired } = group
   return {
-    needsAttention: attention.byGoal.has(goal.id) || rows.some((row) => flagged(row.task)),
+    needsAttention: of(goal.host).byGoal.has(goal.id) || [...rows, ...paired].some(flagged),
     terminal: isTerminalGoalStatus(goal.status),
     updatedAt: goal.updated_at,
     id: goal.id,

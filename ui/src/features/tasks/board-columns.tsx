@@ -49,6 +49,8 @@ export const rowStart = (inset: boolean) => (inset ? 1.75 : 0.3125)
 
 /** What a model name needs to say something on a board too narrow for more. */
 const MODEL_REM = 7
+/** The one mark of a review or babysit and the name of the operation, whole. */
+const OPERATION_REM = 4.5
 
 /**
  * The least width of the Task column, in rem: the icon of a row under a goal
@@ -60,11 +62,13 @@ export const boardTitleWidth = (tree: boolean) => (tree ? 15 : 11)
 /**
  * What the Workflow column wants, in rem, for a board whose tasks have
  * workflows of these many steps; a task with none (0) shows a model name.
+ * `operations` says that a row of it names a review or a babysit.
  */
-export function boardMarksWidth(workflows: readonly number[]): number {
+export function boardMarksWidth(workflows: readonly number[], operations: boolean): number {
   if (workflows.length === 0) return 0
   // The cell's own `pl-3` on top of the widest one.
-  return Math.max(...workflows.map((count) => pipelineWidth(count) || MODEL_REM)) + 0.75
+  const widths = workflows.map((count) => pipelineWidth(count) || MODEL_REM)
+  return Math.max(...widths, operations ? OPERATION_REM : 0) + 0.75
 }
 
 /** The names of the columns, in one line that stays at the top of the list. */
