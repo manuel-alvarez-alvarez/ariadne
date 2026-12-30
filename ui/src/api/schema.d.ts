@@ -694,6 +694,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/goals/{id}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a provisional goal's title as its own orchestrator. */
+        put: operations["goals_set_title"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -3737,6 +3754,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tasks/{id}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a provisional standalone task's title as its own agent. */
+        put: operations["tasks_set_title"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks/{id}/transitions": {
         parameters: {
             query?: never;
@@ -4706,7 +4740,8 @@ export interface components {
             model: string;
             /** @description Ids of registered repositories (`POST /v1/repositories`); at least one. */
             repository_ids: string[];
-            title: string;
+            /** @description Omit or leave blank to start with a title from the description. */
+            title?: string | null;
             /**
              * @description The workflow every task of the goal runs on, a name of the catalog
              *     (`GET /v1/workflows`). Omitted = the default of the first repository.
@@ -4730,6 +4765,9 @@ export interface components {
             source_daemon_id?: string | null;
             source_goal?: components["schemas"]["SourceGoalReference"] | null;
             title: string;
+            /** @description The first agent session of a provisionally titled standalone task. */
+            title_session_id?: string | null;
+            title_source?: string | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
         CreateRepositoryRequest: {
@@ -4773,7 +4811,8 @@ export interface components {
              */
             host?: string | null;
             repo_id: string;
-            title: string;
+            /** @description Omit or leave blank to start with a title from the description. */
+            title?: string | null;
             /**
              * @description The workflow the task runs. Omitted or null = no workflow: `agents`
              *     holds exactly one agent with no `step`, and its step calls end the task.
@@ -5442,6 +5481,8 @@ export interface components {
              */
             steps: components["schemas"]["WorkflowStepDto"][];
             title: string;
+            /** @description Where the title came from when the user omitted it. */
+            title_source?: string | null;
             updated_at: string;
             /** @description What the agents of this goal have spent between them. */
             usage: components["schemas"]["GoalUsageDto"];
@@ -7093,6 +7134,10 @@ export interface components {
             /** @description One of the values the agent offers for it. */
             value: string;
         };
+        /** @description Replace a provisional title with the owning agent's title. */
+        SetTitleRequest: {
+            title: string;
+        };
         /** @description `PUT /v1/forge/tunnel`: turn the tunnel on or off. */
         SetTunnelRequest: {
             enabled: boolean;
@@ -7550,6 +7595,10 @@ export interface components {
             step?: string | null;
             steps?: components["schemas"]["WorkflowStepDto"][];
             title: string;
+            /** @description The first agent session of a provisionally titled standalone task. */
+            title_session_id?: string | null;
+            /** @description Where the title came from when the user omitted it. */
+            title_source?: string | null;
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TaskUsageDto"];
@@ -9788,6 +9837,56 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    goals_set_title: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description goal id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTitleRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13963,6 +14062,56 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_set_title: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTitleRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

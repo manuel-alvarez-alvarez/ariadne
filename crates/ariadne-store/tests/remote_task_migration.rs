@@ -44,6 +44,24 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
     pool.close().await;
     let store = Store::open(&path).await.unwrap();
     assert_eq!(store.list_goals(&[]).await.unwrap().len(), 2);
+    let goal = store.get_goal("local").await.unwrap();
+    assert_eq!(goal.title, "Local");
+    assert_eq!(goal.title_source, None);
+    let legacy = store.get_task("local-task").await.unwrap();
+    assert_eq!(legacy.title, "Local work");
+    assert_eq!(legacy.title_source, None);
+    for error in [
+        store
+            .set_goal_title("local", "Replacement")
+            .await
+            .unwrap_err(),
+        store
+            .set_task_title("local-task", "Replacement")
+            .await
+            .unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("user or an issue"));
+    }
     assert_eq!(
         store.get_task("local-task").await.unwrap().branch,
         "local-branch"

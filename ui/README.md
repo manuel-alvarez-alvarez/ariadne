@@ -85,8 +85,8 @@ row's host; Start review and Start babysit pick among the hosts with the
 repository) read the picked hosts too. The skills, workflows, permissions,
 repositories and AI Gateways screens read and write `local`, and say so. They show no host sync
 state: the hosts drop down is the one place for sync problems. The AI tab also shows each host's own
-device and install. The daemon logs drawer and the dashboards screen have a
-host select of their own, defaulting to the pick. A goal lives on one host: the
+device and install. The daemon logs drawer has a
+host select of its own, defaulting to the pick. The dashboards screen follows the pick alone. A goal lives on one host: the
 goal dialog's model picker has a host column that says which, and its tasks and
 agents run there. A change of host keeps the picked repositories, and the dialog
 creates nothing while the host has no checkout of one of them.

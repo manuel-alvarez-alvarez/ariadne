@@ -29,6 +29,7 @@ pub(crate) const WORKFLOW: &str = "develop-review-merge";
 /// caller adds the steps it is testing with struct-update syntax.
 pub(crate) fn goal(id: &str, title: &str) -> GoalDto {
     GoalDto {
+        title_source: None,
         workflow: WORKFLOW.into(),
         steps: Vec::new(),
         issue_url: None,
@@ -56,6 +57,8 @@ pub(crate) fn task_row(id: &str, goal_id: &str) -> TaskRowDto {
 /// its `develop` column.
 pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
     TaskDto {
+        title_source: None,
+        title_session_id: None,
         workflow: None,
         steps: Vec::new(),
         execution_context: None,

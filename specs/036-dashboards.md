@@ -222,7 +222,9 @@ message protocol are spec 015's.
   and the first after a daemon restart that is not lower than the value
   before. Only a cost starts from a written zero (033 rule 3g).
 - A host whose daemon does not know `xincrease` refuses the queries of these
-  three panels. With `all`, that host is a warning (037).
+  three panels when it is named alone. With `all`, this daemon evaluates
+  them, and that host's expired usage counts at the end of its UTC hour (037,
+  rule 18).
 
 ## Sources
 

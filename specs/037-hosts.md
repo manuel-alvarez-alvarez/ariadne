@@ -1,10 +1,11 @@
 ---
 id: 037
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/src/http/placement.rs
   - crates/ariadne-daemon/tests/it/placement.rs
@@ -31,6 +32,7 @@ tests:
   - crates/ariadne-daemon/tests/it/host_reconnect.rs
   - crates/ariadne-daemon/tests/it/learned_permissions.rs
   - crates/ariadne-daemon/tests/it/host_queries.rs
+  - crates/ariadne-daemon/src/http/query/promql.rs
   - crates/ariadne-daemon/tests/it/far_tasks.rs
   - crates/ariadne-cli/tests/hosts.rs
   - crates/ariadne-cli/src/commands/events.rs
@@ -191,13 +193,39 @@ picker, the Hosts screen and one stream per host — is spec
     envelope; the `503` message names the status. A host that cannot be
     reached answers `502`. A path that is not a query route answers `404`,
     and a method it does not take answers `405`.
-18. `all` runs the request on every ready host at once and answers
-    `{"status": "success", "data": …}` in the shape of one daemon:
-    - a vector, matrix or stream result is the concatenation of every
-      host's, each series or stream with a `host` label (an attribute already
-      named `host` becomes `exported_host`, with another `exported_` added
-      while that key is taken);
-    - a scalar or string result becomes a vector of one sample per host;
+18. `all` answers `{"status": "success", "data": …}` in the shape of one
+    daemon. It evaluates a PromQL query once, on `local`, and runs any other
+    request on every ready host at once and merges the answers:
+    - `query` and `query_range` first check the query and its parameters on
+      `local`, so a bad one is a `400` before a host is read. `local` then
+      loads the series the selectors name from itself, and from each ready
+      remote host with `POST /v1/telemetry/series-data`. It puts a `host`
+      label on each series (an attribute already named `host` becomes
+      `exported_host`, with another `exported_` added while that key is
+      taken), and evaluates the query over all of them. `host` is
+      then a label like any other: an aggregation combines the hosts unless
+      it keeps `host`, with a `by` that names it or a `without` that does
+      not. A scalar stays a scalar;
+    - a `host` matcher picks the hosts a selector reads, and a host that no
+      selector takes gets no request. The request to a host leaves out the
+      matchers on `host` and on its `exported_` names, and the evaluation
+      applies them;
+    - `POST /v1/telemetry/series-data` takes
+      `{"selectors": string[], "from_ms": i64, "to_ms": i64}` and answers
+      `{"series": [{"labels", "points": [[ms, value]], "rollups", "money"}]}`:
+      each series that a selector names, with its raw samples and the rollups
+      of the hours with none (034, rule 13). `money` marks a counter in USD
+      (034, rule 11). A counter with quarter rows (033, rule 4b) also has
+      `quartered`: the rows `xincrease` reads in place of `rollups`, each
+      quarter with its `width` in ms. A rollup with no `width` is an hour. A
+      daemon with no quarter rows sends no `quartered`, so `xincrease` reads
+      its hours (034, rule 11a). A value is a JSON number that reads back as the same
+      `f64`; an infinity or `NaN` is the string `"+Inf"`, `"-Inf"` or
+      `"NaN"`. A bad selector answers `400`, and so does a selector with a
+      bound before the year 0 or after the year 9999. The OpenAPI document does not carry this
+      route: only daemons call it;
+    - a Loki vector, matrix or stream result is the concatenation of every
+      host's, each series or stream with the same `host` label;
     - `series` answers every label set with `host`; `labels` adds `host`;
       the values of the label `host` are the host names; other label values
       are the union;
@@ -207,16 +235,18 @@ picker, the Hosts screen and one stream per host — is spec
       `parse_query` and `index/stats` carry `warnings` like any other.
 19. A host that is not ready, cannot be reached, or answers a failure is
     skipped, and `warnings` lists it as `<host>: <reason>`. `warnings` is
-    absent when every host answered. When no host answered: a `4xx` answer
-    of a host is returned as it came, so a bad query is a `400`; otherwise
-    the answer is `502`.
+    absent when every host answered. A daemon too old to have
+    `series-data` answers `404`, and is skipped the same way. A PromQL query
+    always has the answer of `local`. For any other request, when no host
+    answered: a `4xx` answer of a host is returned as it came, so a bad query
+    is a `400`; otherwise the answer is `502`.
 20. `ariadne query --host NAME|all` sends its route under
     `/v1/hosts/{host}` to the local daemon, and prints each warning on
     stderr as `warning: <host>: <reason>`. With `all` the table has `HOST`
-    as its first column, from the label. A host name that is unknown or not
-    `ready` ends the command with the usage exit code, before the query; the
-    message names the configured hosts, or gives the status. Without
-    `--host` the route is unchanged.
+    as its first column, from the label, when the result keeps that label. A
+    host name that is unknown or not `ready` ends the command with the usage
+    exit code, before the query; the message names the configured hosts, or
+    gives the status. Without `--host` the route is unchanged.
 21. The OpenAPI document carries the routes of rule 16.
 
 ### Sync
@@ -1283,7 +1313,8 @@ picker, the Hosts screen and one stream per host — is spec
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
      staffed model, turned on. A far host also speaks the protocol of rule 101: it is a
      distinct `remote-tasks-v1` worker with `source-dependency-controls-v1` and
-     `task-moves-v1`, and, for a task with no goal, `goal-less-tasks-v1`. `local` holds its
+     `task-moves-v1`, and, for a task with no goal, `goal-less-tasks-v1`. For a task with
+     title provenance, it also lists `task-titles-v1` (rule 145). `local` holds its
      own repositories, and lists the models of its own catalog. A model written by hand that
      no catalog lists runs only on a pinned host. A host that does not answer these reads is
      not eligible.
@@ -1308,7 +1339,7 @@ picker, the Hosts screen and one stream per host — is spec
 133. `TaskDto.host_pending` is true while the task has no host, and `host` is then `local`
      (001 rule 18). `task_updated` publishes the task with the host it gets.
 134. The daemon's `place_task` takes the repository, the staffed models, whether the task
-     has no goal, and the hosts to leave out. It gives the chosen host, or the reason for
+     has no goal, its title provenance, and the hosts to leave out. It gives the chosen host, or the reason for
      each host that is not eligible.
 
 ### Moving a task
@@ -1391,7 +1422,7 @@ picker, the Hosts screen and one stream per host — is spec
        transitions and posts of the local record go.
      - Remote to local: a local task with the same id replaces the reference.
      - Remote to remote: the reference names the new host, its worker and the move id.
-     The task keeps its id, title, description, branch, agents, dependencies and goal. A task
+     The task keeps its id, title and its provenance, description, branch, agents, dependencies and goal. A task
      of no goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
      `task ls` and the app show it. A move that does not finish ends the mark, and the task
      stays with its old worker. A swap that a cancel or a deleted goal refuses ends the move
@@ -1448,8 +1479,17 @@ picker, the Hosts screen and one stream per host — is spec
      item repairs it as rule 143 states. The OpenAPI document carries the
      route and the error envelope for each refusal.
 
+145. A source daemon sends the provisional title and its provenance in the
+     standalone task draft. A worker advertises support as `task-titles-v1`.
+     Moves preserve the session that received the first briefing. The
+     new host can then skip the naming instruction. The worker owns title
+     replacement. Its `task_updated` event updates the source reference
+     and publishes the change on the source daemon too.
+
 ## Acceptance criteria
 
+- Rule 145: `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`,
+  `titles.rs::moving_a_briefed_task_home_preserves_its_naming_session`.
 - Rule 143, every failure with its item, message, time and attempts, the
   repair in the next `host_updated`, `error` unchanged and the two times
   (`host_sync.rs::every_failed_push_is_a_problem_until_a_push_repairs_it`).
@@ -1504,7 +1544,8 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,
   `::a_task_that_no_host_can_run_is_refused_with_each_reason`,
   `::a_host_without_the_remote_task_protocol_gets_no_task`,
-  `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`.
+  `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`,
+  `::a_host_that_takes_no_daemon_title_gets_only_titled_tasks`.
 - Rule 130: `placement.rs::a_host_under_pressure_still_gets_a_task_with_fewer_per_core`,
   `crates/ariadne-daemon/src/http/placement.rs::a_host_that_warns_with_fewer_tasks_per_core_ranks_before_a_calm_one`,
   `::a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core`,
@@ -1521,7 +1562,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 135: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::an_omitted_host_places_the_task_on_another_host`,
   `placement.rs::a_move_gives_a_task_with_no_host_the_host_it_names`.
-  `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves` and
+  `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves`,
+  `::an_omitted_host_skips_a_worker_without_task_titles` and
   `::an_omitted_host_skips_another_name_of_the_same_worker` prove the hosts that placement skips.
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
   `::a_ready_task_that_waits_on_a_held_host_moves`,
@@ -1768,7 +1810,28 @@ picker, the Hosts screen and one stream per host — is spec
   `::all_labels_streams_series_and_label_values_with_the_host`,
   `::a_query_every_host_refuses_answers_its_400`,
   `::all_keeps_the_flat_shape_of_the_index_stats`,
-  `::all_keeps_the_warnings_on_a_parsed_query`).
+  `::all_keeps_the_warnings_on_a_parsed_query`). For PromQL: one evaluation
+  over every host, `by` and `without`, a scalar and money
+  (`::all_evaluates_a_query_once_over_the_series_of_every_host`), a range
+  (`::all_evaluates_a_form_posted_range_query_over_every_host`), the `host`
+  matchers
+  (`::a_host_matcher_picks_the_hosts_to_read_and_stays_off_the_request`), the
+  moved label
+  (`::all_moves_a_host_label_to_exported_host_before_it_evaluates`), the check
+  before a read (`::a_bad_query_on_all_is_refused_before_a_host_is_read`), an
+  older daemon (`::all_skips_a_daemon_without_series_data_and_warns`), and the
+  series route
+  (`::series_data_answers_the_points_and_rollups_of_the_named_series`) with
+  infinite values
+  (`::an_infinite_sample_or_rollup_of_a_host_reaches_the_query`), exact ones
+  (`::a_host_sends_each_value_exactly_as_it_stores_it`) and its bounds
+  (`::all_reads_the_samples_before_the_epoch_and_no_later_one`), the quarter
+  rows of a host
+  (`::xincrease_on_all_reads_the_quarter_rows_of_another_host`) and a series
+  from a daemon with none
+  (`promql.rs::tests::a_series_from_a_daemon_with_no_quarter_rows_still_reads`). A step past
+  the end ends the range
+  (`::all_ends_a_range_whose_step_is_longer_than_time_itself`).
 - Rule 20 (`tests/hosts.rs::query_host_all_reads_the_merged_answer_and_prints_a_host_column`,
   `commands/query.rs::tests::a_host_moves_the_route_under_the_hosts_prefix`,
   `::host_all_puts_the_host_column_first`,

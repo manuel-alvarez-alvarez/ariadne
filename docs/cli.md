@@ -1101,6 +1101,10 @@ ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
 Leaving the `:SKILLS` half out stages the column's own skills. `task update
 --agent` replaces the whole staffing.
 
+With `goal create`, you can omit `--title` and give a description. The
+daemon uses its first line with text, and the orchestrator can give the goal a
+more specific title as it starts. A task in a goal still needs `--title`.
+
 A task needs no goal. Leave the goal out and give `--repo`, a repository id or
 registered path. `--workflow NAME` is optional; `--host NAME` names a ready
 host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
@@ -1109,10 +1113,13 @@ since no other task is there to wait for. With a workflow, `--agent` staffs each
 column as above. Without one, give exactly one `--agent` with no column:
 
 ```sh
-ariadne task create --title "Bump the lockfile" --repo ~/projects/api \
+ariadne task create -d "Bump the lockfile for the next release" --repo ~/projects/api \
     --agent :coding=codex-acp:<model-id>@high --host build
 ariadne task ls --no-goal
 ```
+
+When you omit `--title` for a standalone task, its first agent can refine
+the title taken from the description. The task keeps its original branch.
 
 New tasks assigned to a remote host become blocked worker drafts during planning.
 The source goal keeps their references and cached progress. The worker owns their execution and staffing.
@@ -1514,7 +1521,7 @@ A host that is not ready gets a message with its status and its error.
 `daemon status --host NAME` shows only that host's health and version, with no service manager or TCP setting of this machine.
 `daemon logs --host NAME` prints that host's log. When the host does not answer, the command fails with the reason and never prints the local log file.
 `daemon --home PATH status --host local` and `daemon --home PATH logs --host local` use the daemon of that home.
-`query` accepts a host name or `all`. An unknown host, or one that is not ready, ends with exit code 2, as for every command. With `all` the table has `HOST` as its first column, and a host that did not answer prints `warning: <host>: <reason>` on stderr.
+`query` accepts a host name or `all`. An unknown host, or one that is not ready, ends with exit code 2, as for every command. With `all` one query runs over the series of every ready host. The table has `HOST` as its first column when the result keeps the `host` label. An aggregation keeps it with `by (host)`, or with a `without` that does not name `host`. A host that did not answer prints `warning: <host>: <reason>` on stderr.
 Shell completion offers configured names and `all`.
 A `--host` value that looks like an address gets a message that names `--endpoint`.
 Addresses formerly passed through `--host` must use `--endpoint`.
@@ -1541,7 +1548,7 @@ the built-in help screen.
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |
 | `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo]... [--effort] [--workflow]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
-| `task` | `create GOAL --title TEXT --agent STEP[:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo]`; `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
+| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo]` (the title is required with `GOAL`); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |

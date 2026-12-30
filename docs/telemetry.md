@@ -228,14 +228,25 @@ See [Configuration](configuration.md) for host management.
   An unknown host answers `404`. A host that is not `ready` answers `503` and
   names its status.
 - `local` is answered by this daemon.
-- `all` runs the request on every ready host at once and merges the answers
-  into the shape one daemon returns. Every series, log stream and label set
-  gets a `host` label with the host's name, and `host` is a label and a label
-  value too. A host that fails is skipped and listed in a `warnings` field. A
-  scalar comes back as one sample per host, as a vector.
+- `all` answers for every ready host, in the shape one daemon returns. Every
+  series, log stream and label set gets a `host` label with the host's name,
+  and `host` is a label and a label value too. A host that fails is skipped
+  and listed in a `warnings` field.
+
+With `all`, this daemon loads the series of a PromQL query from every ready
+host and evaluates the query once over all of them:
+
+- `sum(ariadne_tokens_total)` is the total of all the hosts.
+- `sum by (host) (ariadne_tokens_total)` is one total for each host.
+- `ariadne_tokens_total{host="build"}` reads only the host `build`.
+
+A series that already has a `host` label keeps it as `exported_host`. A host
+with an older daemon that cannot send its series is skipped with a warning
+until you update it. Every other request, the Loki ones included, runs on
+each host, and the answers are merged.
 
 `ariadne query --host NAME|all` uses these routes. With `all` the table gets
-a `HOST` column, and each warning prints on stderr. See [CLI](cli.md#query-telemetry)
+a `HOST` column when the result has the `host` label, and each warning prints on stderr. See [CLI](cli.md#query-telemetry)
 and spec 037.
 
 ### Point Grafana or Perses at the daemon

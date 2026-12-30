@@ -554,7 +554,7 @@ async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
     let best = async || {
-        place_task(&p.local.state, &repo, &models, false, &[])
+        place_task(&p.local.state, &repo, &models, false, None, &[])
             .await
             .unwrap()
             .unwrap()
@@ -739,17 +739,59 @@ async fn a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal() {
     assert_eq!(create_placed(&p, &goal, "Planned").await, "far");
 }
 
+/// Only a task whose title the daemon made needs a host that takes such
+/// titles. With no other host, its create is refused.
+#[tokio::test]
+async fn a_host_that_takes_no_daemon_title_gets_only_titled_tasks() {
+    let (p, repo, _) = running().await;
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|capability| capability != ariadne_api::tasks::TASK_TITLES);
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+    let untitled = json!({
+        "repo_id": repo.id, "description": "Name me", "agents": [{"model": p.model}],
+    });
+    let task: TaskDto = p
+        .local
+        .json(
+            post_json("/v1/tasks", untitled.clone()),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(placed(&p, &task).await, LOCAL_HOST);
+
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let refused = p
+        .local
+        .error(post_json("/v1/tasks", untitled), StatusCode::CONFLICT)
+        .await
+        .error
+        .message;
+    assert!(
+        refused.contains("upgrade Ariadne on host far: task-titles-v1 is required"),
+        "{refused}"
+    );
+    let titled = create_loose(&p, &repo, "Titled").await;
+    assert_eq!(placed(&p, &titled).await, "far");
+}
+
 #[tokio::test]
 async fn placement_leaves_out_the_excluded_hosts() {
     let p = pair().await;
     let (repo, _) = both(&p).await;
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
-    let chosen = place_task(&p.local.state, &repo, &models, false, &[])
+    let chosen = place_task(&p.local.state, &repo, &models, false, None, &[])
         .await
         .unwrap();
     assert_eq!(chosen.unwrap(), "far");
-    let chosen = place_task(&p.local.state, &repo, &models, false, &["far".into()])
+    let chosen = place_task(&p.local.state, &repo, &models, false, None, &["far".into()])
         .await
         .unwrap();
     assert_eq!(chosen.unwrap(), LOCAL_HOST);
@@ -758,6 +800,7 @@ async fn placement_leaves_out_the_excluded_hosts() {
         &repo,
         &models,
         false,
+        None,
         &["far".into(), LOCAL_HOST.into()],
     )
     .await

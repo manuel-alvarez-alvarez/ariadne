@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Once;
+use std::time::Duration;
 
 use promql_parser::label::Matcher;
 use promql_parser::parser::function::{Function, register_extra_functions};
@@ -27,6 +28,7 @@ use promql_parser::parser::{
     self, AggregateExpr, AtModifier, BinaryExpr, Call, Expr, LabelModifier, Offset,
     VectorMatchCardinality, VectorSelector,
 };
+use serde::{Deserialize, Serialize};
 
 use ariadne_store::telemetry::{
     MetricKind, QuarterPoint, SampleReader, SeriesMeta, TelemetryStore, TimeRange,
@@ -369,33 +371,58 @@ fn check(expr: &Expr) -> Result<()> {
     }
 }
 
-fn offset_ms(offset: &Option<Offset>) -> i64 {
-    match offset {
-        Some(Offset::Pos(duration)) => duration.as_millis() as i64,
-        Some(Offset::Neg(duration)) => -(duration.as_millis() as i64),
-        None => 0,
+/// The first millisecond of the year 0, and with [`MAX_TIME_MS`] the span of
+/// times RFC 3339 can write, and so the span the store holds.
+const FIRST_TIME_MS: i64 = -62_167_219_200_000;
+
+/// `ms`, or a refusal if the store cannot hold a sample at that time.
+fn stored_time(ms: i64) -> Result<i64> {
+    if !(FIRST_TIME_MS..=MAX_TIME_MS).contains(&ms) {
+        return out_of_range();
     }
+    Ok(ms)
+}
+
+fn out_of_range<T>() -> Result<T> {
+    fail("time out of range: a query reads from the year 0 to the year 9999")
+}
+
+fn duration_ms(duration: Duration) -> Result<i64> {
+    i64::try_from(duration.as_millis()).or_else(|_| out_of_range())
+}
+
+/// `time` less each of `spans`.
+fn earlier(time: i64, spans: &[i64]) -> Result<i64> {
+    spans
+        .iter()
+        .try_fold(time, |time, span| time.checked_sub(*span))
+        .map_or_else(out_of_range, Ok)
 }
 
 /// The time a selector reads at when its query is evaluated at `t`: `t`
 /// itself, or the time its `@` pins — the query's own `start` or `end`, or
 /// a timestamp — less its offset, as Prometheus reads it.
-fn read_time(selector: &VectorSelector, t: i64, start: i64, end: i64) -> i64 {
+fn read_time(selector: &VectorSelector, t: i64, start: i64, end: i64) -> Result<i64> {
     let pinned = match &selector.at {
         None => t,
         Some(AtModifier::Start) => start,
         Some(AtModifier::End) => end,
         Some(AtModifier::At(time)) => match time.duration_since(std::time::UNIX_EPOCH) {
-            Ok(since) => since.as_millis() as i64,
-            Err(before) => -(before.duration().as_millis() as i64),
+            Ok(since) => duration_ms(since)?,
+            Err(before) => -duration_ms(before.duration())?,
         },
     };
-    pinned - offset_ms(&selector.offset)
+    let offset = match &selector.offset {
+        Some(Offset::Pos(duration)) => duration_ms(*duration)?,
+        Some(Offset::Neg(duration)) => -duration_ms(*duration)?,
+        None => 0,
+    };
+    earlier(pinned, &[offset])
 }
 
 /// Every selector in the tree, with how far back of its evaluation time it
 /// reads (its range and offset; the lookback is added by the loader).
-fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, i64)>) {
+fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, Duration)>) {
     match expr {
         Expr::Aggregate(aggregate) => {
             selectors(&aggregate.expr, out);
@@ -409,8 +436,8 @@ fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, i64)>) {
             selectors(&binary.rhs, out);
         }
         Expr::Paren(paren) => selectors(&paren.expr, out),
-        Expr::VectorSelector(selector) => out.push((selector, 0)),
-        Expr::MatrixSelector(matrix) => out.push((&matrix.vs, matrix.range.as_millis() as i64)),
+        Expr::VectorSelector(selector) => out.push((selector, Duration::ZERO)),
+        Expr::MatrixSelector(matrix) => out.push((&matrix.vs, matrix.range)),
         Expr::Call(call) => call.args.args.iter().for_each(|arg| selectors(arg, out)),
         _ => {}
     }
@@ -418,32 +445,137 @@ fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, i64)>) {
 
 // ---- data ----
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How a sample value crosses to another daemon (037, rule 18). JSON has no
+/// infinity and no `NaN`, so these are the strings Prometheus writes; every
+/// other value is a number.
+mod wire {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Finite(f64),
+        Named(String),
+    }
+
+    impl From<f64> for Number {
+        fn from(value: f64) -> Self {
+            if value.is_finite() {
+                Self::Finite(value)
+            } else {
+                Self::Named(super::super::number(value))
+            }
+        }
+    }
+
+    impl Number {
+        fn value<E: Error>(self) -> Result<f64, E> {
+            match self {
+                Self::Finite(value) => Ok(value),
+                Self::Named(name) => match name.as_str() {
+                    "NaN" => Ok(f64::NAN),
+                    "+Inf" => Ok(f64::INFINITY),
+                    "-Inf" => Ok(f64::NEG_INFINITY),
+                    _ => Err(E::custom(format!("invalid sample value {name:?}"))),
+                },
+            }
+        }
+    }
+
+    pub(super) fn serialize<S: Serializer>(value: &f64, to: S) -> Result<S::Ok, S::Error> {
+        Number::from(*value).serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<f64, D::Error> {
+        Number::deserialize(from)?.value()
+    }
+
+    pub(super) mod optional {
+        use super::*;
+
+        pub(in super::super) fn serialize<S: Serializer>(
+            value: &Option<f64>,
+            to: S,
+        ) -> Result<S::Ok, S::Error> {
+            value.map(Number::from).serialize(to)
+        }
+
+        pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+            from: D,
+        ) -> Result<Option<f64>, D::Error> {
+            Option::<Number>::deserialize(from)?
+                .map(Number::value)
+                .transpose()
+        }
+    }
+
+    pub(super) mod points {
+        use super::*;
+
+        pub(in super::super) fn serialize<S: Serializer>(
+            points: &[(i64, f64)],
+            to: S,
+        ) -> Result<S::Ok, S::Error> {
+            to.collect_seq(points.iter().map(|(t, value)| (t, Number::from(*value))))
+        }
+
+        pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+            from: D,
+        ) -> Result<Vec<(i64, f64)>, D::Error> {
+            Vec::<(i64, Number)>::deserialize(from)?
+                .into_iter()
+                .map(|(t, number)| Ok((t, number.value()?)))
+                .collect()
+        }
+    }
+}
+
+fn an_hour() -> i64 {
+    HOUR_MS
+}
+
+fn is_an_hour(width: &i64) -> bool {
+    *width == HOUR_MS
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) struct Rollup {
     pub(super) start: i64,
-    /// An hour, or a quarter of one in [`Series::quartered`].
+    /// An hour, or a quarter of one in [`Series::quartered`]. An hour is left
+    /// out between daemons (037, rule 18), as one with no quarter rows sends
+    /// it.
+    #[serde(default = "an_hour", skip_serializing_if = "is_an_hour")]
     pub(super) width: i64,
+    #[serde(with = "wire")]
     pub(super) min: f64,
+    #[serde(with = "wire")]
     pub(super) max: f64,
+    #[serde(with = "wire")]
     pub(super) sum: f64,
+    #[serde(with = "wire")]
     pub(super) count: f64,
+    #[serde(with = "wire")]
     pub(super) first: f64,
+    #[serde(with = "wire")]
     pub(super) last: f64,
     /// What a counter rose from `first` to `last`, over its resets.
+    #[serde(with = "wire::optional")]
     pub(super) rise: Option<f64>,
 }
 
 /// One series' points over the loaded span: raw samples, oldest first, and
 /// the rollups of the hours that have no raw sample left.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Series {
     pub(super) labels: Labels,
+    #[serde(with = "wire::points")]
     pub(super) points: Vec<(i64, f64)>,
     pub(super) rollups: Vec<Rollup>,
     /// A counter in USD: `rate` and `increase` give its exact charges.
     pub(super) money: bool,
     /// What `xincrease` reads in place of `rollups`, where the store has the
     /// quarters of an hour.
+    #[serde(skip_serializing_if = "Option::is_none")]
     quartered: Option<Vec<Rollup>>,
 }
 
@@ -620,25 +752,51 @@ impl Window {
     }
 }
 
-/// Load every series the query's selectors name, over all it can read
-/// between `start` and `end`.
-pub(super) async fn load(
-    store: &TelemetryStore,
-    expr: &Expr,
-    start: i64,
-    end: i64,
-) -> Result<Vec<Series>> {
+/// What a query reads: its selectors, and the span that holds all they can
+/// reach.
+pub(super) struct Reads<'a> {
+    pub(super) selectors: Vec<&'a VectorSelector>,
+    pub(super) from: i64,
+    pub(super) to: i64,
+}
+
+/// What `expr` reads when it is evaluated from `start` to `end`. A read past
+/// the times the store holds is refused, so no later step can overflow.
+pub(super) fn reads(expr: &Expr, start: i64, end: i64) -> Result<Reads<'_>> {
     let mut wanted = Vec::new();
     selectors(expr, &mut wanted);
-    if wanted.is_empty() {
+    let (mut from, mut to) = (start, end);
+    if !wanted.is_empty() {
+        stored_time(start)?;
+        stored_time(end)?;
+    }
+    for (selector, range) in &wanted {
+        let back = [duration_ms(*range)?, LOOKBACK_MS, HOUR_MS];
+        for t in [start, end] {
+            let at = stored_time(read_time(selector, t, start, end)?)?;
+            from = from.min(stored_time(earlier(at, &back)?)?);
+            to = to.max(at);
+        }
+    }
+    Ok(Reads {
+        selectors: wanted.into_iter().map(|(selector, _)| selector).collect(),
+        from,
+        to,
+    })
+}
+
+/// Load every series one of `selectors` names, with its points from `from`
+/// to `to`. Bounds that the store cannot hold are refused.
+pub(super) async fn load(
+    store: &TelemetryStore,
+    selectors: &[&VectorSelector],
+    from: i64,
+    to: i64,
+) -> Result<Vec<Series>> {
+    if selectors.is_empty() {
         return Ok(Vec::new());
     }
-    let mut from = start;
-    let mut to = end;
-    for (selector, range) in &wanted {
-        from = from.min(read_time(selector, start, start, end) - range - LOOKBACK_MS - HOUR_MS);
-        to = to.max(read_time(selector, end, start, end));
-    }
+    let (from, to) = (stored_time(from)?, stored_time(to)?);
     let span = TimeRange {
         since: rfc3339(from),
         until: rfc3339(to),
@@ -652,9 +810,9 @@ pub(super) async fn load(
     let mut samples = store.sample_reader(span).map_err(read_error)?;
     let mut out = Vec::new();
     for entry in catalog(store).await? {
-        if !wanted
+        if !selectors
             .iter()
-            .any(|(selector, _)| selects(selector, &entry.labels))
+            .any(|selector| selects(selector, &entry.labels))
         {
             continue;
         }
@@ -839,11 +997,11 @@ impl<'a> Evaluator<'a> {
                 )),
                 other => fail(format!("unary minus over a {}", other.kind())),
             },
-            Expr::VectorSelector(selector) => Ok(Value::Vector(self.instant(selector, t))),
+            Expr::VectorSelector(selector) => Ok(Value::Vector(self.instant(selector, t)?)),
             Expr::MatrixSelector(matrix) => {
-                let range = matrix.range.as_millis() as i64;
+                let range = duration_ms(matrix.range)?;
                 Ok(Value::Matrix(
-                    self.windows(&matrix.vs, range, t, false)
+                    self.windows(&matrix.vs, range, t, false)?
                         .into_iter()
                         .map(|(labels, window)| (labels, window.expanded()))
                         .collect(),
@@ -857,9 +1015,10 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn instant(&self, selector: &VectorSelector, t: i64) -> Vec<Sample> {
-        let at = read_time(selector, t, self.start, self.end);
-        self.series
+    fn instant(&self, selector: &VectorSelector, t: i64) -> Result<Vec<Sample>> {
+        let at = read_time(selector, t, self.start, self.end)?;
+        Ok(self
+            .series
             .iter()
             .filter(|series| selects(selector, &series.labels))
             .filter_map(|series| {
@@ -868,7 +1027,7 @@ impl<'a> Evaluator<'a> {
                     value: series.at(at)?,
                 })
             })
-            .collect()
+            .collect())
     }
 
     fn windows(
@@ -877,14 +1036,15 @@ impl<'a> Evaluator<'a> {
         range: i64,
         t: i64,
         exact: bool,
-    ) -> Vec<(Labels, Window)> {
-        let at = read_time(selector, t, self.start, self.end);
-        self.series
+    ) -> Result<Vec<(Labels, Window)>> {
+        let at = read_time(selector, t, self.start, self.end)?;
+        Ok(self
+            .series
             .iter()
             .filter(|series| selects(selector, &series.labels))
             .map(|series| (series.labels.clone(), series.window(at - range, at, exact)))
             .filter(|(_, window)| !window.is_empty())
-            .collect()
+            .collect())
     }
 
     fn vector(&self, expr: &Expr, t: i64) -> Result<Vec<Sample>> {
@@ -1049,11 +1209,11 @@ impl<'a> Evaluator<'a> {
         let Expr::MatrixSelector(matrix) = expr else {
             return fail(format!("{name} expects a range vector"));
         };
-        let range = matrix.range.as_millis() as i64;
-        let at = read_time(&matrix.vs, t, self.start, self.end);
+        let range = duration_ms(matrix.range)?;
+        let at = read_time(&matrix.vs, t, self.start, self.end)?;
         let keep_name = name == "last_over_time";
         Ok(Value::Vector(
-            self.windows(&matrix.vs, range, t, name == "xincrease")
+            self.windows(&matrix.vs, range, t, name == "xincrease")?
                 .into_iter()
                 .filter_map(|(labels, window)| {
                     let value = f(&WindowAt {
@@ -2048,6 +2208,29 @@ mod tests {
         // An hour that lost the order of its samples stays whole, at its end.
         assert_eq!(xincrease(None, "15m", hour + 3 * QUARTER_MS), None);
         assert_eq!(xincrease(None, "15m", hour + HOUR_MS), Some(3.0));
+    }
+
+    #[test]
+    fn a_series_from_a_daemon_with_no_quarter_rows_still_reads() {
+        let sent = serde_json::json!({
+            "labels": {"__name__": "c"},
+            "points": [],
+            "rollups": [{
+                "start": 0, "min": 1.0, "max": 4.0, "sum": 5.0, "count": 2.0,
+                "first": 1.0, "last": 4.0, "rise": 3.0,
+            }],
+            "money": false,
+        });
+        let data = [serde_json::from_value::<Series>(sent).unwrap()];
+        let query = parse("xincrease(c[1h])").unwrap();
+        let value = Evaluator::new(&data, HOUR_MS, HOUR_MS).eval(&query, HOUR_MS);
+        assert_eq!(
+            value,
+            Ok(Value::Vector(vec![Sample {
+                labels: labels(&[]),
+                value: 3.0
+            }]))
+        );
     }
 
     #[test]

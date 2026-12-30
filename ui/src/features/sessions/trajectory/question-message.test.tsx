@@ -328,3 +328,22 @@ it("names each field of a closed form that has no titles by its key", () => {
   expect(screen.getByText("cpu")).toBeTruthy()
   expect(screen.getByText("memory")).toBeTruthy()
 })
+
+it("draws an untitled _other field of an expanded form in its choice question", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    state: "declined",
+    question: "Pick a base",
+    options: [],
+    form: {
+      properties: { q1: { type: "string", enum: ["Main"] }, q1_other: { type: "string" } },
+    },
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+  openEnded()
+  screen.getByText("Main")
+  expect(screen.queryByText("q1_other")).toBeNull()
+  expect(screen.queryByText("q1")).toBeNull()
+})

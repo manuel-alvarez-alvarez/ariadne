@@ -136,11 +136,11 @@ pub(crate) enum TaskCommand {
     #[command(after_help = CREATE_EXAMPLES)]
     Create {
         /// Goal id the task belongs to; leave it out for a task of its own
-        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
+        #[arg(requires = "title", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
         goal: Option<String>,
-        /// Short task title (what the agents are asked to do)
+        /// Short task title. Required with a goal. Otherwise, omit it to use the description.
         #[arg(long)]
-        title: String,
+        title: Option<String>,
         /// Task description: the brief every column's agent works from
         #[arg(short = 'd', long, default_value = "", hide_default_value = true)]
         description: String,
@@ -326,6 +326,9 @@ pub(crate) async fn run(
         } => {
             let t: TaskDto = match goal {
                 Some(goal) => {
+                    let title = title
+                        .filter(|title| !title.trim().is_empty())
+                        .ok_or_else(|| Failure::usage("a task in a goal needs --title").err())?;
                     if workflow.is_some() {
                         return Err(Failure::usage(
                             "--workflow is for a task with no goal; a goal's tasks run its workflow",
@@ -548,7 +551,7 @@ pub(crate) async fn run(
 /// The body of `POST /v1/tasks`, checked the way the daemon will, so the
 /// refusal comes before a round trip. `repo_id` still holds what was typed.
 fn standalone_request(
-    title: String,
+    title: Option<String>,
     description: String,
     agents: Vec<AgentAssignment>,
     workflow: Option<String>,

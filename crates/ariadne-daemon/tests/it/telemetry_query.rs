@@ -657,3 +657,74 @@ async fn loki_bounds_keep_their_nanoseconds() {
     .await;
     assert!(lines(&ended_at).is_empty(), "the end is exclusive");
 }
+
+#[tokio::test]
+async fn a_time_the_store_cannot_hold_answers_bad_data() {
+    let h = harness().await;
+    for (path, params) in [
+        ("/api/v1/query", vec![("query", "up"), ("time", "1e300")]),
+        (
+            "/api/v1/query_range",
+            vec![
+                ("query", "up"),
+                ("start", "-1e300"),
+                ("end", "1e300"),
+                ("step", "1e300"),
+            ],
+        ),
+        ("/api/v1/query", vec![("query", "up offset 9000y")]),
+    ] {
+        let (status, body) = h.send(get(&uri(path, &params))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{params:?}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["errorType"], "bad_data", "{body}");
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains("out of range"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_query_that_reads_no_series_answers_at_any_time() {
+    let h = harness().await;
+    // The first second of the year 10000, past the times the store holds.
+    let late = "253402300800";
+    for prefix in ["", "/v1/hosts/local", "/v1/hosts/all"] {
+        let params = [("query", "1"), ("time", late)];
+        let data = ok(&h, get(&uri(&format!("{prefix}/api/v1/query"), &params))).await;
+        let want = json!({"resultType": "scalar", "result": [253402300800.0, "1"]});
+        assert_eq!(data, want, "{prefix}");
+
+        let params = [("query", "1"), ("start", late), ("end", late)];
+        let range = format!("{prefix}/api/v1/query_range");
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        assert_eq!(
+            data["result"],
+            json!([{"metric": {}, "values": [[253402300800.0, "1"]]}]),
+            "{prefix}"
+        );
+
+        // The widest range there is ends, with no overflow.
+        let params = [
+            ("query", "1"),
+            ("start", "-1e300"),
+            ("end", "1e300"),
+            ("step", "1e300"),
+        ];
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        let values = data["result"][0]["values"].as_array().unwrap();
+        assert_eq!(values.len(), 3, "{prefix}: {data}");
+
+        // A span past `i64` milliseconds keeps the default step, the span
+        // over 250, and the limit of 11,000 points.
+        let params = [("query", "1"), ("start", "-8e15"), ("end", "8e15")];
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        let values = data["result"][0]["values"].as_array().unwrap();
+        assert_eq!(values.len(), 251, "{prefix}");
+        assert_eq!(values[250][0], 8e15, "{prefix}");
+        let params = [&params[..], &[("step", "1e12")]].concat();
+        let (status, body) = h.send(get(&uri(&range, &params))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{prefix}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert!(body["error"].as_str().unwrap().contains("11,000"), "{body}");
+    }
+}

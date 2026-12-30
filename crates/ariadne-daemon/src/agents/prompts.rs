@@ -201,6 +201,9 @@ fn goal_description(goal: &Goal) -> String {
     }
 }
 
+/// Give the first agent the title call before its work instructions.
+pub(crate) const SET_TITLE_INSTRUCTION: &str = "Ariadne made the title from the description. Call `set_title` once now. Give the work a short, specific title.";
+
 /// Initial prompt for an orchestrator session.
 ///
 /// A repository's description is what its owner wrote it down as, so it goes
@@ -540,6 +543,7 @@ mod tests {
 
     fn goal() -> Goal {
         Goal {
+            title_source: None,
             workflow: "develop-review-merge".into(),
             issue_url: None,
             id: "01goalxxxxxxxxxxxxxxxxxxxx".into(),
@@ -576,6 +580,8 @@ mod tests {
 
     fn task() -> Task {
         Task {
+            title_source: None,
+            title_session_id: None,
             step: Some("develop".into()),
             id: "01taskxxxxxxxxxxxxxxxxxxxx".into(),
             goal_id: Some("01goalxxxxxxxxxxxxxxxxxxxx".into()),

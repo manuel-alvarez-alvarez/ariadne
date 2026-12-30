@@ -501,8 +501,8 @@ Which host a screen reads follows who owns what it shows:
   Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
-- The logs drawer and the dashboards screen carry a host select of their own,
-  which defaults to the picker. The dashboard iframe takes `host=` and its
+- The logs drawer carries a host select of its own, which defaults to the
+  picker. The dashboards screen follows the picker alone. Its iframe takes `host=` and its
   datasources use `/v1/hosts/{host}/` of the settings daemon.
 
 Every host name is drawn in the host's colour (spec 015 rule 82): `HostLabel`

@@ -106,7 +106,8 @@ async fn run(
         }
         None => {
             let worker = reference.as_ref().map(|r| r.worker_id.as_str());
-            placed(&state, &repo, &models, goal.is_none(), from, worker).await?
+            let titled = dto.title_source.as_deref();
+            placed(&state, &repo, &models, goal.is_none(), titled, from, worker).await?
         }
     };
     // A create that its worker has not acknowledged has no branch in the
@@ -138,6 +139,8 @@ async fn run(
                 let agents = resolve_agents(&state, &assignments, ctx.actor == Actor::User).await?;
                 let target = PlanTarget::Local {
                     title: dto.title.clone(),
+                    title_source: dto.title_source.clone(),
+                    title_session_id: dto.title_session_id.clone(),
                     description: dto.description.clone(),
                     branch: start.branch.clone(),
                     agents: agents.iter().map(PlanAgent::of).collect(),
@@ -420,13 +423,15 @@ async fn placed(
     repo: &Repository,
     models: &[String],
     goal_less: bool,
+    title_source: Option<&str>,
     from: Option<&str>,
     current: Option<&str>,
 ) -> ApiResult<String> {
     let mut exclude: Vec<String> = from.into_iter().map(str::to_string).collect();
     let mut reasons = Vec::new();
     loop {
-        let place = super::placement::place_task(state, repo, models, goal_less, &exclude);
+        let place =
+            super::placement::place_task(state, repo, models, goal_less, title_source, &exclude);
         match place.await? {
             Ok(host) if host == LOCAL_HOST => return Ok(host),
             Ok(host) => match target(state, &host, goal_less, current).await {
@@ -512,6 +517,8 @@ async fn remote_request(
         // The host's id of the repository replaces this in `send`.
         repo_id: dto.repo_id.clone(),
         title: dto.title.clone(),
+        title_source: dto.title_source.clone(),
+        title_session_id: dto.title_session_id.clone(),
         description: dto.description.clone(),
         source_goal: goal.map(|goal| SourceGoalReference {
             daemon_id: source_id.clone(),
@@ -554,6 +561,7 @@ async fn send(
     start: &Start,
 ) -> ApiResult<Draft> {
     let (client, protocol) = target(state, host, request.source_goal.is_none(), current).await?;
+    super::source_tasks::check_title_support(host, &protocol, request.title_source.as_deref())?;
     let local = state
         .store
         .list_repositories()
@@ -637,6 +645,10 @@ enum PlanTarget {
     /// The task becomes a task of this daemon.
     Local {
         title: String,
+        #[serde(default)]
+        title_source: Option<String>,
+        #[serde(default)]
+        title_session_id: Option<String>,
         description: String,
         branch: String,
         agents: Vec<PlanAgent>,
@@ -839,6 +851,8 @@ async fn finish(
     let task = match plan.target {
         PlanTarget::Local {
             title,
+            title_source,
+            title_session_id,
             description,
             branch,
             agents,
@@ -847,6 +861,8 @@ async fn finish(
         } => {
             let here = MoveHere {
                 title,
+                title_source,
+                title_session_id,
                 description,
                 branch,
                 agents: agents.iter().map(PlanAgent::agent).collect(),

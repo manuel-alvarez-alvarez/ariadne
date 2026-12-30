@@ -1077,7 +1077,7 @@ impl Follower<'_> {
                 origin_goal_id: goal.id.clone(),
             }),
             workflow: Some(goal.workflow.clone()),
-            title: goal.title.clone(),
+            title: Some(goal.title.clone()),
             description: goal.description.clone(),
             issue_url: goal.issue_url.clone(),
             repository_ids,

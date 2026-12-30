@@ -150,16 +150,52 @@ impl Store {
 
     /// Claim a column entry only while it is still current.
     pub async fn claim_step_briefing(&self, transition: &str) -> Result<bool> {
-        Ok(sqlx::query("UPDATE task_transitions SET step_briefed_at = ? WHERE id = ? AND step_briefed_at IS NULL AND id = (SELECT tr.id FROM task_transitions tr WHERE tr.task_id = task_transitions.task_id ORDER BY tr.id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_transitions.task_id AND t.status = 'in_progress' AND t.step IS task_transitions.to_step)")
-            .bind(now()).bind(transition).execute(self.w()).await?.rows_affected() == 1)
+        Ok(self
+            .claim_agent_step_briefing(transition, None)
+            .await?
+            .is_some())
     }
 
-    /// An unwritten prompt gives its claim back for the next launch.
-    pub async fn release_step_briefing(&self, transition: &str) -> Result<()> {
+    /// Claim the entry and, for the first briefing of a provisionally titled
+    /// standalone task, its naming instruction. None means the entry was
+    /// stale or its briefing was already claimed.
+    pub async fn claim_agent_step_briefing(
+        &self,
+        transition: &str,
+        session: Option<&str>,
+    ) -> Result<Option<bool>> {
+        let mut tx = self.w().begin().await?;
+        let task: Option<String> = sqlx::query_scalar("UPDATE task_transitions SET step_briefed_at = ? WHERE id = ? AND step_briefed_at IS NULL AND id = (SELECT tr.id FROM task_transitions tr WHERE tr.task_id = task_transitions.task_id ORDER BY tr.id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_transitions.task_id AND t.status = 'in_progress' AND t.step IS task_transitions.to_step) RETURNING task_id")
+            .bind(now()).bind(transition).fetch_optional(&mut *tx).await?;
+        let Some(task) = task else {
+            return Ok(None);
+        };
+        let naming = if let Some(session) = session {
+            sqlx::query("UPDATE tasks SET title_session_id=? WHERE id=? AND goal_id IS NULL AND title_source='daemon' AND title_session_id IS NULL")
+                .bind(session).bind(task).execute(&mut *tx).await?.rows_affected() != 0
+        } else {
+            false
+        };
+        tx.commit().await?;
+        Ok(Some(naming))
+    }
+
+    /// An unwritten prompt gives its claims back for the next launch.
+    pub async fn release_step_briefing(
+        &self,
+        transition: &str,
+        naming_session: Option<&str>,
+    ) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        if let Some(session) = naming_session {
+            sqlx::query("UPDATE tasks SET title_session_id=NULL WHERE id=(SELECT task_id FROM task_transitions WHERE id=?) AND title_session_id=? AND title_source='daemon'")
+                .bind(transition).bind(session).execute(&mut *tx).await?;
+        }
         sqlx::query("UPDATE task_transitions SET step_briefed_at = NULL WHERE id = ?")
             .bind(transition)
-            .execute(self.w())
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -873,20 +909,41 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let title = update.title.unwrap_or(task.title);
+        let (title, title_source, title_session_id) = match update.title {
+            Some(title) => (title, None, None),
+            None => (task.title, task.title_source, task.title_session_id),
+        };
         let description = update.description.unwrap_or(task.description);
         sqlx::query(
-            "UPDATE tasks SET title = ?, description = ?, updated_at = ?
+            "UPDATE tasks SET title = ?, description = ?, updated_at = ?, title_source = ?,
+                 title_session_id = ?
              WHERE id = ?",
         )
         .bind(&title)
         .bind(&description)
         .bind(now())
+        .bind(title_source)
+        .bind(title_session_id)
         .bind(id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         let task = self.get_task(id).await?;
+        self.publish(Change::TaskUpdated {
+            task: task.clone(),
+            transition: None,
+        });
+        Ok(task)
+    }
+
+    /// Replace the daemon title once without changing the branch.
+    pub async fn set_task_title(&self, id: &str, title: &str) -> Result<Task> {
+        let n = sqlx::query("UPDATE tasks SET title=?, title_source='agent', updated_at=? WHERE id=? AND goal_id IS NULL AND title_source='daemon'")
+            .bind(title).bind(now()).bind(id).execute(self.w()).await?.rows_affected();
+        let task = self.get_task(id).await?;
+        if n == 0 {
+            return Err(crate::titles::title_refusal(task.title_source.as_deref()));
+        }
         self.publish(Change::TaskUpdated {
             task: task.clone(),
             transition: None,
