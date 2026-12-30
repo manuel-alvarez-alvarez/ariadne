@@ -22,7 +22,7 @@ use super::convert::metric_labels_to_json;
 #[derive(Debug)]
 pub(super) struct StoreMetricExporter {
     store: TelemetryStore,
-    /// The counter series this process has exported.
+    /// The counter series in USD that this process has exported.
     started: Mutex<HashSet<SeriesKey>>,
 }
 
@@ -45,14 +45,15 @@ impl StoreMetricExporter {
         }
     }
 
-    /// The counter points of an export that this process exports for the
-    /// first time with a value. The counter was zero until now, and the store
-    /// is to hold that zero.
-    fn firsts(&self, points: &[MetricPoint]) -> Vec<MetricPoint> {
+    /// The points of money that this process exports for the first time with
+    /// a value. A counter in USD was zero until now, and the store is to hold
+    /// that zero, so that `increase()` counts the first charge.
+    fn starts(&self, points: &[MetricPoint]) -> Vec<MetricPoint> {
         let started = self.started.lock().expect("started counters lock");
         points
             .iter()
             .filter(|point| point.kind == MetricKind::Counter && point.value != 0.0)
+            .filter(|point| point.unit.as_deref() == Some("USD"))
             .filter(|point| !started.contains(&series_key(point)))
             .cloned()
             .collect()
@@ -248,16 +249,13 @@ impl PushMetricExporter for StoreMetricExporter {
             stamp_service(&mut point.labels, service_name);
         }
         let store = self.store.clone();
-        let firsts = self.firsts(&points);
-        let started: Vec<SeriesKey> = firsts.iter().map(series_key).collect();
-        super::export(async move {
-            store.start_counters(&firsts).await?;
-            store.write_metrics(&points).await
-        })?;
+        let starts = self.starts(&points);
+        let keys: Vec<SeriesKey> = starts.iter().map(series_key).collect();
+        super::export(async move { store.write_metrics_from_zero(&points, &starts).await })?;
         self.started
             .lock()
             .expect("started counters lock")
-            .extend(started);
+            .extend(keys);
 
         super::record_pipeline_count("metric", service.as_deref().unwrap_or("ariadned"), count);
         Ok(())
@@ -338,33 +336,23 @@ mod tests {
 
         let mut times = std::collections::BTreeSet::new();
         for series in store.list_series(&[]).await.unwrap() {
-            // The zero before a counter's first value is not of the export.
-            for (ts, value) in samples(&store, &series.id).await {
-                if value != 0.0 {
-                    times.insert(ts);
-                }
+            let range = TimeRange {
+                since: "2000-01-01T00:00:00Z".into(),
+                until: "2999-01-01T00:00:00Z".into(),
+            };
+            for sample in store.read_samples(&series.id, range).await.unwrap() {
+                times.insert(sample.ts);
             }
         }
         assert_eq!(times.len(), 1, "{times:?}");
     }
 
-    async fn samples(store: &TelemetryStore, series_id: &str) -> Vec<(String, f64)> {
-        let range = TimeRange {
-            since: "2000-01-01T00:00:00Z".into(),
-            until: "2999-01-01T00:00:00Z".into(),
-        };
-        let read = store.read_samples(series_id, range).await.unwrap();
-        read.into_iter()
-            .map(|sample| (sample.ts, sample.value))
-            .collect()
-    }
-
-    /// `increase()` reads the change between two samples, so a counter that
-    /// records once needs the zero it started from. A second exporter is a
-    /// restarted process: its counter starts from zero again, also where it
-    /// reaches the value the store holds.
+    /// `increase()` reads the change between two samples, so a cost that a
+    /// model records once needs the zero it started from. A second exporter
+    /// is a restarted process: its counter starts from zero again, also where
+    /// it reaches the value the store holds. Other counters get no zero.
     #[tokio::test]
-    async fn a_counter_reads_zero_just_before_its_first_export() {
+    async fn a_counter_in_usd_reads_zero_just_before_its_first_export() {
         let dir = tempfile::tempdir().unwrap();
         let store = TelemetryStore::open(dir.path().join("telemetry.db"))
             .await
@@ -372,11 +360,13 @@ mod tests {
         for _process in 0..2 {
             let reader = PeriodicReader::builder(StoreMetricExporter::new(store.clone())).build();
             let provider = SdkMeterProvider::builder().with_reader(reader).build();
-            provider
-                .meter("test")
+            let meter = provider.meter("test");
+            meter
                 .f64_counter("spend")
+                .with_unit("USD")
                 .build()
                 .add(1.5, &[]);
+            meter.u64_counter("calls").build().add(1, &[]);
             tokio::task::spawn_blocking(move || {
                 provider.force_flush().unwrap();
                 provider.force_flush().unwrap();
@@ -385,15 +375,22 @@ mod tests {
             .unwrap();
         }
 
-        let series = store.list_series(&[]).await.unwrap();
-        let spend = series.iter().find(|series| series.name == "spend").unwrap();
-        let samples = samples(&store, &spend.id).await;
-        let values: Vec<f64> = samples.iter().map(|(_, value)| *value).collect();
-        let zeros = values.iter().filter(|value| **value == 0.0).count();
-        assert_eq!(zeros, 2, "{samples:?}");
-        assert_eq!(values.first(), Some(&0.0), "{samples:?}");
-        assert!(values.windows(2).any(|pair| pair == [0.0, 1.5]));
-        assert_eq!(values.last(), Some(&1.5), "{samples:?}");
-        assert!(samples[0].0 < samples[1].0, "{samples:?}");
+        let mut read = std::collections::BTreeMap::new();
+        for series in store.list_series(&[]).await.unwrap() {
+            let range = TimeRange {
+                since: "2000-01-01T00:00:00Z".into(),
+                until: "2999-01-01T00:00:00Z".into(),
+            };
+            let samples = store.read_samples(&series.id, range).await.unwrap();
+            read.insert(series.name, samples);
+        }
+        let values =
+            |name: &str| -> Vec<f64> { read[name].iter().map(|sample| sample.value).collect() };
+        let spend = values("spend");
+        assert_eq!(spend.first(), Some(&0.0), "{spend:?}");
+        assert_eq!(spend.iter().filter(|value| **value == 0.0).count(), 2);
+        assert!(spend.windows(2).any(|pair| pair == [0.0, 1.5]));
+        assert_eq!(spend.last(), Some(&1.5), "{spend:?}");
+        assert!(!values("calls").contains(&0.0), "{:?}", values("calls"));
     }
 }

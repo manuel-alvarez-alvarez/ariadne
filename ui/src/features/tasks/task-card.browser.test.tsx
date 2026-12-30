@@ -27,7 +27,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 const MINUTE = 60_000
 
 /** A card of `width` with a pull request link and the widest figure. */
-async function mountCard(width: string, activity: number) {
+async function mountCard(width: string, activity: number, usage = widest) {
   await page.viewport(1200, 600)
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -37,7 +37,7 @@ async function mountCard(width: string, activity: number) {
             <TaskCard
               host="local"
               task={aTaskRow({
-                usage: { total: widest, agents: [] },
+                usage: { total: usage, agents: [] },
                 pr_url: "https://github.com/o/r/pull/123456",
                 updated_at: ago(activity),
               })}
@@ -52,13 +52,17 @@ async function mountCard(width: string, activity: number) {
 
 const box = (element: Element) => element.getBoundingClientRect()
 
+/** An amount no work costs: its spelling stays short. */
+const boundless = { ...widest, cost_usd: 1e100 }
+
 it.each([
-  ["w-[18rem]", MINUTE],
-  ["w-[18rem]", 400 * 24 * 60 * MINUTE],
-  ["w-[20rem]", 400 * 24 * 60 * MINUTE],
-  ["w-[16rem]", MINUTE],
-])("keeps the whole figure and cost of a %s card", async (width, activity) => {
-  await mountCard(width, activity)
+  ["w-[18rem]", MINUTE, widest],
+  ["w-[18rem]", 400 * 24 * 60 * MINUTE, widest],
+  ["w-[20rem]", 400 * 24 * 60 * MINUTE, widest],
+  ["w-[16rem]", MINUTE, widest],
+  ["w-[16rem]", MINUTE, boundless],
+])("keeps the whole figure and cost of a %s card", async (width, activity, usage) => {
+  await mountCard(width, activity, usage)
 
   const cost = document.querySelector("[data-cost]") as HTMLElement
   const figure = cost.parentElement as HTMLElement

@@ -150,7 +150,9 @@ by diagnostic fields, with a nanosecond timestamp.
 - The `@` modifier: `x @ end()`, `x @ start()` or `x @ 1700000000` reads
   `x` at that time on every step of the query, so `increase(x[$__range] @
   end())` is the whole range's total however the chart is stepped.
-- `rate`, `irate`, `increase`, `delta`, `idelta`.
+- `rate`, `irate`, `increase`, `delta`, `idelta`. For a counter in USD, such as
+  `ariadne_cost_total`, `rate` and `increase` give the exact charges, with no
+  extrapolation.
 - `sum`, `avg`, `min`, `max`, `count`, `topk`, `bottomk` and `quantile`,
   with `by` or `without`.
 - `avg_over_time`, `sum_over_time`, `min_over_time`, `max_over_time`,

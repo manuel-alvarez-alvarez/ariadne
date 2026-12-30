@@ -86,8 +86,8 @@ message protocol are spec 015's.
 15. Spend shows the cost with time (`Cost per $bucket`, stacked by model) and
     the cost of each model in the range (`Cost by model`). Both read
     `ariadne_cost_total` (035) in USD, under the `repo` and `model`
-    variables. Both show a cost that a model recorded one time only (033
-    rule 3g).
+    variables. Both give the charges themselves, also of a cost that a model
+    recorded one time only (033 rule 3g, 034 rule 11).
 
 ## Acceptance criteria
 
@@ -143,8 +143,9 @@ message protocol are spec 015's.
 12. `shipped-dashboard.test.ts::%s draws the cost of each model in USD, under both variables`
     proves the two panels of rule 15, and
     `dashboards.rs::the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter`
-    proves that their queries read the exported counter and count a single
-    spend.
+    proves that their queries read the exported counter and give a single
+    spend as it is, just after its export and at the last instant of the
+    window.
 
 ## Sources
 

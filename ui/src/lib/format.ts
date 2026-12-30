@@ -146,8 +146,8 @@ export function cachedShare({ input_tokens, cached_input_tokens }: TokenUsage): 
  * no figure and no zero.
  *
  * `<$0.01` below one cent, cents under a thousand dollars, then the units of
- * {@link formatTokens}: `$1.2k`. From a thousand trillion it counts whole
- * `T`, every digit. Character for character what the CLI's own `cost` prints
+ * {@link formatTokens}: `$1.2k`. Past `$999T` it reads `>$999T`, so that no
+ * amount, however large, makes a long figure. Character for character what the CLI's own `cost` prints
  * for the amount (see `crates/ariadne-console/src/usage.rs`). The check is for
  * a number, since a host on an earlier daemon sends no cost at all.
  */
@@ -161,9 +161,8 @@ function formatAmount(usd: number): string {
   if (usd > 0 && usd < 0.01) return "<$0.01"
   const cents = Math.max(0, Math.round(usd * 100))
   if (cents < 100_000) return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`
-  if (usd < 1e15) return `$${formatTokens(Math.round(usd))}`
-  // A `BigInt` keeps every digit, where a number this large turns to `1e+21`.
-  return `$${BigInt(Math.round(usd / TRILLION))}T`
+  const dollars = Math.round(usd)
+  return dollars < 999.5e12 ? `$${formatTokens(dollars)}` : ">$999T"
 }
 
 // ── Identifiers ───────────────────────────────────────────────────────────

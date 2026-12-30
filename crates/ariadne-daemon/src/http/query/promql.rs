@@ -413,6 +413,8 @@ pub(super) struct Series {
     pub(super) labels: Labels,
     pub(super) points: Vec<(i64, f64)>,
     pub(super) rollups: Vec<Rollup>,
+    /// A counter in USD: `rate` and `increase` give its exact charges.
+    pub(super) money: bool,
 }
 
 impl Series {
@@ -430,7 +432,27 @@ impl Series {
             labels,
             points,
             rollups,
+            money: false,
         }
+    }
+
+    /// The latest value at or before `t`, a raw sample or one of a rollup.
+    fn before(&self, t: i64) -> Option<f64> {
+        let end = self.points.partition_point(|(time, _)| *time <= t);
+        let raw = self.points[..end].last().copied();
+        let rolled = self
+            .rollups
+            .iter()
+            .rev()
+            .find(|rollup| rollup.start <= t)
+            .map(|rollup| match rollup.start + HOUR_MS - 1 {
+                last if last <= t && rollup.count > 1.0 => (last, rollup.last),
+                _ => (rollup.start, rollup.first),
+            });
+        raw.into_iter()
+            .chain(rolled)
+            .max_by_key(|(time, _)| *time)
+            .map(|(_, value)| value)
     }
 
     /// The value at `t`: the latest raw sample within the lookback, else the
@@ -452,6 +474,8 @@ impl Series {
         let lo = self.points.partition_point(|(time, _)| *time <= from);
         let hi = self.points.partition_point(|(time, _)| *time <= to);
         Window {
+            money: self.money,
+            before: self.money.then(|| self.before(from)).flatten(),
             points: self.points[lo..hi].to_vec(),
             rollups: self
                 .rollups
@@ -467,6 +491,9 @@ impl Series {
 struct Window {
     points: Vec<(i64, f64)>,
     rollups: Vec<Rollup>,
+    money: bool,
+    /// For money, the value the series held at the window's start.
+    before: Option<f64>,
 }
 
 impl Window {
@@ -566,7 +593,9 @@ pub(super) async fn load(
                 })
             })
             .collect();
-        out.push(Series::new(entry.labels, points, rollups));
+        let mut series = Series::new(entry.labels, points, rollups);
+        series.money = entry.kind == "counter" && entry.unit.as_deref() == Some("USD");
+        out.push(series);
     }
     Ok(out)
 }
@@ -1092,6 +1121,10 @@ fn nan_max(acc: f64, value: f64) -> f64 {
 
 fn range_function(name: &str, window: &WindowAt) -> Option<f64> {
     match name {
+        "rate" if window.money => {
+            charged(window).map(|total| total * 1000.0 / (window.end - window.start) as f64)
+        }
+        "increase" if window.money => charged(window),
         "rate" => extrapolated(window, true, true),
         "increase" => extrapolated(window, true, false),
         "delta" => extrapolated(window, false, false),
@@ -1132,6 +1165,33 @@ fn range_function(name: &str, window: &WindowAt) -> Option<f64> {
         }
         _ => None,
     }
+}
+
+/// What a counter in USD charged in the window: each rise from the value it
+/// held at the window's start, and each value after a reset. Money is not
+/// extrapolated, so a single charge reads as itself. With no value from before
+/// the window, one point says no change.
+fn charged(window: &WindowAt) -> Option<f64> {
+    let mut points = window.expanded();
+    points.retain(|(time, _)| *time > window.start && *time <= window.end);
+    let mut previous = match window.before {
+        Some(value) => value,
+        None if points.len() > 1 => points[0].1,
+        None => return None,
+    };
+    if points.is_empty() {
+        return None;
+    }
+    let mut total = 0.0;
+    for (_, value) in points {
+        total += if value < previous {
+            value
+        } else {
+            value - previous
+        };
+        previous = value;
+    }
+    Some(total)
 }
 
 /// Prometheus's `extrapolatedRate`: the change over the window, with counter
@@ -1741,6 +1801,37 @@ mod tests {
         assert_eq!(vector(&resets, "irate(c[2m])")[0].1, 2.0 / 30.0);
         assert_eq!(vector(&resets, "idelta(c[2m])")[0].1, -6.0);
         assert_eq!(vector(&resets, "changes(c[2m])")[0].1, 2.0);
+    }
+
+    #[test]
+    fn increase_of_a_counter_in_usd_is_the_charges_of_its_window() {
+        let mut cost = series(
+            &[(NAME, "usd")],
+            &[(T - 60_001, 0.0), (T - 60_000, 1.0), (T - 30_000, 1.0)],
+        );
+        cost.money = true;
+        // A restart: the new process starts at zero and passes the old total.
+        let mut restarted = series(
+            &[(NAME, "usd")],
+            &[(T - 90_000, 1.0), (T - 1, 0.0), (T, 4.0)],
+        );
+        restarted.money = true;
+        let one = |data: &Series, query: &str| {
+            vector(std::slice::from_ref(data), query)
+                .first()
+                .map(|sample| sample.1)
+        };
+        // Not extrapolated, and also with the zero at or before the left edge.
+        assert_eq!(one(&cost, "increase(usd[2m])"), Some(1.0));
+        assert_eq!(one(&cost, "increase(usd[60001ms])"), Some(1.0));
+        assert_eq!(one(&cost, "increase(usd[60s])"), Some(0.0));
+        assert_eq!(one(&cost, "rate(usd[2m])"), Some(1.0 / 120.0));
+        assert_eq!(one(&restarted, "increase(usd[1m])"), Some(4.0));
+        assert_eq!(one(&restarted, "increase(usd[1ms])"), Some(4.0));
+        // One point and nothing before it says no change, as for Prometheus.
+        let mut lone = series(&[(NAME, "usd")], &[(T, 4.0)]);
+        lone.money = true;
+        assert_eq!(one(&lone, "increase(usd[1m])"), None);
     }
 
     #[test]

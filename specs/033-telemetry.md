@@ -129,10 +129,12 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
     not change the value that the pass carries forward.
 3f. Samples from before change-only storage read as they are stored. The
     migration ends each series of that time, so no export repeats them.
-3g. A counter series that a process starts holds zero one millisecond before
-    its first value. The metric exporter writes that sample
-    (`TelemetryStore::start_counters`) before the export, so `increase()`
-    counts the first value, also where it is the only one.
+3g. A counter in USD that a process starts holds zero one millisecond before
+    its first value, so `increase()` counts that value, also where it is the
+    only one. The metric exporter gives the zero with the export, and the
+    store writes the two in one transaction
+    (`TelemetryStore::write_metrics_from_zero`). A write that stops keeps
+    neither. Other counters get no zero.
 
 ### Retention
 
@@ -239,9 +241,11 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `ariadne-store::telemetry::metrics::tests::an_export_of_unchanged_series_stores_no_row`.
   All instruments of one collection have one time:
   `ariadne-daemon::telemetry::metrics_exporter::tests::every_instrument_of_one_export_has_the_same_time`.
-- A counter reads zero just before its first value, also after a restart of
-  its process (rule 3g)
-  (`ariadne-daemon::telemetry::metrics_exporter::tests::a_counter_reads_zero_just_before_its_first_export`).
+- A counter in USD reads zero just before its first value, also after a
+  restart of its process, and another counter gets no zero (rule 3g)
+  (`ariadne-daemon::telemetry::metrics_exporter::tests::a_counter_in_usd_reads_zero_just_before_its_first_export`).
+- A write that stops between the zero and the value keeps neither (rule 3g)
+  (`ariadne-store::telemetry::metrics::tests::a_stopped_write_keeps_neither_the_zero_nor_the_value`).
 - A read gives each export its point, ends a series that an export does not
   hold, and keeps writers apart (rules 3c and 3d):
   `ariadne-store::telemetry::metrics::tests::an_unchanged_series_reads_a_point_at_every_export`,

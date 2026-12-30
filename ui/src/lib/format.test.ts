@@ -137,16 +137,13 @@ describe("formatCost", () => {
     [999.996, "$1k"],
     [1234.56, "$1.2k"],
     [45_300, "$45k"],
-    [999_999_999_999_999, "$1000T"],
-    [1e15, "$1000T"],
-    [1e18, "$1000000T"],
-    [1e22, "$10000000000T"],
+    [999_499_999_999_999, "$999T"],
+    [999_500_000_000_000, ">$999T"],
+    [1e18, ">$999T"],
+    [1e100, ">$999T"],
+    [Number.MAX_VALUE, ">$999T"],
   ])("spells %s the way the CLI spells it", (usd, expected) => {
     expect(spelled(usd)).toBe(expected)
-  })
-
-  it("spells the largest amount in whole trillions", () => {
-    expect(spelled(Number.MAX_VALUE)).toMatch(/^\$\d+T$/)
   })
 
   it("marks an estimate, and spells nothing for an empty cost", () => {

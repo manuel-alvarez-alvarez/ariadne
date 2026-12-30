@@ -235,35 +235,27 @@ async fn no_panel_query_in_the_shipped_dashboard_gives_nan_over_an_empty_range()
     }
 }
 
-/// The cost panels name the counter as the store exports it: `ariadne.cost` in
-/// USD answers as `ariadne_cost_total` (035).
+/// The cost panels name the counter as the store exports it, `ariadne.cost`
+/// in USD as `ariadne_cost_total` (035), and give the charge itself: here the
+/// one export of a model that spent once, read just after it and at the last
+/// instant its window holds it.
 #[tokio::test]
 async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
     let h = harness().await;
-    // One spend: the model records it, and then nothing more.
-    let labels = json!({"repo": "ariadne", "model": "claude-sonnet-5"});
-    let points: Vec<MetricPoint> = [-240, -180, -120, -60, 0]
-        .into_iter()
-        .map(|offset| MetricPoint {
-            name: "ariadne.cost".into(),
-            kind: MetricKind::Counter,
-            unit: Some("USD".into()),
-            description: None,
-            labels: labels.clone(),
-            timestamp: at(offset),
-            value: 1.0,
-        })
-        .collect();
+    let spend = MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(0),
+        value: 1.0,
+    };
+    let spend = std::slice::from_ref(&spend);
     h.telemetry_store
-        .start_counters(&points[..1])
+        .write_metrics_from_zero(spend, spend)
         .await
         .unwrap();
-    for point in &points {
-        h.telemetry_store
-            .write_metrics(std::slice::from_ref(point))
-            .await
-            .unwrap();
-    }
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
     for name in ["cost-over-time", "cost-by-model"] {
@@ -275,13 +267,11 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
             .replace("${model:regexliteral}", ".*")
             .replace("$__range", "5m")
             .replace("$bucket", "5m");
-        let data = instant_query(&h, &promql, &Q.to_string()).await;
-        let cost: f64 = data["result"][0]["value"][1]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} read no series: {data}"))
-            .parse()
-            .unwrap();
-        assert!((cost - 1.0).abs() < 0.001, "{name} read {cost}: {data}");
+        for time in [format!("{}", Q + 1), format!("{}.999", Q + 299)] {
+            let data = instant_query(&h, &promql, &time).await;
+            let cost = data["result"][0]["value"][1].as_str();
+            assert_eq!(cost, Some("1"), "{name} at {time}: {data}");
+        }
     }
 }
 

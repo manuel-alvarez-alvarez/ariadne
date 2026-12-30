@@ -99,13 +99,13 @@ const WIDEST = aTokenUsage({
 })
 
 /** A board of `width` with one goal and one waiting task, each on the widest figure. */
-async function mountWidest(width: string) {
+async function mountWidest(width: string, usage = WIDEST) {
   await page.viewport(1200, 600)
   const step = (id: string) => ({ ...(aWorkflow().steps[0] as WorkflowStepDto), id, title: id })
   const goal = aGoal({
     status: "active",
     steps: ["a", "b", "c", "d", "e"].map(step),
-    usage: { total: WIDEST, orchestrator: WIDEST, agents: [] },
+    usage: { total: usage, orchestrator: usage, agents: [] },
   })
   const task = aTask({
     id: "t1",
@@ -114,7 +114,7 @@ async function mountWidest(width: string) {
     status: "in_progress",
     stalled: true,
     step: "c",
-    usage: { total: WIDEST, agents: [] },
+    usage: { total: usage, agents: [] },
   })
   const waiting = aSession({ task_id: "t1", attention_reason: "waiting_permission" })
   const attention = {
@@ -154,40 +154,47 @@ async function mountWidest(width: string) {
   await screen.findAllByText("Waiting for permission")
 }
 
-it("keeps each figure whole at its narrowest width, with the widest cost and badges", async () => {
-  await mountWidest("w-[33.9rem]")
+it.each([
+  ["~$999.99", WIDEST],
+  // An amount no work costs: its spelling stays short.
+  ["~>$999T", { ...WIDEST, cost_usd: 1e100 }],
+])(
+  "keeps each figure whole at its narrowest width, with a cost of %s and badges",
+  async (text, usage) => {
+    await mountWidest("w-[33.9rem]", usage)
 
-  const board = screen.getByLabelText("Goals board")
-  const edge = board.getBoundingClientRect().right
-  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
-  const figures = [...document.querySelectorAll<HTMLElement>("[data-column=tokens]")]
-  // The goal line and its one task row.
-  expect(figures).toHaveLength(2)
-  for (const cell of figures) {
-    expect(cell.textContent).toContain("~$999.99")
-    // Nothing of the figure is cut, wraps or passes the edge of its cell.
-    expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
-    const box = cell.getBoundingClientRect()
-    const figure = (cell.firstElementChild as HTMLElement).getBoundingClientRect()
-    // The cost takes a second line, inside the height of a task row.
-    expect(figure.height).toBeLessThanOrEqual(32)
-    const cost = (cell.querySelector("[data-cost]") as HTMLElement).getBoundingClientRect()
-    expect(cost.left).toBeGreaterThanOrEqual(figure.left)
-    expect(cost.right).toBeLessThanOrEqual(figure.right + 0.5)
-    expect(figure.left).toBeGreaterThanOrEqual(box.left)
-    expect(figure.right).toBeLessThanOrEqual(box.right + 0.5)
-    expect(box.right).toBeLessThanOrEqual(edge)
-  }
-  // The menu of the row stands beside the figure, not over it.
-  const row = document.querySelector("[data-task-row]") as HTMLElement
-  const menu = screen.getByRole("button", { name: /actions/i }).getBoundingClientRect()
-  const tokens = row.querySelector("[data-column=tokens]") as HTMLElement
-  expect(menu.left).toBeGreaterThanOrEqual(tokens.getBoundingClientRect().right - 0.5)
-  expect(menu.right).toBeLessThanOrEqual(edge)
+    const board = screen.getByLabelText("Goals board")
+    const edge = board.getBoundingClientRect().right
+    expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+    const figures = [...document.querySelectorAll<HTMLElement>("[data-column=tokens]")]
+    // The goal line and its one task row.
+    expect(figures).toHaveLength(2)
+    for (const cell of figures) {
+      expect(cell.textContent).toContain(text)
+      // Nothing of the figure is cut, wraps or passes the edge of its cell.
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
+      const box = cell.getBoundingClientRect()
+      const figure = (cell.firstElementChild as HTMLElement).getBoundingClientRect()
+      // The cost takes a second line, inside the height of a task row.
+      expect(figure.height).toBeLessThanOrEqual(32)
+      const cost = (cell.querySelector("[data-cost]") as HTMLElement).getBoundingClientRect()
+      expect(cost.left).toBeGreaterThanOrEqual(figure.left)
+      expect(cost.right).toBeLessThanOrEqual(figure.right + 0.5)
+      expect(figure.left).toBeGreaterThanOrEqual(box.left)
+      expect(figure.right).toBeLessThanOrEqual(box.right + 0.5)
+      expect(box.right).toBeLessThanOrEqual(edge)
+    }
+    // The menu of the row stands beside the figure, not over it.
+    const row = document.querySelector("[data-task-row]") as HTMLElement
+    const menu = screen.getByRole("button", { name: /actions/i }).getBoundingClientRect()
+    const tokens = row.querySelector("[data-column=tokens]") as HTMLElement
+    expect(menu.left).toBeGreaterThanOrEqual(tokens.getBoundingClientRect().right - 0.5)
+    expect(menu.right).toBeLessThanOrEqual(edge)
 
-  // The row keeps its height, and its title still has room on a wider board.
-  expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(33)
-})
+    // The row keeps its height, and its title still has room on a wider board.
+    expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(33)
+  },
+)
 
 it("draws the cost on the line of the tokens where the board has room", async () => {
   await mountWidest("w-[60rem]")

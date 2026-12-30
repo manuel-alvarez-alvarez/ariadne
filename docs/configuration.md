@@ -560,7 +560,8 @@ Ariadne shows the cost in USD beside the tokens, such as `$1.42`:
   the sessions of the desktop app;
 - in the cost panels of the [dashboard](metrics.md#the-dashboard).
 
-A cost below one cent reads `<$0.01`, and a cost from $1000 reads as `$1.2k`.
+A cost below one cent reads `<$0.01`, a cost from $1000 reads as `$1.2k`, and a
+cost past `$999T` reads `>$999T`.
 
 ### An estimate
 

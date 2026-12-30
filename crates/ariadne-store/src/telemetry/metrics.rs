@@ -143,6 +143,19 @@ impl TelemetryStore {
     /// of one writer at one time are one export: every series the writer
     /// holds then. Only a value that changed is stored.
     pub async fn write_metrics(&self, points: &[MetricPoint]) -> Result<()> {
+        self.write_metrics_from_zero(points, &[]).await
+    }
+
+    /// [`Self::write_metrics`], with a zero one millisecond before each of
+    /// `starts`: the first points of counters that their process starts.
+    /// `increase()` reads the change between two samples, so without the zero
+    /// it never counts that first value. The zeros and the points are written
+    /// in one transaction.
+    pub async fn write_metrics_from_zero(
+        &self,
+        points: &[MetricPoint],
+        starts: &[MetricPoint],
+    ) -> Result<()> {
         if points.is_empty() {
             return Ok(());
         }
@@ -155,6 +168,9 @@ impl TelemetryStore {
                 .push(point);
         }
         let mut tx = self.w().begin().await?;
+        for point in starts {
+            start_at_zero(&mut tx, point).await?;
+        }
         for ((writer, ts), points) in &exports {
             let known: Option<(String, Option<String>)> = sqlx::query_as(
                 "SELECT newest_ts, rolled_before FROM metric_writers WHERE writer = ?",
@@ -174,33 +190,6 @@ impl TelemetryStore {
                 false => Export::New,
             };
             write_export(&mut tx, writer, ts, export, points).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// Write a zero one millisecond before each of `firsts`: the first point
-    /// of a counter that its process starts. `increase()` reads the change
-    /// between two samples, so without the zero it never counts that first
-    /// value. Call it before [`Self::write_metrics`] writes the same points.
-    pub async fn start_counters(&self, firsts: &[MetricPoint]) -> Result<()> {
-        if firsts.is_empty() {
-            return Ok(());
-        }
-        let mut tx = self.w().begin().await?;
-        for point in firsts {
-            let id = series_id(&mut tx, point).await?;
-            let before = DateTime::parse_from_rfc3339(&normalize_timestamp(&point.timestamp)?)
-                .map_err(|error| StoreError::Invalid(error.to_string()))?
-                - TimeDelta::milliseconds(1);
-            let before = normalize_timestamp(&before.to_rfc3339())?;
-            insert_sample(&mut tx, &id, &before, 0.0, false).await?;
-            // The export then stores its value, also where the series held
-            // the same one before the restart of its writer.
-            sqlx::query("DELETE FROM metric_live WHERE series_id = ?")
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -372,6 +361,22 @@ impl TelemetryStore {
             .await?
             .rows_affected())
     }
+}
+
+/// Write the zero that the counter of `point` held one millisecond before it.
+async fn start_at_zero(connection: &mut SqliteConnection, point: &MetricPoint) -> Result<()> {
+    let id = series_id(connection, point).await?;
+    let first = DateTime::parse_from_rfc3339(&normalize_timestamp(&point.timestamp)?)
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    let before = normalize_timestamp(&(first - TimeDelta::milliseconds(1)).to_rfc3339())?;
+    insert_sample(connection, &id, &before, 0.0, false).await?;
+    // The export then stores its value, also where the series held the same
+    // one before the restart of its writer.
+    sqlx::query("DELETE FROM metric_live WHERE series_id = ?")
+        .bind(&id)
+        .execute(connection)
+        .await?;
+    Ok(())
 }
 
 /// The series `point` belongs to, made at its first point.
@@ -912,6 +917,50 @@ mod tests {
     use super::*;
     use crate::telemetry::labels::MatchOp;
     use serde_json::json;
+
+    /// The zero and the value are one export: a write that stops between
+    /// them leaves the store as it was.
+    #[tokio::test]
+    async fn a_stopped_write_keeps_neither_the_zero_nor_the_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+            .await
+            .unwrap();
+        let point = |second: u32, value: f64| MetricPoint {
+            name: "spend".into(),
+            kind: MetricKind::Counter,
+            unit: Some("USD".into()),
+            description: None,
+            labels: json!({}),
+            timestamp: format!("2026-01-01T00:00:{second:02}.000Z"),
+            value,
+        };
+        store.write_metrics(&[point(1, 1.0)]).await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER stop BEFORE INSERT ON metric_samples WHEN NEW.value = 2
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END",
+        )
+        .execute(store.w())
+        .await
+        .unwrap();
+
+        let next = point(2, 2.0);
+        let stopped = store
+            .write_metrics_from_zero(std::slice::from_ref(&next), std::slice::from_ref(&next))
+            .await;
+
+        assert!(stopped.is_err());
+        let samples: Vec<f64> = sqlx::query_scalar("SELECT value FROM metric_samples")
+            .fetch_all(store.r())
+            .await
+            .unwrap();
+        assert_eq!(samples, [1.0]);
+        let live: Vec<f64> = sqlx::query_scalar("SELECT value FROM metric_live")
+            .fetch_all(store.r())
+            .await
+            .unwrap();
+        assert_eq!(live, [1.0]);
+    }
     use std::sync::Arc;
     use tokio::sync::Notify;
 

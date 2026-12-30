@@ -102,8 +102,8 @@ pub fn cost(usage: &TokenUsageDto) -> Option<String> {
 }
 
 /// An amount of USD: `<$0.01` below one cent, cents under a thousand
-/// dollars, then the units of [`tokens`], `$1.2k`. Each finite amount has a
-/// spelling: from a thousand trillion it counts whole `T`, every digit.
+/// dollars, then the units of [`tokens`], `$1.2k`. Past `$999T` it reads
+/// `>$999T`, so that no amount, however large, makes a long figure.
 fn amount(usd: f64) -> String {
     if usd > 0.0 && usd < 0.01 {
         return "<$0.01".to_string();
@@ -113,10 +113,10 @@ fn amount(usd: f64) -> String {
     if cents < 100_000.0 {
         let cents = cents as u32;
         format!("${}.{:02}", cents / 100, cents % 100)
-    } else if usd < 1e15 {
+    } else if usd.round() < 999.5e12 {
         format!("${}", tokens(usd.round() as u64))
     } else {
-        format!("${:.0}T", (usd / 1e12).round())
+        ">$999T".to_string()
     }
 }
 
@@ -247,12 +247,11 @@ mod tests {
         assert_eq!(spelled(999.996), "$1k");
         assert_eq!(spelled(1_234.56), "$1.2k");
         assert_eq!(spelled(45_300.0), "$45k");
-        assert_eq!(spelled(999_999_999_999_999.0), "$1000T");
-        assert_eq!(spelled(1e15), "$1000T");
-        assert_eq!(spelled(1e18), "$1000000T");
-        assert_eq!(spelled(1e22), "$10000000000T");
-        let largest = spelled(f64::MAX);
-        assert!(largest.starts_with('$') && largest.ends_with('T'));
+        assert_eq!(spelled(999_499_999_999_999.0), "$999T");
+        assert_eq!(spelled(999_500_000_000_000.0), ">$999T");
+        assert_eq!(spelled(1e18), ">$999T");
+        assert_eq!(spelled(1e100), ">$999T");
+        assert_eq!(spelled(f64::MAX), ">$999T");
         assert_eq!(cost(&costing(None, false)), None);
     }
 

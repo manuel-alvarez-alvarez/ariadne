@@ -604,7 +604,7 @@ same binary also serves (013).
     in the usage block, and the cost on each breakdown line.
     `ariadne_console::usage::cost` spells it as the desktop does (015 rule
     31a): `$1.42`, `<$0.01` below one cent, the units of the token counts
-    from $1000, and whole `T` from a thousand trillion. An estimated cost
+    from $1000, and `>$999T` past `$999T`. An estimated cost
     reads `~$1.42 est.`: the word says what the desktop says in a hover,
     which a terminal does not have. An empty cost prints nothing: no line and no zero. The JSON output carries
     `cache_write_input_tokens`, `cost_usd` and `cost_estimated` in each

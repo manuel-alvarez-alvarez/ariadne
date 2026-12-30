@@ -936,8 +936,8 @@ Out: the daemon endpoints themselves (012).
     the sessions table. It is the `cost_usd` of the `usage` object of the
     figure (012). `formatCost` (`ui/src/lib/format.ts`) spells the amount as
     the CLI does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the
-    units of the token counts from $1000, such as `$1.2k`. From a thousand
-    trillion it counts whole `T`, so each finite amount has a spelling. An
+    units of the token counts from $1000, such as `$1.2k`. Past `$999T` it
+    reads `>$999T`, so that no amount makes a long figure. An
     estimated cost (`cost_estimated`) starts with `~`, its accessible text says "estimated
     cost", and the figure's hover marks its `Cost` row "estimate". An empty
     cost shows no figure and no zero.
@@ -1314,7 +1314,8 @@ Out: the daemon endpoints themselves (012).
     short row (012): the card and the board row read the whole task from
     `GET /v1/tasks/{id}` when the pointer or the focus first comes to them. A
     tooltip shows a Skeleton for the agent until that read answers, and
-    "agent not loaded" when it fails. Row 3 is anchored at the card bottom and is one line: the
+    "agent not loaded" when it fails. Row 3 is anchored at the card bottom. It is one line where its
+    parts fit, and two lines on a narrow card where they do not (below): the
     task's token figure, with its cost (rule 31a), (`↑input share ↓output`, including zero, rendered by
     the goal line's own `TokenFigure` at every width; its hover names
     Input and Output and lists one row per workflow step, and it is not a tab
@@ -4848,7 +4849,7 @@ content blocks that are not text.
 - In a browser, a board of 33.9rem with the widest cost, a state badge and
   five steps keeps each figure whole and never scrolls sideways, and a wide
   board draws the cost on the line of the tokens (rules 31a and 39)
-  (`ui/src/features/goals/goal-board.browser.test.tsx::keeps each figure whole at its narrowest width, with the widest cost and badges`,
+  (`ui/src/features/goals/goal-board.browser.test.tsx::keeps each figure whole at its narrowest width, with a cost of %s and badges`,
   `::draws the cost on the line of the tokens where the board has room`).
 - From 33.9rem wide up, the board never scrolls sideways; below that it
   scrolls sideways and cuts no column. It hides whole columns by its own
