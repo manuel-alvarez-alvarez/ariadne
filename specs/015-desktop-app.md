@@ -1799,6 +1799,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       the task form. A host that fails does not stop the pages of the others.
     - A host with an older Ariadne answers one bare list of whole tasks. The
       app reads it as one page with nothing after it.
+    - The row that the app builds from a task event has the fields of the
+      daemon's row, the `agent` of a task with no workflow too.
 58. The goals board merges the goals and tasks of the selected hosts by rule
     57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
@@ -4035,6 +4037,8 @@ content blocks that are not text.
   also once a goal ends while the board is open
   (`::takes the pages of a goal that ends off the Active board, and shows the older goal`,
   `::reads the Active board again when the reader completes a goal, before its event comes`),
+  the row built from an event names the model of a task with no workflow
+  (`ui/src/events/dispatch.test.ts::names the model of a task with no workflow in its row, as the daemon does, and of no other`),
   an event keeps the `live` list right
   (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`,
   `::reads the live lists alone again when a goal is %s, and none while a goal goes on`,
