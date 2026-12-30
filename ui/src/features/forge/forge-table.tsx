@@ -1,6 +1,6 @@
 /**
- * What the rows of the two Forge tables share: the title of an item, its line
- * of facts and the dot of a host. No part of a row is a pill.
+ * What the rows of the two Forge tables share: the title of an item, its link
+ * to the forge, its line of facts and the dot of a host. No part of a row is a pill.
  */
 
 import type { ReactNode } from "react"
@@ -21,29 +21,38 @@ export const FOLDED_ONLY = "@min-[60rem]/table:hidden"
 /** The item cell: the widest, and the one that wraps. */
 export const ITEM_CELL = cn(LINE, "w-full min-w-56 whitespace-normal")
 
-/** The title of an item, on the first line of its row: a link to it in the forge. */
-export function ItemTitle({
+/** The title of an item, on the first line of its row. */
+export function ItemTitle({ children }: { children: ReactNode }) {
+  return (
+    <span data-item-title className="leading-5 font-medium [overflow-wrap:anywhere]">
+      {children}
+    </span>
+  )
+}
+
+/** The link of a row to its item in the forge. */
+export function ForgeLink({
   href,
   name,
+  className,
   children,
 }: {
   href: string
-  /** The link's accessible name, which says more than the title. */
+  /** The link's accessible name, which says more than its text. */
   name: string
+  className?: string
   children: ReactNode
 }) {
   return (
-    <span data-item-title className="leading-5 font-medium [overflow-wrap:anywhere]">
-      <a
-        href={href}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={name}
-        className="underline-offset-3 hover:underline"
-      >
-        {children}
-      </a>
-    </span>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={name}
+      className={cn("underline-offset-3 hover:underline", className)}
+    >
+      {children}
+    </a>
   )
 }
 

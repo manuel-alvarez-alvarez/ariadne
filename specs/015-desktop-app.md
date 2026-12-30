@@ -5673,8 +5673,8 @@ content blocks that are not text.
   `::blocks unsafe link schemes before the webview follows them`,
   `::ignores an internal link`, `::leaves a same-origin Tauri fragment link alone`,
   `::leaves a plain browser's link behavior alone`).
-- Every pull request reference (task card, task facts, session pull request,
-  Forge table and panel) is a `PrLink`: a pull request icon and `#number`, the
+- Every pull request reference outside the Forge table (task card, task facts,
+  session pull request and panel) is a `PrLink`: a pull request icon and `#number`, the
   real URL as its `href`, the repository and full URL on hover, an accessible
   name carrying the number, repository and task or title, truncation inside its
   container, and a `PR` fallback when no number can be read from the URL

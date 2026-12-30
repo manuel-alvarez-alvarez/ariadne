@@ -381,7 +381,7 @@ The screen shows the first page, and loads the next page when the user scrolls n
 A group heading names the forge hostname, muted, and the owner/repository, with the group's count beside it. While the repositories have not answered, the heading shows a Skeleton (015 rule 113).
 A row reads in one order: Request, CI, Forge, Ariadne, Task, Review, Babysit, Updated, then the actions. The actions column has a heading for screen readers alone. The heading groups Forge and Ariadne as "Approval", and Task, Review and Babysit as "Ariadne work".
 No cell shows a pill: a status or a session has no border, no fill and no badge. Each fact is one coloured icon. Each value of one column has a shape of its own, so no value is a colour alone. Each icon has a hint and an accessible name with its fact and its value.
-The Request column shows the state icon, then the title. The title is a link to the request in the forge, and its accessible name names the repository. Under it, one muted line shows the number as plain text and the author. The row shows no branch and no unanswered comment count, and does not repeat the repository of its group heading.
+The Request column shows the state icon, then the title. The title is plain text. Under it, one muted line shows the number and the author. The number is a link to the request in the forge, and its accessible name names the repository. The row shows no branch and no unanswered comment count, and does not repeat the repository of its group heading.
 - State: the open icon in the text colour, or the draft icon in the muted colour. A merged and a closed request each have their own icon.
 - CI: a green check for Passing, a red cross for Failing, an in-progress mark for Running, a muted dash for No checks.
 - Forge, the forge approval: a green check for Approved, a red cross for Changes requested, an in-progress mark for Review required, a muted dash for No decision.
@@ -394,10 +394,10 @@ Each work column shows one icon while its session exists, and nothing without on
 When rows name their host (015 rule 74), each session icon has the dot of its host, and its hint and accessible name give the host. A column then has one icon for each host with a session. The Ariadne column shows the worst result among the hosts, in this order: findings, in progress, unknown, approved, none. A host that holds another commit gives no result.
 Updated shows the update age, right-aligned.
 The actions are in the shared row menu (015 rule 138), named "Actions for #N" followed by the title. It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
-The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title link and a line of facts, no pill, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
+The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title over a line of facts, no pill, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
 A long author login breaks inside its cell, never past it. From 60rem of table up, the wide columns fit with no sideways scroll.
 Below 60rem of table, a row folds. The title takes the full width, with the number, the author and the age under it. One more line shows the six facts in their order, each as a short muted label and its icon, and ends in the actions. A work fact with no session shows nothing. The line wraps where many hosts need more room. The column headings are then for screen readers alone. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and nothing is cut.
-A click on a row, Enter on it, or **Open** in its row menu opens the request's panel (015 rule 138). That includes a click on the empty space of a cell. A click on the title opens only the forge, and a click on a session icon only its session. A click on the Actions button or in its menu or dialogs does not open the panel.
+A click on a row, Enter on it, or **Open** in its row menu opens the request's panel (015 rule 138). That includes a click on the title and on the empty space of a cell. A click on the number opens only the forge, and a click on a session icon only its session. A click on the Actions button or in its menu or dialogs does not open the panel.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request by its repository and number. It shows the held data at once and reads again on `pull_requests_changed` (rule 4b). It shows no age of the data. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
@@ -640,15 +640,15 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull-requests-page.test.tsx::shows no pill around a status or a session`.
 - One icon before the title shows the state, open in the text colour and draft muted:
   `pull-requests-page.test.tsx::shows the state of a request as one icon before its title`.
-- The title links to the forge and opens nothing else. The number and the author stand under it, with no branch and no unanswered count, and a click beside the title opens the panel:
-  `pull-requests-page.test.tsx::links the title to the forge, over a line with the plain number and the author`.
+- The number links to the forge and opens nothing else. The number and the author stand under the title, with no branch and no unanswered count, and a click on the title opens the panel:
+  `pull-requests-page.test.tsx::links only the number to the forge, under a plain title and before the author`.
 - The CI, Forge and Ariadne columns each show one icon for each value, with its own shape, colour and name, and a question icon for an unknown value:
   `pull-requests-page.test.tsx::shows the checks %s as one icon in the CI column`,
   `::shows the forge decision %s as one icon in the Forge column`,
   `::shows the review result %s, asked %s, as one icon in the Ariadne column`.
 - The hint of an icon has the words of its name:
   `pull-requests-page.test.tsx::shows the words of an icon in its hint`.
-- The group heading names the repository and the row does not; the title's link names it:
+- The group heading names the repository and the row does not; the number's link names it:
   `pull-requests-page.test.tsx::names the request's repository in its group heading and not in its row`.
 - In Chromium and WebKit, a wide row lays its columns left to right in that order, each icon on the title's line, at most 64 pixels high, with nothing scrolled:
   `forge-tables.browser.test.tsx::lays a wide request row in one order of columns, each icon on the title's line, and keeps the row short`.

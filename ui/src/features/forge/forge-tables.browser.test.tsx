@@ -483,7 +483,8 @@ it("draws both tables in one type scale, one inset and one title style", async (
   const look = (row: Element) => {
     const [head] = document.querySelectorAll("th")
     const title = row.querySelector("[data-item-title]") as Element
-    const link = title.querySelector("a") as Element
+    // An issue's title is a link, and a request's is plain text: they look the same.
+    const text = title.querySelector("a") ?? title
     const facts = row.querySelector("[data-item-facts]") as Element
     const cell = row.querySelector("td") as Element
     const trigger = row.querySelector("button[aria-haspopup=menu]") as Element
@@ -496,7 +497,7 @@ it("draws both tables in one type scale, one inset and one title style", async (
       cell: [style(cell).fontSize, style(cell).verticalAlign],
       trigger: [style(trigger).width, style(trigger).height, style(trigger).backgroundColor],
       title: [style(title).fontSize, style(title).fontWeight, style(title).lineHeight],
-      link: [style(link).color, style(link).textDecorationLine],
+      text: [style(text).color, style(text).textDecorationLine],
       facts: [style(facts).fontSize, style(facts).color],
       inset: [style(cell).paddingLeft, style(cell).paddingTop],
     }
