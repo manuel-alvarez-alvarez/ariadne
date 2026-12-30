@@ -9,6 +9,7 @@ import type { components, PullRequestCommentDto, TreeEntryDto } from "@/api"
 
 type FileContentsDto = components["schemas"]["FileContentsDto"]
 type ExplanationDto = components["schemas"]["ExplanationDto"]
+type ModelDto = components["schemas"]["ModelDto"]
 
 import { errorResponse, jsonResponse } from "./harness"
 import { pull } from "./pull-request"
@@ -29,10 +30,16 @@ export interface WorktreeStub {
   seen: URL[]
   /** What `GET …/explanation` answers; `404` where there is none. */
   explanation?: ExplanationDto
-  /** What `POST …/explanations` answers: the started explanation, or the daemon's `409` in these words. */
-  start?: ExplanationDto | string
-  /** The path of each `POST …/explanations`. */
-  posted: string[]
+  /**
+   * What `POST …/explanations` answers: the explanation, with `200` for a kept
+   * one and `202` for a running one, or the daemon's `409` in these words. A
+   * promise holds the answer back.
+   */
+  start?: ExplanationDto | string | Promise<ExplanationDto | string>
+  /** The path and the body of each `POST …/explanations`. */
+  posted: { path: string; body: unknown }[]
+  /** What `GET /v1/models` answers, under each host. */
+  models?: ModelDto[]
   /** The id of the request the task opened; none where it opened none. */
   request?: string
   /** The forge comments of the request, or the status its read answers with. */
@@ -99,6 +106,9 @@ export function stubWorktree(
         next_cursor: null,
       })
     }
+    if (stub.models && /^(\/v1\/hosts\/[^/]+)?\/v1\/models$/.test(url.pathname)) {
+      return jsonResponse(stub.models)
+    }
     if (!url.pathname.startsWith(`${prefix}/`)) {
       return otherwise ? otherwise(input as Request) : new Promise(() => {})
     }
@@ -108,10 +118,11 @@ export function stubWorktree(
         : errorResponse(404, "not_found", "the change has no explanation")
     }
     if (url.pathname === `${prefix}/explanations`) {
-      stub.posted.push(url.pathname)
-      return typeof stub.start === "object"
-        ? jsonResponse(stub.start, 202)
-        : errorResponse(409, "conflict", stub.start ?? "no start was stubbed")
+      stub.posted.push({ path: url.pathname, body: await (input as Request).json() })
+      const start = await stub.start
+      return typeof start === "object"
+        ? jsonResponse(start, start.status === "running" ? 202 : 200)
+        : errorResponse(409, "conflict", start ?? "no start was stubbed")
     }
     stub.seen.push(url)
     if (stub.refuse) {

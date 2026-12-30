@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -170,7 +170,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **explainer** — a session of seat `explainer` (044), on a task or on a
      request: `get_diff` and `submit_explanation` (`steps`, each a `title`,
      a `body` and its `anchors` of `path`, `start_line`, `end_line` and
-     `side`). Two tools.
+     `side`). Two tools. Its supplement names both, and `list_skills` never lists its skill
+     (017 rule 10).
 
    `get_diff` takes `stat` and `path` on a task as well.
 5. A call to a tool outside the seat's list is refused by name rather than
@@ -295,6 +296,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   (`tools.rs::the_explainers_tools_read_its_change_and_put_its_steps`), and is
   told to ask nothing
   (`mcp.rs::the_explainer_seat_reads_a_task_or_a_request_and_is_told_to_ask_nothing`).
+  Its supplement names both calls
+  (`defaults.rs::a_supplement_is_picked_by_its_skill_and_its_seat`), and the skill catalog leaves its skill out
+  (`tools.rs::the_skill_catalog_excludes_orchestrator_only_skills`).
 - `list_models` holds only the models an agent can be staffed on, narrowed to
   an `agent_id` on request
   (`tools.rs::the_catalog_an_agent_sees_holds_only_the_models_it_can_be_staffed_on`).

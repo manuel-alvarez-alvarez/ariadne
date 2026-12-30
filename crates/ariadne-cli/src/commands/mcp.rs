@@ -599,8 +599,7 @@ pub(crate) mod tests {
             McpSeat::Agent => "coding",
             McpSeat::PullRequestReviewer => "pr-reviewer",
             McpSeat::PullRequestKeeper => "pr-babysit",
-            // It loads none: the index of a test session stands in for one.
-            McpSeat::Explainer => "coding",
+            McpSeat::Explainer => "explainer",
         }
     }
 
@@ -1301,13 +1300,17 @@ pub(crate) mod tests {
     }
 
     /// The skill a seat loads on every session, named in code: the
-    /// orchestrator's playbook, the review session's `pr-reviewer` (029) and
-    /// the keeper's `pr-babysit` (032). A task agent loads only its staffing.
+    /// orchestrator's playbook, the review session's `pr-reviewer` (029), the
+    /// keeper's `pr-babysit` (032) and the explainer's `explainer` (044). A
+    /// task agent loads only its staffing.
     fn fixed_skill(seat: &McpSeat) -> Option<&'static str> {
-        use ariadne_store::defaults::{ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL};
+        use ariadne_store::defaults::{
+            EXPLAINER_SKILL, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL,
+        };
         match seat {
             McpSeat::Orchestrator => Some(ORCHESTRATION_SKILL),
-            McpSeat::Agent | McpSeat::Explainer => None,
+            McpSeat::Agent => None,
+            McpSeat::Explainer => Some(EXPLAINER_SKILL),
             McpSeat::PullRequestReviewer => Some(PR_REVIEWER_SKILL),
             McpSeat::PullRequestKeeper => Some(PR_BABYSIT_SKILL),
         }

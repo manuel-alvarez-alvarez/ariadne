@@ -238,6 +238,12 @@ impl Store {
                          staff it on no task agent"
                     )));
                 }
+                SkillSeat::Explainer => {
+                    return Err(StoreError::Conflict(format!(
+                        "skill {name} is loaded by Ariadne itself, where a change is explained; \
+                         staff it on no task agent"
+                    )));
+                }
                 SkillSeat::Task => {}
             }
             // `skill_name` carries no foreign key (a terminal goal's agent

@@ -4447,7 +4447,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "The newest explanation of the request's change.",
+        "summary": "The explanation of the request's change that the user asked for last.",
         "operationId": "of_pull_request",
         "parameters": [
           {
@@ -4479,7 +4479,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the request's change: a fresh explainer session\nin the worktree of its reviewer, or of the task that opened it, or in one\ncut at the head of the request.",
+        "summary": "Start an explanation of the request's change: a fresh explainer session\nin the worktree of its reviewer, or of the task that opened it, or in one\ncut at the head of the request, on the model of the body. A kept\nexplanation of the same change, model and effort is answered instead, with\nno session.",
         "operationId": "start_of_pull_request",
         "parameters": [
           {
@@ -4492,8 +4492,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "202": {
+          "200": {
+            "description": "a kept explanation of the same change, model and effort",
             "content": {
               "application/json": {
                 "schema": {
@@ -4502,10 +4513,26 @@
               }
             }
           },
+          "202": {
+            "description": "the explainer started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an empty model, or a model or an effort the host or its agent cannot run"
+          },
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, there is no model, or no worktree can be cut"
+            "description": "one runs already, no worktree can be cut, or the agent does not start"
+          },
+          "422": {
+            "description": "a body with no model"
           },
           "502": {}
         }
@@ -7075,7 +7102,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "The newest explanation of the task's change.",
+        "summary": "The explanation of the task's change that the user asked for last.",
         "operationId": "of_task",
         "parameters": [
           {
@@ -7107,7 +7134,7 @@
         "tags": [
           "explanations"
         ],
-        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the pin\nof the task's first column.",
+        "summary": "Start an explanation of the task's change: a fresh explainer session in\nthe task's worktree, or in one cut at the head of the change, on the model\nof the body. A kept explanation of the same change, model and effort is\nanswered instead, with no session.",
         "operationId": "start_of_task",
         "parameters": [
           {
@@ -7120,8 +7147,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartExplanationRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "202": {
+          "200": {
+            "description": "a kept explanation of the same change, model and effort",
             "content": {
               "application/json": {
                 "schema": {
@@ -7130,10 +7168,26 @@
               }
             }
           },
+          "202": {
+            "description": "the explainer started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an empty model, or a model or an effort the host or its agent cannot run"
+          },
           "403": {},
           "404": {},
           "409": {
-            "description": "one runs already, there is no change or model, its range is not known, or no worktree can be cut"
+            "description": "one runs already, there is no change, its range is not known, no worktree can be cut, or the agent does not start"
+          },
+          "422": {
+            "description": "a body with no model"
           }
         }
       }
@@ -11174,6 +11228,7 @@
           "subject_id",
           "head_sha",
           "session_id",
+          "model",
           "status",
           "steps",
           "created_at"
@@ -11181,6 +11236,13 @@
         "properties": {
           "created_at": {
             "type": "string"
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The effort it ran at, or none for the agent's own."
           },
           "ended_at": {
             "type": [
@@ -11201,6 +11263,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "The model it ran on, `<agent>:<model>`. Empty from a host that keeps\nnone."
           },
           "session_id": {
             "type": "string",
@@ -16224,7 +16290,7 @@
           },
           "seat": {
             "$ref": "#/components/schemas/SkillSeat",
-            "description": "The seat this skill serves. An `orchestrator` skill cannot staff a\ntask agent."
+            "description": "The seat this skill serves. A `task` skill staffs a task agent. Of\nthe others, only `pr-reviewer` does, on the task of a review\noperation."
           },
           "summary": {
             "type": "string",
@@ -16263,11 +16329,12 @@
       },
       "SkillSeat": {
         "type": "string",
-        "description": "Where a skill is used: by the orchestrator, or to staff a task agent.",
+        "description": "Where a skill is used: by the orchestrator, to staff a task agent, or by a\nsession the daemon starts itself.",
         "enum": [
           "orchestrator",
           "task",
-          "pull_request"
+          "pull_request",
+          "explainer"
         ]
       },
       "SkippedAgentDto": {
@@ -16335,6 +16402,28 @@
             "type": "string"
           }
         }
+      },
+      "StartExplanationRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/explanations` and of\n`POST /v1/pull-requests/{id}/explanations`.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The effort to explain at. Absent, or `default`, is the agent's own."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model to explain with, `<agent>:<model>`.",
+            "example": "claude-acp:claude-opus-4-5"
+          }
+        },
+        "additionalProperties": false
       },
       "StepDto": {
         "oneOf": [
@@ -17174,6 +17263,27 @@
           }
         }
       },
+      "TaskRowAgentDto": {
+        "type": "object",
+        "description": "What the one agent of a task with no workflow runs on.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent where the agent runs the model at its own effort."
+          },
+          "model": {
+            "type": "string",
+            "description": "`<agent>:<model>`.",
+            "example": "codex-acp:o3"
+          }
+        }
+      },
       "TaskRowContext": {
         "type": "object",
         "description": "The part of [`TaskExecutionContext`] that a list reads.",
@@ -17218,6 +17328,17 @@
           "updated_at"
         ],
         "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskRowAgentDto",
+                "description": "What the one agent of a task with no workflow runs on. Absent for a\ntask with columns, whose agents only `GET /v1/tasks/{id}` gives."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "branch": {
             "type": "string"
           },
@@ -17271,6 +17392,17 @@
           },
           "id": {
             "type": "string"
+          },
+          "operation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrOperation",
+                "description": "The pull request operation of a review or babysit task\n(`TaskDto.operation`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pr_url": {
             "type": [

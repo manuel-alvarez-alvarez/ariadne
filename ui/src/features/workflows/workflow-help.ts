@@ -34,8 +34,8 @@ const KEYS = ["skills", "ranks", "session", "gate"] as const
 const RANK_VALUES = ["fast", "balanced", "frontier", "flagship", "local"] as const
 const GATE_VALUES = ["committed", "pushed", "merged", "request-merged"] as const
 
-/** Neither staffs a task agent, so a save refuses them in `skills:` (030 rule 3). */
-const FORBIDDEN_SKILLS = new Set(["orchestration", "pr-reviewer"])
+/** None of them staffs a task agent, so a save refuses them in `skills:` (030 rule 3). */
+const FORBIDDEN_SKILLS = new Set(["orchestration", "pr-reviewer", "explainer"])
 
 const KEY_HELP: Record<(typeof KEYS)[number], string> = {
   skills: "Names the skills this column's agent loads, comma-separated, from the skill catalog.",

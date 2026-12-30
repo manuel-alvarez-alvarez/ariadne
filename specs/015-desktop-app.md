@@ -168,7 +168,7 @@ Out: the daemon endpoints themselves (012).
    the column title as the detail, and never the column's own id, a later column, or a column with
    `session:`. After `skills:`, or after a comma in its list, it
    offers the skill catalog's names with each one's summary as the detail,
-   leaving out `orchestration`, `pr-reviewer` and a skill named anywhere else
+   leaving out `orchestration`, `pr-reviewer`, `explainer` and a skill named anywhere else
    on the same line, on either side of the cursor. Hovering a key, or a rank
    or gate value, shows one sentence on what it means, right up to the
    character before the value starts even with no space after the colon;
@@ -194,7 +194,7 @@ Out: the daemon endpoints themselves (012).
    sits inside, in a middle segment`, `::ends a rank completion at the end
    of the token the cursor sits inside, in the last segment`, `::offers the
    gate words after gate:`, `::offers skill names after skills:, with each
-   summary as the detail`, `::never offers orchestration or pr-reviewer`,
+   summary as the detail`, `::never offers orchestration, pr-reviewer or explainer`,
    `::offers skill names after a comma, excluding the one the line already
    names`, `::excludes a skill already named later on the line, inserting
    before it`, `::excludes skills named on both sides, inserting between
@@ -933,7 +933,7 @@ Out: the daemon endpoints themselves (012).
     one.
 31a. A cost shows beside the token figure: on the goal line, the task row,
     the task card, the task and goal panel facts, the session panel facts and
-    the sessions table. It is the `cost_usd` of the `usage` object of the
+    the sessions table. On the goals board it has a column of its own (rule 141). It is the `cost_usd` of the `usage` object of the
     figure (012). `formatCost` (`ui/src/lib/format.ts`) spells the amount as
     the CLI does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the
     units of the token counts from $1000, such as `$1.2k`. Past `$999T` it
@@ -1190,19 +1190,12 @@ Out: the daemon endpoints themselves (012).
     list, and each shown task is one full-width row. Active hides finished
     and cancelled tasks; All, Finished and custom filters show every task in
     each matching goal. Progress counts use all tasks, and show only where all
-    tasks are loaded (rule 57b).
-    A task row shows on one line the facts of the task card: the title, the
-    session attention badge, the state icon, the host label, the step track,
-    the token figure, the PR link and the last activity. The board is one
-    grid and each row takes its columns, so the columns align from row to
-    row. The board has no line of column names. The token column is as wide
-    as the largest token figure, so no board width cuts a figure. Below
-    54rem the cost (rule 31a) is on a second line under the tokens, on the
-    goal line and on the task row, and the line keeps its height. The row has
-    no border and no fill. Pointer hover and keyboard focus give it a soft
-    tint. It is one link to `?task=` with one tab stop, and the PR link is a
-    real anchor outside it with no tab stop. The row ends in the menu button of
-    rule 129, in a column of its own that no board width hides.
+    tasks are loaded (rule 57b). Rule 145 keeps its review and babysit rows out
+    of these counts.
+    Rule 141 states the rows and the columns of the board, rule 142 its
+    widths, rule 143 its `Group` control, rule 144 its `Tree` switch and rule
+    145 its review and babysit rows. The
+    groups and the goal lines below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
     progress a spinner circle, finished a check circle, failed a cross circle,
@@ -1224,41 +1217,26 @@ Out: the daemon endpoints themselves (012).
     `::shows each goal state as its own coloured icon`,
     `ui/src/features/tasks/task-panel.test.tsx::shows the task's state in the pane as a pill with its word`,
     `ui/src/features/goals/goal-panel.test.tsx::shows the goal's state in the pane as a pill with its word`).
-    Each row has a rail segment at its left edge. The segment takes the
-    colour the card's border has, in the card's order of precedence, and
-    the border colour when the card has none. The rows of one goal are
-    adjacent, in a named group (`<goal>: Tasks`), so their segments join into
-    one rail. A gap separates one group from the next. A task with no goal is
-    a group of one row, with its own segment. Each task row names its host
-    by rule 74, in a goal or not, and a goal line names none.
-    From 33.9rem wide up, the board never scrolls sideways. Below 33.9rem it
-    scrolls sideways and cuts no column. It is a CSS container, so its own width
-    decides the columns, and a pinned inspector narrows it like a narrow
-    window. Below 60rem the step names hide, below 54rem the last activity,
-    below 48rem the host, and below 42rem the PR link. A hidden column takes
-    no width. The title, the state, the step dots and the tokens stay at every board width
-    the app draws, and a title that does not fit ends in an ellipsis. The
-    narrowest such board is 33.9rem: the window is at least 900px wide, and a
-    pinned inspector needs a 72rem window and leaves 48rem beside it. The
-    state, the dots and the tokens never shrink below their content: the
-    state column takes its badges' width, the token column its widest
-    figure, and the step column the widest dots of any workflow on the
-    board, folded where that workflow folds, above the column's own
-    maximum where needed. Only the current step's name and
-    the title give up width.
+    The rows of one goal are adjacent, in a named group (`<goal>: Tasks`). A gap
+    separates one group from the next. A task with no goal is a group of one
+    row, but for a review or babysit that stands under its original task (rule
+    145). Each task row names its host by rule 74, in a goal or not, and a goal
+    line names none.
     The groups sort in three bands: the groups that need the user, then the
     live groups, then the finished or cancelled groups. A goal needs the user
     when its orchestrator or one of its agents has an attention flag, or one
-    of its tasks failed or stalled. In a band, the group with the newest
+    of its tasks failed. A stalled task alone lifts neither its goal nor
+    itself in this order, because Ariadne still tries to recover it (009);
+    `State` and `None` do count it (rule 143). In a band, the group with the newest
     `updated_at` is first. A task with no goal sorts by its own state and its
-    own `updated_at`, by the same rule.
+    own `updated_at`, by the same rule. A review or babysit under its original
+    task has no place of its own in this order (rule 145).
     Each goal has one goal line above its rows, visible at rest, with no
     hover and no focus. The line has no background, no border and no dashed
     line, and the board draws no frame around the rows of a goal. The goal
     line is: a fold chevron, the title as a link to `?goal=`, the status,
-    `done/total`, the orchestrator attention badge,
-    and the goal's token figure in the token column, directly above the
-    token figures of its rows. The keyboard reaches the chevron and the
+    `done/total`, the orchestrator attention badge, and the tokens and the
+    cost of the goal in their columns (rule 141). The keyboard reaches the chevron and the
     link. The title's tooltip gives the full title, each repository as
     `path [base_branch]`, the created time, and the progress as done against
     failed and stalled. The line has no progress bar and no repository
@@ -1288,7 +1266,7 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/attention-blocks.test.tsx::marks each attention block with a left border in the warn colour`).
     The blocks come only from `GET /v1/attention`, also during an
     incomplete read, and follow its query with no new polling and no new
-    stream. The blocks keep the columns and width rules above, and each link
+    stream. The blocks keep the columns and the widths of rules 141 and 142, and each link
     and button of a block takes a tab stop.
     A task card is three contained rows, for every status, in the goal
     panel. Finished cards have green borders, cancelled cards gray borders,
@@ -1311,7 +1289,7 @@ Out: the daemon endpoints themselves (012).
     the current one behind an ellipsis. Each circle's tooltip names the step,
     its description, and its agent's model, effort and skills, with a link to
     the agent's session, or says "none staffed". The agents are not on the
-    short row (012): the card and the board row read the whole task from
+    short row (012), but for the one agent of a task with no workflow: the card and the board row read the whole task from
     `GET /v1/tasks/{id}` when the pointer or the focus first comes to them. A
     tooltip shows a Skeleton for the agent until that read answers, and
     "agent not loaded" when it fails. Row 3 is anchored at the card bottom. It is one line where its
@@ -1799,9 +1777,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       the task form. A host that fails does not stop the pages of the others.
     - A host with an older Ariadne answers one bare list of whole tasks. The
       app reads it as one page with nothing after it.
+    - The row that the app builds from a task event has the fields of the
+      daemon's row, the `agent` of a task with no workflow too.
 58. The goals board merges the goals and tasks of the selected hosts by rule
     57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
-    have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
+    have not loaded yet, says "Tasks are not loaded" and never "No tasks", on
+    the line of a folded goal too, and shows no finished count. Under `State`
+    and `None` (rule 143), a board with no task to show says the same while the
+    read of a host failed or is pending. The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
     goal lives on one host. The goal dialog has no host select: its model
     picker (rule 14) has the host column while a named host is listed, and
@@ -2221,7 +2204,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     room, and the description holds the full name. The label follows
     `task_updated` through the goal task list without a reload.
 84. The goals board shows each task whose `goal_id` is null, from every host
-    the board reads, as a group of one row (rule 39). The "Active" toggle and
+    the board reads, under `Goal` (rule 143) as a group of one row (rule 39). A
+    review or babysit with a shown original task is the exception: it stands in
+    the group of that task (rule 145). The "Active" toggle and
     the title search narrow these rows as they narrow the goals. A board with
     no goal and no task shows the empty state alone, with its "New goal"
     action. A `task_created` or `task_updated` event adds or moves a row, also
@@ -3581,7 +3566,7 @@ content blocks that are not text.
        editor. A deleted file opens its diff. An unchanged file opens its
        contents from `GET …/files?path=`, highlighted by its extension with
        `CodeBlock` and `languageForPath`. A binary or a truncated file says
-       so and shows no text. The toolbar has Wrap and Expand, and no Raw
+       so and shows no text. The toolbar has Wrap and Expand, each an icon with its name, and no Raw
        toggle: the browser never reads the whole diff. Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
        picked. The dialog has the size of the expanded console, whatever the
@@ -3636,14 +3621,29 @@ content blocks that are not text.
        `tasks.diff`, and the same under `pullRequests`, each under the
        detail key.
 133. Explanations (044). The worktree browser of rule 132 explains its change.
-     - The toolbar has an Explain action on both subjects. It posts to
+     - The toolbar has one control for the explanation, on both subjects. A
+       Skeleton stands in for it until the explanation is read.
+     - With no explanation, the control reads "Explain". A click opens a
+       popover with the model picker of rule 14 over the models of the panel's
+       host. **Start explanation** posts `{model, effort}` to
        `POST /v1/tasks/{id}/explanations` or
-       `POST /v1/pull-requests/{id}/explanations` on the panel's host. A
-       Skeleton stands in for it until the explanation is read. A refused start
-       shows the daemon's sentence.
-     - While an explanation runs, the action is disabled. A notice under the
-       toolbar says that the change is being explained, and links the panel of
-       the explainer's session.
+       `POST /v1/pull-requests/{id}/explanations` on that host. With no model
+       it is disabled. A refused start shows the daemon's sentence in the
+       popover and keeps the pick, also where the explanation showed as
+       running before the daemon refused it.
+     - The app keeps the model and the effort of the last start that the
+       daemon took, across restarts, also where the reader left the panel
+       before the answer. The picker opens on them, for each
+       subject. The first use has no pick.
+     - While an explanation runs, the control says so and links the panel of
+       the explainer's session. No notice shows, and no second start.
+     - With a `done` explanation of the head on show, the control has the
+       accent fill. It shows the count of the steps, then "Step 2 of 7", with
+       Previous and Next. A click on it opens a popover with the model, the
+       effort and the short head. The popover lists each step with its number,
+       its title and the file of its first anchor, and marks the current one. A
+       pick goes to that step as Next does, and closes the popover. **Explain
+       with another model** opens the picker in its place.
      - The browser reads `GET …/explanation` under `tasks.explanation` or
        `pullRequests.explanation`, under the subject's detail key. A `404`
        means no explanation, and no notice shows. `explanation_updated` writes
@@ -3651,22 +3651,33 @@ content blocks that are not text.
        is started again instead. A failed read shows its error with a retry.
      - No pane holds the steps. Each step of a `done` explanation is a card
        above the first line of each of its anchors, in the diff of that file.
-       The card has the title, and the body through `Markdown`. An anchor on a
+       The card has an accent edge. Its title row has a lamp, the title and the
+       number of the step, as "2/7". The body goes through `Markdown`. An anchor on a
        line that the diff does not show, or in a file with no diff, shows its
        card above the file, one for each step. A step with no anchor in the
-       tree shows above the file on show while the step bar is on it.
-     - A step bar in the toolbar shows the position, as "Step 2 of 7", or the
-       count of the steps before the first. Previous and Next open the file of
-       the first anchor of the step, mark its lines and scroll to its card.
-       They stop at each end.
+       tree shows above the file on show while the control is on it.
+     - Previous and Next open the file of the first anchor of the step, mark
+       its lines and scroll to its card. They stop at each end.
+     - Each file of the tree that holds an anchor of a step has a lamp, whose
+       accessible name gives the steps, as "Explained in step 2, 3".
      - An anchor or a reference that names the old path of a renamed file opens
        the renamed file.
      - An inline `path:line` or `path:first-last` in a body opens that file at
        those lines, where the path is in the tree. Other text stays text.
-     - A `failed` explanation shows its reason and offers Explain again.
+     - A `failed` explanation shows its reason in a notice under the toolbar,
+       with Explain again. That opens the picker of the control.
      - Where `head_sha` is not the head that the tree answers, the notice says
-       that the change moved, and offers Explain again. A running explanation
-       offers no second start.
+       that the change moved, and offers Explain again the same way. The
+       control then has a dashed edge, no fill, and an icon named "Outdated".
+       Its steps stay to read. A `failed` explanation of another head shows
+       both: its reason in the notice, and the outdated control.
+     - The explanation adds no pane and no row to the browser. The width of the
+       browser alone sets the height of the toolbar: one row from 28rem, and
+       two rows under that. Each state of the control has that height, and so
+       has a change with no explanation, in the panel down to its narrowest
+       width of 24rem and in the expanded view. The count of the files is cut
+       short where the control needs its room. A notice row shows
+       only for a failed, an outdated or an unreadable explanation.
 
 134. The AI Gateways models table reads the default decision model from
      `local` when the screen opens (042, rule 28). Each row opens its detail
@@ -3801,8 +3812,255 @@ content blocks that are not text.
     fails or it is cancelled. Each query passes its abort signal to its slow
     read, so a cancelled read that waits leaves the queue and is never sent.
     A fast read never waits. The duration of rule 6 includes the wait.
+141. The rows and the columns of the goals board. The list is a dense table
+     under the "Tasks" heading. One line names its columns: Task, Workflow,
+     Tokens, Cost, Updated and PR. A Host column stands after Task while a row
+     names its host (rules 57a and 74), and a Goal column directly after Task
+     where rule 143 says so. The line and the heading stay at the
+     top while the rows scroll.
+     - A task row is one line, 28 CSS pixels high. It has no border and no
+       fill, and pointer hover and keyboard focus give it a soft tint.
+     - Task: the state icon of rule 39 starts the row. The title follows it,
+       then the session attention badge, which is its dot where the cell has
+       little room, then the dependency mark of rule 144.
+     - Workflow: a mini pipeline, with one mark for each step of the workflow
+       and a line between each two marks, then the name of the current step. A
+       review or babysit row names its operation there instead (rule 145). A
+       done step is a check, the current step a filled mark, and a later step
+       a ring. No mark folds away. Rule 142 says up to how many steps each
+       mark keeps this form and its tooltip. The tooltip of a mark gives the step, its
+       description, and the model, effort, skills and session link of its
+       agent, or says "none staffed" (rule 39). A task with no workflow shows
+       the model of its one agent (012) in place of the marks. The row of a
+       daemon older than that field names no model until the whole task is
+       read, which the pointer or the focus on the row starts.
+     - Tokens: one figure, the input tokens plus the output tokens of the
+       task's `usage`. Its tooltip gives the input, the cached share, the
+       output, the cost, and one line for each step: what its agent spent,
+       "shares <title>" for a shared column, or "not started".
+     - Cost: the cost of rule 31a, at the right of its column. A dash stands
+       for an empty cost.
+     - Updated: the last activity of rule 39, as a short age such as "12m".
+     - PR: `#number` as a link that opens the request.
+     - The goal line has the daemon's own token total and cost of the goal in
+       the Tokens and Cost columns. The app adds up no usage of tasks, goals
+       or sessions, and so shows no total of the whole board.
+     - A row is one link to `?task=` with one tab stop. The goal link, the PR
+       link, the menu button of rule 129 and the mark of rule 145 are outside
+       that link and take no tab stop.
+142. The widths of the goals board. The board is one grid, and each line takes
+     its columns, so the columns align from line to line. From 33.9rem wide up,
+     the board never scrolls sideways. Below 33.9rem it scrolls sideways and
+     cuts no column more. It is a CSS container, so its own width decides the
+     columns, and a pinned inspector narrows it like a narrow window.
+     - Below 60rem the name of the current step hides, but not the operation
+       name of rule 145. Below 54rem the Goal
+       column hides, below 50rem Host, below 46rem Updated, and below 40rem PR. A hidden column
+       hides whole, with its name, and takes no width.
+     - The title, the state icon, the pipeline marks, the tokens and the cost
+       show at each board width, and so does the menu button. The marks, the
+       figures and the names of the shown columns are never cut. The title
+       gives up its width first, and ends in an ellipsis. Its column keeps
+       11rem, or 15rem with the `Tree` of rule 144 on.
+     - The marks of a workflow keep their full size where they fit. The marks
+       of a long one are smaller, and stand on two or more lines in the row's
+       28px. These run from left to right and back in turn, so a line still
+       joins each two steps that follow each other. The marks of one workflow
+       have one size.
+     - The form and the tooltip of each mark (rule 141) hold for a workflow of
+       up to 200 steps. Up to there, no mark touches another, and each is whole in its cell,
+       at least 3px wide, and takes the pointer. The daemon sets no limit of
+       steps. A longer workflow still has one mark for each step, but its marks
+       can be too small for their form and their tooltips, by decision: 28px
+       of height has no room for more. The task panel shows its steps in full.
+     - The narrowest board the app draws is 33.9rem: the window is at least
+       900px wide, and a pinned inspector needs a 72rem window and leaves
+       48rem beside it.
+143. The `Group` control of the goals board stands in the "Tasks" heading
+     line. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
+     form shows the same tasks: those that the status filter, the title search
+     and the host selection leave, the tasks of folded goals and sections
+     included in the count.
+     - `Goal` is the list of rule 39: the goal lines, the folds and the order
+       of the groups.
+     - `None` is one flat list with no goal line. It sorts the tasks in three
+       bands: the tasks that need the user, then the live tasks, then the
+       finished and cancelled ones. In a band, the task with the newest
+       activity (the Updated cell of rule 141) is first.
+     - `State` has four sections, in this order: `Needs you`, `Working`,
+       `Waiting` and `Done`. `Needs you` holds each task with a session
+       attention flag, each failed task and each stalled task, and these are
+       the tasks that need the user under `None` too. `Working` holds the
+       other tasks in progress, `Waiting` the pending and ready ones, and
+       `Done` the finished and cancelled ones. The task with the newest
+       activity is first in its section.
+     - Under `State` and `None`, rule 145 moves a review or babysit row from
+       this order to directly under its original task.
+     - A section line has a fold chevron, the name and the number of its
+       tasks, "N loaded" while a host has more pages (rule 57b). A section
+       with no task does not show. `Done` starts folded.
+     - Under `State` and `None`, the Goal column shows the title of the task's
+       goal as a link to `?goal=`. It is empty for a task with no goal. No
+       goal line shows, so an attention item of a goal alone has no block
+       there; the attention strip still lists it (rule 59).
+     - The attention blocks of a task show below its row in each form, but
+       not in a folded goal or section.
+     - With no task to show, `State` and `None` have one muted line that says
+       so.
+     - The form and each fold are kept in `localStorage`, across a restart.
+144. The `Tree` switch of the goals board stands after `Group` in the "Tasks"
+     heading line. It is off at first, and is kept in `localStorage`, across a
+     restart.
+     - With the switch on, a task stands under a task that it depends on,
+       where the two are in the same group of rule 143: one goal, one section,
+       or the whole flat list. The other tasks keep the order of their group.
+     - A task with more than one dependency in its group stands under the
+       lowest of them in the drawn list, so it is below each of them.
+     - Lines join the two rows: from under the state icon of the upper row to
+       the state icon of the lower one, past the attention blocks between
+       them. The lower row is indented by one level, 1rem. The indent grows
+       for four levels at most, and a deeper task stands at the fourth. Rule
+       145 has the one exception. There
+       the two icons are in one column, so a straight line joins a task to its
+       dependency when that is the row directly above. When other rows stand
+       between them, no line is drawn, and the task's mark counts that
+       dependency too.
+     - A task has a dependency mark: a link icon and the number of its
+       dependencies that the tree does not draw as its parent. With the switch
+       off, that is each dependency. A task with none left has no mark. The
+       mark also counts a dependency that is hidden, folded or not loaded.
+     - The tooltip of the mark names each counted task by its title. The title
+       of a task that is not loaded is read when the tooltip opens. The row's
+       hidden description gives the parent and the counted tasks too. The mark
+       takes no tab stop.
+
+145. A review or babysit row of the goals board stands under its original
+     task. Such a row is a task with an `operation` (012). Its original task is
+     the shown task with the same `pr_url` and no `operation`.
+     - The app pairs the two through `pr_url` only. An id is unique on one host.
+     - Where two shown tasks have that `pr_url`, the row takes its own host's
+       task. Else it takes the first one.
+     - Under `Goal` and `None` (rule 143), the row shows directly under its
+       original task, in the group of that task. It folds with that group.
+     - Under `State`, it does so where the two are in the same section. Else it
+       stays in its own section, at the place of its activity.
+     - A row apart from its original task has a mark at the end of the Task
+       cell. The mark is a link to the panel of that task. Its tooltip and its
+       accessible name name the task. It takes no tab stop.
+     - A review and a babysit of one request both show, the review first.
+     - With `Tree` (rule 144) on or off, a tree line joins the row to its
+       original task. The row is indented one level, also past the fourth level
+       of rule 144.
+     - With `Tree` on, these rows show before the tasks that depend on the
+       original task.
+     - A row with no shown original task keeps the place of rule 143. A row
+       whose original task the status filter hides is one of these.
+     - The progress count of a goal does not count these rows under its tasks.
+     - A row under a task of a goal can need the user (rule 39). The goal then
+       sorts as a goal that needs the user. The same applies to the group of a
+       task with no goal.
+     - The hidden description of the row gives "Original task <title>".
+     - The Workflow cell names the operation, `Review` or `Babysit`, at each
+       board width and in each task status. Rules 141 and 142 show a step name
+       instead, only for a current step on a wide board.
+     - Each row shows one time in the list: under its original task, or at its
+       own place, and never at both.
 
 ## Acceptance criteria
+
+- Rule 145, in `ui/src/features/goals/goal-board-pairs.test.tsx`:
+  `shows the review, then the babysit, directly under their original task in its goal, with Tree %s`,
+  `shows them directly under their original task in the flat list, with Tree %s`,
+  `shows them under their original task where the two are in one section of State, with Tree %s`,
+  `leaves a row in its own section of State, with a mark that links to its original task, with Tree %s`,
+  `keeps the place of a row that has no shown original task`,
+  `keeps the place of a row whose original task the board hides`,
+  `does not count a review or babysit row in the progress of its original task's goal`,
+  `names the operation in the Workflow cell of a %s review or babysit`,
+  `sorts a goal first when a review under one of its tasks needs the user`,
+  `shows each task in one row under %s, with Tree %s` and
+  `puts the row that it builds from a task event under its original task`;
+  the pairs, in `ui/src/features/goals/pairs.test.ts`:
+  `takes the original task that the row's own host lists, else the first of the request` and
+  `pairs no row without a pull request`;
+  the order and the levels, in `ui/src/features/goals/task-tree.test.ts`:
+  `puts a review and a babysit under their original task, the review first, before its dependents` and
+  `indents a review one level under an original task at the deepest level, and joins past it`;
+  the indent, the lines, the mark and the cell in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `indents a review and a babysit one level under their original task, with lines, with Tree %s under %s at %srem, past the blocks of %s`,
+  `keeps the mark of an original task in the Task column, over a link of its own, at %srem` and
+  `indents a review one level past the fourth, under an original task that stands there`.
+
+- Rule 144, in `ui/src/features/goals/goal-board-tree.test.tsx`:
+  `draws no tree until the switch is on, and counts every dependency of a task`,
+  `puts a task under the lowest of its dependencies, and counts only the others`,
+  `names each counted task in the tooltip of the mark`,
+  `reads the title of a dependency that is not loaded when the tooltip opens`,
+  `counts a dependency that the board hides, and draws no line to it`,
+  `joins only tasks of the same group`,
+  `counts the dependency of a task that no line can join to it at the deepest level` and
+  `keeps the switch on after a restart`;
+  the order, in `ui/src/features/goals/task-tree.test.ts`:
+  `puts a task under its dependency, and keeps the order of the list among the rest`,
+  `puts a task with two dependencies under the lower one of the list`,
+  `takes the lowest of the drawn list, so a task is below each of its dependencies`,
+  `leaves a dependency of a different group out`,
+  `indents four levels at most`,
+  `joins a task past the fourth level to the row directly above it, and to no other`,
+  `draws each task once in a list with a cycle` and
+  `carries the line of a level past the rows that stand between two of its tasks`;
+  the lines in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `joins a task to the one it stands under with lines, past the blocks of %s` and
+  `indents four levels at most, and keeps each row whole on the narrowest board`.
+
+- Rule 143, in `ui/src/features/goals/goal-board-group.test.tsx`:
+  `groups by goal at first, and offers Goal, State and None`,
+  `shows the same tasks as one flat list under None, in three bands, each by newest activity`,
+  `sorts by the activity of a task's session where that is newer than the task`,
+  `shows four sections under State, each with its name, its count and its tasks by newest activity`,
+  `shows no section that has no task`,
+  `links each task to its goal in a Goal column under State and None, outside the row's link`,
+  `gives the same tasks in each form of Group under %s`,
+  `gives the same tasks in each form of Group under a picked host`,
+  `shows the attention blocks of a task below its row in each form of Group`,
+  `keeps the form of Group and the fold of a section after a restart`,
+  `keeps the fold of a goal after a restart`,
+  `says what is loaded and loads the next page under %s` (rule 57b),
+  `calls no partial page empty under %s` (rule 57b),
+  `says that tasks are not loaded, and not that there are none, while a host is unread under %s` (rule 58),
+  `says that tasks are not loaded while their first read is pending, under %s` (rule 58),
+  `says on the line of a folded goal that its tasks are not loaded, with no count` (rule 58),
+  `shows a far task with no goal once, and not its worker's copy, under %s` (rule 84),
+  `names no host on a far task under a picked host, under %s` (rule 74) and
+  `says that there is no task under State and None on a board of goals alone`;
+  the column in a browser:
+  `ui/src/features/goals/goal-board.browser.test.tsx::shows the goal of each row in its column, with %s and %srem: %s`.
+
+- Rule 141, in `ui/src/features/goals/goal-board.test.tsx`:
+  `names its columns in one line over the rows, and the host only where a row names one`,
+  `makes a row one link to the task panel with one tab stop, its pull request and its menu outside the link`,
+  `draws a row with no border and no fill, and tints it under the pointer and the focus`,
+  `draws the workflow as one mark for each step, joined by lines, then the name of the current step`,
+  `gives a mark for each step of a workflow of nine, with none folded`,
+  `says in the tooltip of a mark what the step is and who works it, with a link to the session`,
+  `names the model of a task with no workflow in the Workflow cell`,
+  `names the model from the whole task, once read, where the row of an older daemon has none`,
+  `shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`,
+  `gives the halves, the cached share, the cost and one line for each step in the tooltip of the tokens`,
+  `shows the last activity as a short age, and the request as a link that opens it` and
+  `shows the daemon's own token total and cost of a goal on its line, and adds up none`.
+- Rules 141 and 142 in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `keeps a row on one line of 28 px, with nothing cut or scrolled, at %srem`,
+  `keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s`,
+  `shows the name of the current step from 60rem wide up: %srem, %s`,
+  `keeps the longest spelling of a cost whole on the narrowest board`,
+  `scrolls sideways below 33.9rem, and cuts no column more`,
+  `starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns`,
+  `joins the marks of a pipeline with a line, and keeps all nine of a long workflow` and
+  `keeps the heading and the names of the columns at the top while the rows scroll under them`.
 
 - Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
   `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
@@ -3874,11 +4132,25 @@ content blocks that are not text.
   `::can clear a stored default when its model stops being a decision model`,
   and `::updates the matching gateway row when decision_model_updated arrives`.
 
-- Rule 133, the action and the running state:
-  `ui/src/features/tasks/walkthrough.test.tsx::starts an explanation of a task, then holds the action and links the explainer`,
-  `::starts an explanation of a pull request under its own route`,
-  `::shows the daemon's sentence when a start answers 409`,
-  `::shows a skeleton in place of the action until the explanation is read`.
+- Rule 133, the start and the running state:
+  `ui/src/features/tasks/walkthrough.test.tsx::starts no explanation of a task until a model is picked, then shows it running`,
+  `::opens the picker on the model and the effort of the last start`,
+  `::remembers a start whose answer comes after the reader left the panel`,
+  `::offers the models of the host of the panel`,
+  `::shows the daemon's sentence when a start answers 409, and keeps the pick`,
+  `::keeps the pick of a start refused $order`,
+  `::shows a skeleton in place of the action until the explanation is read`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the picker open from Explain again until a model is picked in it`.
+- Rule 133, the control of a `done` explanation:
+  `ui/src/features/tasks/walkthrough.test.tsx::fills the control of an explanation of the head on show with the accent`,
+  `::lists what the explanation ran on and its steps, and goes to the one picked`,
+  `::explains with another model from the list of the steps`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.
+- Rule 133, no row and no pane:
+  `ui/src/features/tasks/worktree-browser-toolbar.browser.test.tsx::gives $state explanation no row and no pane at any width, with files $files and expanded $expanded`.
+- Rule 133, the lamps:
+  `ui/src/features/tasks/walkthrough.test.tsx::marks each file of the tree that a step is about`,
+  `::numbers each card of a step, with a lamp and an accent edge`.
 - Rule 133, the read and the event:
   `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
   `::shows neither a notice nor a step bar for a change with no explanation`,
@@ -3899,8 +4171,9 @@ content blocks that are not text.
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the card of each step to the top of the box that scrolls`,
   `ui/src/features/tasks/walkthrough.test.tsx::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
 - Rule 133, the failed and the stale states:
-  `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and explains again`,
-  `::says the change moved where the head is not the one explained, and explains again`.
+  `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and opens the picker to explain again`,
+  `::says the change moved where the head is not the one explained, and marks the control`,
+  `::marks the control of a failed explanation of an earlier head, and keeps its reason`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
@@ -4000,7 +4273,8 @@ content blocks that are not text.
 - A goal task list follows a `task_updated` change to its host and reachability
   without a reload (`ui/src/features/tasks/task-card.test.tsx::updates the goal task host label from task_updated without a reload`).
 
-- Each goal-less task is a group of one row, in no goal's group
+- Each goal-less task is a group of one row, in no goal's group, but for a
+  review or babysit of rule 145
   (`ui/src/features/goals/goal-board.test.tsx::draws each goal-less task as a group of one row, in no goal's group`).
 - A goal-less task's row names its host by rule 74, as a goal's task row does, `local`
   included. Where the rows name no host, the row names none for a task that runs on its own host
@@ -4009,8 +4283,8 @@ content blocks that are not text.
 - Each task row of a goal names its host by rule 74, `local` included, and
   the goal line names no host
   (`ui/src/features/goals/goal-board.test.tsx::names the host in each task row of a goal, and none on the goal line`).
-- A goal-less task's row names the host that lists it, not the task's own `local`
-  (`ui/src/features/goals/goal-board.test.tsx::names the host that lists a goal-less task, not the task's own host`).
+- A goal-less task's row names the host the task runs on, by its daemon id (rule 57a), not the host that lists it
+  (`ui/src/features/goals/goal-board.test.tsx::names the host that holds the daemon id of a goal-less task, not the host that lists it`).
 - A far goal-less task that its source and its worker both list is on the board once
   (`ui/src/features/goals/goal-board.test.tsx::shows a far goal-less task once, though its source and its worker both list it`).
 - A `task_created` event adds a goal-less task's row, and a `task_updated` event moves a row into its goal
@@ -4035,6 +4309,8 @@ content blocks that are not text.
   also once a goal ends while the board is open
   (`::takes the pages of a goal that ends off the Active board, and shows the older goal`,
   `::reads the Active board again when the reader completes a goal, before its event comes`),
+  the row built from an event names the model of a task with no workflow
+  (`ui/src/events/dispatch.test.ts::names the model of a task with no workflow in its row, as the daemon does, and of no other`),
   an event keeps the `live` list right
   (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`,
   `::reads the live lists alone again when a goal is %s, and none while a goal goes on`,
@@ -4454,7 +4730,8 @@ content blocks that are not text.
   — the rule of 017 read from the client side.
 - The orchestrator's own playbook is marked beside the built-in mark
   (`ui/src/features/skills/skill-editor.test.tsx::marks the orchestrator's own
-  playbook as not a task staffing choice`).
+  playbook as not a task staffing choice`), and so is `explainer`
+  (`::marks the skill of the explanations as not a task staffing choice`).
 - The skill editor's draft is never overwritten out from under a typing user:
   it follows the selected skill's document only while the draft still reads
   exactly what it was last set from, and holds its ground once it does not —
@@ -4820,15 +5097,6 @@ content blocks that are not text.
   `::hides terminal tasks under Active while preserving progress`).
 - The board has no frame, and its Tasks heading shows the count as a badge
   (`ui/src/features/goals/goal-board.test.tsx::draws the board with no frame, and the count as a badge beside the Tasks heading`).
-- The board has no line of column names
-  (`ui/src/features/goals/goal-board.test.tsx::draws each task as one row of one list, the rows of a goal in its group, and counts them`).
-- A task row is one link to the task panel with one tab stop, its PR link
-  outside the link
-  (`ui/src/features/goals/goal-board.test.tsx::makes a row one link to the task panel with one tab stop, its pull request outside the link`).
-- A task row has no border and no fill, hover and keyboard focus tint it,
-  and its rail segment takes the card's border colour, a goal-less task's
-  too
-  (`ui/src/features/goals/goal-board.test.tsx::draws a row with no border and no fill, its rail segment in the status colour`).
 - An attention item is a block below the task row or goal line it names:
   below each task it names or whose session it names, one below each of many
   tasks, below the goal line for the goal or a session with no task, below the
@@ -4851,9 +5119,6 @@ content blocks that are not text.
 - The blocks read only the shared list, also while its read is incomplete
   (`ui/src/features/goals/attention-blocks.test.tsx::shows blocks from the shared list while the read is incomplete`;
   `ui/src/features/goals/attention-incomplete.test.tsx::retains known items and their board badges while reporting an incomplete read`).
-- The token figures share one column sized to the largest figure, the
-  goal's total directly above its rows', and no cell cuts a figure
-  (`ui/src/features/goals/goal-board.test.tsx::puts the token figures in one column, the goal's total over its rows', never cut`).
 - A cost shows beside each token figure, an estimate has its mark and its
   words, and an empty cost shows nothing (rule 31a)
   (`ui/src/lib/format.test.ts::spells %s the way the CLI spells it`,
@@ -4863,7 +5128,7 @@ content blocks that are not text.
   `::marks an estimate, and says it in the name and in the hint`,
   `::says no estimate in the hint of a cost that is not one`,
   `::shows no figure, no zero and no hint line for an empty cost`;
-  `ui/src/features/goals/goal-board.test.tsx::shows the cost beside the tokens of the goal line and of its task row, with no figure for an empty one`;
+  `ui/src/features/goals/goal-board.test.tsx::shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`;
   `ui/src/features/tasks/task-card.test.tsx::shows the cost beside the tokens of a card, and says it to the link's description`,
   `::shows no cost figure on a card whose cost is empty`;
   `ui/src/features/sessions/sessions-page.test.tsx::shows the cost beside the tokens of a session, and no figure for an empty one`;
@@ -4873,30 +5138,14 @@ content blocks that are not text.
   one line (rules 31a and 39)
   (`ui/src/features/tasks/task-card.browser.test.tsx::keeps the whole figure and cost of a %s card`,
   `::draws the cost on the line of the tokens where the card has room`).
-- In a browser, a board of 33.9rem with the widest cost, a state badge and
-  five steps keeps each figure whole and never scrolls sideways, and a wide
-  board draws the cost on the line of the tokens (rules 31a and 39)
-  (`ui/src/features/goals/goal-board.browser.test.tsx::keeps each figure whole at its narrowest width, with a cost of %s and badges`,
-  `::draws the cost on the line of the tokens where the board has room`).
-- From 33.9rem wide up, the board never scrolls sideways; below that it
-  scrolls sideways and cuts no column. It hides whole columns by its own
-  container width: step names, then last activity, host and PR link, all
-  four at a pinned inspector's width; the title, state, step dots and tokens
-  stay, and the title ends in an ellipsis
-  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`).
-- The state, the step dots and the tokens never shrink below their content,
-  the step column's floor being the widest dots of any workflow, folded or
-  not; only the title gives up its width
-  (`ui/src/features/goals/goal-board.test.tsx::keeps the state, the step dots and the tokens whole: only the title gives up its width`,
-  `::sizes the dots floor to the widest track when a folded workflow is the longest`,
-  `::sizes the dots floor to an unfolded workflow of five steps`).
 - The groups sort by band, newest change first, goal-less tasks by the same
   rule
-  (`ui/src/features/goals/goal-board.test.tsx::sorts the groups: what needs the user, then live, then finished, newest change first`).
+  (`ui/src/features/goals/goal-board.test.tsx::sorts the groups: what needs the user, then live, then finished, newest change first`;
+  `::lifts a goal with a failed task, and leaves one with a stalled task in its place`).
 - Finished, cancelled and failed cards use their status borders
   (`ui/src/features/tasks/task-card.test.tsx::outlines a %s task with its status color`).
 - A goal line is one line of chevron, title link, status, `done/total`,
-  orchestrator badge and tokens over the rows of its goal, shown at rest,
+  orchestrator badge, tokens and cost over the rows of its goal, shown at rest,
   with no background, border or frame; a folded goal is the goal line with
   its summary; a goal with no shown task is the goal line and one muted
   state line, and unfolding to it leaves the keyboard on the chevron

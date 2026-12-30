@@ -28,6 +28,14 @@ export function describedSteps(
   )
 }
 
+/**
+ * The one agent of a task with no workflow, whose step is empty. The list row
+ * of a daemon older than the row's `agent` field has none; the whole task has.
+ */
+export function soloAgent(task: TaskRowDto, whole: TaskDto | undefined): TaskRowDto["agent"] {
+  return task.agent ?? whole?.agents.find((agent) => !agent.step)
+}
+
 /** The column an id names on the goal, if the goal has it. */
 export function findStep<S extends Pick<WorkflowStepDto, "id">>(
   steps: readonly S[] | undefined,

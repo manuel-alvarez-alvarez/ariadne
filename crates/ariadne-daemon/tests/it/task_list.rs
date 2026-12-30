@@ -30,6 +30,8 @@ struct Filled {
     stacked: Task,
     cancelled: Task,
     standalone: Task,
+    /// No goal and no workflow: one agent, on a model at an effort.
+    plain: Task,
     reviewing: ariadne_store::PrOperationOwner,
     /// A task another host runs, known here by the worker's last answer.
     far: String,
@@ -134,6 +136,14 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
         .await
         .unwrap();
 
+    let mut agent = staffing("", &[]);
+    agent.pin.effort = Some("high".into());
+    let plain = h
+        .store
+        .create_standalone_task(&repo.id, "plain", "do things", None, vec![agent])
+        .await
+        .unwrap();
+
     let (reviewing, _) = h
         .store
         .start_pr_operation(StartPrOperation {
@@ -230,6 +240,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
         stacked,
         cancelled,
         standalone,
+        plain,
         reviewing,
         far,
         unplaced,
@@ -291,6 +302,13 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
 
         let standalone = row(rows, &filled.standalone.id);
         assert_eq!(standalone["steps"][0]["id"], "develop");
+        // Only a task with no workflow names what its one agent runs on.
+        assert!(standalone.get("agent").is_none());
+        assert!(staffed.get("agent").is_none());
+        assert_eq!(
+            row(rows, &filled.plain.id)["agent"],
+            json!({"model": "stub:test-model", "effort": "high"})
+        );
 
         let reviewing = row(rows, &filled.reviewing.task.id);
         assert_eq!(
@@ -354,6 +372,73 @@ async fn a_row_holds_only_what_a_list_shows() {
             assert!(row.get(field).is_none(), "{field} in {row}");
         }
     }
+}
+
+#[tokio::test]
+async fn the_row_of_a_review_or_babysit_task_names_its_operation() {
+    let h = harness().await;
+    let (goal, repo) = h.goal().await;
+    let filled = fill(&h, &goal, &repo, 1).await;
+    let (babysitting, _) = h
+        .store
+        .start_pr_operation(StartPrOperation {
+            operation: PrOperation::Babysit,
+            repository_id: repo.id.clone(),
+            number: 1,
+            url: "https://github.com/acme/widgets/pull/1".into(),
+            title: "Add widgets".into(),
+            pin: test_pin(),
+            skills: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    let page: Value = h.get("/v1/tasks").await;
+    let rows = page["tasks"].as_array().unwrap();
+
+    let operations = [
+        (&filled.reviewing.task.id, "review"),
+        (&babysitting.task.id, "babysit"),
+    ];
+    for (id, operation) in operations {
+        assert_eq!(row(rows, id)["operation"], operation);
+    }
+    for other in rows {
+        if operations.iter().all(|(id, _)| other["id"] != **id) {
+            assert!(other.get("operation").is_none(), "{other}");
+        }
+    }
+}
+
+/// The largest row of a task with no workflow, on a model id as long as the
+/// ones that agents offer, still leaves a full page below 100 KB.
+#[tokio::test]
+async fn a_full_page_of_tasks_with_no_workflow_stays_below_100_kb() {
+    let h = harness().await;
+    let (_, repo) = h.goal().await;
+    for number in 0..200 {
+        let mut agent = staffing("", &["coding"]);
+        agent.pin.model = "claude-agent-acp:claude-sonnet-5".into();
+        agent.pin.effort = Some("medium".into());
+        h.store
+            .create_standalone_task(
+                &repo.id,
+                &format!("Bump the dependencies of crate {number}"),
+                "do things",
+                None,
+                vec![agent],
+            )
+            .await
+            .unwrap();
+    }
+
+    let (status, body) = h.send(get("/v1/tasks?limit=200")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ids(&page).len(), 200);
+    assert_eq!(page["tasks"][0]["agent"]["effort"], "medium");
+    assert!(body.len() < 100_000, "{} bytes", body.len());
 }
 
 /// The statements run inside the span `list_read`. sqlx logs one event for

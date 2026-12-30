@@ -239,13 +239,18 @@ src/
     ui/            shadcn/ui primitives
   features/
     command-palette/ ⌘K: search over every entity, plus the actions
-    goals/         the goals board (task rows, attention strip), the goal panel,
+    goals/         the goals board (its `Group` control, goal lines and sections,
+                   and the order of its `Tree` in `task-tree.ts`;
+                   the row and its columns are `task-row.tsx` and
+                   `board-columns.tsx` of tasks/), the attention strip, the goal panel,
                    and the attention count the shell shows everywhere else
     tasks/         the task panel: facts, steps, diff, sessions, history. Its
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
-                   file's diff or contents beside it. The steps of an
+                   file's diff or contents beside it. One
+                   control of its toolbar starts an explanation and moves over
+                   its steps (`explain-control.tsx`). The steps of an
                    explanation (`walkthrough.tsx`) and the forge's review
                    threads (`review-threads.tsx`) are inline blocks of the diff
                    (`InlineBlock` in `diff-editor.tsx`), and `keep-place.tsx`

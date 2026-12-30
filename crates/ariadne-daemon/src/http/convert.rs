@@ -66,7 +66,7 @@ dto! {
             _ => ExplanationStatus::Failed,
         },
         steps: serde_json::from_str(&e.steps).unwrap_or_default(),
-        .. id, head_sha, session_id, error, created_at, ended_at
+        .. id, head_sha, session_id, model, effort, error, created_at, ended_at
     }
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {
         builtin: d.is_builtin(),
@@ -79,6 +79,7 @@ dto! {
             store::SkillSeat::Orchestrator => SkillSeat::Orchestrator,
             store::SkillSeat::Task => SkillSeat::Task,
             store::SkillSeat::PullRequest => SkillSeat::PullRequest,
+            store::SkillSeat::Explainer => SkillSeat::Explainer,
         },
         summary: s.summary().to_string(),
         document: s.document_text().to_string(),

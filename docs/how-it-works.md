@@ -70,6 +70,40 @@ has the rule and its limits.
 A skill you make needs no Ariadne word. It gets the rules of the seat and no
 supplement, whatever its name. Write it in plain words, as for any harness.
 
+The skill `explainer` is one you can edit as any other, but no task agent
+loads it. The daemon loads it when you ask for an explanation of a change.
+
+## Explain a change
+
+The Diff tab of a task and the Changes tab of a pull request have an
+**Explain** control. It starts a fresh agent session that reads the change and
+writes a walkthrough of it. The session changes no file.
+
+1. Click **Explain** and pick a model of the host, and an effort where the
+   model has one. The app opens the picker on your last pick.
+2. Click **Start explanation**. The control links the session while it runs.
+3. Move over the steps with Previous and Next. Click the control to see the
+   list of the steps and the model that wrote them.
+
+Each step is a card in the diff, at the lines it is about. A lamp marks each
+file that a step is about.
+
+Ariadne keeps each finished explanation. If you ask again for the same change
+on the same model and effort, it shows the kept one and starts no session. To
+get another one, click **Explain with another model** in the list of the steps.
+If new commits change the head, the control shows that the explanation is
+outdated and offers to explain again. If the agent refuses the model or the
+effort, the start fails and shows the reason. The explanation does not run on
+another model. The start also fails where the agent needs you to sign in, or
+does not answer in 60 seconds.
+
+To change how explanations are written, edit the skill `explainer` with
+`ariadne skill set` or on the Skills screen. The next start loads your text.
+If you had a skill of your own called `explainer`, Ariadne moves it to the
+first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
+tasks and workflows then use that name, and `ariadne skill ls` lists it.
+[Spec 044](../specs/044-explanations.md) has the rules.
+
 ## Sessions and attention
 
 A session is the conversation an ACP agent holds for the orchestrator, for
@@ -154,24 +188,47 @@ Merge main into published PR branches and push normally. Never rebase their publ
 Never force-push main. Require current GitHub CI before a GitHub squash merge.
 Other repositories retain their explicit landing policies.
 
-The desktop Goals board is one list of task rows. Each row shows the task's
-state, host, steps, tokens, pull request and last activity on one line, and
-opens the task panel. The rows of one goal sit together under the goal's
-line. A rail at the left edge joins them, in the colour of each task's
-status. A task with no goal is a row of its own.
+The desktop Goals board is a table with one short line for each task. One line
+at the top names the columns: Task, Workflow, Tokens, Cost, Updated and PR.
+Each task opens its panel. The **Group** control at the top right says how the
+tasks stand, and each choice shows the same tasks:
 
+- **Goal** puts the tasks of one goal together under the goal's line. A task
+  with no goal is a row of its own, but for a review or babysit (below).
+- **State** has the sections Needs you, Working, Waiting and Done. Done starts
+  folded.
+- **None** is one flat list, with what needs you first.
+
+State and None name the goal of each task in a Goal column.
+
+The **Tree** switch beside it puts a task under a task that it depends on, in
+the same group, and joins the two with lines. The link mark beside a title
+counts the dependencies that no line shows. Point at the mark to see their
+titles.
+
+A review or babysit of a pull request stands under the task that opened the
+request. A line joins the two, with **Tree** on or off. Under **State**, the two
+can be in different sections. The row then has a mark that links to that task
+([rule 145](../specs/015-desktop-app.md)).
+
+- The Workflow column shows one mark for each step. A check is a step that is
+  done, a filled mark is the current step, and a ring is a step still ahead.
+  Point at a mark to see the step and its agent. A task with no workflow shows
+  its model.
+- The Tokens column adds the input and the output of the task. Point at the
+  figure to see each half, the cached share and the figure of each step.
 - The goal line is always shown. It names the goal, its status, its progress
-  and the orchestrator's attention badge. The goal's tokens sit directly
-  above the tokens of its rows.
+  and the orchestrator's attention badge. The tokens and the cost of the whole
+  goal sit directly above those of its rows.
 - The goal line's chevron folds the goal. A folded goal shows its summary on
   the goal line.
 - A goal with no task to show adds one muted line that says why.
 - From 33.9rem wide up, the board never scrolls sideways. A narrow board
-  hides whole columns: step names first, then last activity, host and the
-  pull request. A pinned task panel narrows the board the same way as a
+  hides the step names first, then the goal, the host, the last activity and the pull
+  request. A pinned task panel narrows the board the same way as a
   narrow window. Below 33.9rem the board scrolls sideways and cuts no column.
 
-Goals and tasks that need you come first, then the work that runs, then the
+Under Goal, goals and tasks that need you come first, then the work that runs, then the
 finished work. The **New** menu in the header creates a goal or a task with
 no goal. The Active filter hides finished and cancelled tasks. All, Finished,
 and custom filters show all tasks in matching goals. The heading counts the

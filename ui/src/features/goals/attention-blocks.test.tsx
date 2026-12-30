@@ -100,8 +100,9 @@ it("marks each attention block with a left border in the warn colour", async () 
     if (!found) throw new Error("no block yet")
     return found
   })
-  expect(block.classList).toContain("border-l-2")
-  expect(block.classList).toContain("border-status-warn")
+  const list = within(block).getByRole("list")
+  expect(list.classList).toContain("border-l-2")
+  expect(list.classList).toContain("border-status-warn")
 })
 
 it("shows a block below a task whose session an item names", async () => {

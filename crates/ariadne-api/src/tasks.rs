@@ -351,6 +351,10 @@ pub struct TaskRowDto {
     /// The columns of a task that has no goal here to read them from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TaskRowStepDto>,
+    /// What the one agent of a task with no workflow runs on. Absent for a
+    /// task with columns, whose agents only `GET /v1/tasks/{id}` gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<TaskRowAgentDto>,
     /// The agent went idle without advancing the task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stalled: bool,
@@ -364,6 +368,10 @@ pub struct TaskRowDto {
     /// The pull or merge request of the task (`TaskDto.pr_url`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
+    /// The pull request operation of a review or babysit task
+    /// (`TaskDto.operation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<ariadne_core::workflow::PrOperation>,
     /// Ids of tasks that must finish before this one starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
@@ -407,6 +415,17 @@ pub struct TaskRowStepDto {
     pub session: Option<String>,
 }
 
+/// What the one agent of a task with no workflow runs on.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowAgentDto {
+    /// `<agent>:<model>`.
+    #[schema(example = "codex-acp:o3")]
+    pub model: String,
+    /// Absent where the agent runs the model at its own effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// The part of [`TaskExecutionContext`] that a list reads.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskRowContext {
@@ -433,6 +452,14 @@ impl TaskRowDto {
     pub fn of(task: TaskDto, daemon_id: &str) -> Self {
         Self {
             running: task.agents.iter().any(|agent| agent.session_id.is_some()),
+            agent: task
+                .agents
+                .into_iter()
+                .find(|agent| agent.step.is_empty())
+                .map(|agent| TaskRowAgentDto {
+                    model: agent.model,
+                    effort: agent.effort,
+                }),
             steps: task
                 .steps
                 .into_iter()
@@ -462,6 +489,7 @@ impl TaskRowDto {
             reason: task.reason,
             branch: task.branch,
             pr_url: task.pr_url,
+            operation: task.operation,
             depends_on: task.depends_on,
             stacked_on: task.stacked_on,
             created_at: task.created_at,

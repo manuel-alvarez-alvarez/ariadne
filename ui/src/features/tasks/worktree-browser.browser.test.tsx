@@ -6,133 +6,11 @@
  * and the expanded view keeps one size.
  */
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
-import type { ComponentProps } from "react"
-import { MemoryRouter } from "react-router-dom"
+import { cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
+import { userEvent } from "vitest/browser"
 
-import { TooltipProvider } from "@/components/ui/tooltip"
-import { daemonFetch } from "@/test/browser-setup"
-import { WorktreeBrowser } from "./worktree-browser"
-
-type WorktreeOpen = NonNullable<ComponentProps<typeof WorktreeBrowser>["open"]>
-
-const LINES = Array.from({ length: 300 }, (_, index) => `const line${index + 1} = ${index + 1}`)
-
-const LONG = `const long = "${"x".repeat(400)}"`
-const DIFF = [
-  "diff --git a/src/big.ts b/src/big.ts",
-  "new file mode 100644",
-  "--- /dev/null",
-  "+++ b/src/big.ts",
-  "@@ -0,0 +1,301 @@",
-  ...[LONG, ...LINES].map((line) => `+${line}`),
-  "",
-].join("\n")
-
-/** Tall cards, so a place that leaves one out is far off. */
-const PROSE = Array.from({ length: 12 }, () => "What the lines below do, and why.").join("\n\n")
-const aStep = (title: string, line: number, side: "old" | "new" = "new") => ({
-  title,
-  body: PROSE,
-  anchors: [{ path: "src/big.ts", start_line: line, end_line: line, side }],
-})
-const STEPS = [1, 120, 121, 250].map((line, index) => aStep(`Card ${index + 1}`, line))
-const COMMENT = {
-  id: "rc-1",
-  pull_request_id: "pull-1",
-  thread_id: "thread-1",
-  kind: "review_comment",
-  author_login: "ana",
-  author_is_bot: false,
-  body: `Why? ${"a long remark on the line above ".repeat(12)}`,
-  path: "src/big.ts",
-  line: 1,
-  created_at: "2026-12-28T10:00:00Z",
-  answered: false,
-  resolved: false,
-}
-
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
-}
-
-function mount({
-  open,
-  width = 560,
-  explained = false,
-  steps = STEPS,
-  diff = DIFF,
-  comments = async () => [COMMENT],
-}: {
-  open?: WorktreeOpen
-  width?: number
-  /** The change is of one long file, with an explanation and a review thread. */
-  explained?: boolean
-  steps?: ReturnType<typeof aStep>[]
-  diff?: string
-  comments?: () => Promise<unknown[]>
-}) {
-  localStorage.clear()
-  daemonFetch.mockImplementation(async (input) => {
-    const url = new URL((input as Request).url)
-    if (url.pathname.endsWith("/tree")) {
-      return json({
-        base_sha: "b".repeat(40),
-        head_sha: "a".repeat(40),
-        entries: [
-          { path: "src/big.ts", kind: "file", ...(explained && { change: "added" }) },
-          { path: "src/small.ts", kind: "file" },
-        ],
-      })
-    }
-    if (url.pathname.endsWith("/explanation")) {
-      if (!explained) return new Response("{}", { status: 404 })
-      return json({
-        id: "explanation-1",
-        subject_kind: "task",
-        subject_id: "task-1",
-        head_sha: "a".repeat(40),
-        session_id: "session-1",
-        status: "done",
-        steps,
-        created_at: "2026-12-28T10:00:00Z",
-      })
-    }
-    if (url.pathname === "/v1/pull-requests") {
-      return json({ pull_requests: explained ? [{ id: "pull-1" }] : [], next_cursor: null })
-    }
-    if (url.pathname.endsWith("/comments")) return json(await comments())
-    if (url.pathname.endsWith("/diff")) {
-      return new Response(url.searchParams.has("stat") ? "" : diff, {
-        headers: { "content-type": "text/plain" },
-      })
-    }
-    const path = url.searchParams.get("path")
-    return json({
-      binary: false,
-      head_sha: "a".repeat(40),
-      path,
-      size: 9000,
-      text: path === "src/small.ts" ? "const small = 1" : LINES.join("\n"),
-      truncated: false,
-    })
-  })
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <MemoryRouter>
-        <TooltipProvider delay={0}>
-          <div data-testid="box" style={{ width, height: 240, overflowY: "auto" }}>
-            <WorktreeBrowser subject={{ kind: "task", id: "task-1", host: "local" }} open={open} />
-          </div>
-        </TooltipProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-}
+import { aStep, COMMENT, mount, settle } from "@/test/worktree-browser-kit"
 
 afterEach(cleanup)
 
@@ -221,7 +99,7 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   await screen.findByRole("article", { name: "Card 1" })
   const rect = (element: Element | null) => (element as Element).getBoundingClientRect()
   const files = () => screen.getByRole("navigation", { name: "Files of the change" })
-  const toolbar = () => rect(screen.getByRole("group", { name: "Steps" }).closest(".flex-wrap"))
+  const toolbar = () => rect(screen.getByTestId("diff-toolbar"))
   /** Every card and every title of a step is inside the editor. */
   const strays = () =>
     [...document.querySelectorAll("article, h3")].filter((each) => !each.closest(".cm-editor"))
@@ -238,7 +116,7 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   fireEvent.click(screen.getByRole("button", { name: "Expand the diff" }))
   const dialog = await screen.findByRole("dialog")
   await within(dialog).findByRole("article", { name: "Card 1" })
-  await expect.poll(() => dialog.getAnimations().length).toBe(0)
+  settle(dialog)
 
   expect(strays()).toEqual([])
   const pane = rect(within(dialog).getByTestId("diff-scroll"))
@@ -248,6 +126,40 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   expect(rect(files()).left - rect(dialog).left).toBeLessThanOrEqual(24)
   expect(rect(dialog).right - pane.right).toBeLessThanOrEqual(24)
   expect(pane.left - rect(files()).right).toBeLessThanOrEqual(16)
+})
+
+it("goes to the step picked in the list, with its card at the top of the box", async () => {
+  mount({ explained: true })
+  await screen.findByRole("article", { name: "Card 1" })
+  await userEvent.click(screen.getByRole("button", { name: "4 steps" }))
+  const list = await screen.findByRole("dialog", { name: "Steps of the explanation" })
+  await userEvent.click(within(list).getByRole("button", { name: /Card 3/ }))
+
+  const box = screen.getByTestId("box")
+  const top = () => {
+    const card = screen.queryByRole("article", { name: "Card 3" })
+    return card ? card.getBoundingClientRect().top - box.getBoundingClientRect().top : undefined
+  }
+  await expect.poll(() => screen.queryByRole("dialog")).toBeNull()
+  await frames()
+  expect(top()).toBeGreaterThanOrEqual(-1)
+  expect(top()).toBeLessThan(16)
+})
+
+it("keeps the picker open from Explain again until a model is picked in it", async () => {
+  mount({ explained: true, explanation: { status: "failed", steps: [], error: "it quit" } })
+  await userEvent.click(await screen.findByRole("button", { name: "Explain again" }))
+  const pane = await screen.findByRole("dialog", { name: "Explain the change" })
+  const start = () => within(pane).getByRole("button", { name: "Start explanation" })
+  expect((start() as HTMLButtonElement).disabled).toBe(true)
+
+  await userEvent.click(within(pane).getByRole("button", { name: "Model to explain with" }))
+  await userEvent.click(await screen.findByRole("option", { name: "codex-acp:gpt-5.5" }))
+  // Escape closes the inner popover alone.
+  await userEvent.keyboard("{Escape}")
+  await expect.poll(() => screen.queryByRole("listbox")).toBeNull()
+  expect(pane.isConnected).toBe(true)
+  await expect.poll(() => (start() as HTMLButtonElement).disabled).toBe(false)
 })
 
 /** Waits until the editor has measured and drawn: it does both in an animation frame. */

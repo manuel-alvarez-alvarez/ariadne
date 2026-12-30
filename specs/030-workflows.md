@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -142,8 +142,9 @@ every other kebab-case word in it; the wire spells the same gate
    document that breaks a syntax rule, naming the line. It also refuses a
    document whose `workflow <name>` line does not equal the row's name, and
    a document whose `skills` name a skill no row answers to, or the
-   orchestrator's skill (`orchestration`) or the one a reviewer pull request
-   session loads (`pr-reviewer`) — neither staffs a task agent, which is
+   orchestrator's skill (`orchestration`), the one a reviewer pull request
+   session loads (`pr-reviewer`) or the one an explainer loads (`explainer`) —
+   none of them staffs a task agent, which is
    what a workflow column does. `pr-babysit` is allowed: the `pr` column of
    `develop-review-pr` stages it. A create under `pr-review` or
    `pr-babysit` is refused as a reserved name (rule 11).
@@ -241,7 +242,7 @@ every other kebab-case word in it; the wire spells the same gate
    naming a column the goal's workflow has none of, a column staffed
    twice, or a column with `session:`, is refused by name. Empty skills
    inherit the column's. A step agent
-   can load `pr-babysit`; `orchestration` and `pr-reviewer` are refused
+   can load `pr-babysit`; `orchestration`, `pr-reviewer` and `explainer` are refused
    (017 rule 10). While the goal is in `planning` a task may leave columns
    unstaffed, so the orchestrator can staff in several calls; `finalize_plan`
    refuses a plan with a task that has a column nobody staffs, naming the
@@ -503,13 +504,13 @@ every other kebab-case word in it; the wire spells the same gate
     in a column that names it. A workflow with no `session:` key runs as
     before.
 16. An explainer (044) runs beside the columns of a task and works none of
-    them. It runs on the model of the agent of the first column. The gates
+    them. It runs on the model that the user picks (044 rule 5). The gates
     and the step calls do not see it. Cleanup ends the agents of the columns,
     and ends an explainer only when it removes the worktree.
 
 ## Acceptance criteria
 
-- Rule 16: `explanations::the_explainer_runs_on_the_pin_of_the_first_column`,
+- Rule 16: `explanations::a_task_with_nobody_on_its_first_column_is_explained`,
   `explanations::the_explainer_acts_on_no_task_and_reads_no_other_change`,
   `explanations::a_cleanup_ends_the_explainer_only_with_its_worktree`.
 - Rule 13: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
