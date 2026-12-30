@@ -6,6 +6,7 @@ areas: [store, daemon, api, cli, docs, ui]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/dashboards.rs
+  - crates/ariadne-daemon/tests/it/host_queries.rs
   - ui/dashboard/src/format-value.test.ts
   - ui/dashboard/src/shipped-dashboard.test.ts
   - ui/dashboard/src/theme.test.ts
@@ -92,6 +93,11 @@ message protocol are spec 015's.
     `ariadne_cost_total` (035) in USD, under the `repo` and `model`
     variables. Both give the charges themselves, also of a cost that a model
     recorded one time only (033 rule 3g, 034 rule 11).
+16. On all hosts (037), the Now panels, the Activity and spend panels, Agent
+    launches by outcome and API requests by status give global totals. Their
+    series names hold no host. Scheduler pass, Daemon memory and Database size
+    give series for each host, and their series names hold `{{host}}`.
+    Warnings and errors reads the logs of every host.
 
 ## Acceptance criteria
 
@@ -158,6 +164,9 @@ message protocol are spec 015's.
     proves that both keep the charges of an hour past the raw retention, and
     `::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`
     that consecutive hours each keep their own.
+
+13. `host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`
+    proves rule 16 on two hosts and on one host.
 
 ## Sources
 

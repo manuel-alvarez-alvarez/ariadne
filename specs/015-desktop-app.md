@@ -5608,7 +5608,7 @@ content blocks that are not text.
   `::lists a host it cannot reach as a disabled option with its reason, and defaults to local over such a pick`,
   `::keeps the host it opened on when that host goes down, and says why`).
 - The dashboards screen has no host select and queries the header's host
-  (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
+  (`crates/ariadne-daemon/tests/it/host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`,
   `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
   `::opens no iframe before the hosts answer, then opens on the header's host`,
   `::drops the unreachable reason when the iframe leaves the screen`,
