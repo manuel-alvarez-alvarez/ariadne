@@ -3277,8 +3277,9 @@ impl AcpRuntime {
                 tracing::warn!(session = %launch.session_id, %error, "stopping relay pane failed");
             }
         }
-        // The last lines of an Antigravity transcript can be on disk only now.
-        if sink.spend.transcript_says(LaunchTranscript::is_antigravity) {
+        // The last lines of an Antigravity transcript, or all of it, can be on
+        // disk only now.
+        if sink.runs_antigravity().await {
             sink.record_spend(None).await;
         }
         // A call still open when the agent ends ends with it.
@@ -3610,6 +3611,18 @@ impl LaunchSpend {
             .await
             .ok()
             .flatten()
+    }
+
+    /// Tell the transcript that a prompt goes out
+    /// ([`LaunchTranscript::begin_turn`]).
+    async fn begin_turn(&self) {
+        let Some(transcript) = self.transcript.lock().expect("launch transcript").clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            transcript.lock().expect("transcript lock").begin_turn();
+        })
+        .await;
     }
 
     /// Tell the transcript that a turn ended ([`LaunchTranscript::end_turn`]).
@@ -6908,6 +6921,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // figure moves before its `stop`.
     let sink = rpc.sink.clone();
     *sink.spend.reported.lock().expect("reported cost") = None;
+    sink.spend.begin_turn().await;
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response = loop {
         let response: Result<Value> = async {

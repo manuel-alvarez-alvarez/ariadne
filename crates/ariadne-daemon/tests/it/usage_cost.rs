@@ -24,7 +24,9 @@ use crate::common::acp::{
     StubAcpAgent, discovery_accepted, registry_home_as, script, stub_acp_agent,
 };
 use crate::common::daemon::Daemon;
-use crate::common::{Cast, Harness, RelayCleanup, TIMEOUT, eventually, eventually_some, harness};
+use crate::common::{
+    Cast, Harness, QUIET, RelayCleanup, TIMEOUT, eventually, eventually_some, harness,
+};
 use crate::prices::fetched;
 
 /// A model that costs `unit` dollars for each fresh token, and a hundredth, a
@@ -616,9 +618,17 @@ fn planner_response(step: u64, input: u64, read: u64, output: u64) -> Value {
            "output_tokens": output})
 }
 
-/// The prompt of a turn as an Antigravity transcript writes it.
+/// The prompt of a turn as an Antigravity transcript writes it, sent now.
 fn user_input(step: u64) -> Value {
-    json!({"step_index": step, "type": "USER_INPUT", "status": "DONE"})
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    json!({"step_index": step, "type": "USER_INPUT", "status": "DONE", "created_at": now})
+}
+
+/// A prompt sent before anything that the test does, written late.
+fn earlier_input(step: u64) -> Value {
+    let mut line = user_input(step);
+    line["created_at"] = json!("2026-01-01T00:00:00Z");
+    line
 }
 
 /// The prompt response of a turn that spent `input` fresh tokens.
@@ -798,7 +808,7 @@ async fn an_antigravity_transcript_that_appears_after_a_turn_still_moves_the_nex
     append(
         &antigravity_transcript(&w.h),
         &[
-            user_input(0),
+            earlier_input(0),
             planner_response(1, 1000, 0, 0),
             user_input(2),
             planner_response(3, 500, 0, 0),
@@ -811,6 +821,83 @@ async fn an_antigravity_transcript_that_appears_after_a_turn_still_moves_the_nex
     std::fs::write(&second, "go").unwrap();
     w.turns_ended(&session, 2).await;
     assert_eq!(w.usage(&session).await.input_tokens, 1500);
+}
+
+#[tokio::test]
+async fn an_antigravity_transcript_that_appears_between_turns_counts_once() {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, second]) = two_held_turns(gate.path(), [1000, 500]).await;
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    append(
+        &antigravity_transcript(&w.h),
+        &[user_input(0), planner_response_of_ten(1, 1000)],
+    );
+
+    eventually(TIMEOUT, "the line's price", || async {
+        close_to(w.usage(&session).await.cost_usd, 10000.0)
+    })
+    .await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1000);
+    w.prompt(&session);
+    reached(&second).await;
+    std::fs::write(&second, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1500);
+}
+
+#[tokio::test]
+async fn an_antigravity_launch_finds_its_transcript_when_it_ends() {
+    let mut scripted = script();
+    scripted["prompts"] = json!([{"updates": [], "usage": antigravity_usage(2000, 0, 0)}]);
+    let w = World::reading_each(
+        Duration::from_secs(3600),
+        "antigravity-acp",
+        "gemini-4-neon",
+        scripted,
+    )
+    .await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    append(
+        &antigravity_transcript(&w.h),
+        &[user_input(0), planner_response_of_ten(1, 2000)],
+    );
+
+    w.h.launcher.acp.kill_and_wait(&session.id).await;
+
+    assert_cost(&w.usage(&session).await, 20000.0);
+}
+
+/// The first launch leaves no transcript. It is written once the second
+/// launch runs, before that launch's prompt is.
+#[tokio::test]
+async fn a_resumed_antigravity_session_skips_an_earlier_transcript_written_late() {
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([{"updates": [], "usage": antigravity_usage(1000, 0, 0)}]);
+    let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let release = w._dir.path().join("release");
+    let mut turn = held(&release, json!([]));
+    turn["usage"] = antigravity_usage(200, 0, 0);
+    w.resumed(&session, turn).await;
+    reached(&release).await;
+    let path = antigravity_transcript(&w.h);
+    append(&path, &[earlier_input(0), planner_response(1, 1000, 0, 0)]);
+    // The old lines are read before the launch's prompt is on disk.
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1000);
+    append(&path, &[user_input(2), planner_response(3, 200, 0, 0)]);
+
+    spent_input(&w, &session, 1200).await;
+    assert_cost(&w.usage(&session).await, 1200.0);
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1200);
 }
 
 /// The first launch's one line is written after the second launch began.
