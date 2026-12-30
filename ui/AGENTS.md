@@ -531,13 +531,15 @@ Which host a screen reads follows who owns what it shows:
 
 Every host name is drawn in the host's colour (spec 015 rule 82): `HostLabel`
 (`components/host-label.tsx`) is the pill and `HostDot` (`components/host-dot.tsx`)
-the dot beside a name where a pill does not fit, such as a select. `hostColor`
+the dot beside a name where a pill does not fit, such as a select. A row of the
+two Forge tables has no pill: it draws the dot alone, and the hint and the
+accessible name give the host. `hostColor`
 (`lib/host-color.ts`) is the one rule for the colour, `HOST_COLORS`
 (`lib/host-colors.ts`) the eight with their labels, and `--host-<name>` in
 `index.css` the tokens. Never print a bare host name.
 
-A row or a panel names its host with `HostLabel`,
-and only where `useRowsShowHost()` or `usePanelShowsHost()`
+A row or a panel names its host with `HostLabel`, or with a dot in the Forge
+tables, and only where `useRowsShowHost()` or `usePanelShowsHost()`
 (`hooks/use-host-label.ts`) says so. Spec 015 rule 74 is the rule they hold.
 The goals board and the sessions screen also read `useHostSelection()`
 (`hooks/use-host-filter.ts`): its `absent` hosts, which `HostCoverage` names
@@ -1074,6 +1076,7 @@ table and `RowMenu` in `src/components/row-menu.tsx` for its row actions.
 The table supplies the frame, typography, cell spacing, row hover and list
 states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
+Give adjacent columns the same `group` to put one heading under their names.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
 Hosts, AI Gateways, expanded gateway models, Repositories, Learned

@@ -27,6 +27,17 @@ export function pullRequestText(number: number | null): string {
   return number != null ? `#${number}` : "PR"
 }
 
+/** The accessible name of a link to a request: its number, its repository and what it is about. */
+export function pullRequestName(
+  url: string,
+  number: number | null,
+  context?: string,
+  repository: string | null = repositoryOf(url),
+): string {
+  const name = `Pull request ${number != null ? `#${number}` : ""}${repository ? ` in ${repository}` : ""}${context ? `: ${context}` : ""}`
+  return name.replace(/\s+/g, " ").trim()
+}
+
 /**
  * A pull request destination as an icon and `#number`: the compact link every
  * PR reference shares. The href is the real URL; hovering shows the repository
@@ -53,7 +64,6 @@ export function PrLink({
   const n = number ?? pullRequestNumber(url)
   const repo = repository ?? repositoryOf(url)
   const text = pullRequestText(n)
-  const name = `Pull request ${n != null ? `#${n}` : ""}${repo ? ` in ${repo}` : ""}${context ? `: ${context}` : ""}`
   return (
     <Tooltip>
       <TooltipTrigger
@@ -62,7 +72,7 @@ export function PrLink({
             href={url}
             target="_blank"
             rel="noreferrer"
-            aria-label={name.replace(/\s+/g, " ").trim()}
+            aria-label={pullRequestName(url, n, context, repo)}
             data-pr-link
             tabIndex={tabIndex}
             onClick={onClick}

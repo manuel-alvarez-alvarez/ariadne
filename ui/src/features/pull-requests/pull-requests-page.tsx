@@ -4,16 +4,16 @@
  * for their review. The author of the task that opened a request of the
  * user's keeps it (005).
  *
- * A row reads in one order: the request, its status, Ariadne's work on it,
- * its activity, and its actions. The request is its title over a line of
- * facts: the link to the forge, the author and the branches. The repository
- * is the heading of the row's group, so no row repeats it. Status is three
- * pills on one line: the checks, the forge approval and the state, each with
- * an icon and a word. Ariadne is one link pill per session: the work's name,
- * then how it stands. Activity is the unanswered count and the age. The row
- * ends in an Actions menu with the panel controls, and a click on the row
- * opens the panel. Both offer an Ariadne review and babysitting by hand (032).
- * The look is the Forge tables' own (`forge-table.tsx`).
+ * A row is a grid of signals: the request, then one headed column for each
+ * fact with one icon for its value. The request is its state icon and its
+ * title, a link to the forge, over its number and its author. CI, Forge and
+ * Ariadne say how it stands (`status.ts`); a good value is quiet and a bad one
+ * is loud. Task, Review and Babysit each link the session at work, and are
+ * empty without one. The repository is the heading of the row's group, so no
+ * row repeats it. The row ends in its age and an Actions menu with the panel
+ * controls, and a click on the row opens the panel. Both offer an Ariadne
+ * review and babysitting by hand (032). The look is the Forge tables' own
+ * (`forge-table.tsx`).
  *
  * The daemon sends the list a page of 25 at a time, with the text filter
  * applied to every request first. The next
@@ -21,47 +21,36 @@
  * reads it again from its first page; nothing adds or removes a request.
  *
  * Under many hosts a request every host lists is one row, matched by its forge
- * repository and its number. The row reads the newest forge facts among them,
- * and its Ariadne column names the host of each session it links.
+ * repository and its number. The row reads the newest forge facts among them
+ * and the worst Ariadne result, and each session icon has the dot of its host.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
-  ArrowRightIcon,
+  BabyIcon,
   BookMarkedIcon,
-  CheckIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotDashedIcon,
-  CircleHelpIcon,
-  CircleMinusIcon,
-  CircleXIcon,
   EyeIcon,
-  FileDiffIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   type LucideIcon,
-  MessageSquareIcon,
+  PlayIcon,
   RefreshCwIcon,
-  UserCheckIcon,
-  UserMinusIcon,
 } from "lucide-react"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { ErrorState } from "@/components/error-state"
-import { HostLabel } from "@/components/host-label"
+import { HostDot } from "@/components/host-dot"
 import { NearEnd } from "@/components/near-end"
 import { PageHeader } from "@/components/page-header"
-import { PrLink } from "@/components/pr-link"
+import { pullRequestName } from "@/components/pr-link"
+import { StatusIcon } from "@/components/status-icon"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { When } from "@/components/when"
 import { ForgeFilters, useNeedsRefresh, useSearchFilter } from "@/features/forge/forge-filters"
 import {
@@ -75,13 +64,12 @@ import {
 import {
   Activity,
   FactGap,
+  FOLDED_ONLY,
+  HOST_HINT,
   ITEM_CELL,
   Item,
   ItemTitle,
-  LINE,
   NO_LINE,
-  Pills,
-  ROW_HOST,
 } from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
@@ -92,15 +80,7 @@ import { paths, sessionPanelFrom } from "@/routes/paths"
 import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
-import {
-  CHECKS,
-  REQUEST_STATE,
-  REVIEW,
-  requestState,
-  SESSION_PROGRESS,
-  TABLE_CHECKS_LABEL,
-  UNKNOWN,
-} from "./status"
+import { ariadneMark, checksMark, type Mark, reviewMark, stateMark } from "./status"
 
 /**
  * Whose requests the list holds: every open one of the repositories, the
@@ -115,133 +95,19 @@ const WHOSE = [
 /** The rows of one request, one per host that lists it, the newest first. */
 type Listing = HostRow<PullRequestDto>[]
 
-/**
- * A line of the Ariadne column: the review session, the keeper session, or
- * the session of the task that opened the request, on one host.
- */
-type SessionLine = {
-  kind: "review" | "babysit" | "author"
+/** A session at work on the request, on one host. */
+type Work = {
+  kind: "task" | "review" | "babysit"
   host: Host
   to: ReturnType<typeof sessionPanelFrom>
-  /** Whether the work of a review or keeper line is approved. */
-  approved?: boolean
 }
 
-const SESSION_LINE = {
-  review: { label: "Review", name: "the review session" },
-  babysit: { label: "Babysit", name: "the babysit session" },
-  author: { label: "Task", name: "the session" },
-} as const
-
-/** The order of the Ariadne lines of one request, whatever host holds each. */
-const SESSION_KINDS = Object.keys(SESSION_LINE) as SessionLine["kind"][]
-
-/** How a line's work stands: its word, icon and tone. A task line only opens. */
-function sessionPill(line: SessionLine): { text: string; icon?: LucideIcon; tone?: string } {
-  if (line.kind === "author") return { text: "Open", icon: ArrowRightIcon }
-  const progress = line.approved ? SESSION_PROGRESS.approved : SESSION_PROGRESS.ongoing
-  return {
-    text: progress.label,
-    tone: progress.tone,
-    icon: line.approved ? CheckIcon : CircleDotDashedIcon,
-  }
-}
-
-/** A Status pill: what it is a pill of, its word, its icon and its tone. */
-type StatusPill = { block: string; label: string; icon: LucideIcon; tone?: string; dot?: string }
-
-/**
- * Each block's icons, by value. The icon tells the blocks apart and the word
- * says the value, so no pill leans on its colour alone.
- */
-const CHECK_ICONS: Record<string, LucideIcon | undefined> = {
-  success: CircleCheckIcon,
-  failure: CircleXIcon,
-  pending: CircleDashedIcon,
-  none: CircleMinusIcon,
-}
-const REVIEW_ICONS: Record<string, LucideIcon | undefined> = {
-  approved: UserCheckIcon,
-  changes_requested: FileDiffIcon,
-  review_required: EyeIcon,
-  none: UserMinusIcon,
-}
-const STATE_ICONS: Record<string, LucideIcon | undefined> = {
-  draft: GitPullRequestDraftIcon,
-  active: GitPullRequestIcon,
-  merged: GitMergeIcon,
-  closed: GitPullRequestClosedIcon,
-}
-
-/**
- * The three Status pills of a request, in their order: the checks, the forge
- * approval and the state. A value this app does not know reads "Unknown".
- */
-function statusPills(row: PullRequestDto): StatusPill[] {
-  const checks = CHECKS[row.checks]
-  const checksLabel = TABLE_CHECKS_LABEL[row.checks] ?? checks?.label
-  const review = REVIEW[row.review_decision]
-  const reviewLabel = review?.label ?? (row.review_decision === "none" ? "No decision" : undefined)
-  const state = REQUEST_STATE[requestState(row)]
-  return [
-    {
-      block: "CI",
-      label: checksLabel ?? UNKNOWN,
-      icon: (checksLabel && CHECK_ICONS[row.checks]) || CircleHelpIcon,
-      tone: checks?.tone,
-    },
-    {
-      block: "Forge",
-      label: reviewLabel ?? UNKNOWN,
-      icon: (reviewLabel && REVIEW_ICONS[row.review_decision]) || CircleHelpIcon,
-      tone: review?.tone,
-    },
-    {
-      block: "State",
-      label: state?.label ?? UNKNOWN,
-      icon: (state && STATE_ICONS[requestState(row)]) || CircleHelpIcon,
-      tone: state?.tone,
-    },
-  ]
-}
-
-/** What the hint of each Status pill names its block as. */
-const BLOCK_NAME: Record<string, string> = {
-  CI: "CI checks",
-  Forge: "Forge approval",
-  State: "Request state",
-}
-
-/**
- * One Status pill: the icon and the word, its block named to a screen reader
- * first and in the hint. A pill with no tone is drawn outlined.
- */
-function StatusPillView({ pill }: { pill: StatusPill }) {
-  const Icon = pill.icon
-  return (
-    <span
-      data-status-pill={pill.block}
-      title={`${BLOCK_NAME[pill.block]}: ${pill.label}`}
-      className={cn(
-        "inline-flex h-5 max-w-full items-center gap-1 rounded-full border px-1.5 text-xs font-medium whitespace-nowrap",
-        pill.tone ? `border-transparent ${pill.tone}` : "border-border text-foreground",
-      )}
-    >
-      <Icon aria-hidden="true" className="size-3 shrink-0" />
-      <span className="sr-only">{BLOCK_NAME[pill.block]}: </span>
-      <span data-pill-value className="truncate">
-        {pill.label}
-      </span>
-    </span>
-  )
-}
-
-/**
- * The link pill of an Ariadne line: the work's name, muted, then how it
- * stands, in its tone. The whole pill opens the session.
- */
-const WORK_PILL =
-  "inline-flex h-5 items-stretch overflow-hidden rounded-full border text-xs font-medium whitespace-nowrap outline-none transition-colors hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+/** The columns of Ariadne's work, in their order: each heading and the icon of its sessions. */
+const WORK: { kind: Work["kind"]; label: string; icon: LucideIcon }[] = [
+  { kind: "task", label: "Task", icon: PlayIcon },
+  { kind: "review", label: "Review", icon: EyeIcon },
+  { kind: "babysit", label: "Babysit", icon: BabyIcon },
+]
 
 /** Whether Ariadne works on the request on its row's host. */
 function holdsWork(row: PullRequestDto): boolean {
@@ -263,9 +129,15 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 
 const COLUMNS = [
   { header: "Request" },
-  { header: "Status" },
-  { header: "Ariadne" },
-  { header: "Activity", alignRight: true },
+  { header: "CI", className: "text-center" },
+  { header: "Forge", className: "text-center", group: "Approval" },
+  { header: "Ariadne", className: "text-center", group: "Approval" },
+  ...WORK.map(({ label }) => ({
+    header: label,
+    className: "text-center",
+    group: "Ariadne work",
+  })),
+  { header: "Updated", alignRight: true },
   // The actions column: named for screen readers alone.
   {},
 ]
@@ -430,8 +302,9 @@ export function PullRequestsPage() {
               ) : null}
               <PullRequestRow
                 row={row}
+                ariadne={ariadneMark(listing)}
                 showHost={showHost}
-                sessions={sessionLines(listing, showHost, (id, host) =>
+                work={sessionsAtWork(listing, showHost, (id, host) =>
                   sessionPanelFrom(pathname, search, id, host),
                 )}
                 onInspect={() =>
@@ -452,53 +325,29 @@ export function PullRequestsPage() {
 }
 
 /**
- * The Ariadne column of one request: per host, the review session and the
- * keeper session while each is asked, and the session of the task that
- * opened it. With one host named nowhere, one line of each kind.
- *
- * A review is approved once Ariadne approves the current head, and a keeper
- * session once the forge approves the request.
+ * The sessions at work on one request: per host, the review session and the
+ * keeper session while each is asked, and the session of the task that opened
+ * it. With one host named nowhere, one session of each kind.
  */
-function sessionLines(
+function sessionsAtWork(
   listing: Listing,
   showHost: boolean,
-  to: (id: string, host: Host) => ReturnType<typeof sessionPanelFrom>,
-): SessionLine[] {
-  const newest = listing[0] as HostRow<PullRequestDto>
-  const lines = listing.flatMap((each): SessionLine[] => [
-    ...(each.review_session_id
-      ? [
-          {
-            kind: "review" as const,
-            host: each.host,
-            to: to(each.review_session_id, each.host),
-            approved:
-              each.head_sha === newest.head_sha &&
-              each.ariadne_review_result === "no_changes_required",
-          },
-        ]
-      : []),
-    ...(each.babysit_session_id
-      ? [
-          {
-            kind: "babysit" as const,
-            host: each.host,
-            to: to(each.babysit_session_id, each.host),
-            approved: newest.review_decision === "approved",
-          },
-        ]
-      : []),
-    // `session_id` is the task author's session only on a request a task
-    // opened; on any other it is a review or keeper session.
-    ...(each.session_id && each.origin_task_id && each.role === "author"
-      ? [{ kind: "author" as const, host: each.host, to: to(each.session_id, each.host) }]
-      : []),
-  ])
-  // Review, Babysit, then Task, each kind in the hosts' order: the sort is stable.
-  lines.sort((a, b) => SESSION_KINDS.indexOf(a.kind) - SESSION_KINDS.indexOf(b.kind))
+  to: (id: string, host: Host) => Work["to"],
+): Work[] {
+  const work = listing.flatMap((each): Work[] => {
+    const session = (kind: Work["kind"], id: string | null | undefined) =>
+      id ? [{ kind, host: each.host, to: to(id, each.host) }] : []
+    return [
+      // `session_id` is the task author's session only on a request a task
+      // opened; on any other it is a review or keeper session.
+      ...session("task", each.origin_task_id && each.role === "author" ? each.session_id : null),
+      ...session("review", each.review_session_id),
+      ...session("babysit", each.babysit_session_id),
+    ]
+  })
   return showHost
-    ? lines
-    : lines.filter((line, index) => lines.findIndex((each) => each.kind === line.kind) === index)
+    ? work
+    : work.filter((one, index) => work.findIndex((each) => each.kind === one.kind) === index)
 }
 
 /**
@@ -552,21 +401,106 @@ function RepositoryGroup({
   )
 }
 
+/** One fact as its icon. Its name says the fact and its value, and so does its hint. */
+function FactIcon({ fact, mark }: { fact: string; mark: Mark }) {
+  return (
+    <StatusIcon
+      icon={mark.icon}
+      label={`${fact}: ${mark.label}`}
+      tone={mark.tone}
+      // The row is the tab stop: its panel says each fact in words.
+      hintTabIndex={-1}
+      className="[&_svg]:size-4"
+    />
+  )
+}
+
+/**
+ * The cell of one fact. In the narrow layout, which has no headings, a short
+ * label stands before the icon, and a cell with nothing to show takes no room.
+ */
+function FactCell({ label, children }: { label: string; children?: ReactNode }) {
+  return (
+    <TableCell className={children ? undefined : NO_LINE}>
+      {children ? (
+        <span className="flex min-h-5 flex-wrap items-center justify-center gap-x-1.5">
+          <span aria-hidden="true" className={cn("text-xs text-muted-foreground", FOLDED_ONLY)}>
+            {label}
+          </span>
+          {children}
+        </span>
+      ) : null}
+    </TableCell>
+  )
+}
+
+/** The icon of a session at work, a link to its panel, with the dot of its host. */
+function WorkLink({
+  work,
+  icon: Icon,
+  number,
+  showHost,
+}: {
+  work: Work
+  icon: LucideIcon
+  number: number
+  showHost: boolean
+}) {
+  const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Link
+            to={work.to}
+            aria-label={name}
+            data-work={work.kind}
+            // The target is larger than the icon and leaves the line its height.
+            className={cn(
+              "-my-0.5 inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-sm text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              // Alone after its label, the icon stands as near to it as a fact's.
+              !showHost && "@max-[60rem]/table:-mx-1",
+            )}
+          />
+        }
+      >
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        {showHost ? <HostDot host={work.host} className="size-2" /> : null}
+      </TooltipTrigger>
+      <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * The narrow layout of a request row: the request across it, then its facts in
+ * one line that wraps, under the title, and the menu at the end of that line,
+ * where the keyboard meets it last. The table's own fold is a grid, so each
+ * rule here overrides it.
+ */
+const FOLDED_ROW =
+  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-3! @max-[60rem]/table:pl-9!"
+
+/** The request starts at the row's edge, so its icon hangs before the facts. */
+const FOLDED_REQUEST = "@max-[60rem]/table:-ml-6 @max-[60rem]/table:basis-[calc(100%+1.5rem)]"
+
 function PullRequestRow({
   row,
+  ariadne,
   showHost,
-  sessions,
+  work,
   onInspect,
 }: {
   /** The newest of the request's rows: its forge facts. */
   row: HostRow<PullRequestDto>
-  /** Whether the row names the host of each Ariadne line. */
+  /** The Ariadne review of its newest commit, over every host. */
+  ariadne: Mark
+  /** Whether each session names its host. */
   showHost: boolean
-  sessions: SessionLine[]
+  work: Work[]
   onInspect: () => void
 }) {
-  const unanswered = row.unanswered_comments ?? 0
-  const working = sessions.length > 0
+  const age = <When at={row.updated_at} format="age" label="updated" />
   return (
     <TableRow
       data-table-row
@@ -580,103 +514,66 @@ function PullRequestRow({
       }}
       tabIndex={0}
       aria-label={`Open #${row.number} ${row.title}`}
-      className="cursor-pointer"
+      className={cn("cursor-pointer", FOLDED_ROW)}
     >
-      <TableCell className={ITEM_CELL}>
+      <TableCell className={cn(ITEM_CELL, FOLDED_REQUEST)}>
         <Item
-          title={<ItemTitle>{row.title}</ItemTitle>}
+          icon={<FactIcon fact="State" mark={stateMark(row)} />}
+          title={
+            <ItemTitle href={row.url} name={pullRequestName(row.url, row.number, row.title)}>
+              {row.title}
+            </ItemTitle>
+          }
           facts={
             <>
-              <PrLink url={row.url} number={row.number} context={row.title} />
+              <span className="tabular-nums">#{row.number}</span>
               <FactGap />
               {/* A login with no break in it breaks inside, never past the cell. */}
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 {row.role === "author" ? "by you" : `by ${row.author_login}`}
               </span>
-              <FactGap />
-              {/* A long branch name breaks where it must, never past the cell. */}
-              <span data-branches className="min-w-0 font-mono [overflow-wrap:anywhere]">
-                {row.head_branch} → {row.base_branch}
+              <span className={cn("inline-flex gap-1.5 tabular-nums", FOLDED_ONLY)}>
+                <FactGap />
+                {age}
               </span>
             </>
           }
         />
       </TableCell>
-      {/* With Ariadne at work the pills take a line of their own when the
-          table is narrow; without, they share the activity's line. */}
-      <TableCell className={cn("whitespace-normal", working && LINE)}>
-        <Pills inline>
-          {statusPills(row).map((pill) => (
-            <StatusPillView key={pill.block} pill={pill} />
-          ))}
-        </Pills>
+      <FactCell label="CI">
+        <FactIcon fact="CI checks" mark={checksMark(row)} />
+      </FactCell>
+      <FactCell label="Forge">
+        <FactIcon fact="Forge approval" mark={reviewMark(row)} />
+      </FactCell>
+      <FactCell label="Ariadne">
+        <FactIcon fact="Ariadne review" mark={ariadne} />
+      </FactCell>
+      {/* The row ignores a click on a link, so the space around the icons
+          opens the request's panel, and each icon its session's. */}
+      {WORK.map(({ kind, label, icon }) => {
+        const sessions = work.filter((each) => each.kind === kind)
+        return (
+          <FactCell key={kind} label={label}>
+            {sessions.length > 0
+              ? sessions.map((each) => (
+                  <WorkLink
+                    key={each.host}
+                    work={each}
+                    icon={icon}
+                    number={row.number}
+                    showHost={showHost}
+                  />
+                ))
+              : null}
+          </FactCell>
+        )
+      })}
+      {/* The narrow layout has the age under the title. */}
+      <TableCell className={cn("text-right", NO_LINE)}>
+        <Activity>{age}</Activity>
       </TableCell>
-      {/* The sessions that work on the request, one line each: each pill
-          opens its own panel, over this screen. The row ignores a click on
-          a link, so the space around the pills opens the request's panel. */}
-      {/* Its minimum width lets a long host name wrap onto a second line,
-          not a column of short ones. */}
-      <TableCell className={cn("min-w-48", !working && NO_LINE)}>
-        {working ? (
-          <div className="flex min-w-0 flex-col items-start gap-1">
-            {sessions.map((session) => {
-              const line = SESSION_LINE[session.kind]
-              const pill = sessionPill(session)
-              const Icon = pill.icon
-              return (
-                <span
-                  key={`${session.kind}-${session.host}`}
-                  data-session-line={session.kind}
-                  className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
-                >
-                  <Link
-                    to={session.to}
-                    aria-label={
-                      showHost
-                        ? `Open ${line.name} of #${row.number} on ${session.host}`
-                        : `Open ${line.name} of #${row.number}`
-                    }
-                    className={WORK_PILL}
-                  >
-                    <span data-work-kind className="flex items-center px-1.5 text-muted-foreground">
-                      {line.label}
-                    </span>{" "}
-                    <span
-                      data-work-state
-                      className={cn(
-                        "flex items-center gap-1 border-l px-1.5",
-                        pill.tone ? `border-transparent ${pill.tone}` : "text-foreground",
-                      )}
-                    >
-                      {Icon ? <Icon aria-hidden="true" className="size-3 shrink-0" /> : null}
-                      {pill.text}
-                    </span>
-                  </Link>
-                  {showHost ? <HostLabel host={session.host} className={ROW_HOST} /> : null}
-                </span>
-              )
-            })}
-          </div>
-        ) : null}
-      </TableCell>
-      <TableCell className="text-right">
-        <Activity>
-          <span
-            data-unanswered
-            title="Unanswered comments"
-            className={cn(
-              "inline-flex items-center gap-1",
-              unanswered > 0 && "font-medium text-foreground",
-            )}
-          >
-            <MessageSquareIcon aria-hidden="true" className="size-3.5" />
-            {unanswered}
-            <span className="sr-only"> unanswered</span>
-          </span>
-          <When at={row.updated_at} format="age" label="updated" />
-        </Activity>
-      </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="text-right @max-[60rem]/table:ml-auto">
         <RowActions row={row} onInspect={onInspect} />
       </TableCell>
     </TableRow>

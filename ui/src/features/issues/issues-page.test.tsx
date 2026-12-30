@@ -63,7 +63,7 @@ it("lists forge issues with their facts and fills the goal dialog from a chosen 
   expect(headers).toEqual(["Issue", "Labels", "Assignees", "Updated", "Actions"])
   const [issue, labels, assignees, updated] = row.querySelectorAll("td")
   expect(issue?.textContent).toBe("Fix the widget#12·acme/widgets")
-  expect(labels?.textContent).toBe("bug")
+  expect(labels?.textContent).toBe("Labels: bug")
   expect(assignees?.textContent).toBe("Assigned to octocat")
   expect(updated?.querySelector("time")?.getAttribute("datetime")).toBe("2026-10-01T00:00:00Z")
   const trigger = screen.getByRole("button", { name: "Actions for #12 Fix the widget" })
@@ -75,6 +75,38 @@ it("lists forge issues with their facts and fills the goal dialog from a chosen 
     `The widget fails.\n\nIssue: ${url}`,
   )
   expect(await within(dialog).findByTitle(repository.path)).toBeTruthy()
+})
+
+it("shows the labels as plain muted text after one tag icon, and an empty cell with no label", async () => {
+  const repository = aRepository({ id: "repo-1", forge: aForge({ enabled: true }) })
+  const issue = (number: number, labels: string[]) => ({
+    number,
+    title: "Fix the widget",
+    body: "",
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    labels,
+    assignees: [],
+    updated_at: "2026-10-01T00:00:00Z",
+  })
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init)
+    if (new URL(request.url).pathname === "/v1/repositories") return jsonResponse([repository])
+    return jsonResponse([issue(1, ["bug", "help wanted", "ui"]), issue(2, [])])
+  })
+  renderScreen(<IssuesPage />, { route: "/forge/issues" })
+  const cell = async (number: number) =>
+    (await screen.findByRole("link", { name: `#${number} Fix the widget` }))
+      .closest("tr")
+      ?.querySelectorAll("td")[1] as HTMLElement
+  const labelled = await cell(1)
+  expect(labelled.textContent?.replace(/\s/g, " ")).toBe("Labels: bug · help wanted · ui")
+  expect(labelled.querySelectorAll("svg")).toHaveLength(1)
+  expect(labelled.querySelector("svg.lucide-tag")).toBeTruthy()
+  expect(labelled.querySelector("[data-slot=badge]")).toBeNull()
+  expect((labelled.firstElementChild as HTMLElement).className).toContain("text-muted-foreground")
+  for (const part of labelled.querySelectorAll("*"))
+    expect(part.getAttribute("class") ?? "").not.toMatch(/(^|\s)(border|bg-)/)
+  expect((await cell(2)).childElementCount).toBe(0)
 })
 
 it("asks for issues assigned to me first, and for every open one once the switch is off", async () => {
