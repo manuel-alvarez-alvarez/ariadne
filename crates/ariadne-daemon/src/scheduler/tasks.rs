@@ -426,8 +426,6 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            add_title_instruction(&self.store, &task, &session, &transitions, &mut briefing)
-                .await?;
             self.hand_entry(&task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
@@ -546,7 +544,6 @@ impl super::Scheduler {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            add_title_instruction(&self.store, task, &session, &transitions, &mut briefing).await?;
             self.hand_entry(task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
@@ -888,31 +885,6 @@ fn short_id(id: &str) -> String {
         Some((i, _)) if id.len() > 10 => format!("…{}", &id[i..]),
         _ => id.to_string(),
     }
-}
-
-async fn add_title_instruction(
-    store: &Store,
-    task: &Task,
-    session: &AgentSession,
-    transitions: &[ariadne_store::TaskTransition],
-    briefing: &mut String,
-) -> anyhow::Result<()> {
-    if task.goal_id.is_none()
-        && task.title_source.as_deref() == Some("daemon")
-        && !transitions
-            .iter()
-            .rev()
-            .skip(1)
-            .any(|entry| entry.to_status == "in_progress")
-    {
-        let task = store.get_task(&task.id).await?;
-        if task.title_source.as_deref() == Some("daemon")
-            && task.title_session_id.as_deref() == Some(&session.id)
-        {
-            briefing.insert_str(0, &format!("{}\n\n", prompts::SET_TITLE_INSTRUCTION));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -286,13 +286,6 @@ impl Store {
         .bind(&new.pull_request_id)
         .execute(&mut **tx)
         .await?;
-        if new.seat == Some(Seat::Agent)
-            && new.goal_id.is_none()
-            && let Some(task) = &new.task_id
-        {
-            sqlx::query("UPDATE tasks SET title_session_id=? WHERE id=? AND goal_id IS NULL AND title_source='daemon' AND title_session_id IS NULL")
-                .bind(&id).bind(task).execute(&mut **tx).await?;
-        }
         Self::fetch_by_in_tx(tx, "session", "agent_sessions", &id).await
     }
 

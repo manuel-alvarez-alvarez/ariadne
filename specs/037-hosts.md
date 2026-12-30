@@ -1451,13 +1451,15 @@ picker, the Hosts screen and one stream per host — is spec
 
 145. A source daemon sends the provisional title and its provenance in the
      standalone task draft. A worker advertises support as `task-titles-v1`.
-     Moves preserve which session was first, so a new host does not give the
-     naming instruction to another session. The worker owns title replacement. Its `task_updated` event updates the
-     source reference and publishes the change on the source daemon too.
+     Moves preserve the session that received the first briefing. The
+     new host can then skip the naming instruction. The worker owns title
+     replacement. Its `task_updated` event updates the source reference
+     and publishes the change on the source daemon too.
 
 ## Acceptance criteria
 
-- Rule 145: `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`.
+- Rule 145: `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`,
+  `titles.rs::moving_a_briefed_task_home_preserves_its_naming_session`.
 - Rule 143, every failure with its item, message, time and attempts, the
   repair in the next `host_updated`, `error` unchanged and the two times
   (`host_sync.rs::every_failed_push_is_a_problem_until_a_push_repairs_it`).

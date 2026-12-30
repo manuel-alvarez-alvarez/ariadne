@@ -611,21 +611,7 @@ impl Launcher {
             })
             .await?;
 
-        let mut briefing = self.orchestrator_briefing(&goal, &repos).await?;
-        if goal.title_source.as_deref() == Some("daemon")
-            && self
-                .store
-                .list_sessions(SessionFilter {
-                    goal_id: Some(goal.id.clone()),
-                    ..Default::default()
-                })
-                .await?
-                .iter()
-                .find(|s| s.seat() == Some(Seat::Orchestrator))
-                .is_some_and(|first| first.id == session.id)
-        {
-            briefing.insert_str(0, &format!("{}\n\n", prompts::SET_TITLE_INSTRUCTION));
-        }
+        let briefing = self.orchestrator_briefing(&goal, &repos).await?;
         self.spawn(&session, PathBuf::from(&repo.path), briefing)
             .await?;
         self.store

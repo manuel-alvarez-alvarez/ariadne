@@ -403,6 +403,19 @@ impl Store {
         Ok(())
     }
 
+    /// Claim naming when this goal's initial prompt is ready to go out.
+    pub async fn claim_goal_title_briefing(&self, goal: &str, session: &str) -> Result<bool> {
+        Ok(sqlx::query("UPDATE goals SET title_session_id=? WHERE id=? AND title_source='daemon' AND title_session_id IS NULL")
+            .bind(session).bind(goal).execute(self.w()).await?.rows_affected() != 0)
+    }
+
+    /// Make naming available again where its prompt was never written.
+    pub async fn release_goal_title_briefing(&self, goal: &str, session: &str) -> Result<()> {
+        sqlx::query("UPDATE goals SET title_session_id=NULL WHERE id=? AND title_source='daemon' AND title_session_id=?")
+            .bind(goal).bind(session).execute(self.w()).await?;
+        Ok(())
+    }
+
     /// Replace the daemon title once and publish the renamed goal.
     pub async fn set_goal_title(&self, id: &str, title: &str) -> Result<Goal> {
         let n = sqlx::query("UPDATE goals SET title=?, title_source='agent', updated_at=? WHERE id=? AND title_source='daemon' AND orchestrated")

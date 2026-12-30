@@ -565,6 +565,10 @@ struct PersistedTurn {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Delivery {
     Step(String),
+    /// A step briefing that also claimed the task's naming instruction.
+    StepTitle(String),
+    /// An initial orchestrator briefing that claimed the goal's naming instruction.
+    GoalTitle(String),
     /// A post (039), by a one-off id. It has no row to claim.
     Post(String),
     /// The news of a pull request (026). Boxed: it carries two marks and a
@@ -619,7 +623,8 @@ impl Delivery {
     /// post, and one per pull request, whose next news waits until the queued one is claimed.
     fn key(&self) -> String {
         match self {
-            Delivery::Step(id) => format!("step:{id}"),
+            Delivery::Step(id) | Delivery::StepTitle(id) => format!("step:{id}"),
+            Delivery::GoalTitle(id) => format!("goal_title:{id}"),
             Delivery::Post(id) => format!("post:{id}"),
             Delivery::PullRequestNews(news) => format!("news:{}", news.pull_request_id),
             // Signed by its own content, not only the goal: a situation
@@ -3261,7 +3266,19 @@ impl AcpRuntime {
         // agent again (026).
         if let Some(delivery) = in_flight.unwritten() {
             let released = match &delivery {
-                Delivery::Step(id) => self.inner.store.release_step_briefing(id).await,
+                Delivery::Step(id) => self.inner.store.release_step_briefing(id, None).await,
+                Delivery::StepTitle(id) => {
+                    self.inner
+                        .store
+                        .release_step_briefing(id, Some(&launch.session_id))
+                        .await
+                }
+                Delivery::GoalTitle(id) => {
+                    self.inner
+                        .store
+                        .release_goal_title_briefing(id, &launch.session_id)
+                        .await
+                }
                 // No row was claimed, so a post that never went out is lost
                 // with its launch, and the sender may post again.
                 Delivery::Post(_) => Ok(()),
@@ -5819,7 +5836,7 @@ async fn run_protocol(
         .emit("session_start", json!({"session_id": session_id}))
         .await;
     if let Some(prompt) = config.initial_prompt.as_deref() {
-        let prompt = rpc
+        let mut prompt = rpc
             .active_turn
             .as_ref()
             .map(|turn| turn.prompt.clone())
@@ -5831,6 +5848,22 @@ async fn run_protocol(
                 kind: None,
                 queued: None,
             });
+        if rpc.active_turn.is_none()
+            && let Some(goal) = &launch.orchestrated_goal
+            && rpc
+                .sink
+                .runtime
+                .inner
+                .store
+                .claim_goal_title_briefing(goal, &rpc.sink.session_id)
+                .await?
+        {
+            prompt.text.insert_str(
+                0,
+                &format!("{}\n\n", crate::agents::prompts::SET_TITLE_INSTRUCTION),
+            );
+            prompt.delivery = Some(Delivery::GoalTitle(goal.clone()));
+        }
         if let Some(delivery) = &prompt.delivery {
             rpc.in_flight.claim(delivery.clone());
         }
@@ -5915,8 +5948,8 @@ async fn serve_with_input(
             }
             prompt = Rpc::next_prompt(&mut rpc.first, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
-                    Some(QueuedPrompt { prompt, work: _work }) => {
-                        if !claim_message(rpc, &prompt).await {
+                    Some(QueuedPrompt { mut prompt, work: _work }) => {
+                        if !claim_message(rpc, &mut prompt).await {
                             continue;
                         }
                         // A failed turn leaves its claim to the driver, which
@@ -6122,7 +6155,7 @@ async fn apply_choice(
 /// delivery always does. One whose delivery is claimed already does not:
 /// the agent has that text, and the prompt would say it twice. A pull
 /// request's news is claimed by writing its told marks.
-async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
+async fn claim_message(rpc: &Rpc, prompt: &mut Prompt) -> bool {
     let Some(delivery) = &prompt.delivery else {
         return true;
     };
@@ -6143,8 +6176,25 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
     }
     let store = &sink.runtime.inner.store;
     let claimed = match delivery {
-        Delivery::Step(id) => store.claim_step_briefing(id).await,
-        Delivery::Post(_) => Ok(true),
+        Delivery::Step(id) => match store
+            .claim_agent_step_briefing(id, Some(&sink.session_id))
+            .await
+        {
+            Ok(Some(true)) => {
+                let delivery = Delivery::StepTitle(id.clone());
+                prompt.text.insert_str(
+                    0,
+                    &format!("{}\n\n", crate::agents::prompts::SET_TITLE_INSTRUCTION),
+                );
+                prompt.delivery = Some(delivery.clone());
+                rpc.in_flight.claim(delivery);
+                return true;
+            }
+            Ok(claim) => Ok(claim.is_some()),
+            Err(error) => Err(error),
+        },
+        // Title claims come from delivery or from the relay's recovered turn.
+        Delivery::StepTitle(_) | Delivery::GoalTitle(_) | Delivery::Post(_) => Ok(true),
         Delivery::PullRequestNews(news) => {
             store
                 .claim_pull_request_news_for_seat(

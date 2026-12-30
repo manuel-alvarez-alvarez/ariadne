@@ -336,7 +336,7 @@ impl Store {
         } else {
             TaskStatus::Pending
         };
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
             .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).bind(&here.title_source).bind(&here.title_session_id).execute(&mut *tx).await?;

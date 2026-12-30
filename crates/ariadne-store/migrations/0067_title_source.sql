@@ -1,6 +1,7 @@
 -- NULL marks titles supplied by the user or an issue, including existing work.
 DROP VIEW task_index;
 ALTER TABLE goals ADD COLUMN title_source TEXT CHECK (title_source IN ('daemon', 'agent'));
+ALTER TABLE goals ADD COLUMN title_session_id TEXT;
 ALTER TABLE tasks ADD COLUMN title_source TEXT CHECK (title_source IN ('daemon', 'agent'));
 -- A move can discard sessions. Keep the original naming session across copies.
 ALTER TABLE tasks ADD COLUMN title_session_id TEXT;

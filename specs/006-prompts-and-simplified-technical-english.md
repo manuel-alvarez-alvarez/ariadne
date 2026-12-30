@@ -493,13 +493,18 @@ they describe (003, 030) — what a skill is (017), and the switch itself
 22. The first orchestrator turn for a provisionally titled goal, and the first
     agent turn for a provisionally titled standalone task, ask the agent to call
     `set_title` once at the start of the work. The instruction belongs to that
-    first briefing. Subsequent sessions and work with supplied titles skip it.
+    first briefing. A launch that ends before the prompt reaches the agent's
+    input leaves the instruction for the next launch. Subsequent sessions
+    and work with supplied titles skip it.
 
 ## Acceptance criteria
 
 - `titles.rs::only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once`
   and `titles.rs::only_the_first_agent_of_a_provisional_task_is_told_to_name_it`
   prove the first-turn title instruction and its scope.
+  `titles.rs::the_first_orchestrator_to_get_a_turn_is_told_to_name_the_goal`
+  and `titles.rs::the_first_task_agent_to_get_a_briefing_is_told_to_name_the_task`
+  cover replacement after a launch ends before its turn.
 
 - Rule 21: the system prompt is the seat text, then the supplements, then
   the index, and a review session gets the reviewer seat's supplement
