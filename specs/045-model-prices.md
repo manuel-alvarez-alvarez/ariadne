@@ -6,6 +6,7 @@ areas: [api, store, daemon]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/prices.rs
+  - crates/ariadne-daemon/tests/it/usage_cost.rs
   - crates/ariadne-daemon/src/timeouts.rs
 ---
 
@@ -69,6 +70,8 @@ CLI, the desktop app and the metrics. A second price source.
 16. The lookup takes an agent id and a model name, and gives a price or none.
 17. The model name is a session's model, such as `claude-acp:sonnet`, or a real
     model id of a transcript. A suffix in brackets, such as `[1m]`, does not count.
+    For `antigravity-acp`, a model that the table does not list also loses an
+    effort at its end: `-minimal`, `-low`, `-medium` or `-high`.
 18. `claude-acp` reads `anthropic`, and `codex-acp` reads `openai`.
     `antigravity-acp` reads `google`, then `anthropic`. No other agent has a price.
 19. The claude aliases `opus`, `sonnet`, `haiku` and `fable` are the model that
@@ -123,6 +126,8 @@ CLI, the desktop app and the metrics. A second price source.
   `crates/ariadne-daemon/tests/it/prices.rs::a_cache_price_that_models_dev_leaves_out_is_the_input_price`.
 - The lookup takes a real model id with a suffix (rules 16, 17, 18):
   `crates/ariadne-daemon/tests/it/prices.rs::a_real_model_id_takes_its_own_price_and_a_suffix_does_not_count`.
+- An antigravity model with an effort at its end has a price (rule 17):
+  `crates/ariadne-daemon/tests/it/usage_cost.rs::an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs`.
 - An alias takes the price of the model that the agent names (rules 19, 20):
   `crates/ariadne-daemon/tests/it/prices.rs::a_claude_alias_takes_the_price_of_the_model_that_the_agent_names`.
 - An uncertain alias has no price (rule 21):

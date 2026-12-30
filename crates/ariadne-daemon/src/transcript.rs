@@ -1,15 +1,18 @@
 //! What a session has spent, read from the transcript its agent writes.
 //!
 //! The ACP prompt response is late and, for Codex, wrong: codex-acp reports
-//! the last model request of a turn, not the turn. Codex and Claude Code
-//! both write the true running figures to disk while the turn runs, in a
-//! file keyed by the ACP session id (`agent_sessions.internal_session_id`):
+//! the last model request of a turn, not the turn. Codex, Claude Code and
+//! Antigravity write the true running figures to disk while the turn runs, in
+//! a file keyed by the ACP session id (`agent_sessions.internal_session_id`):
 //!
 //! - Codex: `$CODEX_HOME/sessions/**/rollout-*<id>.jsonl`, whose
 //!   `token_count` lines each carry the session's running total.
 //! - Claude Code: `$CLAUDE_CONFIG_DIR/projects/<slug>/<id>.jsonl`, and the
 //!   subagent files under `<slug>/<id>/subagents/agent-*.jsonl`, whose
 //!   `assistant` lines each carry one model request's usage.
+//! - Antigravity: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/
+//!   logs/transcript.jsonl`, whose `PLANNER_RESPONSE` lines each carry one
+//!   model request's usage.
 //!
 //! One [`LaunchTranscript`] reads for one launch, and counts only what that
 //! launch spent: a resumed conversation's file already holds what earlier
@@ -33,6 +36,11 @@ pub struct TranscriptHomes {
     /// OpenCode's data directory, which holds `opencode.db`:
     /// `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`.
     pub opencode: PathBuf,
+    /// Antigravity's home: `~/.gemini/antigravity-cli`. Empty in what a
+    /// daemon before this field saved for a launch: that launch reads no
+    /// Antigravity transcript, because nothing says where it started.
+    #[serde(default)]
+    pub antigravity: PathBuf,
 }
 
 impl TranscriptHomes {
@@ -50,6 +58,7 @@ impl TranscriptHomes {
             codex: dir("CODEX_HOME", ".codex"),
             claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
             opencode: dir("XDG_DATA_HOME", ".local/share").join("opencode"),
+            antigravity: home.join(".gemini/antigravity-cli"),
         }
     }
 }
@@ -70,6 +79,7 @@ pub(crate) struct LaunchTranscript {
 enum Found {
     Codex(CodexRollout),
     Claude(ClaudeTranscript),
+    Antigravity(AntigravityTranscript),
 }
 
 impl LaunchTranscript {
@@ -102,6 +112,20 @@ impl LaunchTranscript {
         match self.found.as_mut()? {
             Found::Codex(rollout) => Some(rollout.read()),
             Found::Claude(transcript) => Some(transcript.read()),
+            Found::Antigravity(transcript) => Some(transcript.read()),
+        }
+    }
+
+    /// A turn ended whose prompt response reports `turn`, and the launch's
+    /// responses add up to `responses`. Antigravity's figures are then never
+    /// below the responses', also where a line is not on disk yet. Codex and
+    /// Claude Code take nothing from their responses.
+    pub(crate) fn end_turn(&mut self, turn: TokenUsage, responses: TokenUsage) {
+        if self.found.is_none() {
+            self.find();
+        }
+        if let Some(Found::Antigravity(transcript)) = &mut self.found {
+            transcript.end_turn(turn, responses);
         }
     }
 
@@ -116,6 +140,8 @@ impl LaunchTranscript {
         match reading.found.as_mut()? {
             Found::Codex(rollout) => rollout.read_to(past),
             Found::Claude(transcript) => transcript.read_to(past),
+            // No launch from before there were costs reads one.
+            Found::Antigravity(_) => None,
         }
     }
 
@@ -156,18 +182,29 @@ impl LaunchTranscript {
                 )
             })
             .filter(|(main, _)| main.is_file());
-        let found = match claude {
-            Some((main, subagents)) => Found::Claude(ClaudeTranscript::new(main, subagents)),
-            None => match codex_rollout(&self.homes.codex.join("sessions"), id) {
-                Some(path) => Found::Codex(CodexRollout::new(path)),
-                None => return,
-            },
+        let antigravity = Some(&self.homes.antigravity)
+            .filter(|home| !home.as_os_str().is_empty())
+            .map(|home| {
+                home.join("brain")
+                    .join(id)
+                    .join(".system_generated/logs/transcript.jsonl")
+            })
+            .filter(|path| path.is_file());
+        let found = if let Some((main, subagents)) = claude {
+            Found::Claude(ClaudeTranscript::new(main, subagents))
+        } else if let Some(path) = antigravity {
+            Found::Antigravity(AntigravityTranscript::new(path))
+        } else if let Some(path) = codex_rollout(&self.homes.codex.join("sessions"), id) {
+            Found::Codex(CodexRollout::new(path))
+        } else {
+            return;
         };
         let found = self.found.insert(found);
         if baseline {
             match found {
                 Found::Codex(rollout) => rollout.take_baseline(),
                 Found::Claude(transcript) => transcript.take_baseline(),
+                Found::Antigravity(transcript) => transcript.take_baseline(),
             }
         }
     }
@@ -517,6 +554,129 @@ impl ClaudeTranscript {
     }
 }
 
+/// An Antigravity transcript. Each `PLANNER_RESPONSE` line is one model
+/// request, and a resume appends to the same file. Its `input_tokens` holds
+/// the fresh tokens alone, so the cache reads are added to it. Its
+/// `output_tokens` holds the reasoning. Measured on agy 1.6.5 on 2026-12-30.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct AntigravityTranscript {
+    tail: Tail,
+    /// The model and the usage of each request of this launch, by its
+    /// `step_index`.
+    requests: HashMap<u64, (String, TokenUsage)>,
+    /// What the launch had spent, at the least, when its last turn ended.
+    ended: TokenUsage,
+}
+
+impl AntigravityTranscript {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            tail: Tail::new(path),
+            requests: HashMap::new(),
+            ended: TokenUsage::default(),
+        }
+    }
+
+    fn take_baseline(&mut self) {
+        self.take_new_lines();
+        self.requests.clear();
+    }
+
+    fn take_new_lines(&mut self) {
+        for line in self.tail.new_lines() {
+            if line.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
+                continue;
+            }
+            let count = |key: &str| line.get(key).and_then(Value::as_u64);
+            let (Some(step), Some(input), Some(output)) = (
+                count("step_index"),
+                count("input_tokens"),
+                count("output_tokens"),
+            ) else {
+                continue;
+            };
+            let cached = count("cache_read_tokens").unwrap_or(0);
+            let model = line.get("model").and_then(Value::as_str);
+            let usage = TokenUsage {
+                input_tokens: input + cached,
+                cached_input_tokens: cached,
+                output_tokens: output,
+                ..TokenUsage::default()
+            };
+            self.requests
+                .insert(step, (model.unwrap_or_default().to_string(), usage));
+        }
+    }
+
+    fn total(&self) -> TokenUsage {
+        self.requests.values().map(|(_, usage)| *usage).sum()
+    }
+
+    /// What the lines hold by model. What the ended turns spent beyond them
+    /// names no model. That entry is there also when it is zero, so that a
+    /// line that arrives late moves its tokens from it to the line's model.
+    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
+        self.take_new_lines();
+        let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
+        for (model, usage) in self.requests.values() {
+            *models.entry(model.clone()).or_default() += *usage;
+        }
+        let total = self.total();
+        *models.entry(String::new()).or_default() += TokenUsage {
+            input_tokens: self.ended.input_tokens.saturating_sub(total.input_tokens),
+            cached_input_tokens: self
+                .ended
+                .cached_input_tokens
+                .saturating_sub(total.cached_input_tokens),
+            cache_write_input_tokens: self.ended.cache_write_input_tokens,
+            output_tokens: self.ended.output_tokens.saturating_sub(total.output_tokens),
+            ..TokenUsage::default()
+        };
+        models
+    }
+
+    /// The turn's response adds `turn` to what the launch had spent: to the
+    /// last ended figure, or to the earlier responses where a daemon that
+    /// took the launch over has none. The lines can hold more, such as the
+    /// requests of a turn whose response reports no usage.
+    fn end_turn(&mut self, turn: TokenUsage, responses: TokenUsage) {
+        self.take_new_lines();
+        let total = self.total();
+        let add = |ended: u64, responses: u64, turn: u64, total: u64| {
+            total.max(ended.max(responses.saturating_sub(turn)) + turn)
+        };
+        let ended = self.ended;
+        self.ended = TokenUsage {
+            input_tokens: add(
+                ended.input_tokens,
+                responses.input_tokens,
+                turn.input_tokens,
+                total.input_tokens,
+            ),
+            cached_input_tokens: add(
+                ended.cached_input_tokens,
+                responses.cached_input_tokens,
+                turn.cached_input_tokens,
+                total.cached_input_tokens,
+            ),
+            // No line says what was written to the cache.
+            cache_write_input_tokens: add(
+                ended.cache_write_input_tokens,
+                responses.cache_write_input_tokens,
+                turn.cache_write_input_tokens,
+                0,
+            ),
+            output_tokens: add(
+                ended.output_tokens,
+                responses.output_tokens,
+                turn.output_tokens,
+                total.output_tokens,
+            ),
+            ..TokenUsage::default()
+        };
+    }
+}
+
 /// What one model request of Claude Code's cost, off the `message.usage` of an
 /// `assistant` line.
 ///
@@ -549,6 +709,7 @@ mod tests {
             codex: dir.join("codex"),
             claude: dir.join("claude"),
             opencode: dir.join("opencode"),
+            antigravity: dir.join("antigravity"),
         }
     }
 
@@ -903,5 +1064,50 @@ mod tests {
             claude_project_dir(Path::new("/c"), &link),
             Some(Path::new("/c/projects").join(expected))
         );
+    }
+
+    fn antigravity(dir: &Path) -> std::path::PathBuf {
+        dir.join("antigravity/brain/abc/.system_generated/logs/transcript.jsonl")
+    }
+
+    fn planner_response(step: u64, input: u64) -> String {
+        json!({"step_index": step, "type": "PLANNER_RESPONSE", "model": "gemini",
+            "input_tokens": input, "cache_read_tokens": 0, "output_tokens": 0})
+        .to_string()
+    }
+
+    fn input(input_tokens: u64) -> TokenUsage {
+        TokenUsage {
+            input_tokens,
+            ..TokenUsage::default()
+        }
+    }
+
+    #[test]
+    fn an_antigravity_turn_with_no_reported_usage_keeps_its_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&antigravity(dir.path()), &[planner_response(1, 100)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        // A cancelled turn, whose response reports nothing.
+        transcript.end_turn(input(0), input(0));
+        append(&antigravity(dir.path()), &[planner_response(2, 20)]);
+        // The next turn spent 50, and only 20 of them are on disk.
+        transcript.end_turn(input(50), input(50));
+        assert_eq!(spent(&mut transcript), Some(input(150)));
+    }
+
+    #[test]
+    fn a_launch_saved_before_the_antigravity_home_reads_no_antigravity_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&antigravity(dir.path()), &[planner_response(1, 100)]);
+        let transcript = LaunchTranscript::open(homes(dir.path()), "none", dir.path(), false);
+        let mut saved = serde_json::to_value(&transcript).unwrap();
+        saved["homes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("antigravity");
+        saved["internal_session_id"] = json!("abc");
+        let mut transcript: LaunchTranscript = serde_json::from_value(saved).unwrap();
+        assert_eq!(spent(&mut transcript), None);
     }
 }

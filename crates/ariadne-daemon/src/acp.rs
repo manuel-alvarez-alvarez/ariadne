@@ -3607,6 +3607,18 @@ impl LaunchSpend {
             .ok()
             .flatten()
     }
+
+    /// Tell the transcript that a turn ended ([`LaunchTranscript::end_turn`]).
+    async fn end_turn(&self, turn: TokenUsage, responses: TokenUsage) {
+        let Some(transcript) = self.transcript.lock().expect("launch transcript").clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut transcript = transcript.lock().expect("transcript lock");
+            transcript.end_turn(turn, responses);
+        })
+        .await;
+    }
 }
 
 /// A live-only event as the trajectory reads it: an id and a timestamp
@@ -6998,10 +7010,15 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // resumed conversation's transcript that holds nothing of this launch,
     // while the response does, is not the one the agent writes now.
     let spent = |usage: &TokenUsage| usage.input_tokens + usage.output_tokens > 0;
-    let from_response = usage_for_prompt_response(&response).map(|usage| {
+    let turn_usage = usage_for_prompt_response(&response);
+    let from_response = turn_usage.map(|usage| {
         rpc.launch_usage += usage;
         BTreeMap::from([(String::new(), rpc.launch_usage)])
     });
+    rpc.sink
+        .spend
+        .end_turn(turn_usage.unwrap_or_default(), rpc.launch_usage)
+        .await;
     let from_transcript = rpc
         .sink
         .spend

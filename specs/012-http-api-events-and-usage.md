@@ -372,6 +372,18 @@ the ACP runtime that reports the agent events (021), and the price table (045).
       `cache_creation_input_tokens`, cached input as the cache reads, and cache
       writes as `cache_creation_input_tokens`. Each request takes the price of its
       own `message.model`, a subagent's request included.
+    - An Antigravity transcript, `~/.gemini/antigravity-cli/brain/<id>`
+      `/.system_generated/logs/transcript.jsonl`: each `PLANNER_RESPONSE` line
+      is one request, counted once by `step_index`. Its input is `input_tokens`
+      + `cache_read_tokens`, its cached input the cache reads, and its output
+      `output_tokens`, the reasoning included. Each request takes the price of
+      its own `model` (045, rule 17). A line can reach the disk after the
+      response of its turn. When a turn ends, no counter is thus below what
+      the prompt responses add up to. What they hold beyond the lines names no
+      model, and moves to the line's model when the line arrives. No counter is
+      below the lines either, which hold the requests of a turn whose response
+      reports no usage. A launch that a daemon without this reader started
+      keeps the figures of its prompt responses.
     A launch that resumes a conversation counts only what the file gains
     after the launch starts: the rest is an earlier launch's, under its own
     source. The transcript is read again every `Timeouts::transcript_poll`
@@ -970,6 +982,20 @@ Each route reads a head commit against a base.
 - A resumed launch whose transcript holds nothing of it counts its prompt
   responses
   (`it/usage_cost.rs::a_resumed_launch_with_nothing_in_its_transcript_counts_its_prompt_responses`).
+- A running Antigravity turn shows its tokens and its cost, at the price of
+  its transcript's model without the effort
+  (`it/usage_cost.rs::an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs`).
+  A line written after its turn counts once
+  (`::an_antigravity_line_written_after_its_turn_counts_once`), a resumed
+  launch counts only the requests it adds
+  (`::a_resumed_antigravity_session_counts_only_the_requests_it_adds`), a
+  transcript with no usage keeps the figures of the prompt responses
+  (`::an_antigravity_transcript_with_no_usage_keeps_the_prompt_responses_figures`),
+  a turn whose response reports no usage keeps its requests
+  (`transcript.rs::an_antigravity_turn_with_no_reported_usage_keeps_its_requests`),
+  and a launch saved without the Antigravity home reads no Antigravity
+  transcript
+  (`transcript.rs::a_launch_saved_before_the_antigravity_home_reads_no_antigravity_transcript`).
 - A Codex session stores its rollout's `total_token_usage`, not its prompt
   response (`transcript_usage.rs::a_codex_session_stores_its_rollouts_total_not_its_prompt_response`);
   a Claude session counts each request once, its subagents' included
