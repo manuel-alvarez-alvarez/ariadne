@@ -2,9 +2,11 @@
 //! and Loki routes, answered by one configured host, by this daemon (`local`),
 //! or by every ready host at once (`all`).
 //!
-//! A named host's answer is relayed as it came. `all` runs the request on
-//! each ready host and merges the answers into the shape one daemon returns,
-//! with a `host` label on every series, stream and label set.
+//! A named host's answer is relayed as it came. `all` loads the series of a
+//! PromQL query from each ready host, stamps `host` on them and evaluates the
+//! query once here. Any other request runs on each ready host, and the answers
+//! merge into the shape one daemon returns, with a `host` label on every
+//! series, stream and label set.
 
 use std::collections::BTreeSet;
 
@@ -15,6 +17,8 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::future::join_all;
+use promql_parser::label::{MatchOp, Matcher};
+use promql_parser::parser::VectorSelector;
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 use utoipa::openapi::path::{HttpMethod, OperationBuilder, ParameterBuilder, ParameterIn};
@@ -26,6 +30,9 @@ use ariadne_client::ForwardedResponse;
 
 use super::super::AppState;
 use super::super::error::ApiError;
+use super::promql::{NAME, Series};
+use super::{ApiResult, Params, PromQuery, QueryError, SeriesData, SeriesDataRequest};
+use crate::telemetry::exported_key;
 
 /// A query route: its path under the host prefix, its methods and the query
 /// parameters it reads.
@@ -160,6 +167,10 @@ async fn fan(
             format!("{method} is not served on {rest}"),
         ));
     }
+    if host == "all" && matches!(route.path, "api/v1/query" | "api/v1/query_range") {
+        let ranged = route.path == "api/v1/query_range";
+        return Ok(evaluate(&state, ranged, query, &body).await.into_response());
+    }
     let request = Relay {
         method,
         path: match query {
@@ -274,6 +285,128 @@ async fn fan(
     Ok(axum::Json(answer).into_response())
 }
 
+// ---- PromQL over every host ----
+
+/// Answer a PromQL request over the series of every ready host. The request
+/// is checked here before a host is read. A remote host that fails is skipped
+/// and listed in `warnings`.
+async fn evaluate(state: &AppState, ranged: bool, query: Option<String>, body: &[u8]) -> ApiResult {
+    let body = std::str::from_utf8(body)
+        .map_err(|error| QueryError(format!("invalid form body: {error}")))?;
+    let params = Params::new(query, body)?;
+    let query = if ranged {
+        PromQuery::range(&params)?
+    } else {
+        PromQuery::instant(&params)?
+    };
+    let reads = query.reads();
+    let request = |host: &str| SeriesDataRequest {
+        selectors: host_selectors(&reads.selectors, host),
+        from_ms: reads.from,
+        to_ms: reads.to,
+    };
+    let hosts = state.hosts.list();
+    let remotes: Vec<&HostDto> = hosts.iter().filter(|host| host.name != "local").collect();
+    let own = request("local");
+    let (own, loaded) = tokio::join!(
+        super::read_series(state, &own),
+        join_all(
+            remotes
+                .iter()
+                .map(|host| remote_series(state, host, request(&host.name)))
+        ),
+    );
+    let mut series = own?.series;
+    stamp(&mut series, "local");
+    let mut warnings = Vec::new();
+    for (host, result) in remotes.iter().zip(loaded) {
+        match result {
+            Ok(mut loaded) => {
+                stamp(&mut loaded, &host.name);
+                series.append(&mut loaded);
+            }
+            Err(warning) => warnings.push(warning),
+        }
+    }
+    let mut answer = super::success(query.evaluate(&series)?);
+    if !warnings.is_empty() {
+        answer.0["warnings"] = json!(warnings);
+    }
+    Ok(answer)
+}
+
+/// The series `request` names on a remote host, or the warning that says why
+/// there are none.
+async fn remote_series(
+    state: &AppState,
+    host: &HostDto,
+    request: SeriesDataRequest,
+) -> Result<Vec<Series>, String> {
+    if host.status != HostStatus::Ready {
+        return Err(unavailable(host).body.error.message);
+    }
+    if request.selectors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let failed = |reason: String| format!("{}: {reason}", host.name);
+    let relay = Relay {
+        method: Method::POST,
+        path: "/v1/telemetry/series-data".into(),
+        content_type: Some("application/json".into()),
+        body: serde_json::to_vec(&request).map_err(|error| failed(error.to_string()))?,
+    };
+    let answer = relay.send(state, host).await.map_err(failed)?;
+    if !(200..300).contains(&answer.status) {
+        return Err(failed(sentence(&answer)));
+    }
+    serde_json::from_slice::<SeriesData>(&answer.body)
+        .map(|data| data.series)
+        .map_err(|error| failed(format!("unreadable answer: {error}")))
+}
+
+/// The selectors to load from `host`: those whose `host` matchers take its
+/// name, without these matchers, since the stored series do not carry the
+/// stamp. A matcher on `exported_host` goes too: on the host that label can
+/// still be named `host`. The evaluator applies every matcher again.
+fn host_selectors(selectors: &[&VectorSelector], host: &str) -> Vec<String> {
+    selectors
+        .iter()
+        .filter(|selector| {
+            let mut matchers = selector.matchers.matchers.iter();
+            matchers.all(|matcher| matcher.name != "host" || matcher.is_match(host))
+        })
+        .map(|selector| {
+            // PromQL refuses a selector that can match no label at all, so
+            // one with no name asks for any name.
+            let name = match &selector.name {
+                Some(name) => Matcher::new(MatchOp::Equal, NAME, name).to_string(),
+                None => format!("{NAME}=~\".+\""),
+            };
+            let kept = selector
+                .matchers
+                .matchers
+                .iter()
+                .filter(|matcher| matcher.name.trim_start_matches("exported_") != "host")
+                .map(ToString::to_string);
+            let matchers: Vec<String> = std::iter::once(name).chain(kept).collect();
+            format!("{{{}}}", matchers.join(","))
+        })
+        .collect()
+}
+
+/// Put the host on each series, as [`label`] does on a label set.
+fn stamp(series: &mut [Series], host: &str) {
+    for Series { labels, .. } in series {
+        if let Some(old) = labels.remove("host") {
+            let key = exported_key("host", |key| labels.contains_key(key));
+            labels.insert(key, old);
+        }
+        labels.insert("host".into(), host.into());
+    }
+}
+
+// ---- answers ----
+
 fn unavailable(host: &HostDto) -> ApiError {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -374,10 +507,7 @@ impl Relay {
 fn label(labels: &mut Value, host: &str) {
     if let Some(map) = labels.as_object_mut() {
         if let Some(old) = map.remove("host") {
-            let mut key = "exported_host".to_string();
-            while map.contains_key(&key) {
-                key.insert_str(0, "exported_");
-            }
+            let key = exported_key("host", |key| map.contains_key(key));
             map.insert(key, old);
         }
         map.insert("host".into(), host.into());
@@ -439,39 +569,26 @@ fn strings(data: &Value) -> impl Iterator<Item = String> + '_ {
         .filter_map(|value| value.as_str().map(str::to_string))
 }
 
-/// The `data` of a query: every answer's series or streams, each with its
-/// host. A scalar or a string has no labels to carry the host, so it comes
-/// back as a one-sample vector per host.
+/// The `data` of a Loki query: every answer's series or streams, each with
+/// its host.
 fn results(answers: &[(String, Value)]) -> Value {
     let mut combined = answers[0].1["data"].clone();
-    let kind = combined["resultType"]
-        .as_str()
-        .unwrap_or("vector")
-        .to_string();
+    let key = if combined["resultType"] == "streams" {
+        "stream"
+    } else {
+        "metric"
+    };
     let mut items = Vec::new();
     for (host, answer) in answers {
-        let data = &answer["data"];
-        match kind.as_str() {
-            "scalar" | "string" => {
-                items.push(json!({"metric": {"host": host}, "value": data["result"]}))
-            }
-            other => {
-                let key = if other == "streams" {
-                    "stream"
-                } else {
-                    "metric"
-                };
-                for mut item in data["result"].as_array().cloned().unwrap_or_default() {
-                    label(&mut item[key], host);
-                    items.push(item);
-                }
-            }
+        for mut item in answer["data"]["result"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            label(&mut item[key], host);
+            items.push(item);
         }
     }
-    combined["resultType"] = match kind.as_str() {
-        "scalar" | "string" => json!("vector"),
-        _ => json!(kind),
-    };
     combined["result"] = json!(items);
     combined
 }

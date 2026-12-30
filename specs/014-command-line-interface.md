@@ -514,8 +514,9 @@ same binary also serves (013).
     `/v1/hosts/{host}` (spec 037, rule 20), so the CLI does not fan it out.
     A named host that is unknown or not ready ends with the usage exit code,
     as for every command; the message names the configured hosts, or gives
-    the status. With `all`, `HOST` is the first column of the table, and each
-    warning of a host prints on stderr as `warning: <host>: <reason>`.
+    the status. With `all`, `HOST` is the first column of a result that has
+    the `host` label, and each warning of a host prints on stderr as
+    `warning: <host>: <reason>`.
 50. `host ls` prints name, kind, status, endpoint, remote, sync (`in_sync`,
     `pending` or `failed`), missing (repositories the host lacks), skipped
     (learned permissions not pushed), error and sync_error. `--columns` selects

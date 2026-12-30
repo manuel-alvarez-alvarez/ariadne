@@ -1,17 +1,24 @@
 //! The query routes of a host and of every host (037): the local daemon runs
-//! a request on a configured host's daemon, or on all of them, and merges.
+//! a request on a configured host's daemon, or on all of them, and merges. A
+//! PromQL query on all of them runs once, over the series of every host.
 //! The far daemon is a second harness served on a loopback port.
 
 use crate::common;
 
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::Request;
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
 use ariadne_api::hosts::{HostDto, HostStatus};
 use ariadne_store::telemetry::{MetricKind, MetricPoint, NewLogRecord};
 
 use common::acp::{discovery_settled, registry_home, script, stub_acp_agent};
-use common::{Harness, TIMEOUT, eventually, get, harness};
+use common::{Harness, TIMEOUT, eventually, get, harness, post_json};
 
 /// 2026-01-01T10:00:00Z, in Unix seconds.
 const T: i64 = 1_767_261_600;
@@ -238,7 +245,7 @@ async fn a_query_every_host_refuses_answers_its_400() {
     let (status, body) = local
         .send(get(&query_uri(
             "all",
-            "api/v1/query",
+            "loki/api/v1/query",
             &[("query", "topk(")],
         )))
         .await;
@@ -355,4 +362,289 @@ async fn a_host_serves_its_models_and_an_unknown_or_unready_one_is_refused() {
         error.error.message.contains("connecting") || error.error.message.contains("down"),
         "{error:?}"
     );
+}
+
+const SERIES_DATA: &str = "/v1/telemetry/series-data";
+
+/// [`pair`], with each read the far daemon gets: the body of a series
+/// request, or the path of a query route.
+async fn recorded_pair() -> (Harness, Harness, tempfile::TempDir, Arc<Mutex<Vec<Value>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&requests);
+    let mut far = harness().await;
+    far.router =
+        far.router
+            .clone()
+            .layer(middleware::from_fn(move |request: Request, next: Next| {
+                let sink = Arc::clone(&sink);
+                async move {
+                    let path = request.uri().path();
+                    if path.starts_with("/api/v1/") {
+                        sink.lock().unwrap().push(json!(path));
+                    }
+                    if path != SERIES_DATA {
+                        return next.run(request).await;
+                    }
+                    let (parts, body) = request.into_parts();
+                    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                    sink.lock()
+                        .unwrap()
+                        .push(serde_json::from_slice(&body).unwrap());
+                    next.run(Request::from_parts(parts, Body::from(body))).await
+                }
+            }));
+    let (local, far, dir) = pair_with(far).await;
+    (local, far, dir, requests)
+}
+
+async fn write(h: &Harness, name: &str, unit: &str, labels: Value, points: &[(i64, f64)]) {
+    for (offset, value) in points {
+        h.telemetry_store
+            .write_metrics(&[MetricPoint {
+                name: name.into(),
+                kind: MetricKind::Counter,
+                unit: Some(unit.into()),
+                description: None,
+                labels: labels.clone(),
+                timestamp: at(*offset),
+                value: *value,
+            }])
+            .await
+            .unwrap();
+    }
+}
+
+/// The answer of an instant query at [`T`] on every host.
+async fn on_all(h: &Harness, query: &str) -> Value {
+    let time = T.to_string();
+    let params = [("query", query), ("time", time.as_str())];
+    data(h, &query_uri("all", "api/v1/query", &params)).await
+}
+
+/// Each sample of a vector as its labels and value, in label order.
+fn samples(body: &Value) -> Vec<(String, String)> {
+    assert_eq!(body["data"]["resultType"], "vector", "{body}");
+    let mut out: Vec<(String, String)> = body["data"]["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["metric"].to_string(),
+                s["value"][1].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+    want.iter()
+        .map(|(labels, value)| (labels.to_string(), value.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn series_data_answers_the_points_and_rollups_of_the_named_series() {
+    let h = harness().await;
+    let labels = json!({"repo": "a"});
+    write(
+        &h,
+        "ariadne.cost",
+        "USD",
+        labels.clone(),
+        &[(-7200, 1.5), (-7140, 4.0)],
+    )
+    .await;
+    h.telemetry_store
+        .enforce_retention(&at(-3600), &at(-3600), &at(-86_400), &at(-86_400))
+        .await
+        .unwrap();
+    write(&h, "ariadne.cost", "USD", labels, &[(-60, 6.0)]).await;
+    write(&h, "ariadne.other", "{x}", json!({}), &[(-60, 1.0)]).await;
+    let request = json!({
+        "selectors": [r#"{__name__="ariadne_cost_total",repo=~"a|b"}"#],
+        "from_ms": (T - 4 * 3600) * 1000,
+        "to_ms": T * 1000,
+    });
+    let body: Value = h
+        .json(post_json(SERIES_DATA, request), StatusCode::OK)
+        .await;
+    let hour = (T - 7200) * 1000;
+    assert_eq!(
+        body,
+        json!({"series": [{
+            "labels": {
+                "__name__": "ariadne_cost_total",
+                "job": "ariadned",
+                "repo": "a",
+                "service": "ariadned",
+            },
+            "points": [[(T - 60) * 1000, 6.0]],
+            "rollups": [{
+                "start": hour, "min": 1.5, "max": 4.0, "sum": 5.5, "count": 2.0,
+                "first": 1.5, "last": 4.0, "rise": 2.5,
+            }],
+            "money": true,
+        }]})
+    );
+
+    let refused = json!({"selectors": ["topk("], "from_ms": 0, "to_ms": 1});
+    let (status, body) = h.send(post_json(SERIES_DATA, refused)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["errorType"], "bad_data", "{body}");
+
+    let doc: Value = h.get("/api-docs/openapi.json").await;
+    assert!(doc["paths"][SERIES_DATA].is_null());
+}
+
+#[tokio::test]
+async fn all_evaluates_a_query_once_over_the_series_of_every_host() {
+    let (local, far, _dir) = pair().await;
+    let total = on_all(&local, "sum(ariadne_tokens_total)").await;
+    assert_eq!(samples(&total), pairs(&[("{}", "37")]));
+    let by_host = on_all(&local, "sum by (host) (ariadne_tokens_total)").await;
+    assert_eq!(
+        samples(&by_host),
+        pairs(&[(r#"{"host":"far"}"#, "7"), (r#"{"host":"local"}"#, "30")])
+    );
+    let top = on_all(&local, "topk(1, ariadne_tokens_total)").await;
+    assert_eq!(top["data"]["result"].as_array().unwrap().len(), 1, "{top}");
+    assert_eq!(top["data"]["result"][0]["metric"]["host"], "local");
+    // No series, no host: the answer is the one scalar of one daemon.
+    let scalar = on_all(&local, "1 + 1").await;
+    assert_eq!(
+        scalar["data"],
+        json!({"resultType": "scalar", "result": [T as f64, "2"]})
+    );
+
+    // A counter in USD stays money on the way: $2 and $3 in the window, with
+    // no extrapolation.
+    for (h, last) in [(&local, 3.0), (&far, 4.0)] {
+        let points = [(-400, 1.0), (-240, 1.0), (-60, last)];
+        write(h, "ariadne.cost", "USD", json!({}), &points).await;
+    }
+    let cost = on_all(&local, "sum(increase(ariadne_cost_total[5m]))").await;
+    assert_eq!(samples(&cost), pairs(&[("{}", "5")]));
+}
+
+#[tokio::test]
+async fn all_evaluates_a_form_posted_range_query_over_every_host() {
+    let (local, _far, _dir) = pair().await;
+    let form = serde_urlencoded::to_string([
+        ("query", "sum(ariadne_tokens_total)".to_string()),
+        ("start", (T - 120).to_string()),
+        ("end", T.to_string()),
+        ("step", "60".to_string()),
+    ])
+    .unwrap();
+    let request = Request::post("/v1/hosts/all/api/v1/query_range")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(form))
+        .unwrap();
+    let body: Value = local.json(request, StatusCode::OK).await;
+    assert_eq!(
+        body["data"],
+        json!({"resultType": "matrix", "result": [{
+            "metric": {},
+            "values": [[(T - 60) as f64, "37"], [T as f64, "37"]],
+        }]})
+    );
+    let warnings = body["warnings"].to_string();
+    assert!(warnings.contains("dead"), "{warnings}");
+    assert!(warnings.contains("box"), "{warnings}");
+}
+
+#[tokio::test]
+async fn a_host_matcher_picks_the_hosts_to_read_and_stays_off_the_request() {
+    let (local, _far, _dir, requests) = recorded_pair().await;
+    let own = on_all(&local, r#"sum(ariadne_tokens_total{host="local"})"#).await;
+    assert_eq!(samples(&own), pairs(&[("{}", "30")]));
+    assert_eq!(*requests.lock().unwrap(), Vec::<Value>::new());
+
+    let far = on_all(
+        &local,
+        r#"sum(ariadne_tokens_total{host=~"f.*",seat="agent"}) + sum({host!="far",seat="agent"})"#,
+    )
+    .await;
+    assert_eq!(samples(&far), pairs(&[("{}", "37")]));
+    let sent = std::mem::take(&mut *requests.lock().unwrap());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0]["selectors"],
+        json!([r#"{__name__="ariadne_tokens_total",seat="agent"}"#])
+    );
+
+    // A selector of the host alone still names every series of it.
+    let alone = on_all(&local, r#"count({host="far"})"#).await;
+    assert_eq!(samples(&alone), pairs(&[("{}", "1")]));
+}
+
+#[tokio::test]
+async fn all_moves_a_host_label_to_exported_host_before_it_evaluates() {
+    let (local, far, _dir) = pair().await;
+    let labels = json!({"host": "original", "exported_host": "keep-me"});
+    write(&far, "collision", "{x}", labels, &[(-60, 1.0)]).await;
+    write(
+        &far,
+        "moved",
+        "{x}",
+        json!({"host": "original"}),
+        &[(-60, 2.0)],
+    )
+    .await;
+    let body = on_all(&local, "collision_total").await;
+    let metric = &body["data"]["result"][0]["metric"];
+    assert_eq!(metric["host"], "far", "{body}");
+    assert_eq!(metric["exported_host"], "keep-me", "{body}");
+    assert_eq!(metric["exported_exported_host"], "original", "{body}");
+    // A matcher on the moved label finds the series on the host.
+    let query = r#"sum by (host) (moved_total{exported_host="original"})"#;
+    let body = on_all(&local, query).await;
+    assert_eq!(samples(&body), pairs(&[(r#"{"host":"far"}"#, "2")]));
+}
+
+#[tokio::test]
+async fn a_bad_query_on_all_is_refused_before_a_host_is_read() {
+    let (local, _far, _dir, requests) = recorded_pair().await;
+    let (start, end) = ((T - 60).to_string(), T.to_string());
+    for (path, params) in [
+        ("api/v1/query", vec![("query", "topk(")]),
+        ("api/v1/query", vec![("query", "up"), ("time", "noon")]),
+        ("api/v1/query_range", vec![("query", "up")]),
+        (
+            "api/v1/query_range",
+            vec![
+                ("query", "ariadne_tokens_total[5m]"),
+                ("start", &start),
+                ("end", &end),
+            ],
+        ),
+    ] {
+        let (status, body) = local.send(get(&query_uri("all", path, &params))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{params:?}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["errorType"], "bad_data", "{body}");
+    }
+    assert_eq!(*requests.lock().unwrap(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn all_skips_a_daemon_without_series_data_and_warns() {
+    let mut far = harness().await;
+    far.router = far.router.clone().layer(middleware::from_fn(
+        |request: Request, next: Next| async move {
+            if request.uri().path() == SERIES_DATA {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            next.run(request).await
+        },
+    ));
+    let (local, _far, _dir) = pair_with(far).await;
+    let body = on_all(&local, "sum(ariadne_tokens_total)").await;
+    assert_eq!(samples(&body), pairs(&[("{}", "30")]));
+    let warnings = body["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&json!("far: status 404")), "{body}");
 }

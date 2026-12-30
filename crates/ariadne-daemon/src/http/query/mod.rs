@@ -18,9 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
+use promql_parser::parser::{Expr, value::ValueType};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 
 use ariadne_store::telemetry::{LogFilter, LogRecord};
@@ -81,6 +83,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/loki/api/v1/series", get(loki_series))
         .route("/loki/api/v1/index/stats", get(loki_index_stats))
         .route("/loki/api/v1/index/volume", get(loki_index_volume))
+        .route("/v1/telemetry/series-data", post(series_data))
         .merge(fan::routes())
 }
 
@@ -322,25 +325,115 @@ async fn healthy() -> &'static str {
     "Prometheus Server is Healthy.\n"
 }
 
+/// A checked PromQL request: an instant query at `start`, or with a `step` a
+/// range query from `start` to `end`.
+struct PromQuery {
+    expr: Expr,
+    start: i64,
+    end: i64,
+    step: Option<i64>,
+}
+
+impl PromQuery {
+    fn instant(params: &Params) -> Result<Self, QueryError> {
+        let t = params.time("time", Some(now_ms()))?;
+        Ok(Self {
+            expr: promql::parse(params.get("query").unwrap_or(""))?,
+            start: t,
+            end: t,
+            step: None,
+        })
+    }
+
+    fn range(params: &Params) -> Result<Self, QueryError> {
+        let start = params.time("start", None)?;
+        let end = params.time("end", None)?;
+        let step = params.step(start, end)?;
+        let expr = promql::parse(params.get("query").unwrap_or(""))?;
+        match expr.value_type() {
+            ValueType::String => return Err(not_ranged("string")),
+            ValueType::Matrix => return Err(not_ranged("range vector")),
+            ValueType::Scalar | ValueType::Vector => {}
+        }
+        Ok(Self {
+            expr,
+            start,
+            end,
+            step: Some(step),
+        })
+    }
+
+    /// What the query reads.
+    fn reads(&self) -> promql::Reads<'_> {
+        promql::reads(&self.expr, self.start, self.end)
+    }
+
+    /// The `data` of the answer over the loaded `series`.
+    fn evaluate(&self, series: &[promql::Series]) -> Result<JsonValue, QueryError> {
+        let evaluator = promql::Evaluator::new(series, self.start, self.end);
+        let Some(step) = self.step else {
+            let t = self.start;
+            return Ok(match evaluator.eval(&self.expr, t)? {
+                Value::Scalar(v) => {
+                    json!({"resultType": "scalar", "result": [seconds(t), number(v)]})
+                }
+                Value::String(s) => json!({"resultType": "string", "result": [seconds(t), s]}),
+                Value::Vector(samples) => vector(
+                    samples.into_iter().map(|s| (s.labels, s.value)).collect(),
+                    t,
+                ),
+                Value::Matrix(series) => matrix(series),
+            });
+        };
+        let mut out: BTreeMap<Labels, Vec<(i64, f64)>> = BTreeMap::new();
+        let mut t = self.start;
+        while t <= self.end {
+            match evaluator.eval(&self.expr, t)? {
+                Value::Scalar(v) => out.entry(Labels::new()).or_default().push((t, v)),
+                Value::Vector(samples) => {
+                    for sample in samples {
+                        out.entry(sample.labels)
+                            .or_default()
+                            .push((t, sample.value));
+                    }
+                }
+                Value::String(_) => return Err(not_ranged("string")),
+                Value::Matrix(_) => return Err(not_ranged("range vector")),
+            }
+            t += step;
+        }
+        Ok(matrix(out.into_iter().collect()))
+    }
+
+    /// Answer from this daemon's own series.
+    async fn answer(&self, state: &AppState) -> ApiResult {
+        let reads = self.reads();
+        let series = promql::load(
+            &state.telemetry_store,
+            &reads.selectors,
+            reads.from,
+            reads.to,
+        )
+        .await?;
+        Ok(success(self.evaluate(&series)?))
+    }
+}
+
+fn not_ranged(kind: &str) -> QueryError {
+    QueryError(format!(
+        "invalid expression type \"{kind}\" for range query, \
+         must be Scalar or instant Vector"
+    ))
+}
+
 async fn prom_query(
     State(state): State<AppState>,
     RawQuery(query): RawQuery,
     body: String,
 ) -> ApiResult {
-    let params = Params::new(query, &body)?;
-    let t = params.time("time", Some(now_ms()))?;
-    let expr = promql::parse(params.get("query").unwrap_or(""))?;
-    let series = promql::load(&state.telemetry_store, &expr, t, t).await?;
-    let value = promql::Evaluator::new(&series, t, t).eval(&expr, t)?;
-    Ok(success(match value {
-        Value::Scalar(v) => json!({"resultType": "scalar", "result": [seconds(t), number(v)]}),
-        Value::String(s) => json!({"resultType": "string", "result": [seconds(t), s]}),
-        Value::Vector(samples) => vector(
-            samples.into_iter().map(|s| (s.labels, s.value)).collect(),
-            t,
-        ),
-        Value::Matrix(series) => matrix(series),
-    }))
+    PromQuery::instant(&Params::new(query, &body)?)?
+        .answer(&state)
+        .await
 }
 
 /// Parse a PromQL expression into the JSON AST that the Prometheus editor's
@@ -359,40 +452,53 @@ async fn prom_range(
     RawQuery(query): RawQuery,
     body: String,
 ) -> ApiResult {
-    let params = Params::new(query, &body)?;
-    let start = params.time("start", None)?;
-    let end = params.time("end", None)?;
-    let step = params.step(start, end)?;
-    let expr = promql::parse(params.get("query").unwrap_or(""))?;
-    let series = promql::load(&state.telemetry_store, &expr, start, end).await?;
-    let evaluator = promql::Evaluator::new(&series, start, end);
-    let mut out: BTreeMap<Labels, Vec<(i64, f64)>> = BTreeMap::new();
-    let mut t = start;
-    while t <= end {
-        match evaluator.eval(&expr, t)? {
-            Value::Scalar(v) => out.entry(Labels::new()).or_default().push((t, v)),
-            Value::Vector(samples) => {
-                for sample in samples {
-                    out.entry(sample.labels)
-                        .or_default()
-                        .push((t, sample.value));
-                }
-            }
-            other => {
-                let kind = if matches!(other, Value::String(_)) {
-                    "string"
-                } else {
-                    "range vector"
-                };
-                return Err(QueryError(format!(
-                    "invalid expression type \"{kind}\" for range query, \
-                     must be Scalar or instant Vector"
-                )));
-            }
-        }
-        t += step;
-    }
-    Ok(success(matrix(out.into_iter().collect())))
+    PromQuery::range(&Params::new(query, &body)?)?
+        .answer(&state)
+        .await
+}
+
+/// The series another daemon asks for, to evaluate a query over every host
+/// (037, rule 18).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeriesDataRequest {
+    /// PromQL series selectors. A series that one of them names is in.
+    selectors: Vec<String>,
+    from_ms: i64,
+    to_ms: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SeriesData {
+    series: Vec<promql::Series>,
+}
+
+/// This daemon's series that `request` names, with their points.
+async fn read_series(
+    state: &AppState,
+    request: &SeriesDataRequest,
+) -> Result<SeriesData, QueryError> {
+    let selectors = request
+        .selectors
+        .iter()
+        .map(|text| promql::parse_selector(text))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bound = |ms: i64| ms.clamp(promql::MIN_TIME_MS, promql::MAX_TIME_MS);
+    let series = promql::load(
+        &state.telemetry_store,
+        &selectors.iter().collect::<Vec<_>>(),
+        bound(request.from_ms),
+        bound(request.to_ms),
+    )
+    .await?;
+    Ok(SeriesData { series })
+}
+
+async fn series_data(
+    State(state): State<AppState>,
+    super::error::Json(request): super::error::Json<SeriesDataRequest>,
+) -> Result<Json<SeriesData>, QueryError> {
+    Ok(Json(read_series(&state, &request).await?))
 }
 
 /// The series the request's `match[]` selectors name, or all of them.

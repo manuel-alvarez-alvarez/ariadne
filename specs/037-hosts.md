@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -191,13 +191,30 @@ picker, the Hosts screen and one stream per host — is spec
     envelope; the `503` message names the status. A host that cannot be
     reached answers `502`. A path that is not a query route answers `404`,
     and a method it does not take answers `405`.
-18. `all` runs the request on every ready host at once and answers
-    `{"status": "success", "data": …}` in the shape of one daemon:
-    - a vector, matrix or stream result is the concatenation of every
-      host's, each series or stream with a `host` label (an attribute already
-      named `host` becomes `exported_host`, with another `exported_` added
-      while that key is taken);
-    - a scalar or string result becomes a vector of one sample per host;
+18. `all` answers `{"status": "success", "data": …}` in the shape of one
+    daemon. It evaluates a PromQL query once, on `local`, and runs any other
+    request on every ready host at once and merges the answers:
+    - `query` and `query_range` first check the query and its parameters on
+      `local`, so a bad one is a `400` before a host is read. `local` then
+      loads the series the selectors name from itself, and from each ready
+      remote host with `POST /v1/telemetry/series-data`. It puts a `host`
+      label on each series (an attribute already named `host` becomes
+      `exported_host`, with another `exported_` added while that key is
+      taken), and evaluates the query over all of them. So an aggregation
+      with no `by (host)` combines the hosts, and a scalar stays a scalar;
+    - a `host` matcher picks the hosts a selector reads, and a host that no
+      selector takes gets no request. The request to a host leaves out the
+      matchers on `host` and on its `exported_` names, and the evaluation
+      applies them;
+    - `POST /v1/telemetry/series-data` takes
+      `{"selectors": string[], "from_ms": i64, "to_ms": i64}` and answers
+      `{"series": [{"labels", "points": [[ms, value]], "rollups", "money"}]}`:
+      each series that a selector names, with its raw samples and the rollups
+      of the hours with none (034, rule 13). `money` marks a counter in USD
+      (034, rule 11). A bad selector answers `400`. The OpenAPI document does
+      not carry this route: only daemons call it;
+    - a Loki vector, matrix or stream result is the concatenation of every
+      host's, each series or stream with the same `host` label;
     - `series` answers every label set with `host`; `labels` adds `host`;
       the values of the label `host` are the host names; other label values
       are the union;
@@ -207,16 +224,18 @@ picker, the Hosts screen and one stream per host — is spec
       `parse_query` and `index/stats` carry `warnings` like any other.
 19. A host that is not ready, cannot be reached, or answers a failure is
     skipped, and `warnings` lists it as `<host>: <reason>`. `warnings` is
-    absent when every host answered. When no host answered: a `4xx` answer
-    of a host is returned as it came, so a bad query is a `400`; otherwise
-    the answer is `502`.
+    absent when every host answered. A daemon too old to have
+    `series-data` answers `404`, and is skipped the same way. A PromQL query
+    always has the answer of `local`. For any other request, when no host
+    answered: a `4xx` answer of a host is returned as it came, so a bad query
+    is a `400`; otherwise the answer is `502`.
 20. `ariadne query --host NAME|all` sends its route under
     `/v1/hosts/{host}` to the local daemon, and prints each warning on
     stderr as `warning: <host>: <reason>`. With `all` the table has `HOST`
-    as its first column, from the label. A host name that is unknown or not
-    `ready` ends the command with the usage exit code, before the query; the
-    message names the configured hosts, or gives the status. Without
-    `--host` the route is unchanged.
+    as its first column, from the label, when the result keeps that label. A
+    host name that is unknown or not `ready` ends the command with the usage
+    exit code, before the query; the message names the configured hosts, or
+    gives the status. Without `--host` the route is unchanged.
 21. The OpenAPI document carries the routes of rule 16.
 
 ### Sync
@@ -1768,7 +1787,18 @@ picker, the Hosts screen and one stream per host — is spec
   `::all_labels_streams_series_and_label_values_with_the_host`,
   `::a_query_every_host_refuses_answers_its_400`,
   `::all_keeps_the_flat_shape_of_the_index_stats`,
-  `::all_keeps_the_warnings_on_a_parsed_query`).
+  `::all_keeps_the_warnings_on_a_parsed_query`). For PromQL: one evaluation
+  over every host, `by (host)`, a scalar and money
+  (`::all_evaluates_a_query_once_over_the_series_of_every_host`), a range
+  (`::all_evaluates_a_form_posted_range_query_over_every_host`), the `host`
+  matchers
+  (`::a_host_matcher_picks_the_hosts_to_read_and_stays_off_the_request`), the
+  moved label
+  (`::all_moves_a_host_label_to_exported_host_before_it_evaluates`), the check
+  before a read (`::a_bad_query_on_all_is_refused_before_a_host_is_read`), an
+  older daemon (`::all_skips_a_daemon_without_series_data_and_warns`), and the
+  series route
+  (`::series_data_answers_the_points_and_rollups_of_the_named_series`).
 - Rule 20 (`tests/hosts.rs::query_host_all_reads_the_merged_answer_and_prints_a_host_column`,
   `commands/query.rs::tests::a_host_moves_the_route_under_the_hosts_prefix`,
   `::host_all_puts_the_host_column_first`,

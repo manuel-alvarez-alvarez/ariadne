@@ -19,6 +19,7 @@ use promql_parser::parser::{
     self, AggregateExpr, AtModifier, BinaryExpr, Call, Expr, LabelModifier, Offset,
     VectorMatchCardinality, VectorSelector,
 };
+use serde::{Deserialize, Serialize};
 
 use ariadne_store::telemetry::{MetricKind, SampleReader, SeriesMeta, TelemetryStore, TimeRange};
 
@@ -395,7 +396,7 @@ fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, i64)>) {
 
 // ---- data ----
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) struct Rollup {
     pub(super) start: i64,
     pub(super) min: f64,
@@ -410,7 +411,7 @@ pub(super) struct Rollup {
 
 /// One series' points over the loaded span: raw samples, oldest first, and
 /// the rollups of the hours that have no raw sample left.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Series {
     pub(super) labels: Labels,
     pub(super) points: Vec<(i64, f64)>,
@@ -562,24 +563,41 @@ impl Window {
     }
 }
 
-/// Load every series the query's selectors name, over all it can read
-/// between `start` and `end`.
-pub(super) async fn load(
-    store: &TelemetryStore,
-    expr: &Expr,
-    start: i64,
-    end: i64,
-) -> Result<Vec<Series>> {
+/// What a query reads: its selectors, and the span that holds all they can
+/// reach.
+pub(super) struct Reads<'a> {
+    pub(super) selectors: Vec<&'a VectorSelector>,
+    pub(super) from: i64,
+    pub(super) to: i64,
+}
+
+/// What `expr` reads when it is evaluated from `start` to `end`.
+pub(super) fn reads(expr: &Expr, start: i64, end: i64) -> Reads<'_> {
     let mut wanted = Vec::new();
     selectors(expr, &mut wanted);
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut from = start;
     let mut to = end;
     for (selector, range) in &wanted {
         from = from.min(read_time(selector, start, start, end) - range - LOOKBACK_MS - HOUR_MS);
         to = to.max(read_time(selector, end, start, end));
+    }
+    Reads {
+        selectors: wanted.into_iter().map(|(selector, _)| selector).collect(),
+        from,
+        to,
+    }
+}
+
+/// Load every series one of `selectors` names, with its points from `from`
+/// to `to`.
+pub(super) async fn load(
+    store: &TelemetryStore,
+    selectors: &[&VectorSelector],
+    from: i64,
+    to: i64,
+) -> Result<Vec<Series>> {
+    if selectors.is_empty() {
+        return Ok(Vec::new());
     }
     let span = TimeRange {
         since: rfc3339(from),
@@ -594,9 +612,9 @@ pub(super) async fn load(
     let mut samples = store.sample_reader(span).map_err(read_error)?;
     let mut out = Vec::new();
     for entry in catalog(store).await? {
-        if !wanted
+        if !selectors
             .iter()
-            .any(|(selector, _)| selects(selector, &entry.labels))
+            .any(|selector| selects(selector, &entry.labels))
         {
             continue;
         }
