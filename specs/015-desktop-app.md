@@ -1979,13 +1979,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts. Its Ariadne column has one line per host for each review,
-      keeper and task session on the request (026), each a link to the session
-      panel on that host. Under rule 74 each line names its host, and a
-      request with no Ariadne work names no host. A click opens the panel on a host that lists
+      those hosts, and the worst Ariadne result among them. Its Task, Review
+      and Babysit columns have one icon per host for each session on the
+      request (026), each a link to the session panel on that host. Under rule
+      74 each icon has the dot of its host, and a request with no session
+      names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
-      them. Under rule 74 it names each host that lists it. Create goal opens
+      them. Under rule 74 it has the dot of each host that lists it. Create goal opens
       the New dialog on Goal, on the picked host if that host has the repository,
       else on `local`, else on the first host that has it. The dialog has the
       repository of that host selected (rule 148).
@@ -1993,8 +1994,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each Review and Babysit line in the Ariadne column”
-    proves the work labels;
+    “names the host of each session icon by its dot, its hint and its name”
+    proves the host dots;
+    “shows the worst Ariadne result among the hosts: %s” proves the result;
     “links the task session of each host that has one, each on its host” proves
     the session links;
     “opens the panel on the host that holds Ariadne work” and
@@ -2074,7 +2076,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
 74. One rule says where a host label shows, and `HostLabel`
-    (`components/host-label.tsx`) draws every one. `useRowsShowHost()` and
+    (`components/host-label.tsx`) draws every one. The rows of the two Forge
+    tables have no pill, so under the same rule they draw `HostDot` alone, with
+    the host in its hint and its accessible name (026, 028). `useRowsShowHost()` and
     `usePanelShowsHost()` (`hooks/use-host-label.ts`) hold the rule:
     - A row shows its host when the pick is All and `GET /v1/hosts` lists a
       named host. A row of `local` then shows `local`.
@@ -2184,7 +2188,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     tokens are `--host-<name>` in `index.css`, for the light and the dark theme.
     - `HostLabel` draws the pill. `HostDot` draws the dot beside a name in the
       header picker's trigger and in the logs drawer's
-      host select. The picker rows and the Name column of the Hosts screen
+      host select. In a row of the Forge tables the dot stands alone, and its
+      hint and accessible name give the host (rule 74). The picker rows and the Name column of the Hosts screen
       draw `HostLabel`.
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
@@ -4207,7 +4212,7 @@ content blocks that are not text.
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
   `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
-  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
+  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale, one inset and one title style`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::loads request actions on first open and returns keyboard focus after the menu or its dialog`,
