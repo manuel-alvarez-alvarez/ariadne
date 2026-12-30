@@ -8,7 +8,15 @@ import type { HostDto } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostLoadLines, PressureDot } from "@/components/host-load"
 
-export function HostOption({ name, row }: { name: string; row: HostDto | undefined }) {
+export function HostOption({
+  name,
+  row,
+  reason,
+}: {
+  name: string
+  row: HostDto | undefined
+  reason?: string | null
+}) {
   return (
     <span className="flex min-w-0 items-start gap-2">
       <HostDot host={name} className="mt-1" />
@@ -18,6 +26,9 @@ export function HostOption({ name, row }: { name: string; row: HostDto | undefin
           {row ? <PressureDot load={row} /> : null}
         </span>
         {row ? <HostLoadLines load={row} /> : null}
+        {reason ? (
+          <span className="text-xs whitespace-normal text-muted-foreground">{reason}</span>
+        ) : null}
       </span>
     </span>
   )

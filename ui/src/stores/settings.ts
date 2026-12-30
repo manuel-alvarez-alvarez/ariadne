@@ -12,6 +12,7 @@ import { persist } from "zustand/middleware"
 
 import { DEFAULT_BASE_URL, normalizeBaseUrl, setApiBaseUrl } from "@/api"
 import { DEFAULT_GOAL_STATUS_FILTER } from "@/features/goals/filters"
+import type { NewKind, SavedChoices } from "@/features/new/choices"
 
 const SETTINGS_STORAGE_KEY = "ariadne.settings"
 
@@ -98,6 +99,16 @@ interface SettingsState {
   explainModel: string
   explainEffort: string
   setExplainPin: (pin: { model: string; effort: string }) => void
+  /** The kind of the last create of the New dialog, which `N` opens it on. */
+  lastNewKind: NewKind
+  /**
+   * What the last create of each kind was made with. The New dialog checks
+   * each value against the live lists before it uses it. See
+   * `features/new/choices.ts`.
+   */
+  newChoices: Partial<Record<NewKind, SavedChoices>>
+  /** Keep the choices of a create that succeeded. */
+  saveNewChoices: (kind: NewKind, choices: SavedChoices) => void
   /**
    * The host the header's host picker selected: a host's name from
    * `GET /v1/hosts`, or `""` for All. Read it through `useHostFilter`, which
@@ -140,6 +151,17 @@ export const useSettingsStore = create<SettingsState>()(
       explainModel: "",
       explainEffort: "",
       setExplainPin: ({ model, effort }) => set({ explainModel: model, explainEffort: effort }),
+      lastNewKind: "goal",
+      newChoices: {},
+      saveNewChoices: (kind, choices) =>
+        set(({ newChoices }) => ({
+          lastNewKind: kind,
+          newChoices: {
+            ...newChoices,
+            // The agent rows of the other workflows stay remembered.
+            [kind]: { ...choices, agents: { ...newChoices[kind]?.agents, ...choices.agents } },
+          },
+        })),
       hostFilter: "",
       setHostFilter: (hostFilter) => set({ hostFilter }),
     }),
@@ -174,6 +196,8 @@ export const useSettingsStore = create<SettingsState>()(
         showDisabledModels: state.showDisabledModels,
         explainModel: state.explainModel,
         explainEffort: state.explainEffort,
+        lastNewKind: state.lastNewKind,
+        newChoices: state.newChoices,
         hostFilter: state.hostFilter,
       }),
       onRehydrateStorage: () => (state) => {

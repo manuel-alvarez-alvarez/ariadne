@@ -27,7 +27,6 @@ const SESSION = aSession({ id: "01JBOXSESS00000000000000S1", goal_id: GOAL.id, t
 const handlers = {
   onOpenChange: vi.fn(),
   onOpenSettings: vi.fn(),
-  onNewGoal: vi.fn(),
   onOpenLogs: vi.fn(),
   onOpenShortcuts: vi.fn(),
   onToggleSidebar: vi.fn(),
@@ -93,7 +92,7 @@ it("names the host of every row under one picked host", async () => {
   expect(within(remote).getByTitle("Host").textContent).toBe("box")
 })
 
-it("offers New task for the open goal on its own host under another pick", async () => {
+it("offers a new task in the open goal on its own host under another pick", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
   stubHosts({
     local: {
@@ -106,7 +105,7 @@ it("offers New task for the open goal on its own host under another pick", async
   })
   renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?goal=${GOAL.id}&host=box` })
 
-  const item = await screen.findByRole("option", { name: /^New task/ })
+  const item = await screen.findByRole("option", { name: /^New task in this goal/ })
   expect(item.textContent).toContain(GOAL.title)
 })
 

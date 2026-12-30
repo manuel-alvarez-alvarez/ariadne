@@ -551,7 +551,9 @@ not given, and keeps the issue's URL on the goal: the orchestrator is
 briefed to require every author's request body to say `Closes <url>`, so
 merging the request closes the issue with it. `ariadne goal inspect` and the
 goal panel both link the issue. In the desktop app, **Create goal** on an
-Issues row opens the same goal dialog, already filled in.
+Issues row opens the New dialog on Goal, with the description, repository and
+host of the issue. The goal takes the title of the issue. The model starts at
+the model of your last goal, where that host has it.
 
 ## Troubleshooting
 

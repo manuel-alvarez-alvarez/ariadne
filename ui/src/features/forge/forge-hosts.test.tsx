@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { DetailPanels } from "@/components/detail-panels"
 import { HostPicker } from "@/components/host-picker"
 import { IssuesPage } from "@/features/issues/issues-page"
+import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
@@ -714,7 +715,12 @@ it.each([
         "/v1/workflows": [],
       },
     })
-    renderScreen(<IssuesPage />, { route: "/forge/issues" })
+    renderScreen(
+      <NewDialogProvider>
+        <IssuesPage />
+      </NewDialogProvider>,
+      { route: "/forge/issues" },
+    )
 
     await screen.findByRole("link", { name: /issue$/ })
     await waitFor(() =>
@@ -724,9 +730,7 @@ it.each([
     await user.click(screen.getByRole("button", { name: /^Actions for #/ }))
     await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
     const dialog = await screen.findByRole("dialog")
-    expect(
-      within(dialog).getByRole("button", { name: "Orchestrator runs on" }).textContent,
-    ).toContain(host)
+    expect(within(dialog).getByRole("combobox", { name: "Host" }).textContent).toContain(host)
     expect(await within(dialog).findByRole("button", { name: `Remove ${path}` })).toBeTruthy()
   },
 )

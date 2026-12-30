@@ -7,7 +7,7 @@
  * it (the `defaultPrevented` check).
  *
  * Two vocabularies (see `@/lib/shortcuts`): ⌘ chords for the two things that
- * open over everything, and typed chords for the rest — `n` for a new goal,
+ * open over everything, and typed chords for the rest — `n` for the New dialog,
  * `[` for the sidebar rail, `?` for the sheet that lists all of this, `g` then
  * a letter for the screens, the way keyboard-first apps spell navigation.
  * The ⌘ chords are matched first and fire wherever the keyboard is, a text
@@ -27,6 +27,7 @@
 
 import { useEffect, useRef } from "react"
 
+import type { NewKind } from "@/features/new/choices"
 import { CONSOLE_KEYS } from "@/features/sessions/trajectory/console-keys"
 import {
   isTypingTarget,
@@ -48,8 +49,19 @@ export const PALETTE_SHORTCUT: Shortcut = { key: "k" }
 /** ⌘, / Ctrl+, — settings, as every desktop app spells it. */
 export const SETTINGS_SHORTCUT: Shortcut = { key: "," }
 
-/** `N` — the create-goal dialog, from any screen. */
-export const NEW_GOAL_SHORTCUT: KeySequence = { key: "n" }
+/** `N` — the New dialog, from any screen, on the kind of the last create. */
+export const NEW_SHORTCUT: KeySequence = { key: "n" }
+
+/**
+ * ⌘1, ⌘2 and ⌘3 — the kinds of the New dialog, in the order of its switch. The
+ * dialog binds them itself (`features/new/new-dialog.tsx`): they are its own
+ * keys, and mean nothing while it is closed.
+ */
+export const NEW_KIND_SHORTCUTS: readonly { kind: NewKind; chord: Shortcut }[] = [
+  { kind: "session", chord: { key: "1" } },
+  { kind: "task", chord: { key: "2" } },
+  { kind: "goal", chord: { key: "3" } },
+]
 
 /** `?` — the cheat sheet, which is where the rest of these are written down. */
 export const HELP_SHORTCUT: KeySequence = { key: "?" }
@@ -86,7 +98,7 @@ export function screenShortcut(path: string): KeySequence | undefined {
 
 /** Every typed chord, which is what tells a lead key from an ordinary one. */
 const TYPED_SHORTCUTS: readonly KeySequence[] = [
-  NEW_GOAL_SHORTCUT,
+  NEW_SHORTCUT,
   SIDEBAR_SHORTCUT,
   ...SCREEN_SHORTCUTS.map((screen) => screen.chord),
 ]
@@ -117,7 +129,12 @@ interface ShortcutHelp {
 export const SHORTCUT_HELP: readonly ShortcutHelp[] = [
   { keys: shortcutLabel(PALETTE_SHORTCUT), what: "Open the command palette" },
   { keys: shortcutLabel(SETTINGS_SHORTCUT), what: "Open settings" },
-  { keys: keySequenceLabel(NEW_GOAL_SHORTCUT), what: "New goal, from any screen" },
+  { keys: keySequenceLabel(NEW_SHORTCUT), what: "New session, task or goal, from any screen" },
+  ...NEW_KIND_SHORTCUTS.map(({ kind, chord }) => ({
+    keys: shortcutLabel(chord),
+    what: `Pick ${kind[0]?.toUpperCase()}${kind.slice(1)} in the New dialog`,
+  })),
+  { keys: shortcutLabel({ key: "Enter" }), what: "Create, or save the open form" },
   { keys: keySequenceLabel(SIDEBAR_SHORTCUT), what: "Fold the sidebar to a rail, and back" },
   ...SCREEN_SHORTCUTS.map((screen) => ({
     keys: keySequenceLabel(screen.chord),
@@ -147,7 +164,7 @@ const OVERLAY_SELECTOR = '[role="dialog"],[role="alertdialog"],[role="menu"],[ro
 interface GlobalShortcutHandlers {
   onOpenPalette: () => void
   onOpenSettings: () => void
-  onNewGoal: () => void
+  onNew: () => void
   onOpenShortcuts: () => void
   onNavigate: (path: string) => void
   onToggleSidebar: () => void
@@ -156,7 +173,7 @@ interface GlobalShortcutHandlers {
 export function useGlobalShortcuts({
   onOpenPalette,
   onOpenSettings,
-  onNewGoal,
+  onNew,
   onOpenShortcuts,
   onNavigate,
   onToggleSidebar,
@@ -207,8 +224,8 @@ export function useGlobalShortcuts({
       const screen = SCREEN_SHORTCUTS.find(({ chord }) => matchesKeySequence(event, chord, lead))
       const handler = screen
         ? () => onNavigate(screen.path)
-        : matchesKeySequence(event, NEW_GOAL_SHORTCUT, lead)
-          ? onNewGoal
+        : matchesKeySequence(event, NEW_SHORTCUT, lead)
+          ? onNew
           : matchesKeySequence(event, SIDEBAR_SHORTCUT, lead)
             ? onToggleSidebar
             : // Typed, but not bare: `?` carries the Shift it takes to type it.
@@ -243,5 +260,5 @@ export function useGlobalShortcuts({
       window.removeEventListener("keydown", onKeyDown)
       clearPending()
     }
-  }, [onOpenPalette, onOpenSettings, onNewGoal, onOpenShortcuts, onNavigate, onToggleSidebar])
+  }, [onOpenPalette, onOpenSettings, onNew, onOpenShortcuts, onNavigate, onToggleSidebar])
 }
