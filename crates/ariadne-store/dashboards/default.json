@@ -553,7 +553,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
-                    "seriesNameFormat": "finished {{host}}",
+                    "seriesNameFormat": "finished",
                     "minStep": "$bucket",
                     "calendarPeriods": true
                   }
@@ -567,7 +567,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"cancelled\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
-                    "seriesNameFormat": "cancelled {{host}}",
+                    "seriesNameFormat": "cancelled",
                     "minStep": "$bucket",
                     "calendarPeriods": true
                   }
@@ -581,7 +581,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"failed\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
-                    "seriesNameFormat": "failed {{host}}",
+                    "seriesNameFormat": "failed",
                     "minStep": "$bucket",
                     "calendarPeriods": true
                   }
@@ -630,7 +630,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum by (model) (xincrease(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
-                    "seriesNameFormat": "{{model}} {{host}}",
+                    "seriesNameFormat": "{{model}}",
                     "minStep": "$bucket",
                     "calendarPeriods": true
                   }
@@ -679,7 +679,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum by (model) (xincrease(ariadne_tokens_total{kind=~\"input|output\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
-                    "seriesNameFormat": "{{model}} {{host}}",
+                    "seriesNameFormat": "{{model}}",
                     "minStep": "$bucket",
                     "calendarPeriods": true
                   }
@@ -729,7 +729,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum by (outcome) (increase(ariadne_acp_launches_total[$bucket]))",
-                    "seriesNameFormat": "{{outcome}} {{host}}",
+                    "seriesNameFormat": "{{outcome}}",
                     "minStep": "$bucket"
                   }
                 }
@@ -777,7 +777,7 @@
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
                     "query": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count[$__rate_interval]))",
-                    "seriesNameFormat": "{{http_response_status_code}} {{host}}"
+                    "seriesNameFormat": "{{http_response_status_code}}"
                   }
                 }
               }
@@ -823,7 +823,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "histogram_quantile(0.5, sum by (le) (rate(ariadne_scheduler_tick_duration_seconds_bucket[$__rate_interval]))) and sum(rate(ariadne_scheduler_tick_duration_seconds_bucket{le=\"+Inf\"}[$__rate_interval])) > 0",
+                    "query": "histogram_quantile(0.5, sum by (le, host) (rate(ariadne_scheduler_tick_duration_seconds_bucket[$__rate_interval]))) and sum by (host) (rate(ariadne_scheduler_tick_duration_seconds_bucket{le=\"+Inf\"}[$__rate_interval])) > 0",
                     "seriesNameFormat": "median {{host}}"
                   }
                 }
@@ -835,7 +835,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "histogram_quantile(0.95, sum by (le) (rate(ariadne_scheduler_tick_duration_seconds_bucket[$__rate_interval]))) and sum(rate(ariadne_scheduler_tick_duration_seconds_bucket{le=\"+Inf\"}[$__rate_interval])) > 0",
+                    "query": "histogram_quantile(0.95, sum by (le, host) (rate(ariadne_scheduler_tick_duration_seconds_bucket[$__rate_interval]))) and sum by (host) (rate(ariadne_scheduler_tick_duration_seconds_bucket{le=\"+Inf\"}[$__rate_interval])) > 0",
                     "seriesNameFormat": "95th percentile {{host}}"
                   }
                 }
@@ -931,7 +931,7 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (file) (ariadne_db_size_bytes)",
+                    "query": "sum by (file, host) (ariadne_db_size_bytes)",
                     "seriesNameFormat": "{{file}} {{host}}"
                   }
                 }

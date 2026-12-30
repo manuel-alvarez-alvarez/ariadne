@@ -40,6 +40,34 @@ export function WorkflowsPage() {
       <PageHeader
         title="Workflows"
         description="The ordered columns that move a task from work through its required checks."
+        filters={
+          workflows.isError
+            ? []
+            : [
+                {
+                  id: "document",
+                  active: selectedName !== null,
+                  control: workflows.isPending ? (
+                    <Skeleton aria-label="Loading workflows" className="h-8 w-64" />
+                  ) : (
+                    <EntityCombobox
+                      id="workflow-combobox"
+                      label="Workflow"
+                      className="w-64 sm:w-64"
+                      entityLabel="workflow"
+                      placeholder="Select a workflow…"
+                      selectedName={selectedName}
+                      onSelect={select}
+                      entities={workflows.data.map((workflow) => ({
+                        name: workflow.name,
+                        details: workflow.steps.map((step) => step.title).join(" · "),
+                        builtin: workflow.builtin,
+                      }))}
+                    />
+                  ),
+                },
+              ]
+        }
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <PlusIcon />
@@ -49,7 +77,7 @@ export function WorkflowsPage() {
       />
       <LocalNote />
       {workflows.isPending ? (
-        <LoadingWorkflows />
+        <Skeleton className="min-h-0 flex-1" />
       ) : workflows.isError ? (
         <ErrorState
           title="Could not load workflows"
@@ -59,19 +87,6 @@ export function WorkflowsPage() {
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-4">
-          <EntityCombobox
-            id="workflow-combobox"
-            label="Workflow"
-            entityLabel="workflow"
-            placeholder="Select a workflow…"
-            selectedName={selectedName}
-            onSelect={select}
-            entities={workflows.data.map((workflow) => ({
-              name: workflow.name,
-              details: workflow.steps.map((step) => step.title).join(" · "),
-              builtin: workflow.builtin,
-            }))}
-          />
           <section aria-label="Selected workflow" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {selected ? (
               <WorkflowEditor
@@ -119,15 +134,6 @@ export function WorkflowsPage() {
           if (blocker.state === "blocked") blocker.proceed()
         }}
       />
-    </div>
-  )
-}
-
-function LoadingWorkflows() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <Skeleton className="h-8 w-full sm:w-96" />
-      <Skeleton className="min-h-0 flex-1" />
     </div>
   )
 }

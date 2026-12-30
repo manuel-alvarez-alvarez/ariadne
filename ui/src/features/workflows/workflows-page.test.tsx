@@ -17,6 +17,7 @@ import type { WorkflowDto } from "@/api"
 import { paths, WORKFLOW_PARAM } from "@/routes/paths"
 import { aWorkflow } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 import { WorkflowsPage } from "./workflows-page"
 
 const SHIPPED: WorkflowDto = aWorkflow()
@@ -391,4 +392,24 @@ describe("leaving a dirty workflow", () => {
 
     expect(await screen.findByText("Agents screen")).toBeDefined()
   })
+})
+
+it("places the Workflow picker and its loading skeleton in the header", async () => {
+  stubDaemon([SHIPPED])
+  startAt(paths.workflows())
+  const router = createBrowserRouter([
+    {
+      path: paths.workflows(),
+      element: (
+        <TestPageHeader>
+          <WorkflowsPage />
+        </TestPageHeader>
+      ),
+    },
+  ])
+  renderScreen(<RouterProvider router={router} />, { route: null })
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByLabelText("Loading workflows")).toBeTruthy()
+  expect(await header.findByRole("button", { name: "Workflow" })).toBeTruthy()
 })

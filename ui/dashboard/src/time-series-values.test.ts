@@ -9,7 +9,7 @@ const DAY = 24 * HOUR
 /**
  * The chart puts every sample of a series on a grid of the query's step. A day
  * of 23 or 25 hours starts off that grid, and its bar must keep its own time
- * (036, rule 16). `patches/` leaves the series of a calendar query as they are,
+ * (036, rule 17). `patches/` leaves the series of a calendar query as they are,
  * and those of each other query to Perses.
  */
 describe("getTimeSeriesValues", () => {

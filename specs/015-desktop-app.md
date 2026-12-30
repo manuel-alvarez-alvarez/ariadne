@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
+  - ui/src/components/app-shell.browser.test.tsx
   - ui/src/components/release-updates.test.tsx
   - ui/src/components/terminal-settings.test.tsx
   - ui/src/features/**/*.test.tsx
@@ -47,9 +48,33 @@ Out: the daemon endpoints themselves (012).
 
 1. Every user-facing action exists here and in the CLI alike (014). A feature
    that lands in one is not finished until it is in the other.
-2. The shell is a sidebar, ending in the daemon connection status, and a main
-   area under one header bar — the screen's name as its only `h1`, and a
-   screen's own actions at the header's end. Goal, task, session, and pull request (026) details
+2. The shell has a sidebar ending in daemon connection status and one 3rem
+   header with the screen's name as its only `h1`. The current screen supplies
+   its filters, view controls, pickers and actions to that header. The header
+   measures the control widths and the space available after the fixed actions.
+   It shows all controls inline if they fit. Otherwise it reserves room for one
+   Filters button and puts the controls that do not fit, in order, in its popover.
+   The button counts folded filters set to a value other than their default.
+   A control does not move while its own popup is open. Below 72rem, the fixed
+   controls (goals status tabs, attention and Host) show icons without labels.
+   Below 48rem, the gaps are tighter and the counts are badges on the icons.
+   The title is never cut from 36rem up, the narrowest header.
+   Primary buttons such as New and Add machine stay inline. The header stays
+   one row high at every window width, including with a pinned inspector.
+   Each control keeps its accessible name, behavior, URL state and loading
+   Skeleton where it has one. Without the shell, screens render controls in place.
+   - Goals shows Group and Tree in the header. The Tasks line shows its count.
+   - Sessions shows search, Agent, Status, Seat, Directory, Activity, scope
+     chips, Clear filters and the count in the header.
+   - Both Forge tabs show search and the repository filter in the header.
+     Pull requests also shows Whose requests, and Issues shows Assigned to me.
+   - Agents shows Add agent, Refresh and the current tab's model filters in
+     the header. Its model table keeps bulk actions in the body.
+   - Permissions shows the repository filter in the header while Learned is open.
+   - Skills and Workflows show their document pickers in the header and keep
+     editing actions in the body.
+
+   Goal, task, session, and pull request (026) details
    occupy one pane that floats over the screen at its right edge. The URL
    selects its contents. The screen keeps its full width and layout behind
    the pane, under a scrim that uses the dialog's own `SCRIM` token. A click
@@ -135,7 +160,7 @@ Out: the daemon endpoints themselves (012).
    — Permissions — the AI permission model's settings behind the `ai`
    permission mode (022) — Dashboards
    (rule 37), and a daemon-logs drawer. The Skills and Workflows screens each
-   put a filterable combobox at the top rather than a left-hand list: its
+   put a filterable combobox in the header: its
    trigger reads as the selected row or a placeholder, its popup groups
    "Shipped with Ariadne" apart from "Yours", a row shows its name and (a
    workflow's step titles joined by " · ", or a skill's summary line) under
@@ -394,17 +419,16 @@ Out: the daemon endpoints themselves (012).
     under that, each of which narrows the table to its sessions when picked —
     the agent, the age and the tokens. It reads `GET /v1/sessions` whole,
     ended sessions included, and every row shows its short id and its working
-    directory under its title. A filter bar above the table narrows the listing by agent —
-    the registry of `GET /v1/acp-agents` — status, seat, directory, a since
-    day, an until day, and a search over the titles; `?goal=` and `?task=`
-    narrow it further, as a chip above the table. The search leads the bar,
-    with the count at the other end of its row; under it each filter is one
-    compact trigger naming what it filters and, once set, what it is set to,
-    drawn dashed while unset. The directory and the activity window open a
+    directory under its title. The header filters narrow the listing by agent
+    from `GET /v1/acp-agents`, status, seat, directory, since day and until day.
+    The header also has a search over titles and a chip for each `?goal=` and
+    `?task=` scope. The search leads the controls and the count comes last.
+    Each menu trigger names its filter and selected value and is dashed while
+    unset. The directory and the activity window open a
     popover — the window with Today, Last 7 days and Last 30 days one click
     each, and an empty day shown as "Any day" rather than as the date WebKit
-    fills an empty date field with — and Clear filters drops every filter of
-    the bar in one step, leaving the goal and task scope. Each filter is a
+    fills an empty date field with. Clear filters drops all the list filters
+    and scope chips in one step. Each filter is a
     URL search param (`?agent=`, `?status=`, `?seat=`, `?dir=`, `?since=`,
     `?until=`, `?q=`), so a narrowed screen is what its URL says and opens
     again with those filters set; a typed one narrows the rows once the
@@ -813,8 +837,8 @@ Out: the daemon endpoints themselves (012).
     `PUT /v1/agents/{id}` on `local`, even for an agent only a remote host
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
-    named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
-    calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
+    named host is listed, the note of rule 65 shows under the tabs. Refresh in
+    the header calls `POST /v1/acp-agents/refresh` once on each selected host, and then on
     `local`, so that the ranking it starts reads the probed hosts. The call downloads the index and probes the agents again (043 rule
     42); on its answer the agent configs, the ACP agents and the models are
     all reloaded, since a rediscovered agent can move any of the three. The
@@ -850,7 +874,7 @@ Out: the daemon endpoints themselves (012).
     not list has no difference to show. A `host_updated` of `local`'s stream
     whose `sync.last_in_sync_at` moved reloads the models of that host, so the
     note goes when the push of `local`'s rank has landed.
-30c. A filter bar above the table narrows its rows on the client: a text search
+30c. The shown agent's header filters narrow the table's rows on the client: a text search
     over the id and the description, Rank (All, Flagship, Frontier, Balanced, Fast, Local,
     Unranked), Available (All, Available, Off) and, where several hosts are
     selected, Host. Every control must agree for a row to stay. Clear filters
@@ -2048,8 +2072,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     iframe takes `host=` beside
     `daemon=`, and its Prometheus and Loki datasources use
     `/v1/hosts/{host}/` of the settings daemon, with `all` for the combined
-    view. The shipped dashboard's series names end in `{{host}}`, which the
-    combined view fills from the `host` label the daemon adds.
+    view. 036 rule 16 says which panels of the shipped dashboard name the
+    host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
 74. One rule says where a host label shows, and `HostLabel`
     (`components/host-label.tsx`) draws every one. `useRowsShowHost()` and
@@ -3880,8 +3904,7 @@ content blocks that are not text.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
-143. The `Group` control of the goals board stands in the "Tasks" heading
-     line. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
+143. The `Group` control stands in the goals screen header. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
      form shows the same tasks: those that the status filter, the title search
      and the host selection leave, the tasks of folded goals and sections
      included in the count.
@@ -3912,8 +3935,7 @@ content blocks that are not text.
      - With no task to show, `State` and `None` have one muted line that says
        so.
      - The form and each fold are kept in `localStorage`, across a restart.
-144. The `Tree` switch of the goals board stands after `Group` in the "Tasks"
-     heading line. It is off at first, and is kept in `localStorage`, across a
+144. The `Tree` switch stands after `Group` in the goals screen header. It is off at first, and is kept in `localStorage`, across a
      restart.
      - With the switch on, a task stands under a task that it depends on,
        where the two are in the same group of rule 143: one goal, one section,
@@ -4704,8 +4726,7 @@ content blocks that are not text.
   (`ui/src/events/dispatch.test.ts::reads a host's models again when
   host_updated says its sync ended`), and the
   tooltip names the ranking
-  (`ui/src/features/agents/agents-page.test.tsx::keeps Refresh beside the tabs
-  and puts the turned-off count in its hint`).
+  (`ui/src/features/agents/agents-page.test.tsx::puts the turned-off model count and ranking in the Refresh hint`).
 - Refresh calls the reprobe endpoint once, reloads the agent configs, the ACP
   agents and the models, shows a pending state while it runs, and a failed
   call is toasted over tabs that keep what the daemons last listed
@@ -5182,14 +5203,50 @@ content blocks that are not text.
   the header's only h1, with its actions at the header's end`,
   `::renders no footer, and ends the sidebar with the connection status,
   whose click opens the logs drawer`).
-- A `PageHeader` carries no heading of its own: its `actions` portal into the
-  header through `PageHeaderContext`, and its `description` becomes the
-  tooltip of the header's title; mounted on its own, with no shell around it,
-  it renders `actions` in place instead
-  (`ui/src/components/page-header.test.tsx::shows its description as the
-  tooltip of the shell's header title`,
-  `::renders its actions in place, with no heading, when there is no shell to
-  hand them to`).
+- The shell renders controls inline when they fit. The Goals header contains
+  Group and Tree, and the Tasks line has no controls
+  (`ui/src/components/app-shell.browser.test.tsx::places the Goals view controls inline and leaves the Tasks line clear`).
+- At narrow widths, one Filters popover holds the overflow. Its count covers
+  only active folded filters. New stays inline
+  (`ui/src/components/app-shell.browser.test.tsx::folds the controls by available width and counts active folded filters`,
+  `::applies a nested Sessions filter from the fold and preserves the URL`).
+- The header stays one row high down to the narrowest board, including when
+  the inspector is pinned
+  (`ui/src/components/app-shell.browser.test.tsx::keeps the header one row high as the window and pinned inspector change width`).
+- The Goals title and the fixed controls fit in the header at each width, also
+  with a long host name
+  (`ui/src/components/app-shell.browser.test.tsx::fits the Goals title and fixed controls at intermediate widths with %s picked`).
+- The Goals and Agents titles show whole from the narrowest header up, with a
+  long host name and with two-digit attention counts
+  (`ui/src/components/app-shell.browser.test.tsx::shows the whole %s title from the narrowest header up with %i blockers`).
+- A control with an open popup keeps its place while its value settles, and
+  folds after the popup closes
+  (`ui/src/components/app-shell.browser.test.tsx::keeps the open Directory filter anchored as its value settles`).
+- The Sessions header has search, the filter triggers, Clear filters and the
+  count with its loading Skeleton. Changing a folded filter still writes its
+  URL parameter and preserves the search
+  (`ui/src/features/sessions/sessions-page.test.tsx::places the Sessions search, filters, clear button and count in the header`,
+  `ui/src/components/app-shell.browser.test.tsx::applies a nested Sessions filter from the fold and preserves the URL`).
+- Both Forge headers show text and repository filters. Pull requests also
+  shows Whose requests and the Refresh Skeleton, and Issues shows Assigned to me
+  (`ui/src/features/pull-requests/pull-requests-page.test.tsx::places the Pull requests filters in the header`,
+  `ui/src/features/issues/issues-page.test.tsx::places the Issues filters in the header`).
+- Agents shows Add agent, Refresh and the current tab's model filters in the
+  header, and the Learned filter and its Skeleton show only on Learned
+  (`ui/src/features/agents/agents-page.test.tsx::places Add agent, Refresh and the shown tab's model filters in the header`,
+  `ui/src/features/permissions/permissions-page.test.tsx::places the loading repository filter and its select in the header only on Learned`).
+- Skills and Workflows place their named pickers and loading Skeletons in the
+  header. A pick still selects the document in the URL and opens its editor
+  (`ui/src/features/skills/skills-page.test.tsx::places the Skill picker and its loading skeleton in the header`,
+  `::puts a picked skill in the URL and opens its document`,
+  `ui/src/features/workflows/workflows-page.test.tsx::places the Workflow picker and its loading skeleton in the header`,
+  `::puts a picked workflow in the URL and opens its editor below the combobox`).
+- A `PageHeader` gives the title its tooltip and sends filters and actions
+  to the shell through `PageHeaderContext`. Without the shell, the filters
+  and actions render in place
+  (`ui/src/components/page-header.test.tsx::shows its description as the tooltip of the shell's header title`,
+  `::renders its actions in place, with no heading, when there is no shell to hand them to`,
+  `::renders filters in place when mounted without the shell`).
 - On macOS, a click on an inactive window operates the control under the pointer
   (`ui/src/lib/tauri-config.test.ts::lets the first click operate a control on an inactive window`).
 - The rail drops the wordmark for the mark alone, and the connection status
@@ -5608,7 +5665,7 @@ content blocks that are not text.
   `::lists a host it cannot reach as a disabled option with its reason, and defaults to local over such a pick`,
   `::keeps the host it opened on when that host goes down, and says why`).
 - The dashboards screen has no host select and queries the header's host
-  (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
+  (`crates/ariadne-daemon/tests/it/host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`,
   `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
   `::opens no iframe before the hosts answer, then opens on the header's host`,
   `::drops the unreachable reason when the iframe leaves the screen`,

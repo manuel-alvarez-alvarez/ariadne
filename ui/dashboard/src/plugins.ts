@@ -47,7 +47,7 @@ function plugin(module: PluginModule): DynamicImportPlugin {
   return { resource, importPlugin: () => Promise.resolve(keyed) }
 }
 
-// The Prometheus query, with a bar for each local period where a query asks (036, rule 16).
+// The Prometheus query, with a bar for each local period where a query asks (036, rule 17).
 const prometheus = {
   ...prometheusPlugin,
   PrometheusTimeSeriesQuery: withCalendarPeriods(prometheusPlugin.PrometheusTimeSeriesQuery),

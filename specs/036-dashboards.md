@@ -6,6 +6,7 @@ areas: [store, daemon, api, cli, docs, ui]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/dashboards.rs
+  - crates/ariadne-daemon/tests/it/host_queries.rs
   - ui/dashboard/src/format-value.test.ts
   - ui/dashboard/src/shipped-dashboard.test.ts
   - ui/dashboard/src/theme.test.ts
@@ -48,7 +49,7 @@ message protocol are spec 015's.
    label. They are spliced in with `regexliteral` escaping, so a model id
    such as `claude-acp:opus[1m]` matches itself only. Its `bucket` variable
    (hour, 6 hours, day) is the width of each bar over time, set as both the
-   window and the query's minimum step; rule 16 says where the bars of the
+   window and the query's minimum step; rule 17 says where the bars of the
    Activity and spend panels start.
 9. A total over the selected range reads `[$__range] @ end()`, so every step
    of the range query shows the whole range and a series with nothing in
@@ -97,7 +98,12 @@ message protocol are spec 015's.
     `ariadne_cost_total` (035) in USD, under the `repo` and `model`
     variables. Both give the charges themselves, also of a cost that a model
     recorded one time only (033 rule 3g, 034 rule 11).
-16. The three panels per `$bucket` by status and by model draw one bar for
+16. On all hosts (037), the Now panels, the Activity and spend panels, Agent
+    launches by outcome and API requests by status give global totals. Their
+    series names hold no host. Scheduler pass, Daemon memory and Database size
+    give series for each host, and their series names hold `{{host}}`.
+    Warnings and errors reads the logs of every host.
+17. The three panels per `$bucket` by status and by model draw one bar for
     each local calendar period: a day from local midnight, six hours from
     00:00, 06:00, 12:00 or 18:00, or one local hour. Their queries carry
     `calendarPeriods`, and the renderer asks the daemon one window
@@ -184,29 +190,31 @@ message protocol are spec 015's.
     proves that both keep the charges of an hour past the raw retention, and
     `::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`
     that consecutive hours each keep their own.
-13. `calendar-periods.test.ts` proves rule 16 through the Prometheus query
+13. `host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`
+    proves rule 16 on two hosts and on one host.
+14. `calendar-periods.test.ts` proves rule 17 through the Prometheus query
     plugin: `::are one for each local day, the last with today so far, in %s`,
     `::start at 00:00, 06:00, 12:00 and 18:00 for six hours, in %s` and
     `::start at each local hour for one hour, in %s`, in zones east and west
     of UTC and with offsets that are not full hours. `::show today when the
-    first charge is today, on a range of seven days` proves 16b and the axis
+    first charge is today, on a range of seven days` proves 17b and the axis
     that holds that bar, `::are whole periods on a range that ended before
-    now` 16a, and `::lose and repeat no charge in %s around %s` with `::give
-    the hour the clock shows two times a bar each time` 16d. `::are the plain
+    now` 17a, and `::lose and repeat no charge in %s around %s` with `::give
+    the hour the clock shows two times a bar each time` 17d. `::are the plain
     query's own without the calendar mark` keeps every other query as it was.
-14. `time-series-values.test.ts::keeps the time of each calendar bar around a
+15. `time-series-values.test.ts::keeps the time of each calendar bar around a
     day of %i hours` and `bar-tooltip.test.tsx::gives the date and time of the
-    bar, its series and its value, in %s` prove 16c, on the series that
+    bar, its series and its value, in %s` prove 17c, on the series that
     `calendar-periods.test.ts::mark their series, so that the chart keeps the
     time of each one` marks. `::puts a sample of each other series on the
     grid, as Perses does` and `::leaves the tooltip of a bar chart that asks
     for no calendar periods to Perses` keep every other chart as it was.
-15. `shipped-dashboard.test.ts::draws a bar for each calendar period in the
+16. `shipped-dashboard.test.ts::draws a bar for each calendar period in the
     three charts over time alone` and `plugins.test.ts::runs a Prometheus
-    query marked for calendar periods over local days` prove that rule 16
+    query marked for calendar periods over local days` prove that rule 17
     reaches those panels alone.
-16. `dashboards.rs::the_bars_give_what_their_counter_rose_and_extrapolate_nothing`
-    proves 16e's count of a period, and
+17. `dashboards.rs::the_bars_give_what_their_counter_rose_and_extrapolate_nothing`
+    proves 17e's count of a period, and
     `::the_bars_keep_each_charge_in_its_period_past_the_raw_retention` that of
     a rolled-up hour, also where two periods meet inside it.
 

@@ -1,7 +1,7 @@
 /**
- * The bars over time (036, rule 16), through the installed Prometheus query
+ * The bars over time (036, rule 17), through the installed Prometheus query
  * plugin: `daemon` stands for the daemon's range query, and adds the charges
- * of each window `(t - range, t]`, as `xincrease()` does (rule 16).
+ * of each window `(t - range, t]`, as `xincrease()` does (rule 17).
  * Charges and bars are written in local time, and `zone` sets what that is.
  */
 

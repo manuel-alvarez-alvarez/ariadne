@@ -10,15 +10,9 @@
 
 import { createContext, type ReactNode } from "react"
 
-/**
- * What a mounted `PageHeader` reaches through to put itself in the header:
- * `actionsSlot` is the DOM node its `actions` portal into — the header's end,
- * before search, theme and settings — and `setDescription` hands the header
- * title's tooltip its one line. `null` outside the shell, so a `PageHeader`
- * rendered on its own (every feature test) falls back to rendering its
- * `actions` inline instead of reaching for a slot that does not exist.
- */
+/** The shell's slots for a screen's foldable filters, fixed actions and title tooltip. */
 export interface PageHeaderSlot {
+  filtersSlot: HTMLDivElement | null
   actionsSlot: HTMLDivElement | null
   setDescription: (description: ReactNode) => void
 }
