@@ -2,8 +2,8 @@
  * The goals board in real layout, in Chromium and WebKit: jsdom has no scroll,
  * no widths and no `IntersectionObserver`. The board reads its next page of
  * tasks when the reader scrolls to its end, and not before (spec 015, rule
- * 57b). Its rows, its columns and its sticky line are those of rules 141 and
- * 142.
+ * 57b). Its rows, its columns, its sticky line and its tree are those of rules 141,
+ * 142 and 144.
  */
 
 import { QueryClientProvider } from "@tanstack/react-query"
@@ -351,4 +351,86 @@ it("keeps the names of the columns at the top while the rows scroll under them",
   // It is drawn over the row that is under it.
   const { left, top, height } = boxOf(head)
   expect(head.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
+})
+
+/** A chain of six tasks, each on the one before, and a second task on the first. */
+function treeBoard() {
+  const goal = aGoal({ status: "active", steps: stepsOf(3) })
+  const task = (id: string, depends_on: string[]) =>
+    aTask({ id, title: `Task ${id}`, goal_id: goal.id, status: "pending", depends_on })
+  const chain = ["c1", "c2", "c3", "c4", "c5", "c6"]
+  return {
+    goals: [goal],
+    // Newest first, as the daemon lists them: `d1` stands over `c2`, both on `c1`.
+    tasks: [
+      task("d1", ["c1"]),
+      ...chain
+        .map((id, index) => task(id, index > 0 ? [chain[index - 1] as string] : []))
+        .reverse(),
+    ],
+  }
+}
+
+const middle = (box: DOMRect) => ({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+const rowNamed = (title: string) =>
+  screen.getByText(title).closest("[data-task-row]") as HTMLElement
+const iconOf = (row: Element) => boxOf(cellOf(row, "state")?.querySelector("svg"))
+
+it.each([undefined, "c1"])(
+  "joins a task to the one it stands under with lines, past the blocks of %s",
+  async (waiting) => {
+    localStorage.setItem("ariadne.goals.board-tree", "on")
+    await mountBoard({ rem: 75, ...treeBoard(), waiting })
+    if (waiting)
+      await expect.poll(() => document.querySelectorAll("[data-attention-blocks]").length).toBe(1)
+
+    expect(rowsOf().map((row) => row.querySelector("[data-row-title]")?.textContent)).toEqual(
+      ["c1", "d1", "c2", "c3", "c4", "c5", "c6"].map((id) => `Task ${id}`),
+    )
+    const top = iconOf(rowNamed("Task c1"))
+    const last = iconOf(rowNamed("Task c2"))
+    // One level is one step to the right of the task above.
+    expect(last.left - top.left).toBeCloseTo(16, 0)
+    // A turn ends at the icon of each task under it, at its middle.
+    for (const title of ["Task d1", "Task c2"]) {
+      const turn = boxOf(rowNamed(title).querySelector("[data-tree-turn]"))
+      expect(turn.left).toBeCloseTo(middle(top).x, 0)
+      expect(turn.right).toBeCloseTo(iconOf(rowNamed(title)).left, 0)
+      expect(Math.abs(turn.top - middle(iconOf(rowNamed(title))).y)).toBeLessThanOrEqual(1)
+    }
+    // The upright pieces make one line, from under the icon to the last turn.
+    const pieces = [...document.querySelectorAll("[data-tree-stem], [data-tree-line]")]
+      .map(boxOf)
+      .filter((box) => Math.abs(box.left - middle(top).x) <= 1 && box.top < last.bottom)
+      .sort((a, b) => a.top - b.top)
+    expect(pieces[0]?.top).toBeCloseTo(top.bottom, 0)
+    pieces.reduce((above, piece) => {
+      expect(Math.abs(piece.top - above.bottom)).toBeLessThanOrEqual(1)
+      return piece
+    })
+    expect(Math.abs((pieces.at(-1) as DOMRect).bottom - middle(last).y)).toBeLessThanOrEqual(1)
+  },
+)
+
+it("indents four levels at most, and keeps each row whole on the narrowest board", async () => {
+  localStorage.setItem("ariadne.goals.board-tree", "on")
+  const { goals, tasks } = treeBoard()
+  // The deepest task has a second dependency to count, and a badge beside it.
+  const deep = tasks.map((task) =>
+    task.id === "c6" ? { ...task, depends_on: ["c5", "d1"], status: "in_progress" as const } : task,
+  )
+  const board = await mountBoard({ rem: 33.9, goals, tasks: deep, waiting: "c6" })
+
+  const lefts = ["c1", "c2", "c3", "c4", "c5", "c6"].map(
+    (id) => iconOf(rowNamed(`Task ${id}`)).left,
+  )
+  const levels = lefts.map((left) => Math.round((left - (lefts[0] as number)) / 16))
+  expect(levels).toEqual([0, 1, 2, 3, 4, 4])
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+  for (const row of rowsOf()) expect(boxOf(row).height).toBe(28)
+  const row = rowNamed("Task c6")
+  const mark = boxOf(row.querySelector("[data-dependencies]"))
+  expect(mark.width).toBeGreaterThan(0)
+  expect(mark.right).toBeLessThanOrEqual(boxOf(cellOf(row, "title")).right + 0.5)
+  expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(40)
 })

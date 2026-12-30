@@ -167,6 +167,11 @@ tasks stand, and each choice shows the same tasks:
 
 State and None name the goal of each task in a Goal column.
 
+The **Tree** switch beside it puts a task under a task that it depends on, in
+the same group, and joins the two with lines. The link mark beside a title
+counts the dependencies that no line shows. Point at the mark to see their
+titles.
+
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.
   Point at a mark to see the step and its agent. A task with no workflow shows

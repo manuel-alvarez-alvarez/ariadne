@@ -42,6 +42,9 @@ export const COLUMN = {
   menu: "col-start-9 px-1",
 }
 
+/** Where the state icon of a row stands, in rem: under a goal's title, or at the edge. */
+export const rowStart = (inset: boolean) => (inset ? 1.75 : 0.3125)
+
 /** What a model name needs to say something on a board too narrow for more. */
 const MODEL_REM = 7
 

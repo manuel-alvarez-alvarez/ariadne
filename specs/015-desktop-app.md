@@ -1192,8 +1192,8 @@ Out: the daemon endpoints themselves (012).
     each matching goal. Progress counts use all tasks, and show only where all
     tasks are loaded (rule 57b).
     Rule 141 states the rows and the columns of the board, rule 142 its
-    widths, and rule 143 its `Group` control. The groups and the goal lines
-    below are those of `Group` on `Goal`.
+    widths, rule 143 its `Group` control and rule 144 its `Tree` switch. The
+    groups and the goal lines below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
     progress a spinner circle, finished a check circle, failed a cross circle,
@@ -3785,7 +3785,7 @@ content blocks that are not text.
        fill, and pointer hover and keyboard focus give it a soft tint.
      - Task: the state icon of rule 39 starts the row. The title follows it,
        then the session attention badge, which is its dot where the cell has
-       little room.
+       little room, then the dependency mark of rule 144.
      - Workflow: a mini pipeline, with one mark for each step of the workflow
        and a line between each two marks, then the name of the current step. A
        done step is a check, the current step a filled mark, and a later step
@@ -3852,8 +3852,49 @@ content blocks that are not text.
      - With no task to show, `State` and `None` have one muted line that says
        so.
      - The form and each fold are kept in `localStorage`, across a restart.
+144. The `Tree` switch of the goals board stands after `Group` in the "Tasks"
+     heading line. It is off at first, and is kept in `localStorage`, across a
+     restart.
+     - With the switch on, a task stands under a task that it depends on,
+       where the two are in the same group of rule 143: one goal, one section,
+       or the whole flat list. The other tasks keep the order of their group.
+     - A task with more than one dependency in its group stands under the
+       lowest of them in the drawn list, so it is below each of them.
+     - Lines join the two rows: from under the state icon of the upper row to
+       the state icon of the lower one, past the attention blocks between
+       them. The lower row is indented by one level, 1rem. The indent grows
+       for four levels at most, and a deeper task stands at the fourth.
+     - A task has a dependency mark: a link icon and the number of its
+       dependencies that the tree does not draw as its parent. With the switch
+       off, that is each dependency. A task with none left has no mark. The
+       mark also counts a dependency that is hidden, folded or not loaded.
+     - The tooltip of the mark names each counted task by its title. The title
+       of a task that is not loaded is read when the tooltip opens. The row's
+       hidden description gives the parent and the counted tasks too. The mark
+       takes no tab stop.
 
 ## Acceptance criteria
+
+- Rule 144, in `ui/src/features/goals/goal-board-tree.test.tsx`:
+  `draws no tree until the switch is on, and counts every dependency of a task`,
+  `puts a task under the lowest of its dependencies, and counts only the others`,
+  `names each counted task in the tooltip of the mark`,
+  `reads the title of a dependency that is not loaded when the tooltip opens`,
+  `counts a dependency that the board hides, and draws no line to it`,
+  `joins only tasks of the same group` and
+  `keeps the switch on after a restart`;
+  the order, in `ui/src/features/goals/task-tree.test.ts`:
+  `puts a task under its dependency, and keeps the order of the list among the rest`,
+  `puts a task with two dependencies under the lower one of the list`,
+  `takes the lowest of the drawn list, so a task is below each of its dependencies`,
+  `leaves a dependency of a different group out`,
+  `indents four levels at most`,
+  `draws each task once in a list with a cycle` and
+  `carries the line of a level past the rows that stand between two of its tasks`;
+  the lines in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `joins a task to the one it stands under with lines, past the blocks of %s` and
+  `indents four levels at most, and keeps each row whole on the narrowest board`.
 
 - Rule 143, in `ui/src/features/goals/goal-board-group.test.tsx`:
   `groups by goal at first, and offers Goal, State and None`,

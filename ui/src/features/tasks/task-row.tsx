@@ -2,7 +2,8 @@
  * One task as one 28 px line of the goals board, in the columns of
  * `board-columns.tsx`: the state icon, the title and the attention badge, the
  * goal where no goal line stands over the row, the host, the workflow as a mini pipeline, the tokens, the cost, the last
- * activity, the pull request and the row's menu.
+ * activity, the pull request and the row's menu. On a board drawn as a tree,
+ * the row is indented under the task it depends on, and lines join the two.
  *
  * The row has no border and no fill; hover and keyboard focus tint it. Like
  * the {@link TaskCard} it is one link to the task panel and one tab stop.
@@ -32,7 +33,8 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { paths, useTaskPanelTo } from "@/routes/paths"
-import { BOARD_LINE, COLUMN } from "./board-columns"
+import { BOARD_LINE, COLUMN, rowStart } from "./board-columns"
+import { type Dependency, DependencyMark } from "./dependency-mark"
 import { Pipeline } from "./pipeline"
 import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
@@ -40,13 +42,10 @@ import { TASK_STATUS_META } from "./status"
 import { findStep, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardHints, cardState, repeatsCard, waitReason } from "./task-card"
+import { LEVEL_REM, TreeLines, type TreePlace } from "./tree-lines"
 
 /** Nothing inside the row's link takes a tab stop of its own. */
 const NOT_A_STOP = -1
-
-/** Where the state icon stands, in rem: under a goal's title, or under its chevron. */
-const INSET_REM = 1.75
-const EDGE_REM = 0.3125
 
 /** The latest thing that happened to a task: its own change, or a session's activity. */
 export function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): string {
@@ -85,6 +84,9 @@ export function TaskRow({
   lastActivityAt,
   goal,
   inset = false,
+  place,
+  under,
+  dependencies = [],
   showHost = false,
   activeOnly = false,
 }: {
@@ -101,6 +103,12 @@ export function TaskRow({
   goal?: HostRow<GoalDto>
   /** The row stands under a line of its group, so it starts further in. */
   inset?: boolean
+  /** Where the row stands on a board drawn as a tree. */
+  place?: TreePlace
+  /** The title of the dependency that the row stands under. */
+  under?: string
+  /** The other tasks it depends on, which its mark counts. */
+  dependencies?: readonly Dependency[]
   /**
    * Name the row's host also where the task runs on that host itself, on a
    * board that shows more than one host.
@@ -129,6 +137,9 @@ export function TaskRow({
     hints.push(`Model ${task.agent.model}; reasoning effort ${task.agent.effort ?? "default"}`)
 
   if (goal) hints.push(`Goal ${goal.title}`)
+  if (under) hints.push(`Under ${under}, which it depends on`)
+  if (dependencies.length > 0)
+    hints.push(`Depends on ${dependencies.map(({ id, title }) => title ?? id).join(", ")}`)
 
   return (
     <div
@@ -139,6 +150,7 @@ export function TaskRow({
         "relative min-w-0 rounded-md text-xs text-muted-foreground transition-colors hover:bg-muted/60 has-[a:focus-visible]:bg-muted/60",
       )}
     >
+      {place && <TreeLines place={place} start={rowStart(inset)} />}
       <Link
         to={to}
         replace={to.replace}
@@ -151,7 +163,7 @@ export function TaskRow({
         {/* Its own container: with little room left, the badge is its dot. */}
         <span
           data-column="title"
-          style={{ paddingLeft: `${inset ? INSET_REM : EDGE_REM}rem` }}
+          style={{ paddingLeft: `${rowStart(inset) + (place?.level ?? 0) * LEVEL_REM}rem` }}
           className={cn(COLUMN.title, "@container flex items-center gap-2")}
         >
           <span data-column="state" className="flex shrink-0">
@@ -181,6 +193,7 @@ export function TaskRow({
               hintTabIndex={NOT_A_STOP}
             />
           )}
+          <DependencyMark host={host} dependencies={dependencies} />
         </span>
         <span data-column="host" className={COLUMN.host}>
           {rowNamesHost({ ...task, host: displayedHost }, showHost) ? (

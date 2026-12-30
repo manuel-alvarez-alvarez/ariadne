@@ -3,7 +3,8 @@
  * columns. Its `Group` control says how the rows stand: the rows of one goal
  * adjacent under the goal's own line, where a task with no goal is a group of
  * one row; in sections by state; or as one flat list. Each form shows the same
- * tasks.
+ * tasks. With `Tree` on, a task stands under a task of its group that it
+ * depends on (`task-tree.ts`).
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
@@ -45,6 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import {
@@ -54,6 +56,7 @@ import {
   BoardHead,
   boardMarksWidth,
   COLUMN,
+  rowStart,
 } from "@/features/tasks/board-columns"
 import { MoreTasks } from "@/features/tasks/more-tasks"
 import { useTaskLists } from "@/features/tasks/queries"
@@ -64,6 +67,7 @@ import {
 } from "@/features/tasks/source-host"
 import { stepTitle, type TrackStep } from "@/features/tasks/steps"
 import { rowNamesHost, TaskRow, taskActivity } from "@/features/tasks/task-row"
+import { LEVEL_REM, TreeLines, type TreePlace } from "@/features/tasks/tree-lines"
 import { cn, formatAbsolute, plural } from "@/lib/format"
 import { paths } from "@/routes/paths"
 import {
@@ -74,7 +78,7 @@ import {
   useBoardAttention,
 } from "./attention"
 import { AttentionBlock } from "./attention-block"
-import { GROUP_BY, type GroupBy, useBoardGroup } from "./board-prefs"
+import { GROUP_BY, type GroupBy, useBoardGroup, useBoardTree } from "./board-prefs"
 import { useCollapsedLanes } from "./collapsed-lanes"
 import {
   flatOrder,
@@ -86,6 +90,7 @@ import {
   stateSections,
 } from "./groups"
 import { GOAL_STATUS_META, isTerminalGoalStatus } from "./status"
+import { type Placed, taskTree } from "./task-tree"
 
 /**
  * The board's own scrollport: sticky only works against the box that scrolls.
@@ -155,6 +160,8 @@ interface BoardRow {
   /** The columns of its goal's workflow, or of its own. */
   steps: readonly TrackStep[]
   goal?: HostRow<GoalDto>
+  /** The keys of the tasks it depends on, which its own daemon lists. */
+  dependsOn: string[]
 }
 
 /** One group of the list by goal: a goal with its tasks, or one task with no goal. */
@@ -226,6 +233,12 @@ export function GoalBoard({
   )
   const { isCollapsed, setCollapsed } = useCollapsedLanes()
   const { groupBy, setGroupBy } = useBoardGroup()
+  const { tree, setTree } = useBoardTree()
+  // The title of every loaded task, a hidden one too, for the dependency marks.
+  const titles = useMemo(
+    () => new Map(tasks.rows.map((row) => [rowKey(row.host, row.id), row.title])),
+    [tasks.rows],
+  )
   // Folding swaps the goal's rows for its summary, so the fold button is mounted
   // again: the goal it was on takes the keyboard back.
   const refocus = useRef<string | null>(null)
@@ -277,7 +290,7 @@ export function GoalBoard({
     ...noGoal.map((row) => row.steps.length),
   ])
   const namesHost = shown.some((row) => rowNamesHost(row.task, showHost))
-  const rowProps = { attentionOf: attention, showHost, activeOnly }
+  const rowProps = { attentionOf: attention, titles, tree, showHost, activeOnly }
 
   /** The rows with what the forms without a goal line sort them by. */
   const sortable = () =>
@@ -355,7 +368,10 @@ export function GoalBoard({
               </Badge>
               <span className="sr-only">)</span>
             </h2>
-            <GroupControl value={groupBy} onChange={setGroupBy} />
+            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+              <GroupControl value={groupBy} onChange={setGroupBy} />
+              <TreeSwitch checked={tree} onChange={setTree} />
+            </div>
           </div>
           <div
             className={BOARD_LIST}
@@ -455,7 +471,7 @@ export function GoalBoard({
 function GroupControl({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
   const label = useId()
   return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+    <div className="flex items-center gap-2">
       <span id={label}>Group</span>
       <Select
         items={GROUP_BY}
@@ -479,9 +495,29 @@ function GroupControl({ value, onChange }: { value: GroupBy; onChange: (next: Gr
   )
 }
 
+function TreeSwitch({
+  checked,
+  onChange,
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+}) {
+  const label = useId()
+  return (
+    <div className="flex items-center gap-2">
+      <span id={label}>Tree</span>
+      <Switch size="sm" aria-labelledby={label} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
 /** What every row of the board takes, whatever group it stands in. */
 interface RowProps {
   attentionOf: (host: Host) => BoardAttention
+  /** The title of each loaded task, by its key. */
+  titles: ReadonlyMap<string, string>
+  /** A task stands under a task of its group that it depends on. */
+  tree: boolean
   showHost: boolean
   activeOnly: boolean
 }
@@ -489,9 +525,11 @@ interface RowProps {
 /** The rows of one group, each with its attention blocks below it. */
 function BoardRows({
   rows,
-  inset,
+  inset = false,
   namesGoal = false,
   attentionOf,
+  titles,
+  tree,
   showHost,
   activeOnly,
 }: RowProps & {
@@ -501,7 +539,11 @@ function BoardRows({
   /** No goal line stands over the rows, so each names its goal. */
   namesGoal?: boolean
 }) {
-  return rows.map(({ key, host, task, steps, goal }) => {
+  const placed: (Partial<Placed<BoardRow>> & { row: BoardRow })[] = tree
+    ? taskTree(rows)
+    : rows.map((row) => ({ row }))
+  return placed.map(({ row, parent, place }) => {
+    const { key, host, task, steps, goal } = row
     const own = attentionOf(host)
     return (
       <Fragment key={key}>
@@ -513,10 +555,19 @@ function BoardRows({
           lastActivityAt={own.lastActivity.get(task.id)}
           goal={namesGoal ? goal : undefined}
           inset={inset}
+          place={place}
+          under={parent?.task.title}
+          dependencies={(task.depends_on ?? [])
+            .filter((id) => id !== parent?.task.id)
+            .map((id) => ({ id, title: titles.get(rowKey(host, id)) }))}
           showHost={showHost}
           activeOnly={activeOnly}
         />
-        <AttentionBlocks items={own.blocksByTask.get(task.id)} />
+        <AttentionBlocks
+          items={own.blocksByTask.get(task.id)}
+          place={place}
+          start={rowStart(inset)}
+        />
       </Fragment>
     )
   })
@@ -604,14 +655,37 @@ function GoalGroup({
  * width, directly below its row or line. `min-w-0` and the block's own wrapping
  * keep a long summary from widening the board past its floor.
  */
-function AttentionBlocks({ items }: { items: readonly AttentionItem[] | undefined }) {
+function AttentionBlocks({
+  items,
+  place,
+  start = 0,
+}: {
+  items: readonly AttentionItem[] | undefined
+  /** Where the row stands in a tree: its lines go on past the blocks. */
+  place?: TreePlace
+  /** Where the lines start, in rem. */
+  start?: number
+}) {
   if (!items || items.length === 0) return null
+  const lines = place && (place.stem || place.level > 0) ? place : undefined
   return (
-    <ul data-attention-blocks className="col-span-full min-w-0 border-l-2 border-status-warn pl-3">
-      {items.map((item) => (
-        <AttentionBlock key={`${item.host}\n${item.id}`} item={item} expanded />
-      ))}
-    </ul>
+    <div
+      data-attention-blocks
+      className="relative col-span-full min-w-0"
+      // The blocks stand at the right of every line that passes them.
+      style={
+        lines && {
+          paddingLeft: `${start + (lines.level + (lines.stem ? 1 : 0)) * LEVEL_REM}rem`,
+        }
+      }
+    >
+      {lines && <TreeLines place={lines} start={start} passing />}
+      <ul className="min-w-0 border-l-2 border-status-warn pl-3">
+        {items.map((item) => (
+          <AttentionBlock key={`${item.host}\n${item.id}`} item={item} expanded />
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -844,6 +918,7 @@ function boardRow(row: BoardTask, goal?: HostRow<GoalDto>): BoardRow {
     task: { ...row, host: row.executionHost },
     steps: goal ? goal.steps : (row.steps ?? []),
     goal,
+    dependsOn: (row.depends_on ?? []).map((id) => rowKey(row.host, id)),
   }
 }
 

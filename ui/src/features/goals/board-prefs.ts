@@ -10,6 +10,7 @@
 import { useCallback, useState } from "react"
 
 const GROUP_KEY = "ariadne.goals.board-group"
+const TREE_KEY = "ariadne.goals.board-tree"
 
 /** The forms of the list: under the goals, in sections by state, or flat. */
 export const GROUP_BY = [
@@ -25,6 +26,13 @@ export function useBoardGroup(): { groupBy: GroupBy; setGroupBy: (next: GroupBy)
   // Anything that is not a form reads as the default.
   const groupBy = GROUP_BY.find((form) => form.value === stored)?.value ?? "goal"
   return { groupBy, setGroupBy: setStored }
+}
+
+/** Whether a task stands under a task it depends on; only an explicit "on" says so. */
+export function useBoardTree(): { tree: boolean; setTree: (next: boolean) => void } {
+  const [stored, setStored] = useStored(TREE_KEY)
+  const setTree = useCallback((next: boolean) => setStored(next ? "on" : "off"), [setStored])
+  return { tree: stored === "on", setTree }
 }
 
 /** One stored word, and the way to change it. */
