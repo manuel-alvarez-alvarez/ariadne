@@ -27,7 +27,17 @@ const { fake } = vi.hoisted(() => ({
   }),
 }))
 
-vi.mock("@perses-dev/prometheus-plugin", () => fake("Datasource", "PrometheusDatasource"))
+// The stand-in query answers the window of the range query it asks for.
+vi.mock("@perses-dev/prometheus-plugin", () => ({
+  ...fake("TimeSeriesQuery", "PrometheusTimeSeriesQuery"),
+  PrometheusTimeSeriesQuery: {
+    getTimeSeriesData: async (spec: { query: string }, context: Context) => {
+      const client = await context.datasourceStore.getDatasourceClient()
+      await client.rangeQuery({ query: spec.query, start: 0, end: 0, step: 1 })
+      return { series: [] }
+    },
+  },
+}))
 vi.mock("@perses-dev/loki-plugin", () => fake("Datasource", "LokiDatasource"))
 vi.mock("@perses-dev/timeseries-chart-plugin", () => fake("Panel", "TimeSeriesChart"))
 vi.mock("@perses-dev/stat-chart-plugin", () => fake("Panel", "StatChart"))
@@ -42,6 +52,14 @@ vi.mock("@perses-dev/static-list-variable-plugin", () => fake("Variable", "Stati
 vi.mock("@perses-dev/datasource-variable-plugin", () => fake("Variable", "DatasourceVariable"))
 
 import { pluginLoader } from "./plugins"
+
+interface Context {
+  datasourceStore: {
+    getDatasourceClient: () => Promise<{
+      rangeQuery: (params: { query: string; start: number; end: number; step: number }) => unknown
+    }>
+  }
+}
 
 describe("pluginLoader", () => {
   it("hands back each plugin under the compound key the registry reads", async () => {
@@ -69,5 +87,39 @@ describe("pluginLoader", () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it("runs a Prometheus query marked for calendar periods over local days", async () => {
+    const prometheus = (await pluginLoader.getInstalledPlugins()).find(
+      (resource) => resource.metadata.name === "@perses-dev/PrometheusTimeSeriesQuery",
+    )
+    if (prometheus === undefined) throw new Error("the Prometheus query is not installed")
+    const module = (await pluginLoader.importPluginModule(prometheus)) as Record<
+      string,
+      { getTimeSeriesData: (spec: unknown, context: unknown) => Promise<unknown> }
+    >
+    const key = getPluginModuleCompoundKey({
+      kind: "TimeSeriesQuery",
+      name: "PrometheusTimeSeriesQuery",
+      version: "1.0.0",
+    })
+    const rangeQuery = vi.fn(async (_: { query: string }) => ({ status: "success" }))
+    const now = new Date()
+    await module[key]?.getTimeSeriesData(
+      { query: "increase(x[$bucket])", minStep: "$bucket", calendarPeriods: true },
+      {
+        timeRange: { start: now, end: now },
+        variableState: { bucket: { value: "1d", loading: false } },
+        datasourceStore: { getDatasourceClient: async () => ({ rangeQuery }) },
+      },
+    )
+
+    // Today so far: a window from local midnight, not the whole day of the step.
+    const window = /x\[(\d+)s\]/.exec(rangeQuery.mock.calls[0]?.[0].query ?? "")
+    const midnight = new Date(now).setHours(0, 0, 0, 0)
+    expect(Number(window?.[1])).toBeGreaterThanOrEqual(
+      Math.floor((now.getTime() - midnight) / 1000),
+    )
+    expect(Number(window?.[1])).toBeLessThan((Date.now() - midnight) / 1000 + 1)
   })
 })

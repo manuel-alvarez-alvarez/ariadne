@@ -147,6 +147,24 @@ describe("the shipped default dashboard", () => {
     expect(legendOf(panel)).toMatchObject({ mode: "table", values: ["sum"] })
   })
 
+  it("draws a bar for each calendar period in the three charts over time alone", () => {
+    const marked: [string, string | undefined][] = []
+    for (const [name, panel] of Object.entries(shippedDefault.spec.panels)) {
+      for (const query of panel.spec.queries ?? []) {
+        const spec = query.spec.plugin.spec as { calendarPeriods?: boolean; minStep?: string }
+        if (spec.calendarPeriods) marked.push([name, spec.minStep])
+      }
+    }
+    expect(marked).toEqual([
+      // One query for each status.
+      ["tasks-over-time", "$bucket"],
+      ["tasks-over-time", "$bucket"],
+      ["tasks-over-time", "$bucket"],
+      ["cost-over-time", "$bucket"],
+      ["tokens-over-time", "$bucket"],
+    ])
+  })
+
   it.each([
     ["cost", "sum(increase(ariadne_cost_total{"],
     ["cost-over-time", "sum by (model) (increase(ariadne_cost_total{"],

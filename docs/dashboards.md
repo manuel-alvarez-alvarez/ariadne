@@ -30,6 +30,17 @@ The shipped **Default** dashboard has 15 panels in four open sections:
 the tasks that ended, the cost and the tokens. The other panels show the whole
 daemon. **Per** sets the width of each bar.
 
+In **Activity and spend**, each bar covers one local calendar period: a day
+from midnight, six hours from 00:00, 06:00, 12:00 or 18:00, or one hour. The
+axis and the tooltip give the start of the period. The last bar is not
+complete: it holds what the current period has so far. The first bar covers its
+whole period, also where the selected range starts inside it.
+
+On a day when the clock changes, a bar is one hour shorter or longer. The
+periods follow the time zone of your computer, not the time zone selector of
+the dashboard. For data older than the raw metric retention, a time zone with a
+half-hour or quarter-hour offset can show some usage in the next bar.
+
 **Cost** is the total in USD that the usage added in the selected range. See
 [Where the cost shows](configuration.md#where-the-cost-shows).
 

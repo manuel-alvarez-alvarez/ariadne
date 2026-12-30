@@ -22,6 +22,8 @@ import * as tablePlugin from "@perses-dev/table-plugin"
 import * as timeseriesChartPlugin from "@perses-dev/timeseries-chart-plugin"
 import * as timeseriesTablePlugin from "@perses-dev/timeseries-table-plugin"
 
+import { withCalendarPeriods } from "./calendar-periods"
+
 /** A module whose own package carries a `getPluginModule` export. */
 interface PluginModule {
   getPluginModule: () => DynamicImportPlugin["resource"]
@@ -45,8 +47,14 @@ function plugin(module: PluginModule): DynamicImportPlugin {
   return { resource, importPlugin: () => Promise.resolve(keyed) }
 }
 
+// The Prometheus query, with a bar for each local period where a query asks (036, rule 16).
+const prometheus = {
+  ...prometheusPlugin,
+  PrometheusTimeSeriesQuery: withCalendarPeriods(prometheusPlugin.PrometheusTimeSeriesQuery),
+}
+
 export const pluginLoader: PluginLoader = dynamicImportPluginLoader([
-  plugin(prometheusPlugin),
+  plugin(prometheus),
   plugin(lokiPlugin),
   plugin(timeseriesChartPlugin),
   plugin(statChartPlugin),

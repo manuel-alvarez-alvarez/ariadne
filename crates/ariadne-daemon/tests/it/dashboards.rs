@@ -492,6 +492,51 @@ async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_roll
     assert_eq!(charges("30m", &[7200]).await, three, "over half an hour");
 }
 
+/// Windows that meet inside an hour, as the bars of a zone with a half-hour
+/// offset do, count each charge of the rolled-up hours once: in the window
+/// that holds the end of its hour.
+#[tokio::test]
+async fn cost_windows_that_meet_inside_a_rolled_up_hour_count_each_charge_once() {
+    let h = harness().await;
+    let spend = |offset: i64, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(offset),
+        value,
+    };
+    // $5 in hour one, $3 in hour two.
+    let first = [spend(60, 5.0)];
+    h.telemetry_store
+        .write_metrics_from_zero(&first, &first)
+        .await
+        .unwrap();
+    for point in [spend(3660, 8.0), spend(7260, 8.0)] {
+        h.telemetry_store.write_metrics(&[point]).await.unwrap();
+    }
+    h.telemetry_store
+        .enforce_retention(&at(10_800), &at(10_800), &at(0), &at(-86_400))
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    let raw = dashboard.document["spec"]["panels"]["cost-over-time"]["spec"]["queries"][0]["spec"]
+        ["plugin"]["spec"]["query"]
+        .as_str()
+        .expect("a query string")
+        .replace("${repo:regexliteral}", ".*")
+        .replace("${model:regexliteral}", ".*");
+    let mut charges = Vec::new();
+    for (window, end) in [("5400s", 1800), ("3600s", 5400), ("5400s", 10_800)] {
+        let promql = raw.replace("$bucket", window);
+        let data = instant_query(&h, &promql, &(Q + end).to_string()).await;
+        charges.push(data["result"][0]["value"][1].as_str().map(String::from));
+    }
+    assert_eq!(charges, [None, Some("5".into()), Some("3".into())]);
+}
+
 #[tokio::test]
 async fn every_named_series_of_the_shipped_dashboard_carries_the_host() {
     let h = harness().await;

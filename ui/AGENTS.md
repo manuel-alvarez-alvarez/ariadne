@@ -1097,6 +1097,9 @@ dashboard/
     plugins.ts            the plugin loader: every datasource, panel and
                          variable kind the task names, through
                          `dynamicImportPluginLoader`
+    calendar-periods.ts   wraps the Prometheus query: a query marked
+                         `calendarPeriods` asks one window for each local
+                         hour, six hours or day (036, rule 16)
     test/setup.ts          its own daemon-fetch stub, parallel to `ui/`'s
   patches/                `patch-package` fix for a packaging bug (below)
   scripts/                its own copies of `check-unused.mjs` and
@@ -1133,12 +1136,21 @@ package's `page.tsx` — see its own docstring for the fuller rationale:
   package re-reads `GET /v1/dashboards/{name}` and re-renders rather than
   reloading the document in the literal sense.
 
+**The calendar bars.** The Prometheus plugin aligns a range query to whole
+steps with the sign of the time zone turned round, so `calendar-periods.ts`
+replaces the daemon client's `rangeQuery` for a marked query. Two patches of
+`patches/` serve those bars: `@perses-dev/components` keeps each sample's own
+time on the chart's grid (`src/time-series-values.test.ts`), and
+`@perses-dev/timeseries-chart-plugin` gives the tooltip of a stacked bar its
+date and time (`src/bar-tooltip.test.tsx`). Run `npm ci` and restart the dev
+server after a patch changes.
+
 **The peer dependency override.** None needed for any `@perses-dev/*`
 package itself: every plugin's `peerDependencies` (checked against the
 published packages, not assumed) resolves cleanly against `dashboards`,
 `plugin-system`, `components` and `client` all at `^0.55.1` and `spec` at
-`^0.3.0`; the plugins also need `@hookform/resolvers` `^5.9.1`. Two
-*patches* are needed instead, not an override:
+`^0.3.0`; the plugins also need `@hookform/resolvers` `^5.9.1`. *Patches*
+are needed instead, not an override. Besides those of the calendar bars:
 `@perses-dev/logs-table-plugin@0.4.1`'s `LogRow.js` and `LogDetailsTable.js`
 import `./ansiColors.css`, a file still missing from the published tarball.
 `patches/` adds the missing file back — the standard 16-colour ANSI palette

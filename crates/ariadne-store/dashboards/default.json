@@ -554,7 +554,8 @@
                   "spec": {
                     "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "finished {{host}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -567,7 +568,8 @@
                   "spec": {
                     "query": "sum(increase(ariadne_tasks_ended_total{status=\"cancelled\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "cancelled {{host}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -580,7 +582,8 @@
                   "spec": {
                     "query": "sum(increase(ariadne_tasks_ended_total{status=\"failed\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "failed {{host}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -628,7 +631,8 @@
                   "spec": {
                     "query": "sum by (model) (increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "{{model}} {{host}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -676,7 +680,8 @@
                   "spec": {
                     "query": "sum by (model) (increase(ariadne_tokens_total{kind=~\"input|output\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "{{model}} {{host}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }

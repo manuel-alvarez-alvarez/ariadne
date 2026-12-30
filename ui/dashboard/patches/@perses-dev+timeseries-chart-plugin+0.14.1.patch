@@ -1,0 +1,43 @@
+diff --git a/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js b/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
+index 63b4dd1..1d15a88 100644
+--- a/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
++++ b/node_modules/@perses-dev/timeseries-chart-plugin/lib/TimeSeriesChartBase.js
+@@ -12,10 +12,10 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ import { Box } from "@mui/material";
+-import { clearHighlightedSeries, DEFAULT_PINNED_CROSSHAIR, DEFAULT_TOOLTIP_CONFIG, EChart, enableDataZoom, ExemplarMetadataTooltip, getClosestTimestamp, getCommonTimeScale, getFormattedAxis, getPointInGrid, restoreChart, TimeChartTooltip, useChartsContext, useTimeZone } from "@perses-dev/components";
++import { clearHighlightedSeries, DEFAULT_PINNED_CROSSHAIR, DEFAULT_TOOLTIP_CONFIG, EChart, enableDataZoom, ExemplarMetadataTooltip, formatValue, getClosestTimestamp, getCommonTimeScale, getFormattedAxis, getPointInGrid, restoreChart, TimeChartTooltip, useChartsContext, useTimeZone } from "@perses-dev/components";
+ import { LineChart as EChartsLineChart, BarChart as EChartsBarChart, ScatterChart as EChartsScatterChart } from "echarts/charts";
+ import { GridComponent, DatasetComponent, DataZoomComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TitleComponent, ToolboxComponent, TooltipComponent } from "echarts/components";
+-import { use as registerECharts } from "echarts/core";
++import { format as echartsFormat, use as registerECharts } from "echarts/core";
+ import { CanvasRenderer } from "echarts/renderers";
+ import isEqual from "lodash/isEqual";
+ import merge from "lodash/merge";
+@@ -268,7 +268,13 @@
+                 // Stacked bar uses ECharts tooltip so subgroup data shows correctly.
+                 showContent: isStackedBar,
+                 trigger: isStackedBar ? 'item' : 'axis',
+-                appendToBody: isStackedBar
++                appendToBody: isStackedBar,
++                // ECharts's own content for a bar names no time: give the bar's date and time.
++                formatter: isStackedBar ? (params)=>{
++                    const [time, value] = params.value;
++                    const shown = formatValue(value, seriesFormatMap?.get(params.seriesId) ?? format);
++                    return `${formatWithUserTimeZone(new Date(time), 'MMM dd, yyyy - HH:mm')}<br/>${params.marker}${echartsFormat.encodeHTML(params.seriesName)} <strong>${echartsFormat.encodeHTML(shown)}</strong>`;
++                } : undefined
+             },
+             // https://echarts.apache.org/en/option.html#axisPointer
+             axisPointer: {
+@@ -308,7 +314,9 @@
+         isStackedBar,
+         enablePinning,
+         pinnedCrosshair,
+-        getTimezoneAwareAxisFormatter
++        getTimezoneAwareAxisFormatter,
++        formatWithUserTimeZone,
++        seriesFormatMap
+     ]);
+     // Only changes from another chart (or new series) can clear the local pin.
+     // A local click may update its coordinates without updating the shared pin.
