@@ -325,13 +325,25 @@ it.each([
       expect(mark.top).toBeGreaterThanOrEqual(boxOf(row).top)
       expect(mark.bottom).toBeLessThanOrEqual(boxOf(row).bottom)
     }
-    // A line leads to each mark but the first, over none of the marks.
+    // A line joins each two steps that follow each other, also where the marks
+    // go on in the next line of the row: there it goes down from one to the other.
     const links = [...row.querySelectorAll("[data-step-link]")].map(boxOf)
     expect(links).toHaveLength(count - 1)
-    links.forEach((link, index) => {
-      expect(link.width).toBeGreaterThan(0.3)
-      expect(link.right).toBeCloseTo((marks[index + 1] as DOMRect).left, 0)
-    })
+    const joined = (link: DOMRect, from: DOMRect, to: DOMRect) => {
+      const near = (a: number, b: number) => Math.abs(a - b) < 0.6
+      const [left, right] = from.left < to.left ? [from, to] : [to, from]
+      return near(middle(from).y, middle(to).y)
+        ? link.width > 0.3 && near(link.left, left.right) && near(link.right, right.left)
+        : link.height > 0.3 &&
+            near(link.top, from.bottom) &&
+            near(link.bottom, to.top) &&
+            near(middle(link).x, middle(from).x) &&
+            near(middle(link).x, middle(to).x)
+    }
+    const broken = links.filter(
+      (link, index) => !joined(link, marks[index] as DOMRect, marks[index + 1] as DOMRect),
+    )
+    expect(broken).toEqual([])
     // No mark touches another one, and a pointer on its middle reaches it.
     const apart = (a: DOMRect, b: DOMRect) =>
       a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top

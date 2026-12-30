@@ -3829,7 +3829,8 @@ content blocks that are not text.
        11rem, or 15rem with the `Tree` of rule 144 on.
      - A workflow has no limit of steps. Its marks keep their full size where
        they fit. The marks of a long one are smaller, and stand on two or more
-       lines in the row's 28px, read like text. The marks of one workflow have
+       lines in the row's 28px. These run from left to right and back in turn,
+       so a line still joins each two steps that follow each other. The marks of one workflow have
        one size. None touches another, and each is whole in its cell and takes
        the pointer.
      - The narrowest board the app draws is 33.9rem: the window is at least

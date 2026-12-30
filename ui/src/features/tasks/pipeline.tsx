@@ -3,7 +3,8 @@
  * small mark for each step, joined by a line, then the name of the step the
  * task is in. A check is a step the task has been through, a filled mark the
  * one it is in, a ring one still ahead. Every step has its mark, however long
- * the workflow is: a long one has smaller marks, on several lines of the row.
+ * the workflow is: a long one has smaller marks, on several lines of the row,
+ * which run from left to right and back in turn.
  *
  * A task with no workflow has no step to mark: the cell names the model of its
  * one agent instead.
@@ -72,21 +73,39 @@ export function pipelineWidth(count: number): number {
   return perLine * rem
 }
 
-/** The grid of the marks, each after its line; `--room` is the width they may take. */
+/** The grid of the marks and the lines between them; `--room` is the width they may take. */
 function marksStyle(count: number): CSSProperties {
   const { lines, perLine, rem, mark } = marksLayout(count)
   const link = `calc(var(--unit) * ${1 - mark})`
   const dot = `calc(var(--unit) * ${mark})`
+  const tracks = (marks: number) =>
+    marks > 1 ? `${dot} repeat(${marks - 1}, ${link} ${dot})` : dot
   return {
     "--unit": `min(var(--room) / ${perLine}, ${rem}rem)`,
-    gridAutoRows: "var(--unit)",
-    // The first mark has no line before it. On several lines it keeps the
-    // place of one, so that the marks stand in columns.
-    gridTemplateColumns:
-      lines > 1
-        ? `repeat(${perLine}, ${link} ${dot})`
-        : `${dot}${count > 1 ? ` repeat(${count - 1}, ${link} ${dot})` : ""}`,
+    gridTemplateColumns: tracks(perLine),
+    gridTemplateRows: tracks(lines),
   } as CSSProperties
+}
+
+/**
+ * The cells of a step's mark and of the line that leads to it. Every second
+ * line of marks runs back from right to left, so that the first mark of a line
+ * stands under the last one of the line before, and a short line joins them.
+ */
+function markPlace(index: number, perLine: number) {
+  const line = Math.floor(index / perLine)
+  const along = index % perLine
+  const back = line % 2 === 1
+  const column = 2 * (back ? perLine - 1 - along : along) + 1
+  const row = 2 * line + 1
+  const down = along === 0
+  return {
+    mark: { gridColumn: column, gridRow: row },
+    down,
+    link: down
+      ? { gridColumn: column, gridRow: row - 1 }
+      : { gridColumn: back ? column + 1 : column - 1, gridRow: row },
+  }
 }
 
 /** The one agent of a task with no workflow works no column: its step is empty. */
@@ -123,7 +142,7 @@ export function Pipeline({
   }
   const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
-  const marksOnLines = marksLayout(steps.length).lines > 1
+  const { perLine } = marksLayout(steps.length)
   return (
     <>
       <ol
@@ -137,14 +156,16 @@ export function Pipeline({
       >
         {steps.map((step, index) => {
           const state = stepState(task, index, current)
+          const place = markPlace(index, perLine)
           return (
             <Fragment key={step.id}>
               {index > 0 && (
                 <li
                   role="presentation"
                   data-step-link
+                  style={place.link}
                   className={cn(
-                    "h-px min-w-0",
+                    place.down ? "w-px self-stretch justify-self-center" : "h-px",
                     state === "ahead" ? "bg-muted-foreground/40" : "bg-status-done",
                   )}
                 />
@@ -152,7 +173,8 @@ export function Pipeline({
               <li
                 aria-current={state === "current" ? "step" : undefined}
                 data-step-state={state}
-                className={cn("flex min-w-0", index === 0 && marksOnLines && "col-start-2")}
+                style={place.mark}
+                className="flex min-w-0"
               >
                 <Tooltip>
                   <TooltipTrigger
