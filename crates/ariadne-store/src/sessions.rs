@@ -638,6 +638,16 @@ impl Store {
     /// row has moved past — see [`Store::mark_session_launched`] for the
     /// stamp that follows once the process is up.
     pub async fn set_session_launch(&self, id: &str, launch_id: &str) -> Result<()> {
+        // The place of the launch among the session's: its usage can come after
+        // that of the launch that follows it (012).
+        sqlx::query(
+            "INSERT OR IGNORE INTO session_launches (session_id, launch_id)
+             SELECT id, ? FROM agent_sessions WHERE id = ?",
+        )
+        .bind(launch_id)
+        .bind(id)
+        .execute(self.w())
+        .await?;
         self.write_session(
             id,
             sqlx::query("UPDATE agent_sessions SET launch_id = ? WHERE id = ?")

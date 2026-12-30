@@ -61,6 +61,10 @@ pub struct ReportedCost {
     /// The tokens the agent counts under that cost, input and output, where
     /// it says so.
     pub tokens: Option<u64>,
+    /// What the total held when the launch began, where the agent's own state
+    /// says so.
+    #[serde(default)]
+    pub carried_usd: Option<f64>,
 }
 
 impl From<TokenUsage> for UsageReport {
@@ -111,6 +115,7 @@ struct Launch {
     reported_tokens: Option<i64>,
     unreported_usd: f64,
     cost_base_usd: Option<f64>,
+    carried_usd: Option<f64>,
     judged_usd: Option<f64>,
     judged_excess_tokens: Option<i64>,
     judged_excess_usd: Option<f64>,
@@ -267,6 +272,7 @@ impl Store {
             launch.reported_tokens = reported.tokens.map(stored);
             launch.unreported_usd = 0.0;
             launch.cost_base_usd = held.cost_base_usd.or(Some(0.0));
+            launch.carried_usd = reported.carried_usd.or(held.carried_usd);
         }
         if let (Some(_), Some(total)) = (launch.cost_base_usd, launch.reported_usd)
             && !launch.judged_settled
@@ -289,10 +295,10 @@ impl Store {
             "INSERT INTO session_usage (session_id, source, input_tokens, cached_input_tokens,
                                         cache_write_input_tokens, output_tokens, cost_usd,
                                         cost_estimated, reported_usd, reported_tokens,
-                                        unreported_usd, cost_base_usd, judged_usd,
+                                        unreported_usd, cost_base_usd, carried_usd, judged_usd,
                                         judged_excess_tokens, judged_excess_usd, judged_settled,
                                         updated_at, report_seq)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (session_id, source) DO UPDATE
                 SET input_tokens        = excluded.input_tokens,
                     cached_input_tokens = excluded.cached_input_tokens,
@@ -304,6 +310,7 @@ impl Store {
                     reported_tokens     = excluded.reported_tokens,
                     unreported_usd      = excluded.unreported_usd,
                     cost_base_usd       = excluded.cost_base_usd,
+                    carried_usd         = excluded.carried_usd,
                     judged_usd          = excluded.judged_usd,
                     judged_excess_tokens = excluded.judged_excess_tokens,
                     judged_excess_usd   = excluded.judged_excess_usd,
@@ -331,6 +338,7 @@ impl Store {
         .bind(launch.reported_tokens)
         .bind(launch.unreported_usd)
         .bind(launch.cost_base_usd)
+        .bind(launch.carried_usd)
         .bind(launch.judged_usd)
         .bind(launch.judged_excess_tokens)
         .bind(launch.judged_excess_usd)
@@ -348,6 +356,12 @@ impl Store {
         for part in &report.models {
             keep_priced(&mut tx, session_id, source, &part.model, part.tokens).await?;
         }
+        // A source that no launch was recorded for takes its place now.
+        sqlx::query("INSERT OR IGNORE INTO session_launches (session_id, launch_id) VALUES (?, ?)")
+            .bind(session_id)
+            .bind(source)
+            .execute(&mut *tx)
+            .await?;
         let settled = settle_reported_totals(&mut tx, session_id).await?;
         tx.commit().await?;
         if !first && usage == was && settled == 0.0 {
@@ -562,27 +576,37 @@ async fn keep_priced(
 /// launch itself spent, and answer how much that moved the session's cost.
 ///
 /// An agent that resumes a conversation carries its total on or starts it
-/// again at zero: Claude Code does either, by how its last process ended
-/// ([`Launch::holds`]). A total that carries on holds the last one, what its
-/// launch spent after it, and what each launch since spent without a report.
+/// again at zero: Claude Code does either, by how its last process ended. What
+/// it carries on is what its own state says ([`ReportedCost::carried_usd`]).
+/// Where that says nothing, [`Launch::holds`] tells by the figures, and a total
+/// that carries on is taken to hold the last one, what its launch spent after
+/// it, and what each launch since spent without a report.
 ///
 /// Every launch is looked at again on each write, because the last word of a
-/// launch can come after the first one of the launch that replaced it. A
-/// source is its launch's id, so the sources are in the order of the launches.
+/// launch can come after the first one of the launch that replaced it.
 async fn settle_reported_totals(tx: &mut sqlx::SqliteConnection, session_id: &str) -> Result<f64> {
-    let launches: Vec<Launch> =
-        sqlx::query_as("SELECT * FROM session_usage WHERE session_id = ? ORDER BY source")
-            .bind(session_id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let launches: Vec<Launch> = sqlx::query_as(
+        "SELECT u.* FROM session_usage u JOIN session_launches l
+                 ON l.session_id = u.session_id AND l.launch_id = u.source
+              WHERE u.session_id = ? ORDER BY l.position",
+    )
+    .bind(session_id)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut moved = 0.0;
     let (mut last_usd, mut earlier) = (0.0, 0.0);
     let (mut last_tokens, mut tokens) = (None, 0);
     for launch in launches {
         let mut cost = launch.usage.cost_usd.unwrap_or(0.0);
         if let Some(base) = launch.cost_base_usd {
-            let holds = launch.holds(last_usd, last_tokens.unwrap_or(tokens), earlier);
-            let now = if holds { earlier } else { 0.0 };
+            let carried = launch
+                .carried_usd
+                .filter(|carried| launch.reported_usd >= Some(*carried));
+            let now = match carried {
+                Some(carried) => carried,
+                None if launch.holds(last_usd, last_tokens.unwrap_or(tokens), earlier) => earlier,
+                None => 0.0,
+            };
             if now != base {
                 cost += base - now;
                 moved += base - now;

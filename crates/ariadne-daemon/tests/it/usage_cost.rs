@@ -118,10 +118,9 @@ impl World {
         assert_eq!(resumed.id, session.id, "the launch resumed the session");
     }
 
-    /// Upgrade the daemon under a session whose relay lives on: leave its usage
-    /// as a release without costs wrote it, and let a new daemon give it its
-    /// one cost and take the relay over. `meanwhile` runs with no daemon there.
-    async fn upgraded(&self, session: &AgentSession, meanwhile: impl FnOnce()) -> AcpRuntime {
+    /// Stop the daemon under a session whose relay lives on, and leave its usage
+    /// as a release without costs wrote it.
+    async fn stopped_before_the_costs(&self) {
         self.h.launcher.acp.detach_relays().await;
         for statement in [
             "DELETE FROM session_usage_models",
@@ -130,7 +129,11 @@ impl World {
         ] {
             sqlx::query(statement).execute(&self.h.db).await.unwrap();
         }
-        meanwhile();
+    }
+
+    /// Start the daemon after an upgrade: it gives the past usage its one cost
+    /// and takes the relay over.
+    async fn upgraded(&self) -> AcpRuntime {
         let prices = self.h.state.prices.clone();
         prices.backfill(&self.h.store).await;
         let runtime = AcpRuntime::with_transcripts(
@@ -144,7 +147,7 @@ impl World {
             env!("CARGO_BIN_EXE_ariadned").into(),
             Some("none".into()),
         );
-        assert_eq!(runtime.reconnect_relays().await.unwrap(), 1, "{session:?}");
+        assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
         runtime
     }
 
@@ -472,6 +475,58 @@ async fn a_total_of_an_interrupted_turn_with_no_usage_adds_to_the_launch_before(
     assert_eq!((task.usage.total, goal.usage.total), (usage, usage));
 }
 
+/// The line Claude Code ends its transcript with where its process ends in
+/// order. A resume takes the total up from there.
+fn saved(usd: f64) -> Value {
+    json!({"type": "cost-state", "sessionId": "stub-session", "totalCostUSD": usd})
+}
+
+/// The resumed launch reports 5 dollars and is killed before any of its usage
+/// can be read. What the conversation saved says how much of it is its own.
+#[tokio::test]
+async fn a_total_of_an_interrupted_turn_holds_what_the_conversation_saved() {
+    for (state, cost) in [
+        // The launch before ended in order.
+        (vec![saved(3.0)], 5.0),
+        // It was killed, and saved nothing: the total started again.
+        (vec![], 8.0),
+        // It was killed too, and an earlier one had saved a dollar.
+        (vec![saved(1.0)], 7.0),
+    ] {
+        let mut scripted = script();
+        scripted["stored_sessions"] = json!(["stub-session"]);
+        let gate = tempfile::tempdir().unwrap();
+        let (first, second) = (gate.path().join("first"), gate.path().join("second"));
+        scripted["prompts"] = json!([held(&first, json!([cost_update(3.0, 300)]))]);
+        let w = World::new("claude-acp", "opus", scripted).await;
+        let session = w.started().await;
+        reached(&first).await;
+        let transcript = w.claude_project(&session).await.join("stub-session.jsonl");
+        append(
+            &transcript,
+            &[request("msg_1", "claude-opus-9", [300, 0, 0, 0])],
+        );
+        std::fs::write(&first, "go").unwrap();
+        w.turns_ended(&session, 1).await;
+        append(&transcript, &state);
+
+        w.resumed(&session, held(&second, json!([cost_update(5.0, 500)])))
+            .await;
+        reached(&second).await;
+        eventually(TIMEOUT, "the report to be stored", || async {
+            close_to(w.usage(&session).await.cost_usd, cost)
+        })
+        .await;
+        w.h.launcher.kill_session(&session.id).await.unwrap();
+
+        let usage = w.usage(&session).await;
+        assert_cost(&usage, cost);
+        let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
+        let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+        assert_eq!((task.usage.total, goal.usage.total), (usage, usage));
+    }
+}
+
 /// The transcript of the conversation is there, and holds nothing of the
 /// resumed launch. The response of the prompt then counts, and says what the
 /// reported total holds.
@@ -487,13 +542,17 @@ async fn a_resumed_launch_with_nothing_in_its_transcript_counts_its_prompt_respo
         let w = World::new("claude-acp", "opus", scripted).await;
         let session = w.started().await;
         reached(&first).await;
+        let transcript = w.claude_project(&session).await.join("stub-session.jsonl");
         append(
-            &w.claude_project(&session).await.join("stub-session.jsonl"),
+            &transcript,
             &[request("msg_1", "claude-opus-9", [300, 0, 0, 0])],
         );
         std::fs::write(&first, "go").unwrap();
         w.turns_ended(&session, 1).await;
         assert_cost(&w.usage(&session).await, 3.0);
+        if cost == 5.0 {
+            append(&transcript, &[saved(3.0)]);
+        }
 
         let mut turn = held(&second, json!([cost_update(5.0, 500)]));
         turn["usage"] = json!({"inputTokens": tokens, "outputTokens": 0});
@@ -673,15 +732,13 @@ async fn a_launch_that_outlives_the_upgrade_pays_for_its_new_requests_alone() {
     })
     .await;
 
-    let runtime = w
-        .upgraded(&session, || {
-            append(
-                &project.join("stub-session/subagents/agent-a1.jsonl"),
-                &[request("msg_2", "claude-haiku-9", [1, 0, 0, 0])],
-            );
-            std::fs::write(&release, "go").unwrap();
-        })
-        .await;
+    w.stopped_before_the_costs().await;
+    append(
+        &project.join("stub-session/subagents/agent-a1.jsonl"),
+        &[request("msg_2", "claude-haiku-9", [1, 0, 0, 0])],
+    );
+    std::fs::write(&release, "go").unwrap();
+    let runtime = w.upgraded().await;
     w.turns_ended(&session, 1).await;
     let usage = w.usage(&session).await;
     assert_eq!(
@@ -695,29 +752,76 @@ async fn a_launch_that_outlives_the_upgrade_pays_for_its_new_requests_alone() {
 }
 
 /// The same for an agent with no transcript: the responses that the relay kept
-/// say what the past usage was.
+/// say what the past usage was. The old daemon can stop between the usage of a
+/// response and the mark that it is done with it: the new one then takes the
+/// response again.
 #[tokio::test]
 async fn an_antigravity_launch_that_outlives_the_upgrade_pays_for_its_new_turn_alone() {
-    let mut scripted = script();
-    scripted["relay_parent"] = json!(true);
-    scripted["stored_sessions"] = json!(["stub-session"]);
-    scripted["prompts"] = json!([
-        {"updates": [], "usage": {"inputTokens": 10, "outputTokens": 0, "cachedWriteTokens": 5}},
-        {"updates": [], "usage": {"inputTokens": 3, "outputTokens": 0}},
-    ]);
-    let w = World::placed("tmux", "antigravity-acp", "gemini-4-neon", scripted).await;
-    let _cleanup = RelayCleanup(w.h.launcher.cfg.root.clone());
-    let session = w.started().await;
-    w.turns_ended(&session, 1).await;
+    for processed in [true, false] {
+        let mut scripted = script();
+        scripted["relay_parent"] = json!(true);
+        scripted["stored_sessions"] = json!(["stub-session"]);
+        let gate = tempfile::tempdir().unwrap();
+        let release = gate.path().join("release");
+        let mut first = held(&release, json!([]));
+        first["usage"] = json!({"inputTokens": 10, "outputTokens": 0, "cachedWriteTokens": 5});
+        scripted["prompts"] = json!([
+            first,
+            {"updates": [], "usage": {"inputTokens": 3, "outputTokens": 0}},
+        ]);
+        let w = World::placed("tmux", "antigravity-acp", "gemini-4-neon", scripted).await;
+        let _cleanup = RelayCleanup(w.h.launcher.cfg.root.clone());
+        let session = w.started().await;
+        reached(&release).await;
+        // The daemon keeps the turn here until it is done with the response.
+        let turn = w.h.launcher.cfg.root.join("relays");
+        let turn = turn.join(format!("{}.turn.json", session.id));
+        let kept = std::fs::read(&turn).unwrap();
+        std::fs::write(&release, "go").unwrap();
+        w.turns_ended(&session, 1).await;
+        eventually(TIMEOUT, "the response to be done with", || async {
+            responses(&w, "processed = 1").await == 1
+        })
+        .await;
 
-    let runtime = w.upgraded(&session, || {}).await;
-    runtime.send_prompt(&session.id, "Go on.".into()).unwrap();
-    w.turns_ended(&session, 2).await;
-    let usage = w.usage(&session).await;
-    assert_eq!(usage.input_tokens, 18);
-    assert!(close_to(usage.cost_usd, 15.0 + 3.0), "{usage:?}");
-    assert!(usage.cost_estimated);
-    runtime.kill_and_wait(&session.id).await;
+        w.stopped_before_the_costs().await;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE relay_outputs SET processed = ? WHERE {PROMPT_RESPONSE}"
+        )))
+        .bind(processed)
+        .execute(&w.h.db)
+        .await
+        .unwrap();
+        if !processed {
+            std::fs::write(&turn, kept).unwrap();
+        }
+        let runtime = w.upgraded().await;
+        runtime.send_prompt(&session.id, "Go on.".into()).unwrap();
+        w.turns_ended(&session, 2).await;
+        eventually(TIMEOUT, "the usage of both turns", || async {
+            w.usage(&session).await.input_tokens == 18
+        })
+        .await;
+        let usage = w.usage(&session).await;
+        assert!(
+            close_to(usage.cost_usd, 15.0 + 3.0),
+            "{processed}: {usage:?}"
+        );
+        assert!(usage.cost_estimated);
+        runtime.kill_and_wait(&session.id).await;
+    }
+}
+
+const PROMPT_RESPONSE: &str = "frame LIKE '%stopReason%'";
+
+/// How many of the prompt responses that the relay kept are `such`.
+async fn responses(w: &World, such: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM relay_outputs WHERE {PROMPT_RESPONSE} AND {such}"
+    )))
+    .fetch_one(&w.h.db)
+    .await
+    .unwrap()
 }
 
 /// The binary itself, on a home that a release without costs left behind.

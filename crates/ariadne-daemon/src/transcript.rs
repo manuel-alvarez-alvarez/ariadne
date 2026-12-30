@@ -119,6 +119,28 @@ impl LaunchTranscript {
         }
     }
 
+    /// The total cost that the conversation held when this launch began, by the
+    /// last `cost-state` line before it. Claude Code writes one where its
+    /// process ends in order, and a resume takes its total up from the last one,
+    /// or from zero where there is none: measured on Claude Code 2.1.355 on
+    /// 2026-12-30. To be asked before the first reading.
+    pub(crate) fn carried_usd(&self) -> Option<f64> {
+        let Some(Found::Claude(transcript)) = &self.found else {
+            return None;
+        };
+        let mut before = Vec::new();
+        File::open(&transcript.main.path)
+            .and_then(|file| file.take(transcript.main.offset).read_to_end(&mut before))
+            .ok()?;
+        before
+            .rsplit(|&b| b == b'\n')
+            .filter(|line| line.windows(12).any(|part| part == b"\"cost-state\""))
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .find(|line| line.get("type").and_then(Value::as_str) == Some("cost-state"))?
+            .get("totalCostUSD")?
+            .as_f64()
+    }
+
     /// Look the file up; one found on a resume is read to its end as the
     /// baseline. A file that first appears later is new to this launch.
     fn find(&mut self) {
@@ -268,7 +290,7 @@ struct CodexRollout {
     model: String,
     /// The last total written, an earlier launch's included.
     current: Option<TokenUsage>,
-    /// Whether a turn began since that total was written.
+    /// Whether a turn began since that total was first written.
     #[serde(default)]
     began: bool,
     /// Whether the model answered in that turn: the next total is of a new
@@ -350,16 +372,16 @@ impl CodexRollout {
             return;
         };
         let request_alone = usage("/info/last_token_usage") == Some(total);
+        if self.current == Some(total) && !(request_alone && self.answered) {
+            // Nothing was spent. The turn goes on, and its answer can be next.
+            return;
+        }
         let last = self
             .current
             .filter(|last| {
-                if total == *last {
-                    !(request_alone && self.answered)
-                } else {
-                    !request_alone
-                        && total.input_tokens >= last.input_tokens
-                        && total.output_tokens >= last.output_tokens
-                }
+                !request_alone
+                    && total.input_tokens >= last.input_tokens
+                    && total.output_tokens >= last.output_tokens
             })
             .unwrap_or_default();
         *self.models.entry(self.model.clone()).or_default() += TokenUsage {
@@ -673,15 +695,12 @@ mod tests {
         append(&rollout(dir.path()), std::slice::from_ref(&first));
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
         // Codex can write the last total again when a turn begins.
-        append(
-            &rollout(dir.path()),
-            &[turn("gpt-two")[0].clone(), first.clone()],
-        );
+        let [began, answered] = turn("gpt-two");
+        append(&rollout(dir.path()), &[began, first.clone()]);
         assert_eq!(spent(&mut transcript), Some(TokenUsage::default()));
 
-        append(&rollout(dir.path()), &turn("gpt-two"));
-        // The same total twice is one request.
-        append(&rollout(dir.path()), &[first.clone(), first]);
+        // The answer of that same turn. Its total twice is one request.
+        append(&rollout(dir.path()), &[answered, first.clone(), first]);
         assert_eq!(
             transcript.usage().unwrap()["gpt-two"],
             TokenUsage {
@@ -823,6 +842,25 @@ mod tests {
                 ..TokenUsage::default()
             })
         );
+    }
+
+    #[test]
+    fn a_resumed_claude_launch_carries_the_last_total_its_conversation_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        let file = project.join("abc.jsonl");
+        let saved = |usd: f64| json!({"type": "cost-state", "totalCostUSD": usd}).to_string();
+        let open = |resumed| {
+            LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), resumed).carried_usd()
+        };
+        append(&file, &[assistant("msg_1", 1, 0, 0, 1)]);
+        assert_eq!(open(true), None, "a killed process saved nothing");
+        append(
+            &file,
+            &[saved(1.5), saved(3.0), assistant("msg_2", 1, 0, 0, 1)],
+        );
+        assert_eq!(open(true), Some(3.0));
+        assert_eq!(open(false), None, "nothing is before a new conversation");
     }
 
     #[test]

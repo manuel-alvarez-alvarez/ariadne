@@ -43,6 +43,7 @@ fn reported(models: Vec<ModelUsage>, usd: f64, tokens: Option<u64>) -> UsageRepo
         reported: Some(ReportedCost {
             usd,
             tokens: tokens.map(|millions| millions * 1_000_000),
+            carried_usd: None,
         }),
     }
 }
@@ -75,6 +76,15 @@ impl World {
             session,
             _dir: dir,
         }
+    }
+
+    /// Make `launch` the session's current one, as the daemon does before it
+    /// starts the process.
+    async fn launched(&self, launch: &str) {
+        self.store
+            .set_session_launch(&self.session.id, launch)
+            .await
+            .unwrap();
     }
 
     /// Write `report` for `launch`, and answer the cost the write added.
@@ -264,38 +274,79 @@ async fn a_total_reported_before_its_usage_keeps_its_amount_until_the_usage_tell
 }
 
 /// The turn that a relaunch cancelled reports what it spent only after the
-/// relaunch, and the relaunch can report first.
+/// relaunch, and the relaunch can report first. A clock that went back gave
+/// the relaunch the lower id.
 #[tokio::test]
 async fn the_late_usage_of_an_earlier_launch_counts_once() {
     let models = |millions| vec![spent("m", millions, flat(1.0))];
-    for late in [
-        reported(models(3), 3.0, Some(3)),
-        // It was cut before it could report.
-        computed(models(3)),
-    ] {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        for late in [
+            reported(models(3), 3.0, Some(3)),
+            // It was cut before it could report.
+            computed(models(3)),
+        ] {
+            let w = World::new().await;
+            w.launched(first).await;
+            w.launched(second).await;
+            let stop = w.event().await;
+            w.store
+                .upsert_session_usage_of_event(
+                    &w.session.id,
+                    second,
+                    reported(models(2), 5.0, Some(5)),
+                    &stop,
+                )
+                .await
+                .unwrap();
+            assert_eq!(w.cost().await, Some(5.0));
+            assert_eq!(w.write(first, late.clone()).await, None, "{late:?}");
+            assert_eq!(w.cost().await, Some(5.0), "{late:?}");
+            w.write(second, reported(models(3), 6.0, Some(6))).await;
+            assert_eq!(w.cost().await, Some(6.0), "{late:?}");
+        }
+        // A total that started again holds none of it.
         let w = World::new().await;
-        let stop = w.event().await;
-        w.store
-            .upsert_session_usage_of_event(
-                &w.session.id,
-                "second",
-                reported(models(2), 5.0, Some(5)),
-                &stop,
-            )
-            .await
-            .unwrap();
-        assert_eq!(w.cost().await, Some(5.0));
-        assert_eq!(w.write("first", late.clone()).await, None, "{late:?}");
-        assert_eq!(w.cost().await, Some(5.0), "{late:?}");
-        w.write("second", reported(models(3), 6.0, Some(6))).await;
-        assert_eq!(w.cost().await, Some(6.0), "{late:?}");
+        w.launched(first).await;
+        w.launched(second).await;
+        w.write(second, reported(models(5), 5.0, Some(5))).await;
+        let late = reported(models(3), 3.0, Some(3));
+        assert_eq!(w.write(first, late).await, Some(3.0));
+        assert_eq!(w.cost().await, Some(8.0));
     }
-    // A total that started again holds none of it.
+}
+
+/// The daemon restarts on a clock that went back, so the resumed launch has
+/// the lower id. Its total still holds what the launch before it spent.
+#[tokio::test]
+async fn a_resumed_launch_with_a_lower_id_comes_after_the_one_it_resumes() {
     let w = World::new().await;
-    w.write("second", reported(models(5), 5.0, Some(5))).await;
-    let late = reported(models(3), 3.0, Some(3));
-    assert_eq!(w.write("first", late).await, Some(3.0));
-    assert_eq!(w.cost().await, Some(8.0));
+    let models = |millions| vec![spent("m", millions, flat(1.0))];
+    w.launched("b").await;
+    w.write("b", reported(models(3), 3.0, Some(3))).await;
+    w.launched("a").await;
+    w.write("a", reported(models(2), 5.0, Some(5))).await;
+    assert_eq!(w.cost().await, Some(5.0));
+}
+
+/// Claude Code saves its total where it ends in order. The second launch was
+/// killed after it reported 5, so the third takes up the 3 of the first.
+/// Measured on 2.1.355: 0.0026965, then 0.0029484, then 0.0029488.
+#[tokio::test]
+async fn a_total_holds_what_the_agent_says_it_carried_on() {
+    let w = World::new().await;
+    let carrying = |usd, carried_usd| UsageReport {
+        models: Vec::new(),
+        reported: Some(ReportedCost {
+            usd,
+            tokens: None,
+            carried_usd,
+        }),
+    };
+    w.write("first", carrying(3.0, None)).await;
+    w.write("second", carrying(5.0, Some(3.0))).await;
+    assert_eq!(w.cost().await, Some(5.0));
+    w.write("third", carrying(4.0, Some(3.0))).await;
+    assert_eq!(w.cost().await, Some(3.0 + 2.0 + 1.0));
 }
 
 /// A turn that ended with a report and its usage settles what the earlier

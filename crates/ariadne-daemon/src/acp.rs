@@ -3161,15 +3161,21 @@ impl AcpRuntime {
                             .is_some_and(|response| {
                                 response["result"]["stopReason"] == "cancelled"
                             });
+                        let mut total = TokenUsage::default();
                         for request in &history.requests {
                             if request.message["method"] == "session/prompt"
-                                && pending
-                                    .is_none_or(|pending| request.input_seq != pending.input_seq)
                                 && let Some(response) = &request.response
                                 && let Some(usage) = usage_for_prompt_response(&response["result"])
                             {
-                                rpc.launch_usage += usage;
-                                rpc.launch_totals.push(rpc.launch_usage);
+                                total += usage;
+                                rpc.launch_totals.push(total);
+                                // The turn that is still to be processed adds
+                                // its own usage then.
+                                if pending
+                                    .is_none_or(|pending| request.input_seq != pending.input_seq)
+                                {
+                                    rpc.launch_usage += usage;
+                                }
                             }
                         }
                     }
@@ -3577,12 +3583,19 @@ struct LaunchSpend {
     /// The last cost the agent reported since the turn started: the turn's
     /// `stop` carries it, so the tokens it adds are not priced again.
     reported: Mutex<Option<ReportedCost>>,
+    /// The total cost of the conversation when the launch began, where its
+    /// transcript says so: part of every cost the agent reports.
+    carried_usd: Mutex<Option<f64>>,
 }
 
 impl LaunchSpend {
-    fn read(&self, transcript: LaunchTranscript) {
-        *self.transcript.lock().expect("launch transcript") =
-            Some(Arc::new(Mutex::new(transcript)));
+    async fn read(&self, transcript: LaunchTranscript) {
+        let read = tokio::task::spawn_blocking(move || (transcript.carried_usd(), transcript));
+        if let Ok((carried, transcript)) = read.await {
+            *self.carried_usd.lock().expect("carried cost") = carried;
+            *self.transcript.lock().expect("launch transcript") =
+                Some(Arc::new(Mutex::new(transcript)));
+        }
     }
 
     /// What the launch has spent by its transcript, by model, read off the
@@ -3960,8 +3973,9 @@ struct Rpc {
     /// reports one turn (ACP), and the `stop` carries their running sum.
     /// Reported only where the launch has no transcript.
     launch_usage: TokenUsage,
-    /// That sum after each turn that ended before this daemon took the launch
-    /// over.
+    /// That sum after each response the relay kept when this daemon took the
+    /// launch over, the one of a turn that is still to be processed included:
+    /// the daemon before can have stored its usage.
     launch_totals: Vec<TokenUsage>,
     /// Set once the agent is being killed: no queued prompt starts after it.
     closing: Arc<AtomicBool>,
@@ -4907,6 +4921,7 @@ impl RuntimeIncoming {
                             tokens: update
                                 .pointer("/cumulativeUsage/totalTokens")
                                 .and_then(Value::as_u64),
+                            carried_usd: *self.sink.spend.carried_usd.lock().expect("carried cost"),
                         });
                     self.sink
                         .update_display(&session_id, &["cost"], |state| state.cost = cost)
@@ -5583,13 +5598,13 @@ async fn run_protocol(
         .await
         .context("reading relay transcript baseline")??;
         let transcript = rpc.split_past_usage(transcript).await?;
-        rpc.sink.spend.read(transcript);
+        rpc.sink.spend.read(transcript).await;
     } else if let Ok(transcript) = tokio::task::spawn_blocking(move || {
         LaunchTranscript::open(homes, &internal, &cwd_owned, resumed)
     })
     .await
     {
-        rpc.sink.spend.read(transcript);
+        rpc.sink.spend.read(transcript).await;
     }
     let mut options = setup.config_options;
     if !rpc.on_gateway {
