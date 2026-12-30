@@ -13,6 +13,7 @@ import { type ReactNode, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from "@/api"
+import { DisplaySettings } from "@/components/display-settings"
 import { IconButton } from "@/components/icon-button"
 import { ReleaseUpdates } from "@/components/release-updates"
 import { SectionTitle } from "@/components/section-title"
@@ -31,7 +32,7 @@ import { TAB_ICONS } from "@/lib/tab-icons"
 import { useSettingsStore } from "@/stores/settings"
 
 interface Section {
-  id: "connection" | "updates" | "terminal" | "webhookTunnel" | "diagnostics"
+  id: "connection" | "display" | "updates" | "terminal" | "webhookTunnel" | "diagnostics"
   title: string
   description: string
   /** When a change in the pane takes effect. */
@@ -64,6 +65,13 @@ export function SettingsDialog({
       description: "Ariadne Desktop talks to the daemon over HTTP, at the address it listens on.",
       applies: "Applies when you save the address.",
       content: <ConnectionSettings open={open} onSaved={() => onOpenChange(false)} />,
+    },
+    {
+      id: "display",
+      title: "Display",
+      description: "The theme of this window, and the host that its screens show.",
+      applies: "Applies immediately.",
+      content: <DisplaySettings onManageHosts={() => onOpenChange(false)} />,
     },
     // A browser tab installs no release and opens no terminal.
     ...(desktop

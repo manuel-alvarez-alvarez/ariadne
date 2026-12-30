@@ -1,7 +1,7 @@
 /**
  * The frame every screen renders inside: sidebar navigation on the left,
  * ending in the daemon connection status, and a main area under one header
- * bar — the screen's name as its `h1`, and the search, theme and settings
+ * bar — the screen's name as its `h1`, and the Needs attention and Settings
  * controls pinned at the header's far end.
  *
  * The header's title comes from the route's own `handle` (see
@@ -29,7 +29,7 @@
  * entries in `app-sidebar.tsx`, routes in your own feature's `routes.tsx`.
  */
 
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon, SettingsIcon } from "lucide-react"
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, SettingsIcon } from "lucide-react"
 import { type ReactNode, useCallback, useMemo, useState } from "react"
 import { Outlet, useMatches, useNavigate } from "react-router-dom"
 
@@ -38,14 +38,12 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ConnectionStatus } from "@/components/connection-status"
 import { DetailPanels } from "@/components/detail-panels"
-import { HostPicker } from "@/components/host-picker"
 import { IconButton } from "@/components/icon-button"
 import { InspectorLayoutContext } from "@/components/inspector-layout-context"
 import { useInspectorPin } from "@/components/inspector-prefs"
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog"
 import { PageHeaderContext, type PageHeaderSlot } from "@/components/page-header-context"
 import { SettingsDialog } from "@/components/settings-dialog"
-import { ThemeToggle } from "@/components/theme-toggle"
 import { HEADER_TITLE } from "@/components/title-style"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { CommandPalette } from "@/features/command-palette/command-palette"
@@ -55,9 +53,8 @@ import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { DaemonLogsDrawer } from "@/features/system/daemon-logs-drawer"
 import { OpenHostLogsContext } from "@/features/system/open-logs-context"
-import { PALETTE_SHORTCUT, useGlobalShortcuts } from "@/hooks/use-global-shortcuts"
+import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts"
 import { cn } from "@/lib/format"
-import { shortcutLabel } from "@/lib/shortcuts"
 import { useSettingsStore } from "@/stores/settings"
 
 /** What a route declares so the header can name the screen it is framing. */
@@ -257,34 +254,13 @@ function Shell() {
                   className="flex shrink-0 items-center gap-2 empty:hidden @max-[48rem]/header:gap-1"
                 />
                 <AttentionPopover />
-                <div className="flex shrink-0 items-center gap-1">
-                  {/* Which hosts every screen reads (`useHostFilter`). */}
-                  <HostPicker />
-                  {/* The palette's affordance: a chord nobody can see is a chord
-                    nobody uses, so the header carries it with its hint. */}
-                  <IconButton
-                    size="icon"
-                    icon={<SearchIcon />}
-                    label="Search"
-                    tooltip={
-                      <>
-                        Search
-                        <kbd className="rounded border border-background/30 px-1 font-mono text-[0.7rem] leading-4">
-                          {shortcutLabel(PALETTE_SHORTCUT)}
-                        </kbd>
-                      </>
-                    }
-                    onClick={openPalette}
-                  />
-                  <ThemeToggle />
-                  <IconButton
-                    variant="ghost"
-                    size="icon"
-                    icon={<SettingsIcon />}
-                    label="Settings"
-                    onClick={openSettings}
-                  />
-                </div>
+                <IconButton
+                  variant="ghost"
+                  size="icon"
+                  icon={<SettingsIcon />}
+                  label="Settings"
+                  onClick={openSettings}
+                />
               </header>
               <ConnectionBanner onOpenSettings={openSettings} />
               <div className="flex min-h-0 flex-1 flex-col">

@@ -1,5 +1,5 @@
 /**
- * What the header's host picker selected, as the hosts a screen reads.
+ * What the host picker selected, as the hosts a screen reads.
  *
  * The pick is `hostFilter` in the settings store: a host's name, or `""` for
  * All. All means every host the app can reach — an unreachable host shows its

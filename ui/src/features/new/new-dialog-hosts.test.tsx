@@ -100,7 +100,7 @@ it("opens on local under All", async () => {
   expect(await shown("combobox", "Host")).toContain("local")
 })
 
-it("opens a goal on the header's pick, and reads that host only", async () => {
+it("opens a goal on the host pick, and reads that host only", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const seen = stubHosts({ local: LOCAL_ANSWERS, box: BOX_ANSWERS })
   openNewDialog({ kind: "goal" })

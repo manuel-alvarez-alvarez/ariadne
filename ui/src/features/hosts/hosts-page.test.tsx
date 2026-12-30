@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The Hosts screen and the header's host picker, over the
+ * The Hosts screen and the host picker, over the
  * settings daemon's `GET /v1/hosts`.
  */
 
@@ -308,7 +308,7 @@ it("titles the screen Hosts and opens the machine dialog from its Add machine ac
   expect(within(dialog).getAllByRole("radio")).toHaveLength(2)
 })
 
-it("shows the hosts of local whatever the header host picker selects", async () => {
+it("shows the hosts of local whatever the host picker selects", async () => {
   stubHosts({}, [LOCAL, BOX])
   useSettingsStore.setState({ hostFilter: "box" })
   renderScreen(<HostsPage />)

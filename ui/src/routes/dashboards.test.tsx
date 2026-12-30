@@ -272,7 +272,7 @@ describe("DashboardsPage", () => {
   const hostOf = (iframe: HTMLElement) =>
     new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
 
-  it("shows no host select of its own, and queries the host of each header pick", async () => {
+  it("shows no host select of its own, and queries the host of each host pick", async () => {
     hostRows = [LOCAL, BOX]
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
@@ -288,7 +288,7 @@ describe("DashboardsPage", () => {
     }
   })
 
-  it("opens no iframe before the hosts answer, then opens on the header's host", async () => {
+  it("opens no iframe before the hosts answer, then opens on the picked host", async () => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {
       answer = resolve
@@ -312,7 +312,7 @@ describe("DashboardsPage", () => {
     expect(hostOf(await screen.findByTitle("custom dashboard"))).toBe("box")
   })
 
-  it("stays on All when the header's host leaves the list and returns unreachable", async () => {
+  it("stays on All when the picked host leaves the list and returns unreachable", async () => {
     hostRows = [LOCAL, BOX]
     useSettingsStore.setState({ hostFilter: "box" })
     const { queryClient, rerender } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
@@ -351,7 +351,7 @@ describe("DashboardsPage", () => {
     expect(screen.queryByText(/is not reachable/)).toBeNull()
   })
 
-  it("opens on All when the header's host drops before the iframe opens", async () => {
+  it("opens on All when the picked host drops before the iframe opens", async () => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {
       answer = resolve
@@ -398,14 +398,14 @@ describe("DashboardsPage", () => {
     expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
   })
 
-  it("opens on All over a header pick it cannot reach", async () => {
+  it("opens on All over a host pick it cannot reach", async () => {
     hostRows = [LOCAL, { ...BOX, status: "down", endpoint: null, error: "ssh closed" }]
     useSettingsStore.setState({ hostFilter: "box" })
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
   })
 
-  it("keeps the header's host when it drops and returns, says why, and neither switches the iframe nor reloads it", async () => {
+  it("keeps the picked host when it drops and returns, says why, and neither switches the iframe nor reloads it", async () => {
     hostRows = [LOCAL, BOX]
     useSettingsStore.setState({ hostFilter: "box" })
     const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })

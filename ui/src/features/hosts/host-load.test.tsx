@@ -2,7 +2,7 @@
 
 /**
  * A host's load and hold on screen (spec 015, "Host load"): the Hosts table's
- * Load column and Held badge, and the header picker's dot and summary line.
+ * Load column and Held badge, and the host picker's dot and summary line.
  * The values are the daemon's `HostDto.stats`, `pressure` and `held`, live
  * through `host_updated`.
  */
@@ -187,7 +187,7 @@ it("repaints the meters and the Held badge from host_updated, with no new read",
   expect((row.querySelectorAll("[data-meter] > span")[1] as HTMLElement).style.width).toBe("92%")
 })
 
-it("draws one pressure dot of the worst level and the summary line of each host in the header picker", async () => {
+it("draws one pressure dot of the worst level and the summary line of each host in the host picker", async () => {
   const user = userEvent.setup({ delay: null })
   stub([
     LOCAL,
@@ -216,7 +216,7 @@ it("draws one pressure dot of the worst level and the summary line of each host 
   expect(within(far).queryByText(/CPU/)).toBeNull()
 })
 
-it("keeps a held host selectable in the header picker, with the note that new work waits", async () => {
+it("keeps a held host selectable in the host picker, with the note that new work waits", async () => {
   const user = userEvent.setup({ delay: null })
   stub([
     LOCAL,
