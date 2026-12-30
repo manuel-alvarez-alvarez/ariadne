@@ -1051,7 +1051,8 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   (`tests/hosts.rs::watched_snapshot_failure_warns_once_and_stops_reading_that_host`).
 - Daemon log streams label both hosts, warn once for unavailable and dropped
   hosts, and stop on Ctrl-C, rule 46
-  (`tests/hosts.rs::daemon_follow_keeps_other_hosts_after_a_drop_and_stops_on_interrupt`).
+  (`tests/hosts.rs::daemon_follow_keeps_other_hosts_after_a_drop_and_stops_on_interrupt`,
+  `::a_follow_of_many_hosts_names_each_one_whose_stream_ends`).
 - Rule 50 columns (`tests/hosts.rs::host_ls_shows_remote_and_sync_state_of_each_host`).
 - Rule 48a on `status` and `logs` of a named host
   (`tests/hosts.rs::daemon_status_and_logs_on_a_named_host_show_only_that_host`)

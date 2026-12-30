@@ -17,7 +17,7 @@ use serde_json::json;
 use ariadne_api::sessions::SessionDto;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_daemon::agents::prompts;
-use ariadne_store::{AgentPin, AgentSession, NewAgentEvent};
+use ariadne_store::{AgentPin, AgentSession, NewAgentEvent, SessionFilter};
 
 use common::acp::{pid_is_alive, registry_home, script, stub_acp_agent};
 use common::{Cast, Harness, TIMEOUT, as_session, eventually, harness, post_json, put_json};
@@ -89,6 +89,56 @@ async fn briefed_develop(h: &Harness, cast: &Cast) -> (AgentSession, String) {
         .send_prompt(&session.id, briefing.clone())
         .unwrap();
     (session, briefing)
+}
+
+/// A pass that runs while a switch is under way finds the old agent gone and
+/// the new one not up yet. The seat is not empty then: the pass starts no
+/// agent of its own beside the successor.
+#[tokio::test]
+async fn a_pass_during_a_switch_starts_no_second_agent_on_the_seat() {
+    let h = harness().second_agent().scheduler().await;
+    let cast = in_progress(&h).await;
+    h.notify(&cast.task.id);
+    let mut found = None;
+    eventually(TIMEOUT, "the agent to end its first turn", async || {
+        found = task_sessions(&h, &cast).await.pop();
+        found
+            .as_ref()
+            .is_some_and(|session| session.status() == SessionStatus::Idle)
+    })
+    .await;
+    let old = found.unwrap();
+
+    let passes = async {
+        loop {
+            h.notify(&cast.task.id);
+            h.flush_scheduler().await;
+        }
+    };
+    let new = tokio::select! {
+        new = switch(&h, &old, TO) => new,
+        () = passes => unreachable!("the passes go on until the switch ends"),
+    };
+    h.flush_scheduler().await;
+
+    let ids: Vec<_> = task_sessions(&h, &cast)
+        .await
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    assert_eq!(ids, [old.id.clone(), new.id]);
+    assert_eq!(h.agent.launches_for(&old.id).len(), 1, "no second launch");
+}
+
+/// Every session of the task of `cast`, oldest first.
+async fn task_sessions(h: &Harness, cast: &Cast) -> Vec<AgentSession> {
+    h.store
+        .list_sessions(SessionFilter {
+            task_id: Some(cast.task.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

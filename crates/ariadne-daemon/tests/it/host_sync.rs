@@ -5076,6 +5076,13 @@ async fn every_failed_push_is_a_problem_until_a_push_repairs_it() {
     assert_eq!(sync_of(&local).await.next_retry_at, None);
 
     refused_skill(&far, &local, "first").await;
+    // The host can be in sync again between the push of the skill and the
+    // refused deletion. From the first failure on it is not.
+    let last_in_sync = eventually_some(TIMEOUT, "the first failure", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed).then_some(sync.last_in_sync_at)
+    })
+    .await;
     refused_skill(&far, &local, "second").await;
     // Both refused pushes are listed, and each retry counts.
     let sync = eventually_some(TIMEOUT, "both failures, each tried again", || async {
@@ -5101,10 +5108,7 @@ async fn every_failed_push_is_a_problem_until_a_push_repairs_it() {
         "{error}"
     );
     chrono::DateTime::parse_from_rfc3339(sync.next_retry_at.as_deref().unwrap()).unwrap();
-    assert_eq!(
-        sync.last_in_sync_at.as_deref(),
-        Some(first_in_sync.as_str())
-    );
+    assert_eq!(sync.last_in_sync_at, last_in_sync);
 
     // The repaired push leaves the list; the other stays.
     let mut rx = local.bus.subscribe();

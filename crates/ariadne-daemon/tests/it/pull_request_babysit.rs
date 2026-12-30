@@ -1457,6 +1457,19 @@ async fn a_keeper_whose_agent_dies_the_moment_it_starts_gives_up_after_the_budge
         )
         .await;
     }
+    // A pass that finds a keeper gone before its row says so starts the next
+    // one uncounted, so the dead rows alone do not say the budget is out: the
+    // mark of the give-up does.
+    eventually(TIMEOUT, "the keeper to be given up on", async || {
+        h.state.forge_poll.wake(&repo);
+        let row = h.store.get_pull_request(&id).await.unwrap();
+        row.keeper_given_up_at.is_some()
+            && sessions(&h, &id)
+                .await
+                .iter()
+                .all(|s| !s.status().is_live())
+    })
+    .await;
 
     // And nothing has been started again: given up on, rather than between
     // two launches. Three more wakes is what "a tick later" needs proving,

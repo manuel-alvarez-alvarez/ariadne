@@ -327,6 +327,10 @@ impl super::Scheduler {
     /// arrival spends an attempt like a launch that never got off the ground,
     /// and ends the same way — one alarm, on one row, and the daemon stops.
     async fn keep_orchestrator(&mut self, goal: &Goal) -> anyhow::Result<()> {
+        // A switch of this seat is under way, and wakes a pass at its end.
+        let Some(_seats) = self.launcher.acp.try_seats(&goal.id) else {
+            return Ok(());
+        };
         let live = self
             .live_sessions(&goal.id, None, Seat::Orchestrator)
             .await?;
