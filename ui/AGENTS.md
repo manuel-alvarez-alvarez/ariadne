@@ -1118,7 +1118,7 @@ not only the scaffolding CLI.
 | Package | Override | Advisory IDs | Reason |
 | --- | --- | --- | --- |
 | `@module-federation/dts-plugin` | `undici` → `^7.30.1` | GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472 | `dts-plugin` pins undici to 7.29.1; override forces 7.30.1 in that chain only; `jsdom`'s undici stays on 8.x |
-| `@module-federation/dts-plugin` | `ws` → `^8.23.0` | GHSA-37g9-w4hg-h9qr | `dts-plugin` pins ws to 8.21.3; override forces 8.23 or later in that chain only |
+| `@module-federation/dts-plugin` | `ws` → `^8.23.2` | GHSA-37g9-w4hg-h9qr, GHSA-rx28-c24h-x234 | `dts-plugin` pins ws to 8.21.3; override forces 8.23.2 or later in that chain only |
 
 ## The dashboard package
 
