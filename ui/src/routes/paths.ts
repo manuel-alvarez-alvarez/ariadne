@@ -25,7 +25,7 @@ import { useLocation, useSearchParams } from "react-router-dom"
 import { type Host, LOCAL_HOST } from "@/api/client"
 
 /** Which host the open panel's entity lives on, under `?host=`. */
-export const HOST_PARAM = "host"
+const HOST_PARAM = "host"
 
 /** The host a panel's params name: `local` without `?host=`. */
 export function hostOf(current: URLSearchParams): Host {
@@ -213,6 +213,23 @@ function taskPanelTo(
   next.delete("session")
   next.delete("goal")
   return replace ? { search: `?${next.toString()}`, replace } : { search: `?${next.toString()}` }
+}
+
+/**
+ * The target that opens the goal's panel on the board, keeping the board's own
+ * params. Every param of the panel open before goes: a `task` or a `pr` would
+ * stay in the pane, and a `session` would open the new goal on a session that
+ * is not its own, or that its host does not have.
+ */
+export function goalPanelTo(
+  current: URLSearchParams,
+  goalId: string,
+  host: Host = LOCAL_HOST,
+): PanelTarget {
+  const next = withHost(withoutArrival(current), host)
+  for (const param of ["pr", "task", "tab", "session"]) next.delete(param)
+  next.set("goal", goalId)
+  return { search: `?${next.toString()}` }
 }
 
 /**

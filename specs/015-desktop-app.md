@@ -2149,6 +2149,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     whatever its sync state, and the goal can be created. The toast after a create on a named host names the host. When the
     pick leaves the new goal's host out, the toast has a "Show all hosts"
     action that sets the pick to All hosts.
+    A goal created from the board opens its own panel there. It replaces the
+    panel that was open, with its tab and its session, and keeps the board's
+    filters.
 
 ### Connection recovery
 
@@ -5625,7 +5628,8 @@ content blocks that are not text.
   `ui/src/features/repositories/pairing.test.ts::leaves a checkout to the repository of the pick's host that is on its branch, picked or not`,
   `ui/src/features/goals/create-goal-hosts.test.tsx::shows no sync warning for a picked host whose sync is failed, and creates`,
   `::shows no sync warning for a picked host whose sync is pending, and creates`,
-  `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`).
+  `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`,
+  `ui/src/features/goals/goals-list-page.test.tsx::opens a created goal on itself over the panel of %s, and keeps the filter`).
 
 
 Stepper acceptance for rule 22f:
