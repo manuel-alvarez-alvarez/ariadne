@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import type { AttentionListDto, GoalDto, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
+import type {
+  AttentionListDto,
+  GoalDto,
+  SessionDto,
+  TaskDto,
+  TokenUsage,
+  WorkflowStepDto,
+} from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import {
   aGoal,
@@ -72,9 +79,29 @@ function board(goals: GoalDto[], props: { activeOnly?: boolean; showHost?: boole
 function rowTitles(): string[] {
   return [...document.querySelectorAll("[data-task-row], [data-goal-folded]")].map((row) =>
     row.matches("[data-task-row]")
-      ? (row.querySelector("a span")?.textContent ?? "")
+      ? (row.querySelector("[data-row-title]")?.textContent ?? "")
       : (row.querySelector("a")?.textContent ?? ""),
   )
+}
+
+/** What one column of a row or of a goal line says. */
+function cell(line: Element | null, column: string): string | undefined {
+  return line?.querySelector(`[data-column=${column}]`)?.textContent ?? undefined
+}
+
+/** The row of the task with this title, once the board shows it. */
+async function rowOf(title: string): Promise<HTMLElement> {
+  return (await screen.findByText(title)).closest("[data-task-row]") as HTMLElement
+}
+
+/** The text of the tooltip that a pointer over `node` opens. */
+async function tooltipOf(node: Element): Promise<HTMLElement> {
+  await userEvent.setup({ delay: null }).hover(node)
+  return waitFor(() => {
+    const open = document.querySelector<HTMLElement>("[data-slot=tooltip-content]")
+    if (!open) throw new Error("no tooltip is open")
+    return open
+  })
 }
 
 /** The classes that would draw a box around an element. */
@@ -99,13 +126,11 @@ it("draws each task as one row of one list, the rows of a goal in its group, and
   expect(await screen.findByRole("heading", { name: "Tasks (2)" })).toBeTruthy()
   const group = screen.getByRole("group", { name: `${GOAL_TITLE}: Tasks` })
   const rows = group.querySelectorAll("[data-task-row]")
-  expect([...rows].map((row) => row.querySelector("a span")?.textContent)).toEqual([
+  expect([...rows].map((row) => row.querySelector("[data-row-title]")?.textContent)).toEqual([
     "Second",
     "First",
   ])
   expect(screen.queryByText("No goal")).toBeNull()
-  // The rows speak for themselves: no line of column names over them.
-  expect(screen.queryAllByRole("columnheader")).toEqual([])
   expect(document.querySelectorAll("[data-goal-line]")).toHaveLength(1)
 })
 
@@ -127,6 +152,8 @@ it("makes a row one link to the task panel with one tab stop, its pull request o
   const row = title.closest("[data-task-row]") as HTMLElement
   const links = within(row).getAllByRole("link")
   const own = links.find((link) => link.contains(title))
+  // The state icon starts the row, and the title follows it.
+  expect(own?.firstElementChild?.firstElementChild?.getAttribute("data-column")).toBe("state")
   expect(own?.getAttribute("href")).toContain("task=t1")
   expect(within(own as HTMLElement).getByRole("img", { name: "Failed" })).toBeTruthy()
   const pr = within(row).getByRole("link", { name: /Pull request #412/ })
@@ -148,157 +175,6 @@ it("draws the board with no frame, and the count as a badge beside the Tasks hea
   const heading = await screen.findByRole("heading", { name: "Tasks (2)" })
   expect(within(heading).getByText("2").dataset.slot).toBe("badge")
   expect(screen.getByRole("region", { name: "Goals board" }).className).not.toMatch(BOX)
-})
-
-it("draws a row with no border and no fill, its rail segment in the status colour", async () => {
-  const goal = aGoal({ title: GOAL_TITLE })
-  stubDaemon([
-    aTask({ id: "t1", goal_id: goal.id, title: "Broke", status: "failed", reason: "boom" }),
-    aTask({ id: "t2", goal_id: goal.id, title: "Done", status: "finished" }),
-    aTask({ id: "t3", goal_id: goal.id, title: "Waiting", status: "pending" }),
-    aTask({ id: "n1", goal_id: null, title: "Loose", status: "cancelled", steps: [] }),
-  ])
-  board([goal])
-
-  const rail = async (title: string) => {
-    const row = (await screen.findByText(title)).closest("[data-task-row]") as HTMLElement
-    expect(row.className).not.toMatch(BOX)
-    // Hover and keyboard focus tint the row; nothing else draws it.
-    expect(row.className).toContain("hover:bg-muted/60")
-    expect(row.className).toContain("has-[a:focus-visible]:bg-muted/60")
-    return (row.querySelector("[data-rail]") as HTMLElement).className
-  }
-  expect(await rail("Broke")).toContain("border-status-danger/40")
-  expect(await rail("Done")).toContain("border-status-done/40")
-  expect(await rail("Waiting")).toContain("border-border")
-  // A task with no goal has its segment too.
-  expect(await rail("Loose")).toContain("border-muted-foreground/40")
-})
-
-it("puts the token figures in one column, the goal's total over its rows', never cut", async () => {
-  const goal = aGoal({ title: GOAL_TITLE, status: "active" })
-  stubDaemon([aTask({ id: "t1", goal_id: goal.id, title: "Spend", status: "in_progress" })])
-  board([goal])
-
-  const row = (await screen.findByText("Spend")).closest("[data-task-row]") as HTMLElement
-  const line = document.querySelector("[data-goal-line]") as HTMLElement
-  const rowTokens = row.querySelector("[data-column=tokens]") as HTMLElement
-  const goalTokens = line.querySelector("[data-column=tokens]") as HTMLElement
-  expect(within(goalTokens).getByText(/out/)).toBeTruthy()
-  expect(within(rowTokens).getByText(/out/)).toBeTruthy()
-  // One grid track holds both, sized to the widest figure, and neither cell clips.
-  const track = (cell: HTMLElement) => cell.className.match(/col-start-\d/)?.[0]
-  expect(track(goalTokens)).toBe("col-start-5")
-  expect(track(rowTokens)).toBe("col-start-5")
-  for (const cell of [goalTokens, rowTokens])
-    expect(cell.className).not.toMatch(/truncate|overflow-hidden|max-w-/)
-  const list = line.closest("[role=group]")?.parentElement as HTMLElement
-  expect(list.className).toContain("max-content")
-})
-
-it("shows the cost beside the tokens of the goal line and of its task row, with no figure for an empty one", async () => {
-  const goal = aGoal({
-    title: GOAL_TITLE,
-    status: "active",
-    usage: {
-      total: aTokenUsage({ cost_usd: 3.5, cost_estimated: true }),
-      orchestrator: aTokenUsage(),
-      agents: [],
-    },
-  })
-  const task = (id: string, title: string, cost_usd: number | null) =>
-    aTask({
-      id,
-      title,
-      goal_id: goal.id,
-      status: "in_progress",
-      usage: { total: aTokenUsage({ cost_usd }), agents: [] },
-    })
-  stubDaemon([task("t1", "Spend", 1.42), task("t2", "Unpriced", null)])
-  board([goal])
-
-  const tokens = (node: Element | null) => node?.querySelector("[data-column=tokens]")?.textContent
-  const row = async (title: string) => (await screen.findByText(title)).closest("[data-task-row]")
-  expect(tokens(await row("Spend"))).toMatch(/out, cost \$1\.42$/)
-  expect(tokens(await row("Unpriced"))).toMatch(/out$/)
-  expect(tokens(document.querySelector("[data-goal-line]"))).toMatch(
-    /out, estimated cost ~\$3\.50$/,
-  )
-})
-
-it("keeps the state, the step dots and the tokens whole: only the title gives up its width", async () => {
-  const step = (id: string) => ({ ...(aWorkflow().steps[0] as WorkflowStepDto), id, title: id })
-  const short = aGoal({ id: "g-short", title: "Short", steps: ["a", "b", "c"].map(step) })
-  const long = aGoal({
-    id: "g-long",
-    title: "Long",
-    steps: ["a", "b", "c", "d", "e", "f", "g"].map(step),
-  })
-  stubDaemon([
-    aTask({ id: "t1", goal_id: short.id, title: "Fit", status: "failed", reason: "boom" }),
-    aTask({ id: "t2", goal_id: long.id, title: "Fold" }),
-  ])
-  board([short, long])
-
-  const row = (await screen.findByText("Fit")).closest("[data-task-row]") as HTMLElement
-  const list = row.closest("[role=group]")?.parentElement as HTMLElement
-  const templates = [...list.className.matchAll(/grid-cols-\[([^\]]+)\]/g)].map((m) => m[1] ?? "")
-  // One template for a wide board and one for a narrow board, eight tracks each.
-  expect(templates).toHaveLength(2)
-  for (const template of templates) {
-    const tracks = template.split("_")
-    expect(tracks).toHaveLength(8)
-    // The title alone can shrink to nothing.
-    expect(tracks[0]).toBe("minmax(0,1fr)")
-    // The badges take their content's width, and the dots their floor.
-    expect(tracks[1]).toBe("auto")
-    expect(tracks[3]).toMatch(/^minmax\(var\(--board-dots,0rem\),/)
-    // The tokens take the widest figure.
-    expect(tracks[4]).toBe("max-content")
-  }
-  // The floor is the dots of the longest workflow: seven steps fold to the
-  // current one and its neighbours, 3 × (0.875 dot + 1.25 arrow and gaps),
-  // the ellipsis (1) and the cell's padding (0.75).
-  expect(list.style.getPropertyValue("--board-dots")).toBe("8.125rem")
-  // Nothing in the state cell clips its badges.
-  const state = row.querySelector("[data-column=state]") as HTMLElement
-  expect(state.className).not.toMatch(/overflow-hidden|max-w-|min-w-0|truncate/)
-})
-
-it("sizes the dots floor to the widest track when a folded workflow is the longest", async () => {
-  const step = (id: string) => ({ ...(aWorkflow().steps[0] as WorkflowStepDto), id, title: id })
-  const five = aGoal({
-    id: "g-five",
-    title: "Five goal",
-    steps: ["a", "b", "c", "d", "e"].map(step),
-  })
-  const seven = aGoal({
-    id: "g-seven",
-    title: "Seven goal",
-    steps: ["a", "b", "c", "d", "e", "f", "g"].map(step),
-  })
-  stubDaemon([
-    aTask({ id: "t5", goal_id: five.id, title: "Five" }),
-    aTask({ id: "t7", goal_id: seven.id, title: "Seven" }),
-  ])
-  board([five, seven])
-
-  const row = (await screen.findByText("Seven")).closest("[data-task-row]") as HTMLElement
-  const list = row.closest("[role=group]")?.parentElement as HTMLElement
-  // Seven steps fold to 8.125rem; five unfolded steps need 10.125rem, the floor.
-  expect(list.style.getPropertyValue("--board-dots")).toBe("10.125rem")
-})
-
-it("sizes the dots floor to an unfolded workflow of five steps", async () => {
-  const step = (id: string) => ({ ...(aWorkflow().steps[0] as WorkflowStepDto), id, title: id })
-  const goal = aGoal({ title: GOAL_TITLE, steps: ["a", "b", "c", "d", "e"].map(step) })
-  stubDaemon([aTask({ goal_id: goal.id, title: "Five" })])
-  board([goal])
-
-  const row = (await screen.findByText("Five")).closest("[data-task-row]") as HTMLElement
-  const list = row.closest("[role=group]")?.parentElement as HTMLElement
-  // 5 × 0.875 dots, 4 × 1.25 arrows and gaps, 0.75 padding.
-  expect(list.style.getPropertyValue("--board-dots")).toBe("10.125rem")
 })
 
 it("names the host in each task row of a goal, and none on the goal line", async () => {
@@ -326,53 +202,6 @@ it("names the host in each task row of a goal, and none on the goal line", async
   expect(within(line).queryByText("local")).toBeNull()
 })
 
-it("hides whole columns by the board's own width: step names, then activity, host and PR link", async () => {
-  const goal = aGoal({ title: GOAL_TITLE, steps: aWorkflow().steps })
-  stubDaemon([
-    aTask({
-      id: "t1",
-      goal_id: goal.id,
-      title: "Narrow",
-      status: "in_progress",
-      step: "develop",
-      host: "worker",
-      pr_url: "https://github.com/acme/app/pull/7",
-    }),
-  ])
-  board([goal])
-
-  const row = (await screen.findByText("Narrow")).closest("[data-task-row]") as HTMLElement
-  const section = screen.getByRole("region", { name: "Goals board" })
-  // The board is the container the widths are read from, and it scrolls sideways only below its 33.9rem floor.
-  expect(section.className).toContain("@container/board")
-  expect(section.className).toContain("overflow-x-auto")
-  expect(section.className).not.toContain("overflow-x-hidden")
-  // The rows hold the floor, so a board narrower than it scrolls and cuts no column.
-  const list = section.children[1] as HTMLElement
-  expect(list.className).toContain("min-w-[33.9rem]")
-  const below = (column: string) => {
-    const cell = row.querySelector(`[data-column=${column}]`) as HTMLElement
-    const at = cell.className.match(
-      /@max-\[(\d+(?:\.\d+)?)rem\]\/board:(?:\[&_\[data-step-name\]\]:)?hidden/,
-    )
-    return at ? Number(at[1]) : null
-  }
-  const steps = below("steps") as number
-  const activity = below("activity") as number
-  const host = below("host") as number
-  const pr = below("pr") as number
-  expect(steps).toBeGreaterThan(activity)
-  expect(activity).toBeGreaterThan(host)
-  expect(host).toBeGreaterThan(pr)
-  // A pinned inspector leaves the board 36rem to 42rem wide: it hides all four.
-  expect(pr).toBeLessThanOrEqual(42)
-  for (const column of ["title", "state", "tokens"]) expect(below(column)).toBeNull()
-  // The step cell hides the names alone; its dots stay.
-  const track = within(row).getByRole("list", { name: "Workflow steps" })
-  expect(track.querySelectorAll("[data-step-name]").length).toBeGreaterThan(0)
-  expect((row.querySelector("[data-column=title]") as HTMLElement).className).toContain("truncate")
-})
-
 it("hides terminal tasks under Active while preserving progress", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
   stubDaemon([
@@ -387,6 +216,249 @@ it("hides terminal tasks under Active while preserving progress", async () => {
   expect(screen.queryByText("Complete")).toBeNull()
   expect(screen.queryByText("Cancelled task")).toBeNull()
   expect(screen.getByText("1/2")).toBeTruthy()
+})
+
+it("names its columns in one line over the rows, and the host only where a row names one", async () => {
+  const goal = aGoal({ title: GOAL_TITLE })
+  stubDaemon([
+    aTask({ id: "t1", goal_id: goal.id, title: "First", host_daemon_id: LOCAL_ID }),
+    aTask({ id: "t2", goal_id: goal.id, title: "Second", host_daemon_id: LOCAL_ID }),
+  ])
+  const names = () =>
+    [...document.querySelectorAll("[data-board-head]")].map((head) =>
+      [...head.children].map((name) => name.textContent),
+    )
+  board([goal])
+  await rowOf("First")
+  await waitFor(() =>
+    expect(names()).toEqual([["Task", "Workflow", "Tokens", "Cost", "Updated", "PR"]]),
+  )
+  cleanup()
+
+  board([goal], { showHost: true })
+  await rowOf("First")
+  expect(names()).toEqual([["Task", "Host", "Workflow", "Tokens", "Cost", "Updated", "PR"]])
+})
+
+it("draws a row with no border and no fill, and tints it under the pointer and the focus", async () => {
+  const goal = aGoal({ title: GOAL_TITLE })
+  stubDaemon([aTask({ id: "t1", goal_id: goal.id, title: "Plain", status: "failed" })])
+  board([goal])
+
+  const row = await rowOf("Plain")
+  expect(row.className).not.toMatch(BOX)
+  expect(row.className).toContain("hover:bg-muted/60")
+  expect(row.className).toContain("has-[a:focus-visible]:bg-muted/60")
+})
+
+const STEPS: WorkflowStepDto[] = ["develop", "review", "land"].map((id) => ({
+  ...(aWorkflow().steps[0] as WorkflowStepDto),
+  id,
+  title: id[0]?.toUpperCase() + id.slice(1),
+  description: `What ${id} does`,
+}))
+
+/** The state of each mark of a row's pipeline, in order. */
+const marks = (row: HTMLElement) =>
+  [...row.querySelectorAll<HTMLElement>("[data-step-state]")].map((mark) => mark.dataset.stepState)
+
+it("draws the workflow as one mark for each step, joined by lines, then the name of the current step", async () => {
+  const goal = aGoal({ title: GOAL_TITLE, steps: STEPS })
+  const task = (id: string, overrides: Partial<TaskDto>) =>
+    aTask({ id, goal_id: goal.id, title: id, step: null, ...overrides })
+  stubDaemon([
+    task("Under way", { status: "in_progress", step: "review" }),
+    task("Waits", { status: "pending" }),
+    task("Landed", { status: "finished" }),
+  ])
+  board([goal])
+
+  const row = await rowOf("Under way")
+  expect(marks(row)).toEqual(["done", "current", "ahead"])
+  expect(row.querySelectorAll("[data-step-link]")).toHaveLength(2)
+  expect(row.querySelector("[aria-current=step] [aria-label]")?.getAttribute("aria-label")).toBe(
+    "Review",
+  )
+  // The name of the current step alone follows the marks.
+  expect(cell(row, "steps")).toBe("Review")
+  // A done step is a check, the current one is filled, and a later one is a ring.
+  const [done, current, ahead] = row.querySelectorAll("[data-step-state] > span")
+  expect(done?.querySelector("svg")).toBeTruthy()
+  expect(current?.querySelector("svg")).toBeNull()
+  expect(current?.className).toContain("bg-status-active")
+  expect(ahead?.querySelector("svg")).toBeNull()
+  expect(ahead?.className).toContain("bg-background")
+
+  expect(marks(await rowOf("Waits"))).toEqual(["ahead", "ahead", "ahead"])
+  expect(marks(await rowOf("Landed"))).toEqual(["done", "done", "done"])
+  expect(cell(await rowOf("Landed"), "steps")).toBe("")
+})
+
+it("gives a mark for each step of a workflow of nine, with none folded", async () => {
+  const steps = Array.from({ length: 9 }, (_, index) => ({
+    ...(STEPS[0] as WorkflowStepDto),
+    id: `s${index}`,
+    title: `Step ${index}`,
+  }))
+  const goal = aGoal({ title: GOAL_TITLE, steps })
+  stubDaemon([aTask({ goal_id: goal.id, title: "Long", status: "in_progress", step: "s4" })])
+  board([goal])
+
+  expect(marks(await rowOf("Long"))).toHaveLength(9)
+})
+
+it("says in the tooltip of a mark what the step is and who works it, with a link to the session", async () => {
+  const goal = aGoal({ title: GOAL_TITLE, steps: STEPS })
+  stubDaemon([
+    aTask({
+      id: "t1",
+      goal_id: goal.id,
+      title: "Staffed",
+      status: "in_progress",
+      step: "develop",
+      agents: [
+        {
+          id: "a1",
+          step: "develop",
+          skills: ["coding", "research"],
+          model: "codex-acp:o3",
+          effort: "high",
+          session_id: "session-1",
+        },
+      ],
+    }),
+  ])
+  board([goal])
+
+  const row = await rowOf("Staffed")
+  const tooltip = await tooltipOf(within(row).getByLabelText("Develop"))
+  expect(await within(tooltip).findByText("codex-acp:o3 @ high")).toBeTruthy()
+  expect(within(tooltip).getByText("Develop")).toBeTruthy()
+  expect(within(tooltip).getByText("What develop does")).toBeTruthy()
+  expect(within(tooltip).getByText("coding, research")).toBeTruthy()
+  expect(within(tooltip).getByRole("link").getAttribute("href")).toContain("session=session-1")
+})
+
+it("names the model of a task with no workflow in the Workflow cell", async () => {
+  const agent = { id: "a1", step: "", skills: ["coding"], model: "codex-acp:o3", effort: "high" }
+  stubDaemon([aTask({ id: "n1", goal_id: null, title: "Bump", steps: [], agents: [agent] })])
+  board([])
+
+  const row = await rowOf("Bump")
+  expect(cell(row, "steps")).toBe("codex-acp:o3")
+  expect(marks(row)).toEqual([])
+  const tooltip = await tooltipOf(row.querySelector("[data-model]") as Element)
+  expect(await within(tooltip).findByText("codex-acp:o3 @ high")).toBeTruthy()
+})
+
+it("shows the input plus the output as one token figure, the cost beside it, and a dash for no cost", async () => {
+  const goal = aGoal({ title: GOAL_TITLE, status: "active" })
+  const task = (id: string, usage: Partial<TokenUsage>) =>
+    aTask({
+      id,
+      title: id,
+      goal_id: goal.id,
+      usage: { total: aTokenUsage(usage), agents: [] },
+    })
+  stubDaemon([
+    task("Spend", {
+      input_tokens: 3_000_000,
+      cached_input_tokens: 2_000_000,
+      output_tokens: 100_000,
+      cost_usd: 4.21,
+    }),
+    task("Guess", { input_tokens: 1000, cost_usd: 0.2, cost_estimated: true }),
+    task("Unpriced", { cost_usd: null }),
+  ])
+  board([goal])
+
+  expect(cell(await rowOf("Spend"), "tokens")).toBe("3.1M tokens")
+  expect(cell(await rowOf("Spend"), "cost")).toBe("cost $4.21")
+  expect(cell(await rowOf("Guess"), "cost")).toBe("estimated cost ~$0.20")
+  expect(cell(await rowOf("Unpriced"), "cost")).toBe("—")
+})
+
+it("gives the halves, the cached share, the cost and one line for each step in the tooltip of the tokens", async () => {
+  const steps = STEPS.map((step) => (step.id === "land" ? { ...step, session: "develop" } : step))
+  const goal = aGoal({ title: GOAL_TITLE, steps })
+  const spent = { input_tokens: 2000, cached_input_tokens: 1500, output_tokens: 300 }
+  stubDaemon([
+    aTask({
+      id: "t1",
+      goal_id: goal.id,
+      title: "Spend",
+      usage: {
+        total: aTokenUsage({ ...spent, cost_usd: 1.42 }),
+        agents: [
+          {
+            agent_id: "a1",
+            step: "develop",
+            skills: ["coding"],
+            usage: aTokenUsage({ ...spent, input_tokens: 1900, cost_usd: 1.4 }),
+          },
+        ],
+      },
+    }),
+  ])
+  board([goal])
+
+  const row = await rowOf("Spend")
+  const tooltip = await tooltipOf(within(row).getByText("2.3k"))
+  await within(tooltip).findByText("Develop")
+  const halves = tooltip.querySelector(".grid")
+  expect(halves?.textContent).toBe("Input2k75.0%Output300Cost$1.42")
+  const lines = [...tooltip.querySelectorAll("dl > div")].map((line) => line.textContent)
+  expect(lines).toEqual([
+    expect.stringMatching(/^Develop1\.9k in, .*300 out, cost \$1\.40$/),
+    "Reviewnot started",
+    "Landshares Develop",
+  ])
+})
+
+it("shows the last activity as a short age, and the request as a link that opens it", async () => {
+  const goal = aGoal({ title: GOAL_TITLE })
+  const url = "https://github.com/acme/app/pull/712"
+  const minutes = (ago: number) => new Date(Date.now() - ago * 60_000 - 5000).toISOString()
+  stubDaemon(
+    [
+      aTask({ id: "t1", goal_id: goal.id, title: "Moved", updated_at: minutes(12), pr_url: url }),
+      aTask({ id: "t2", goal_id: goal.id, title: "Worked on", updated_at: minutes(12) }),
+    ],
+    [aSession({ task_id: "t2", last_activity_at: minutes(5) })],
+  )
+  board([goal])
+
+  const row = await rowOf("Moved")
+  expect(cell(row, "updated")).toBe("12m")
+  // The activity of a session is later than the task's own last change.
+  await waitFor(async () => expect(cell(await rowOf("Worked on"), "updated")).toBe("5m"))
+  const link = row.querySelector("[data-column=pr] a")
+  expect(link?.textContent).toBe("#712")
+  expect(link?.getAttribute("href")).toBe(url)
+  expect(cell(await rowOf("Worked on"), "pr")).toBeUndefined()
+})
+
+it("shows the daemon's own token total and cost of a goal on its line, and adds up none", async () => {
+  const goal = aGoal({
+    title: GOAL_TITLE,
+    status: "active",
+    usage: {
+      total: aTokenUsage({ input_tokens: 8_000_000, output_tokens: 400_000, cost_usd: 12.8 }),
+      orchestrator: aTokenUsage(),
+      agents: [],
+    },
+  })
+  const usage = { total: aTokenUsage({ input_tokens: 1000, cost_usd: 1 }), agents: [] }
+  stubDaemon([
+    aTask({ id: "t1", goal_id: goal.id, title: "One", usage }),
+    aTask({ id: "t2", goal_id: goal.id, title: "Two", usage }),
+  ])
+  board([goal])
+
+  await rowOf("One")
+  const line = document.querySelector("[data-goal-line]")
+  expect(cell(line, "tokens")).toBe("8.4M tokens")
+  expect(cell(line, "cost")).toBe("cost $12.80")
 })
 
 it("puts one goal line over the rows of its goal, shown at rest: toggle, title link, status, progress and tokens", async () => {
@@ -404,17 +476,13 @@ it("puts one goal line over the rows of its goal, shown at rest: toggle, title l
   expect(within(line).getByRole("button", { name: `Collapse ${GOAL_TITLE}` })).toBeTruthy()
   expect(within(line).getByRole("img", { name: "Active" })).toBeTruthy()
   expect(await within(line).findByText("1/2")).toBeTruthy()
-  expect(within(line).getByText(/out/)).toBeTruthy()
+  expect(cell(line, "tokens")).toBe("0 tokens")
   expect(line.querySelector("[data-task-row]")).toBeNull()
   // Visible with no hover and no focus, and drawn as plain text: no box, no frame.
   expect(hiddenAtRest(line)).toBe(false)
   expect(line.className).not.toMatch(BOX)
   const group = screen.getByRole("group", { name: `${GOAL_TITLE}: Tasks` })
   expect(group.className).not.toMatch(BOX)
-  // Nothing is laid over the rows: the only drawn pieces past the text are the rails.
-  expect(
-    [...group.querySelectorAll(".absolute")].every((node) => node.matches("[data-rail]")),
-  ).toBe(true)
 })
 
 it("shows the orchestrator's attention badge on the goal line", async () => {
@@ -461,7 +529,7 @@ it("folds a finished goal to its goal line with the summary, and no border", asy
   expect(within(row).getByRole("button", { name: `Expand ${GOAL_TITLE}` })).toBeTruthy()
   expect(within(row).getByRole("link", { name: GOAL_TITLE })).toBeTruthy()
   expect(within(row).getByRole("img", { name: "Completed" })).toBeTruthy()
-  expect(within(row).getByText(/out/)).toBeTruthy()
+  expect(cell(row, "tokens")).toBe("0 tokens")
   expect(screen.queryByText("Done work")).toBeNull()
 })
 

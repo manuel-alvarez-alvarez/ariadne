@@ -2,16 +2,17 @@
  * The goals board in real layout, in Chromium and WebKit: jsdom has no scroll,
  * no widths and no `IntersectionObserver`. The board reads its next page of
  * tasks when the reader scrolls to its end, and not before (spec 015, rule
- * 57b), and it cuts no figure at its narrowest width (rule 39).
+ * 57b). Its rows, its columns and its sticky line are those of rules 141 and
+ * 142.
  */
 
 import { QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
-import { createQueryClient, type WorkflowStepDto } from "@/api"
+import { createQueryClient, type GoalDto, type TaskDto, type WorkflowStepDto } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
 import { aGoal, aSession, aSessionPage, aTask, aTokenUsage, aWorkflow } from "@/test/fixtures"
@@ -83,20 +84,91 @@ it("reads no page on its own when the end is in view, and one for each press of 
 
 /** The widest figure the board draws: three figures of each unit, and an estimate in cents. */
 const WIDEST = aTokenUsage({
-  input_tokens: 999_000_000,
-  cached_input_tokens: 999_000_000,
-  output_tokens: 999_000_000,
+  input_tokens: 499_000_000,
+  cached_input_tokens: 499_000_000,
+  output_tokens: 500_000_000,
   cost_usd: 999.99,
   cost_estimated: true,
 })
 
-/** A board of `width` with one goal and one waiting task, each on the widest figure. */
-async function mountWidest(width: string, usage = WIDEST) {
-  await page.viewport(1200, 600)
-  const step = (id: string) => ({ ...(aWorkflow().steps[0] as WorkflowStepDto), id, title: id })
+const stepsOf = (count: number): WorkflowStepDto[] =>
+  Array.from({ length: count }, (_, index) => ({
+    ...(aWorkflow().steps[0] as WorkflowStepDto),
+    id: `s${index}`,
+    title: `Step ${index}`,
+  }))
+
+/** A session of `task` that waits for a permission, and the item that says so. */
+function waitingOn(task: string) {
+  const session = aSession({ task_id: task, attention_reason: "waiting_permission" })
+  const item = {
+    id: "request",
+    occurrence: "o-1",
+    producer: "agent_request",
+    reason: "unknown",
+    summary: "Permission approval needed",
+    required_action: "Answer in the console.",
+    since: "2026-01-01T00:00:00Z",
+    affected: [{ kind: "session", id: session.id, label: "agent" }],
+    target: { kind: "console", session_id: session.id },
+  }
+  return { session, attention: { complete: true, items: [item] } }
+}
+
+/** A board of `rem` on these goals and tasks, 400 px high. */
+async function mountBoard({
+  rem,
+  goals,
+  tasks,
+  waiting,
+  showHost,
+}: {
+  rem: number
+  goals: GoalDto[]
+  tasks: TaskDto[]
+  /** The task whose session waits for a permission. */
+  waiting?: string
+  showHost?: boolean
+}) {
+  await page.viewport(1400, 600)
+  const flagged = waiting ? waitingOn(waiting) : undefined
+  const answers = pagedTasks(tasks)
+  daemonFetch.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const answer = answers[url.pathname]
+    if (answer) return answer(url)
+    if (url.pathname === "/v1/sessions")
+      return Response.json(aSessionPage(flagged ? [flagged.session] : []))
+    if (url.pathname === "/v1/attention" && flagged) return Response.json(flagged.attention)
+    return Response.json([])
+  })
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <TooltipProvider>
+        <MemoryRouter>
+          <div className="flex h-[400px] flex-col" style={{ width: `${rem}rem` }}>
+            <GoalBoard
+              hosts={["local"]}
+              goals={goals.map((goal) => ({ ...goal, host: "local" }))}
+              showHost={showHost}
+            />
+          </div>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  await expect.poll(() => document.querySelectorAll("[data-task-row]").length).toBe(tasks.length)
+  if (waiting) await screen.findAllByText("Waiting for permission")
+  return screen.getByLabelText("Goals board")
+}
+
+/** A goal on five steps, and its one task: every column full, each at its widest. */
+function fullBoard(cost = WIDEST.cost_usd) {
+  const usage = { ...WIDEST, cost_usd: cost }
   const goal = aGoal({
+    title: "A goal with a title too long for the narrowest board of them all",
     status: "active",
-    steps: ["a", "b", "c", "d", "e"].map(step),
+    steps: stepsOf(5),
     usage: { total: usage, orchestrator: usage, agents: [] },
   })
   const task = aTask({
@@ -105,103 +177,150 @@ async function mountWidest(width: string, usage = WIDEST) {
     title: "A task with a title too long for the narrowest board",
     status: "in_progress",
     stalled: true,
-    step: "c",
+    step: "s2",
+    pr_url: "https://github.com/acme/app/pull/71234",
     usage: { total: usage, agents: [] },
   })
-  const waiting = aSession({ task_id: "t1", attention_reason: "waiting_permission" })
-  const attention = {
-    complete: true,
-    items: [
-      {
-        id: "request",
-        occurrence: "o-1",
-        producer: "agent_request",
-        reason: "unknown",
-        summary: "Permission approval needed",
-        required_action: "Answer in the console.",
-        since: "2026-01-01T00:00:00Z",
-        affected: [{ kind: "session", id: waiting.id, label: "agent" }],
-        target: { kind: "console", session_id: waiting.id },
-      },
-    ],
-  }
-  const tasks = pagedTasks([task])
-  daemonFetch.mockImplementation(async (input: RequestInfo | URL) => {
-    const url = new URL(input instanceof Request ? input.url : String(input))
-    const { pathname } = url
-    const answer = tasks[pathname]
-    if (answer) return answer(url)
-    if (pathname === "/v1/sessions") return Response.json(aSessionPage([waiting]))
-    if (pathname === "/v1/attention") return Response.json(attention)
-    return Response.json([])
-  })
-  render(
-    <QueryClientProvider client={createQueryClient()}>
-      <TooltipProvider>
-        <MemoryRouter>
-          <div className={`flex h-[400px] flex-col ${width}`}>
-            <GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} />
-          </div>
-        </MemoryRouter>
-      </TooltipProvider>
-    </QueryClientProvider>,
-  )
-  await screen.findAllByText("Waiting for permission")
-  // The row reads its whole task under the pointer, which an earlier test can leave there.
-  fireEvent.pointerEnter(document.querySelector("[data-task-row]") as HTMLElement)
-  await screen.findAllByText(/none staffed/)
+  return { goals: [goal], tasks: [task], waiting: "t1", showHost: true }
 }
 
+const rowsOf = () => [...document.querySelectorAll<HTMLElement>("[data-task-row]")]
+const boxOf = (node: Element | null | undefined) => (node as Element).getBoundingClientRect()
+const cellOf = (line: Element, column: string) => line.querySelector(`[data-column=${column}]`)
+/** Whether the column is drawn, and not hidden whole. */
+const drawn = (line: Element, column: string) =>
+  (cellOf(line, column)?.getClientRects().length ?? 0) > 0
+
+const ALWAYS = ["title", "state", "steps", "tokens", "cost", "menu"]
+
 it.each([
-  ["~$999.99", WIDEST],
-  // An amount no work costs: its spelling stays short.
-  ["~>$999T", { ...WIDEST, cost_usd: 1e100 }],
+  [33.9, []],
+  [40, ["pr"]],
+  [46, ["pr", "updated"]],
+  [50, ["pr", "updated", "host"]],
+  [75, ["pr", "updated", "host"]],
 ])(
-  "keeps each figure whole at its narrowest width, with a cost of %s and badges",
-  async (text, usage) => {
-    await mountWidest("w-[33.9rem]", usage)
+  "keeps a row on one line of 28 px, with nothing cut or scrolled, at %srem",
+  async (rem, more) => {
+    const board = await mountBoard({ rem, ...fullBoard() })
+    const [row] = rowsOf() as [HTMLElement]
 
-    const board = screen.getByLabelText("Goals board")
-    const edge = board.getBoundingClientRect().right
     expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
-    const figures = [...document.querySelectorAll<HTMLElement>("[data-column=tokens]")]
-    // The goal line and its one task row.
-    expect(figures).toHaveLength(2)
-    for (const cell of figures) {
-      expect(cell.textContent).toContain(text)
-      // Nothing of the figure is cut, wraps or passes the edge of its cell.
-      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
-      const box = cell.getBoundingClientRect()
-      const figure = (cell.firstElementChild as HTMLElement).getBoundingClientRect()
-      // The cost takes a second line, inside the height of a task row.
-      expect(figure.height).toBeLessThanOrEqual(32)
-      const cost = (cell.querySelector("[data-cost]") as HTMLElement).getBoundingClientRect()
-      expect(cost.left).toBeGreaterThanOrEqual(figure.left)
-      expect(cost.right).toBeLessThanOrEqual(figure.right + 0.5)
-      expect(figure.left).toBeGreaterThanOrEqual(box.left)
-      expect(figure.right).toBeLessThanOrEqual(box.right + 0.5)
-      expect(box.right).toBeLessThanOrEqual(edge)
-    }
-    // The menu of the row stands beside the figure, not over it.
-    const row = document.querySelector("[data-task-row]") as HTMLElement
-    const menu = screen.getByRole("button", { name: /actions/i }).getBoundingClientRect()
-    const tokens = row.querySelector("[data-column=tokens]") as HTMLElement
-    expect(menu.left).toBeGreaterThanOrEqual(tokens.getBoundingClientRect().right - 0.5)
-    expect(menu.right).toBeLessThanOrEqual(edge)
+    expect(boxOf(row).height).toBe(28)
+    // A narrower board hides whole columns, and never one of these.
+    const columns = [...ALWAYS, "pr", "updated", "host"]
+    expect(columns.filter((column) => drawn(row, column))).toEqual(
+      columns.filter((column) => ALWAYS.includes(column) || more.includes(column)),
+    )
+    // The name of the column goes with its cells.
+    const heads = [...document.querySelectorAll("[data-board-head] > *")]
+    const named = heads.filter((head) => head.getClientRects().length > 0)
+    expect(named.map((head) => head.textContent)).toEqual(
+      [
+        ["Task", "title"],
+        ["Host", "host"],
+        ["Workflow", "steps"],
+        ["Tokens", "tokens"],
+        ["Cost", "cost"],
+        ["Updated", "updated"],
+        ["PR", "pr"],
+      ]
+        .filter(([, column]) => drawn(row, column as string))
+        .map(([name]) => name),
+    )
 
-    // The row keeps its height, and its title still has room on a wider board.
-    expect(row.getBoundingClientRect().height).toBeLessThanOrEqual(33)
+    // From left to right, no cell stands on the next one or passes the edge.
+    const inOrder = ["title", "host", "steps", "tokens", "cost", "updated", "pr", "menu"]
+      .filter((column) => drawn(row, column))
+      .map((column) => boxOf(cellOf(row, column)))
+    inOrder.reduce((before, box) => {
+      expect(box.left).toBeGreaterThanOrEqual(before.right - 0.5)
+      return box
+    })
+    expect(inOrder.at(-1)?.right).toBeLessThanOrEqual(boxOf(board).right)
+    // The title keeps room for some words, and every mark and figure is whole.
+    expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(80)
+    const steps = boxOf(cellOf(row, "steps"))
+    const marks = [...row.querySelectorAll("[data-step-state]")].map(boxOf)
+    expect(marks).toHaveLength(5)
+    expect(marks.at(-1)?.right).toBeLessThanOrEqual(steps.right + 0.5)
+    for (const column of ["tokens", "cost"]) {
+      for (const line of [row, document.querySelector("[data-goal-line]") as Element]) {
+        const cell = cellOf(line, column) as HTMLElement
+        expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
+      }
+    }
   },
 )
 
-it("draws the cost on the line of the tokens where the board has room", async () => {
-  await mountWidest("w-[60rem]")
+it("keeps the longest spelling of a cost whole on the narrowest board", async () => {
+  const board = await mountBoard({ rem: 33.9, ...fullBoard(1e100) })
 
-  for (const cell of document.querySelectorAll<HTMLElement>("[data-column=tokens]")) {
-    const figure = cell.firstElementChild as HTMLElement
-    const cost = (cell.querySelector("[data-cost]") as HTMLElement).getBoundingClientRect()
-    const sent = (figure.firstElementChild as HTMLElement).getBoundingClientRect()
-    expect(Math.abs(cost.top - sent.top)).toBeLessThan(4)
-    expect(cost.left).toBeGreaterThan(sent.right)
+  const cost = cellOf(rowsOf()[0] as HTMLElement, "cost") as HTMLElement
+  expect(cost.textContent).toContain("~>$999T")
+  expect(cost.scrollWidth).toBeLessThanOrEqual(cost.clientWidth)
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+})
+
+it("scrolls sideways below 33.9rem, and cuts no column more", async () => {
+  const board = await mountBoard({ rem: 28, ...fullBoard() })
+
+  expect(board.scrollWidth).toBeGreaterThan(board.clientWidth)
+  for (const column of ALWAYS) expect(drawn(rowsOf()[0] as HTMLElement, column)).toBe(true)
+})
+
+it("starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns", async () => {
+  await mountBoard({ rem: 75, ...fullBoard() })
+  const [row] = rowsOf() as [HTMLElement]
+
+  const icon = boxOf(cellOf(row, "state"))
+  const title = boxOf(row.querySelector("[data-row-title]"))
+  const badge = boxOf(within(row).getAllByText("Waiting for permission")[0]?.closest("[data-slot]"))
+  expect(icon.left).toBeLessThan(title.left)
+  expect(title.right).toBeLessThanOrEqual(badge.left)
+
+  const line = document.querySelector("[data-goal-line]") as HTMLElement
+  const head = document.querySelectorAll("[data-board-head] > *")
+  for (const [column, name] of [
+    ["tokens", 3],
+    ["cost", 4],
+  ] as const) {
+    const right = boxOf(cellOf(row, column)?.firstElementChild).right
+    expect(boxOf(cellOf(line, column)?.firstElementChild).right).toBeCloseTo(right, 0)
+    expect(boxOf(head[name]).right).toBeCloseTo(right, 0)
   }
+})
+
+it("joins the marks of a pipeline with a line, and keeps all nine of a long workflow", async () => {
+  const goal = aGoal({ status: "active", steps: stepsOf(9) })
+  const task = aTask({ id: "t1", goal_id: goal.id, status: "in_progress", step: "s4" })
+  const board = await mountBoard({ rem: 33.9, goals: [goal], tasks: [task] })
+
+  const marks = [...document.querySelectorAll("[data-step-state]")].map(boxOf)
+  const links = [...document.querySelectorAll("[data-step-link]")].map(boxOf)
+  expect(marks).toHaveLength(9)
+  expect(links).toHaveLength(8)
+  links.forEach((link, index) => {
+    expect(link.width).toBeGreaterThan(0)
+    expect(link.left).toBeCloseTo((marks[index] as DOMRect).right, 0)
+    expect(link.right).toBeCloseTo((marks[index + 1] as DOMRect).left, 0)
+  })
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+})
+
+it("keeps the names of the columns at the top while the rows scroll under them", async () => {
+  const goal = aGoal({ status: "active", steps: stepsOf(3) })
+  const tasks = Array.from({ length: 40 }, (_, index) =>
+    aTask({ id: `task-${String(index).padStart(2, "0")}`, goal_id: goal.id }),
+  )
+  const board = await mountBoard({ rem: 60, goals: [goal], tasks })
+  const head = document.querySelector("[data-board-head]") as HTMLElement
+  const at = boxOf(head).top
+
+  await userEvent.wheel(board, { delta: { y: 500 } })
+  await expect.poll(() => board.scrollTop).toBeGreaterThan(400)
+  expect(boxOf(head).top).toBeCloseTo(at, 0)
+  // It is drawn over the row that is under it.
+  const { left, top, height } = boxOf(head)
+  expect(head.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
 })

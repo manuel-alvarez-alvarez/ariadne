@@ -385,10 +385,7 @@ export function waitReason(task: TaskRowDto): string | null {
  * that have simply not started; then the stall, which is a flag on top of
  * whatever status the task is parked in.
  */
-export function cardBorder(
-  task: TaskRowDto,
-  attention?: SessionAttention | null,
-): string | undefined {
+function cardBorder(task: TaskRowDto, attention?: SessionAttention | null): string | undefined {
   if (["finished", "cancelled", "failed"].includes(task.status))
     return TASK_STATUS_META[task.status].border
   if (attention) return SESSION_ATTENTION_META[attention].border

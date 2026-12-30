@@ -933,7 +933,7 @@ Out: the daemon endpoints themselves (012).
     one.
 31a. A cost shows beside the token figure: on the goal line, the task row,
     the task card, the task and goal panel facts, the session panel facts and
-    the sessions table. It is the `cost_usd` of the `usage` object of the
+    the sessions table. On the goals board it has a column of its own (rule 141). It is the `cost_usd` of the `usage` object of the
     figure (012). `formatCost` (`ui/src/lib/format.ts`) spells the amount as
     the CLI does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the
     units of the token counts from $1000, such as `$1.2k`. Past `$999T` it
@@ -1191,18 +1191,8 @@ Out: the daemon endpoints themselves (012).
     and cancelled tasks; All, Finished and custom filters show every task in
     each matching goal. Progress counts use all tasks, and show only where all
     tasks are loaded (rule 57b).
-    A task row shows on one line the facts of the task card: the title, the
-    session attention badge, the state icon, the host label, the step track,
-    the token figure, the PR link and the last activity. The board is one
-    grid and each row takes its columns, so the columns align from row to
-    row. The board has no line of column names. The token column is as wide
-    as the largest token figure, so no board width cuts a figure. Below
-    54rem the cost (rule 31a) is on a second line under the tokens, on the
-    goal line and on the task row, and the line keeps its height. The row has
-    no border and no fill. Pointer hover and keyboard focus give it a soft
-    tint. It is one link to `?task=` with one tab stop, and the PR link is a
-    real anchor outside it with no tab stop. The row ends in the menu button of
-    rule 129, in a column of its own that no board width hides.
+    Rule 141 states the rows and the columns of the board, and rule 142 its
+    widths.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
     progress a spinner circle, finished a check circle, failed a cross circle,
@@ -1224,28 +1214,10 @@ Out: the daemon endpoints themselves (012).
     `::shows each goal state as its own coloured icon`,
     `ui/src/features/tasks/task-panel.test.tsx::shows the task's state in the pane as a pill with its word`,
     `ui/src/features/goals/goal-panel.test.tsx::shows the goal's state in the pane as a pill with its word`).
-    Each row has a rail segment at its left edge. The segment takes the
-    colour the card's border has, in the card's order of precedence, and
-    the border colour when the card has none. The rows of one goal are
-    adjacent, in a named group (`<goal>: Tasks`), so their segments join into
-    one rail. A gap separates one group from the next. A task with no goal is
-    a group of one row, with its own segment. Each task row names its host
-    by rule 74, in a goal or not, and a goal line names none.
-    From 33.9rem wide up, the board never scrolls sideways. Below 33.9rem it
-    scrolls sideways and cuts no column. It is a CSS container, so its own width
-    decides the columns, and a pinned inspector narrows it like a narrow
-    window. Below 60rem the step names hide, below 54rem the last activity,
-    below 48rem the host, and below 42rem the PR link. A hidden column takes
-    no width. The title, the state, the step dots and the tokens stay at every board width
-    the app draws, and a title that does not fit ends in an ellipsis. The
-    narrowest such board is 33.9rem: the window is at least 900px wide, and a
-    pinned inspector needs a 72rem window and leaves 48rem beside it. The
-    state, the dots and the tokens never shrink below their content: the
-    state column takes its badges' width, the token column its widest
-    figure, and the step column the widest dots of any workflow on the
-    board, folded where that workflow folds, above the column's own
-    maximum where needed. Only the current step's name and
-    the title give up width.
+    The rows of one goal are adjacent, in a named group (`<goal>: Tasks`). A gap
+    separates one group from the next. A task with no goal is a group of one
+    row. Each task row names its host by rule 74, in a goal or not, and a goal
+    line names none.
     The groups sort in three bands: the groups that need the user, then the
     live groups, then the finished or cancelled groups. A goal needs the user
     when its orchestrator or one of its agents has an attention flag, or one
@@ -1256,9 +1228,8 @@ Out: the daemon endpoints themselves (012).
     hover and no focus. The line has no background, no border and no dashed
     line, and the board draws no frame around the rows of a goal. The goal
     line is: a fold chevron, the title as a link to `?goal=`, the status,
-    `done/total`, the orchestrator attention badge,
-    and the goal's token figure in the token column, directly above the
-    token figures of its rows. The keyboard reaches the chevron and the
+    `done/total`, the orchestrator attention badge, and the tokens and the
+    cost of the goal in their columns (rule 141). The keyboard reaches the chevron and the
     link. The title's tooltip gives the full title, each repository as
     `path [base_branch]`, the created time, and the progress as done against
     failed and stalled. The line has no progress bar and no repository
@@ -1288,7 +1259,7 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/attention-blocks.test.tsx::marks each attention block with a left border in the warn colour`).
     The blocks come only from `GET /v1/attention`, also during an
     incomplete read, and follow its query with no new polling and no new
-    stream. The blocks keep the columns and width rules above, and each link
+    stream. The blocks keep the columns and the widths of rules 141 and 142, and each link
     and button of a block takes a tab stop.
     A task card is three contained rows, for every status, in the goal
     panel. Finished cards have green borders, cancelled cards gray borders,
@@ -1311,7 +1282,7 @@ Out: the daemon endpoints themselves (012).
     the current one behind an ellipsis. Each circle's tooltip names the step,
     its description, and its agent's model, effort and skills, with a link to
     the agent's session, or says "none staffed". The agents are not on the
-    short row (012): the card and the board row read the whole task from
+    short row (012), but for the one agent of a task with no workflow: the card and the board row read the whole task from
     `GET /v1/tasks/{id}` when the pointer or the focus first comes to them. A
     tooltip shows a Skeleton for the agent until that read answers, and
     "agent not loaded" when it fails. Row 3 is anchored at the card bottom. It is one line where its
@@ -3803,8 +3774,74 @@ content blocks that are not text.
     fails or it is cancelled. Each query passes its abort signal to its slow
     read, so a cancelled read that waits leaves the queue and is never sent.
     A fast read never waits. The duration of rule 6 includes the wait.
+141. The rows and the columns of the goals board. The list is a dense table
+     under the "Tasks" heading. One line names its columns: Task, Workflow,
+     Tokens, Cost, Updated and PR. A Host column stands after Task while a row
+     names its host (rules 57a and 74). The line and the heading stay at the
+     top while the rows scroll.
+     - A task row is one line, 28 CSS pixels high. It has no border and no
+       fill, and pointer hover and keyboard focus give it a soft tint.
+     - Task: the state icon of rule 39 starts the row. The title follows it,
+       then the session attention badge, which is its dot where the cell has
+       little room.
+     - Workflow: a mini pipeline, with one mark for each step of the workflow
+       and a line between each two marks, then the name of the current step. A
+       done step is a check, the current step a filled mark, and a later step
+       a ring. No mark folds away. The tooltip of a mark gives the step, its
+       description, and the model, effort, skills and session link of its
+       agent, or says "none staffed" (rule 39). A task with no workflow shows
+       the model of its one agent (012) in place of the marks.
+     - Tokens: one figure, the input tokens plus the output tokens of the
+       task's `usage`. Its tooltip gives the input, the cached share, the
+       output, the cost, and one line for each step: what its agent spent,
+       "shares <title>" for a shared column, or "not started".
+     - Cost: the cost of rule 31a, at the right of its column. A dash stands
+       for an empty cost.
+     - Updated: the last activity of rule 39, as a short age such as "12m".
+     - PR: `#number` as a link that opens the request.
+     - The goal line has the daemon's own token total and cost of the goal in
+       the Tokens and Cost columns. The app adds up no usage of tasks, goals
+       or sessions, and so shows no total of the whole board.
+     - A row is one link to `?task=` with one tab stop. The PR link and the
+       menu button of rule 129 are outside that link and take no tab stop.
+142. The widths of the goals board. The board is one grid, and each line takes
+     its columns, so the columns align from line to line. From 33.9rem wide up,
+     the board never scrolls sideways. Below 33.9rem it scrolls sideways and
+     cuts no column more. It is a CSS container, so its own width decides the
+     columns, and a pinned inspector narrows it like a narrow window.
+     - Below 60rem the name of the current step hides. Below 50rem the Host
+       column hides, below 46rem Updated, and below 40rem PR. A hidden column
+       hides whole, with its name, and takes no width.
+     - The title, the state icon, the pipeline marks, the tokens and the cost
+       show at each board width, and so does the menu button. The marks and
+       the figures are never cut. The title gives up its width, and ends in an
+       ellipsis.
+     - The narrowest board the app draws is 33.9rem: the window is at least
+       900px wide, and a pinned inspector needs a 72rem window and leaves
+       48rem beside it.
 
 ## Acceptance criteria
+
+- Rule 141, in `ui/src/features/goals/goal-board.test.tsx`:
+  `names its columns in one line over the rows, and the host only where a row names one`,
+  `makes a row one link to the task panel with one tab stop, its pull request outside the link`,
+  `draws a row with no border and no fill, and tints it under the pointer and the focus`,
+  `draws the workflow as one mark for each step, joined by lines, then the name of the current step`,
+  `gives a mark for each step of a workflow of nine, with none folded`,
+  `says in the tooltip of a mark what the step is and who works it, with a link to the session`,
+  `names the model of a task with no workflow in the Workflow cell`,
+  `shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`,
+  `gives the halves, the cached share, the cost and one line for each step in the tooltip of the tokens`,
+  `shows the last activity as a short age, and the request as a link that opens it` and
+  `shows the daemon's own token total and cost of a goal on its line, and adds up none`.
+- Rules 141 and 142 in a browser, in
+  `ui/src/features/goals/goal-board.browser.test.tsx`:
+  `keeps a row on one line of 28 px, with nothing cut or scrolled, at %srem`,
+  `keeps the longest spelling of a cost whole on the narrowest board`,
+  `scrolls sideways below 33.9rem, and cuts no column more`,
+  `starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns`,
+  `joins the marks of a pipeline with a line, and keeps all nine of a long workflow` and
+  `keeps the names of the columns at the top while the rows scroll under them`.
 
 - Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
   `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
@@ -4824,15 +4861,6 @@ content blocks that are not text.
   `::hides terminal tasks under Active while preserving progress`).
 - The board has no frame, and its Tasks heading shows the count as a badge
   (`ui/src/features/goals/goal-board.test.tsx::draws the board with no frame, and the count as a badge beside the Tasks heading`).
-- The board has no line of column names
-  (`ui/src/features/goals/goal-board.test.tsx::draws each task as one row of one list, the rows of a goal in its group, and counts them`).
-- A task row is one link to the task panel with one tab stop, its PR link
-  outside the link
-  (`ui/src/features/goals/goal-board.test.tsx::makes a row one link to the task panel with one tab stop, its pull request outside the link`).
-- A task row has no border and no fill, hover and keyboard focus tint it,
-  and its rail segment takes the card's border colour, a goal-less task's
-  too
-  (`ui/src/features/goals/goal-board.test.tsx::draws a row with no border and no fill, its rail segment in the status colour`).
 - An attention item is a block below the task row or goal line it names:
   below each task it names or whose session it names, one below each of many
   tasks, below the goal line for the goal or a session with no task, below the
@@ -4855,9 +4883,6 @@ content blocks that are not text.
 - The blocks read only the shared list, also while its read is incomplete
   (`ui/src/features/goals/attention-blocks.test.tsx::shows blocks from the shared list while the read is incomplete`;
   `ui/src/features/goals/attention-incomplete.test.tsx::retains known items and their board badges while reporting an incomplete read`).
-- The token figures share one column sized to the largest figure, the
-  goal's total directly above its rows', and no cell cuts a figure
-  (`ui/src/features/goals/goal-board.test.tsx::puts the token figures in one column, the goal's total over its rows', never cut`).
 - A cost shows beside each token figure, an estimate has its mark and its
   words, and an empty cost shows nothing (rule 31a)
   (`ui/src/lib/format.test.ts::spells %s the way the CLI spells it`,
@@ -4867,7 +4892,7 @@ content blocks that are not text.
   `::marks an estimate, and says it in the name and in the hint`,
   `::says no estimate in the hint of a cost that is not one`,
   `::shows no figure, no zero and no hint line for an empty cost`;
-  `ui/src/features/goals/goal-board.test.tsx::shows the cost beside the tokens of the goal line and of its task row, with no figure for an empty one`;
+  `ui/src/features/goals/goal-board.test.tsx::shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`;
   `ui/src/features/tasks/task-card.test.tsx::shows the cost beside the tokens of a card, and says it to the link's description`,
   `::shows no cost figure on a card whose cost is empty`;
   `ui/src/features/sessions/sessions-page.test.tsx::shows the cost beside the tokens of a session, and no figure for an empty one`;
@@ -4877,30 +4902,13 @@ content blocks that are not text.
   one line (rules 31a and 39)
   (`ui/src/features/tasks/task-card.browser.test.tsx::keeps the whole figure and cost of a %s card`,
   `::draws the cost on the line of the tokens where the card has room`).
-- In a browser, a board of 33.9rem with the widest cost, a state badge and
-  five steps keeps each figure whole and never scrolls sideways, and a wide
-  board draws the cost on the line of the tokens (rules 31a and 39)
-  (`ui/src/features/goals/goal-board.browser.test.tsx::keeps each figure whole at its narrowest width, with a cost of %s and badges`,
-  `::draws the cost on the line of the tokens where the board has room`).
-- From 33.9rem wide up, the board never scrolls sideways; below that it
-  scrolls sideways and cuts no column. It hides whole columns by its own
-  container width: step names, then last activity, host and PR link, all
-  four at a pinned inspector's width; the title, state, step dots and tokens
-  stay, and the title ends in an ellipsis
-  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`).
-- The state, the step dots and the tokens never shrink below their content,
-  the step column's floor being the widest dots of any workflow, folded or
-  not; only the title gives up its width
-  (`ui/src/features/goals/goal-board.test.tsx::keeps the state, the step dots and the tokens whole: only the title gives up its width`,
-  `::sizes the dots floor to the widest track when a folded workflow is the longest`,
-  `::sizes the dots floor to an unfolded workflow of five steps`).
 - The groups sort by band, newest change first, goal-less tasks by the same
   rule
   (`ui/src/features/goals/goal-board.test.tsx::sorts the groups: what needs the user, then live, then finished, newest change first`).
 - Finished, cancelled and failed cards use their status borders
   (`ui/src/features/tasks/task-card.test.tsx::outlines a %s task with its status color`).
 - A goal line is one line of chevron, title link, status, `done/total`,
-  orchestrator badge and tokens over the rows of its goal, shown at rest,
+  orchestrator badge, tokens and cost over the rows of its goal, shown at rest,
   with no background, border or frame; a folded goal is the goal line with
   its summary; a goal with no shown task is the goal line and one muted
   state line, and unfolding to it leaves the keyboard on the chevron

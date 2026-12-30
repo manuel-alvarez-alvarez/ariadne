@@ -1,14 +1,13 @@
 /**
- * The goals board: one list of task rows, the rows of one goal adjacent under
- * the goal's own line, and a gap between one group and the next. Each row
- * has a rail segment at its left edge, and the segments of one goal join into
- * one rail. A task with no goal is a group of one row.
+ * The goals board: one dense table of task rows under one line that names its
+ * columns, the rows of one goal adjacent under the goal's own line. A task
+ * with no goal is a group of one row.
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
  * shown task the line and one muted line that says why.
  *
- * The board is one grid and every line a subgrid of it (see `task-row.tsx`),
+ * The board is one grid and every line a subgrid of it (`board-columns.tsx`),
  * so the goal's token total sits in the token column over its rows' figures.
  * From the 33.9rem floor up the board never scrolls sideways: a narrow board hides
  * whole columns. Below the floor it scrolls sideways and cuts none.
@@ -31,12 +30,21 @@ import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { StatusIcon } from "@/components/status-icon"
-import { goalUsageRows, TokenFigure } from "@/components/token-figure"
+import { goalUsageRows } from "@/components/token-figure"
+import { CostTotal, TokenTotal } from "@/components/token-total"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
+import {
+  BOARD_COLUMNS,
+  BOARD_CONTAINER,
+  BOARD_LINE,
+  BoardHead,
+  boardMarksWidth,
+  COLUMN,
+} from "@/features/tasks/board-columns"
 import { MoreTasks } from "@/features/tasks/more-tasks"
 import { useTaskLists } from "@/features/tasks/queries"
 import {
@@ -45,15 +53,7 @@ import {
   withoutWorkerCopies,
 } from "@/features/tasks/source-host"
 import { stepTitle } from "@/features/tasks/steps"
-import {
-  BOARD_COLUMNS,
-  BOARD_CONTAINER,
-  BOARD_FIGURE,
-  BOARD_LINE,
-  boardDotsWidth,
-  TaskRow,
-  TOKEN_CELL,
-} from "@/features/tasks/task-row"
+import { rowNamesHost, TaskRow } from "@/features/tasks/task-row"
 import { cn, formatAbsolute, plural } from "@/lib/format"
 import { paths } from "@/routes/paths"
 import {
@@ -104,7 +104,7 @@ const BOARD_BOX = "h-full rounded-lg contain-paint"
 const BOARD_FRAME = "relative min-h-0 flex-1"
 
 /** The list: the board's columns, a gap between groups, none inside one. */
-const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-2 px-3 pb-3")
+const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-1 px-3 pb-3")
 
 /** A task row and the host it runs on, by the daemon id the listing sends with it. */
 type BoardTask = HostRow<TaskRowDto & { executionHost: string }>
@@ -229,11 +229,14 @@ export function GoalBoard({
       groupOrder(group, attentionByHost.get(groupHost(group)) ?? NO_BOARD_ATTENTION),
     )
   }, [goals, byGoal, noGoal, attentionByHost])
-  // The step column is as wide as the widest dots of any workflow it shows.
-  const dotsFloor = boardDotsWidth([
+  // The Workflow column is as wide as the widest marks of any workflow it shows.
+  const marksFloor = boardMarksWidth([
     ...goals.map((goal) => goal.steps.length),
     ...noGoal.map((row) => row.steps?.length ?? 0),
   ])
+  const namesHost =
+    [...byGoal.values()].some((rows) => rows.some((row) => rowNamesHost(row, showHost))) ||
+    noGoal.some((row) => rowNamesHost({ ...row, host: row.executionHost }, showHost))
   const total =
     goals.reduce(
       (count, goal) =>
@@ -286,10 +289,11 @@ export function GoalBoard({
           className={cn(
             BOARD_BOX,
             BOARD_CONTAINER,
-            "overflow-x-auto overflow-y-auto focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+            // The keyboard brings no row to a stop under the two sticky lines.
+            "scroll-pt-18 overflow-x-auto overflow-y-auto focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
           )}
         >
-          <div className="sticky top-0 z-30 bg-background px-5 py-2">
+          <div className="sticky top-0 z-30 flex h-11 items-center bg-background px-4">
             {/* The count is a badge to the eye and "Tasks (N)" to a screen reader. */}
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               {"Tasks "}
@@ -308,8 +312,9 @@ export function GoalBoard({
           </div>
           <div
             className={BOARD_LIST}
-            style={{ "--board-dots": `${dotsFloor}rem` } as CSSProperties}
+            style={{ "--board-marks": `${marksFloor}rem` } as CSSProperties}
           >
+            <BoardHead host={namesHost} />
             {groups.map((group) => {
               if (group.kind === "task") {
                 const { row } = group
@@ -427,7 +432,7 @@ function GoalGroup({
       {collapsed ? null : shown.length === 0 ? (
         <p
           data-goal-placeholder
-          className="col-span-full flex h-8 min-w-0 items-center pl-3 text-xs text-muted-foreground"
+          className="col-span-full flex h-7 min-w-0 items-center pl-7 text-xs text-muted-foreground"
         >
           <span className="min-w-0 truncate">{placeholderText(goal, tasks, unread, partial)}</span>
         </p>
@@ -440,6 +445,7 @@ function GoalGroup({
               steps={goal.steps}
               attention={attention.byTask.get(task.id)}
               lastActivityAt={attention.lastActivity.get(task.id)}
+              inset
               showHost={showHost}
               activeOnly={activeOnly}
             />
@@ -546,8 +552,8 @@ function GoalTitle({
 /**
  * A goal's own line, shown at rest: the fold chevron, the title link, the
  * status, what the caller puts in (a count or a summary) and the
- * orchestrator's flag, then the tokens of the whole goal in the token column,
- * over its rows' own figures.
+ * orchestrator's flag, then the tokens and the cost of the whole goal in their
+ * columns, over its rows' own figures.
  */
 function GoalLine({
   goal,
@@ -573,7 +579,7 @@ function GoalLine({
     <div
       data-goal-line
       data-goal-folded={collapsed ? "" : undefined}
-      className={cn(BOARD_LINE, "h-8 text-xs")}
+      className={cn(BOARD_LINE, "h-7 text-xs")}
     >
       {/* Clipped, so a very narrow board never draws it over the token total;
           the padding keeps the chevron's and the link's focus rings inside. */}
@@ -584,15 +590,17 @@ function GoalLine({
         {children}
         {orchestrator ? <SessionAttentionBadge size="sm" attention={orchestrator} /> : null}
       </div>
-      {/* What the whole goal has cost — the orchestrator and every column's
-          agents. The hint behind it names the halves and splits the total by
-          who spent it. */}
-      <span data-column="tokens" className={cn(TOKEN_CELL, "text-muted-foreground")}>
-        <TokenFigure
-          className={BOARD_FIGURE}
+      {/* What the whole goal has cost, by the daemon's own total — the
+          orchestrator and every column's agents. The hint behind it names the
+          halves and splits the total by who spent it. */}
+      <span data-column="tokens" className={cn(COLUMN.tokens, "text-muted-foreground")}>
+        <TokenTotal
           usage={goal.usage.total}
           rows={goalUsageRows(goal.usage, (step) => stepTitle(goal.steps, step))}
         />
+      </span>
+      <span data-column="cost" className={cn(COLUMN.cost, "text-muted-foreground")}>
+        <CostTotal usage={goal.usage.total} />
       </span>
     </div>
   )
@@ -624,14 +632,14 @@ function BoardSkeleton() {
   return (
     <div className={BOARD_FRAME} aria-hidden>
       <div className={cn(BOARD_BOX, "overflow-hidden")}>
-        <div className="px-5 py-2">
+        <div className="px-4 py-2">
           <Skeleton className="h-3 w-20" />
         </div>
         {[0, 1, 2].map((group) => (
           <div key={group} className="flex flex-col gap-1 px-3 pb-2">
             <Skeleton className="h-6 w-1/2" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-full" />
           </div>
         ))}
       </div>
