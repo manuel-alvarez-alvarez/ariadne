@@ -638,6 +638,9 @@ describe("hosts", () => {
       ["No checkout", "Not known yet"],
       ["No forge to match by", "Not known yet"],
     ])
+    // The hint names the host: a native title on its icon would cover it.
+    const icons = pills.flat().map((pill) => pill.querySelector("[data-slot=host-icon]"))
+    expect(icons.map((icon) => icon?.getAttribute("title") || null)).toEqual(Array(6).fill(null))
     const states = [...pills.map(([box]) => box), pills[0]?.[1]] as HTMLElement[]
     const shapes = states.map((pill) => pill.querySelector("svg")?.getAttribute("class"))
     expect(new Set(shapes).size).toBe(4)

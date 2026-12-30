@@ -65,8 +65,8 @@ const long = aRepository({
     owner: "enterprise-platform-engineering",
     name: "a-repository-with-a-name-that-goes-on-and-on",
   }),
-  description:
-    "The service that every client of the enterprise edition signs in to, with its docs.",
+  // The address has no break in it, so it wraps inside.
+  description: `The service that every client signs in to: https://docs.example.com/${"signin".repeat(14)}`,
 })
 const off = aRepository({ id: "off", path: "/home/me/dev/off", forge: aForge() })
 /** No forge and no description. */

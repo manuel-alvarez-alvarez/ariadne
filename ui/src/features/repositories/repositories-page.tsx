@@ -260,7 +260,7 @@ function RepositoryRow({
       )}
       {/* Wide enough to be a sentence rather than a word per line. The folded
           one shares its line with the menu, which the keyboard meets last. */}
-      <TableCell className="whitespace-normal text-muted-foreground @max-[60rem]/table:col-span-2 @min-[60rem]/table:min-w-40">
+      <TableCell className="whitespace-normal text-muted-foreground [overflow-wrap:anywhere] @max-[60rem]/table:col-span-2 @min-[60rem]/table:min-w-40">
         {repository.description ?? <span className="italic">no description</span>}
       </TableCell>
       <TableCell className="text-right">
@@ -347,7 +347,7 @@ function HostCheckout({ host, repository }: { host: HostView; repository: Reposi
       <FactPill
         fact={host.name}
         mark={CHECKOUT_MARKS[state]}
-        trailing={<HostDot host={host.name} className="size-3" decorative />}
+        trailing={<HostDot host={host.name} title="" className="size-3" decorative />}
       />
     </li>
   )
