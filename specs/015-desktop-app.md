@@ -2286,9 +2286,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     version before install and shows progress, failures, and relaunch guidance.
     The app checks this machine at startup and every 24 hours while open.
     It notifies the user when a release is available and requires a click to
-    install. Release selection and installation follow spec 016, rules 22–24.
+    install. When the picked host is no longer listed, the target is this
+    machine again, and the list shows it. Release selection and installation follow spec 016, rules 22–24.
     (`ui/src/components/release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`,
-    `::checks a named SSH host through the connected daemon`,
+    `::checks a named SSH host through the connected daemon, from a list with its load and that it is held`,
+    `::shows this machine as the target once the picked host is no longer listed`,
     `::checks again after 24 hours without requesting an installation`)
 
 

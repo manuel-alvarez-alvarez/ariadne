@@ -128,7 +128,7 @@ function ReleaseUpdateControls() {
             { value: CONNECTED, label: `Connected daemon (${endpoint})` },
           ]}
           hosts={choices}
-          value={selected}
+          value={host || selected === CONNECTED ? selected : THIS_MACHINE}
           onChange={setSelected}
           // The daemon says why it cannot update a host it does not reach.
           isDisabled={() => false}
