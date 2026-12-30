@@ -222,7 +222,7 @@ function PullRequestBody({
         <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)}>
           <PaneTabsList>
             <TabsTrigger value="description" icon={<TAB_ICONS.description />} label="Description" />
-            <TabsTrigger value="changes" icon={<TAB_ICONS.diff />} label="Changes" />
+            <TabsTrigger value="changes" icon={<TAB_ICONS.diff />} label="Diff" />
             <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions" />
           </PaneTabsList>
           <TabsContent value="description" className="pt-3">

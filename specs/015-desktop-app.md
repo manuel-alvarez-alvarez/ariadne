@@ -3593,7 +3593,7 @@ content blocks that are not text.
      column, the agent of the column it names, with its session link and the
      line "shares <title>". A workflow with no `session:` shows as before.
 132. The worktree browser. The task panel's Diff tab and the pull request
-     panel's Changes tab mount one component on a subject, a task or a pull
+     panel's Diff tab mount one component on a subject, a task or a pull
      request, with its host. It has a tree pane and a content pane, and it
      reads on the panel's host through `api(host)`.
      - The tree folds the flat entries of `GET …/tree` by directory, with the
@@ -5583,7 +5583,7 @@ content blocks that are not text.
   (`ui/src/events/dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
   `::reads every request again on pull_requests_changed, and no worktree`,
   `::reads again a worktree read that failed`).
-- A pull request's Changes tab reads the tree, stat, diff and files again when
+- A pull request's Diff tab reads the tree, stat, diff and files again when
   it opens and when the head or the base moves, and not while both stay
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::reads the change once, and not again while its head and base stay`,
   `::reads the tree, stat, diff and files again when the %s moves`,
@@ -5600,7 +5600,7 @@ content blocks that are not text.
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request. On
+- The pull request panel's Diff tab mounts the browser on the request. On
   a `409` it says that the repository holds no commit of the request, with Start
   review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
