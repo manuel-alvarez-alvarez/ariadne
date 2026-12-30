@@ -3,7 +3,7 @@
 use crate::common;
 use ariadne_api::dashboards::DashboardDto;
 use ariadne_api::stream::DomainEvent;
-use ariadne_store::telemetry::{MetricKind, MetricPoint};
+use ariadne_store::telemetry::{MetricKind, MetricPoint, NewLogRecord};
 use axum::http::StatusCode;
 use common::{Harness, delete, get, harness, next_event, post_json, put_json};
 use serde_json::{Value, json};
@@ -70,6 +70,7 @@ async fn dashboard_documents_must_be_named_perses_dashboards() {
 #[tokio::test]
 async fn resetting_a_built_in_dashboard_restores_its_shipped_document() {
     let h = harness().await;
+    let shipped: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
     let override_document = document("default");
     let updated: DashboardDto = h
         .json(
@@ -89,6 +90,7 @@ async fn resetting_a_built_in_dashboard_restores_its_shipped_document() {
         )
         .await;
     assert!(reset.document_is_default);
+    assert_eq!(reset.document, shipped.document);
     assert_ne!(reset.document, document("default"));
 
     let _: DashboardDto = h
@@ -136,10 +138,10 @@ fn steady(name: &str, unit: Option<&str>, labels: Value, value: f64) -> Vec<Metr
         .collect()
 }
 
-/// The series behind the shipped dashboard's three 0/0 divisions (Success
-/// rate, Cached input, Prompt cache hit ratio) and its one empty-histogram
-/// quantile family (Median lead time, and the percentile lines of Lead time
-/// per $bucket), held flat rather than absent over the sweep below (036).
+/// The series behind the shipped dashboard's one 0/0 division (Success rate)
+/// and its one empty-histogram quantile family (Scheduler pass), and the
+/// counters of its other panels, held flat rather than absent over the sweep
+/// below (036).
 async fn seed_zero_increase_series(h: &Harness) {
     let mut points = Vec::new();
     points.extend(steady(
@@ -155,27 +157,12 @@ async fn seed_zero_increase_series(h: &Harness) {
         100.0,
     ));
     points.extend(steady(
-        "ariadne.tokens",
-        None,
-        json!({"kind": "cached_input", "repo": "ariadne", "model": "claude-sonnet-5"}),
-        80.0,
+        "ariadne.cost",
+        Some("USD"),
+        json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        1.0,
     ));
     for (le, count) in [("1", 2.0), ("5", 6.0), ("+Inf", 8.0)] {
-        points.extend(steady(
-            "ariadne.task.lead_time_bucket",
-            Some("s"),
-            json!({"status": "finished", "repo": "ariadne", "le": le}),
-            count,
-        ));
-        // The daemon's own health histograms (http-latency, scheduler-tick):
-        // held flat the same way, so their `rate()` reads a real `0`, never
-        // an absent series, over the sweep's window.
-        points.extend(steady(
-            "http.server.request.duration_bucket",
-            Some("s"),
-            json!({"le": le}),
-            count,
-        ));
         points.extend(steady(
             "ariadne.scheduler_tick_duration_bucket",
             Some("s"),
@@ -258,7 +245,7 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
         .unwrap();
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
-    for name in ["cost-over-time", "cost-by-model"] {
+    for name in ["cost-over-time", "cost"] {
         let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
             ["plugin"]["spec"]["query"]
             .as_str()
@@ -273,6 +260,108 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
             assert_eq!(cost, Some("1"), "{name} at {time}: {data}");
         }
     }
+}
+
+/// The Cost panel adds the cost of each model and repository that the two
+/// variables select, and of no other.
+#[tokio::test]
+async fn the_cost_panel_totals_the_cost_the_variables_select() {
+    let h = harness().await;
+    let spend = |repo: &str, model: &str, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": repo, "model": model}),
+        timestamp: at(0),
+        value,
+    };
+    let spends = [
+        spend("one", "opus", 1.0),
+        spend("one", "gpt", 2.0),
+        spend("two", "opus", 4.0),
+    ];
+    h.telemetry_store
+        .write_metrics_from_zero(&spends, &spends)
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    let raw = dashboard.document["spec"]["panels"]["cost"]["spec"]["queries"][0]["spec"]["plugin"]
+        ["spec"]["query"]
+        .as_str()
+        .expect("a query string");
+    for (repo, model, total) in [
+        (".*", ".*", "7"),
+        ("one", ".*", "3"),
+        (".*", "opus", "5"),
+        ("two", "opus", "4"),
+    ] {
+        let promql = raw
+            .replace("${repo:regexliteral}", repo)
+            .replace("${model:regexliteral}", model)
+            .replace("$__range", "5m");
+        let data = instant_query(&h, &promql, &(Q + 1).to_string()).await;
+        assert_eq!(data["result"].as_array().map(Vec::len), Some(1), "{data}");
+        assert_eq!(data["result"][0]["value"][1], total, "{repo} {model}");
+    }
+}
+
+/// The log table asks for the warnings and the errors of every service, and
+/// for no other level.
+#[tokio::test]
+async fn the_log_table_of_the_shipped_dashboard_reads_warnings_and_errors_alone() {
+    let h = harness().await;
+    let record = |level: &str, service: &str| NewLogRecord {
+        ts: at(-60),
+        observed_ts: at(-60),
+        severity_number: None,
+        severity_text: Some(level.into()),
+        body: Some(format!("{service} {level}")),
+        service: Some(service.into()),
+        scope: None,
+        target: None,
+        attributes: json!({}),
+        trace_id: None,
+        span_id: None,
+    };
+    h.telemetry_store
+        .write_logs(&[
+            record("DEBUG", "ariadned"),
+            record("INFO", "ariadned"),
+            record("WARN", "ariadned"),
+            record("ERROR", "ariadned"),
+            record("INFO", "ariadne-desktop"),
+            record("ERROR", "ariadne-desktop"),
+        ])
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    let query = dashboard.document["spec"]["panels"]["warnings-and-errors"]["spec"]["queries"][0]
+        ["spec"]["plugin"]["spec"]["query"]
+        .as_str()
+        .expect("a query string");
+    let (start, end) = ((Q - 300).to_string(), Q.to_string());
+    let params = [("query", query), ("start", &start), ("end", &end)];
+    let body: Value = h
+        .json(
+            get(&uri("/loki/api/v1/query_range", &params)),
+            StatusCode::OK,
+        )
+        .await;
+    let mut lines: Vec<&str> = body["data"]["result"]
+        .as_array()
+        .expect("log streams")
+        .iter()
+        .flat_map(|stream| stream["values"].as_array().expect("log lines"))
+        .map(|line| line[1].as_str().expect("a log line"))
+        .collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        ["ariadne-desktop ERROR", "ariadned ERROR", "ariadned WARN"]
+    );
 }
 
 /// Past the raw retention an hour reads its rollup, which keeps what the
@@ -308,7 +397,7 @@ async fn the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart()
         .unwrap();
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
-    for name in ["cost-over-time", "cost-by-model"] {
+    for name in ["cost-over-time", "cost"] {
         let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
             ["plugin"]["spec"]["query"]
             .as_str()
@@ -351,7 +440,7 @@ async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_roll
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
     let charges = async |range: &str, times: &[i64]| {
         let mut charges = Vec::new();
-        for name in ["cost-over-time", "cost-by-model"] {
+        for name in ["cost-over-time", "cost"] {
             let promql =
                 dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]["plugin"]
                     ["spec"]["query"]

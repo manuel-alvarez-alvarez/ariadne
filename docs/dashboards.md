@@ -15,6 +15,24 @@ Prometheus-compatible metrics API, and a log panel's against its
 Loki-compatible one. Nothing here aggregates on its own; a panel is only ever
 as fresh as the query behind it.
 
+## The Default dashboard
+
+The shipped **Default** dashboard has 15 panels in four open sections:
+
+| Section | What it shows |
+| --- | --- |
+| **Now** | Active tasks, Needs you now, Live sessions, Tasks finished, Success rate and Cost |
+| **Activity and spend** | Tasks ended by status, and Cost and Tokens by model, for each hour, six hours or day |
+| **Health** | Agent launches by outcome, API requests by status, Scheduler pass, Daemon memory and Database size |
+| **Logs** | One table of the app logs at the warning and error levels, from every service |
+
+**Repository** and **Model** narrow each panel whose metric has that label:
+the tasks that ended, the cost and the tokens. The other panels show the whole
+daemon. **Per** sets the width of each bar.
+
+**Cost** is the total in USD that the usage added in the selected range. See
+[Where the cost shows](configuration.md#where-the-cost-shows).
+
 ## Creating, copying, renaming and deleting
 
 **New dashboard**, beside the picker, asks for a name and what it starts
@@ -58,10 +76,9 @@ to — and it asks before it acts, since there is no undo. A dashboard that is
 entirely your own has no shipped document behind it, so there is nothing to
 reset it to.
 
-The shipped **Default** dashboard has an **App logs** table in its collapsed
-Logs section. It shows every available app service and log level. A saved edit
-to Default is an override, so it keeps its existing table until you click
-**Reset**. Reset replaces the whole saved dashboard with the current shipped
+A saved edit to **Default** is an override, so it keeps its own panels when
+Ariadne ships a new Default. Click **Reset** to get the current one. Reset
+replaces the whole saved dashboard with the current shipped
 document. Copy any custom panels first if you want to keep them.
 
 ## From the CLI

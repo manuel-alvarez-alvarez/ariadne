@@ -9,12 +9,15 @@ use chrono::{Duration as ChronoDuration, SecondsFormat, Utc};
 use serde_json::json;
 
 use ariadne_api::sessions::SessionDto;
+use ariadne_client::Client;
 use ariadne_core::{Actor, AttentionReason, PermissionMode, Seat, SessionStatus, TaskStatus};
 use ariadne_store::AgentSession;
 
-use common::acp::{discovery_settled, registry_home, script, stub_acp_agent};
+use common::acp::{discovery_settled, registry_home, registry_home_as, script, stub_acp_agent};
+use common::daemon::Daemon;
 use common::{
-    Cast, Harness, RUNS_OUT, TIMEOUT, eventually, get, harness, post, post_json, test_pin,
+    Cast, Harness, RUNS_OUT, RelayCleanup, TIMEOUT, eventually, get, git_repo_copy, harness, post,
+    post_json, test_pin,
 };
 
 const LAUNCH: &str = "01launchonexxxxxxxxxxxxxxx";
@@ -911,4 +914,104 @@ async fn stored_tool_progress_and_abandoned_calls_count_no_tool_call() {
             "{tool}"
         );
     }
+}
+
+/// A running `ariadned` whose one agent, `agent`, is a stub that offers
+/// `model` and answers its first prompt with `turn`.
+struct Live {
+    client: Client,
+    // In this order: the daemon stops before its relays and its home.
+    _daemon: Daemon,
+    _relays: RelayCleanup,
+    _dir: tempfile::TempDir,
+}
+
+impl Live {
+    /// Start the daemon and a goal on `agent:model`, and wait until its
+    /// orchestrator shows `cost`.
+    async fn spent(agent: &str, model: &str, turn: serde_json::Value, cost: f64) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scripted = script();
+        scripted["relay_parent"] = json!(true);
+        scripted["agent_info"] = json!({"name": agent, "version": "1.0"});
+        scripted["config_options"] = json!([{"id": "model", "name": "Model",
+            "category": "model", "type": "select", "currentValue": model,
+            "options": [{"value": model, "name": model}]}]);
+        scripted["prompts"] = json!([turn]);
+        let stub = stub_acp_agent(dir.path(), scripted);
+        let home = registry_home_as(&stub, agent);
+        let checkout = git_repo_copy(dir.path(), "repo").await;
+        let daemon = Daemon::spawn(&home, &[("OTEL_METRIC_EXPORT_INTERVAL", "100")]);
+        let live = Self {
+            client: Client::unix(home.join("ariadne.sock")),
+            _daemon: daemon,
+            _relays: RelayCleanup(home),
+            _dir: dir,
+        };
+        eventually(TIMEOUT, "the daemon to answer", || async {
+            live.client.health().await.is_ok()
+        })
+        .await;
+        let repo: serde_json::Value = live
+            .client
+            .post_json("/v1/repositories", &json!({"path": checkout}))
+            .await
+            .unwrap();
+        let goal: serde_json::Value = live
+            .client
+            .post_json(
+                "/v1/goals",
+                &json!({"title": "Spend", "description": "Spend",
+                        "repository_ids": [repo["id"]], "model": format!("{agent}:{model}")}),
+            )
+            .await
+            .unwrap();
+        let goal = format!("/v1/goals/{}", goal["id"].as_str().unwrap());
+        eventually(TIMEOUT, "the session to show its cost", || async {
+            let goal: serde_json::Value = live.client.get_json(&goal).await.unwrap();
+            goal["usage"]["orchestrator"]["cost_usd"] == json!(cost)
+        })
+        .await;
+        live
+    }
+
+    /// Wait until `ariadne_cost_total` has one series, `cost` for `model`.
+    async fn counts(&self, model: &str, cost: f64) {
+        eventually(TIMEOUT, "the counter to have the cost", || async {
+            let answer: serde_json::Value = self
+                .client
+                .get_json("/api/v1/query?query=ariadne_cost_total")
+                .await
+                .unwrap();
+            let [series] = answer["data"]["result"].as_array().unwrap().as_slice() else {
+                return false;
+            };
+            series["metric"]["model"] == model
+                && series["metric"]["seat"] == "orchestrator"
+                && series["metric"]["repo"] == "repo"
+                && series["value"][1].as_str().unwrap().parse() == Ok(cost)
+        })
+        .await;
+    }
+}
+
+/// The daemon itself, on the cost that an ACP agent reports while its turn
+/// runs: the counter has the cost that the session shows.
+#[tokio::test]
+async fn a_running_daemon_counts_the_cost_an_acp_session_reports() {
+    let turn = json!({"updates": [{"sessionUpdate": "usage_update", "used": 14, "size": 1000,
+        "cost": {"amount": 0.56, "currency": "USD"}}]});
+    let live = Live::spent("claude-acp", "opus", turn, 0.56).await;
+    live.counts("claude-acp:opus", 0.56).await;
+}
+
+/// The daemon itself, on usage that only the event at the end of a turn
+/// carries: its tokens cost what the shipped prices say, 5 dollars a million
+/// for gpt-5.5.
+#[tokio::test]
+async fn a_running_daemon_counts_the_cost_of_ingested_usage() {
+    let turn = json!({"updates": [], "usage": {"inputTokens": 100_000, "outputTokens": 0,
+        "totalTokens": 100_000}});
+    let live = Live::spent("codex-acp", "gpt-5.5", turn, 0.5).await;
+    live.counts("codex-acp:gpt-5.5", 0.5).await;
 }

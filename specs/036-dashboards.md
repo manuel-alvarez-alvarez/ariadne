@@ -30,11 +30,17 @@ message protocol are spec 015's.
 5. The CLI exposes `dashboard ls`, `get`, `set`, `reset` and `rm`.
 6. The shipped `default` document uses Perses layouts that refer to named
    panels, with installed Prometheus, Loki and panel plugins.
-7. Its sections are Overview (headline numbers), Work, Spend, Agents &
-   models, Attention & permissions, Daemon health and Logs; the last two
-   open collapsed. Every panel is laid out once.
-8. Its `repo` and `model` variables list the label values of the token and
-   task-ending metrics, and filter every panel whose metric carries that
+7. It has 15 panels in four sections, all open, in this order. Every panel
+   is laid out once, and the document holds no other panel.
+
+   | Section | Panels |
+   | --- | --- |
+   | Now | Active tasks, Needs you now, Live sessions, Tasks finished, Success rate, Cost |
+   | Activity and spend | Tasks ended per `$bucket` by status, Cost per `$bucket` by model, Tokens per `$bucket` by model |
+   | Health | Agent launches by outcome, API requests by status, Scheduler pass, Daemon memory, Database size |
+   | Logs | Warnings and errors |
+8. Its `repo` and `model` variables list the label values of the token, cost
+   and task-ending metrics, and filter every panel whose metric carries that
    label. They are spliced in with `regexliteral` escaping, so a model id
    such as `claude-acp:opus[1m]` matches itself only. Its `bucket` variable
    (hour, 6 hours, day) is the width of each bar over time, set as both the
@@ -47,11 +53,8 @@ message protocol are spec 015's.
     mode, and Perses's own Save and Cancel both return it to view mode —
     Save after writing the document through the daemon's `PUT`, Cancel by
     discarding the edit. A legend shows a value where one helps the reader:
-    each pie chart's legend is a table with its slice value and percent; the
-    per-bucket time series (tasks, tokens, cost, turns and attention over time)
-    show the sum of each series; the lead-time trend shows the mean and the
-    max of each series. The daemon-health charts keep a plain list legend,
-    with no values.
+    the per-bucket panels of tasks, cost and tokens show the sum of each
+    series. The Health charts keep a plain list legend, with no values.
 11. The shipped dashboard has display name `Default`. The desktop app uses a
     dashboard document's `spec.display.name` wherever it presents the
     dashboard to the user, falling back to its metadata name when absent;
@@ -68,9 +71,10 @@ message protocol are spec 015's.
     the one function every panel kind formats its numbers through, is
     patched in `@perses-dev/components` to answer a `NaN` with "No data"
     before any unit formatter sees it.
-13. The Logs section's shipped table selects every available app service
-    and level. A saved override keeps its existing table until reset restores
-    the current shipped document.
+13. The Logs section has one table. It selects the records of every app
+    service at the levels `warn` and `error`, and no other level. A saved
+    override keeps its existing table until reset restores the current
+    shipped document.
 14. The desktop renderer wears the app's look, in light and dark mode. Its
     theme module, `ui/dashboard/src/theme-tokens.ts`, holds the app's tokens as sRGB:
     background, card, popover, foreground, muted, muted foreground, border,
@@ -83,8 +87,8 @@ message protocol are spec 015's.
     use the same tokens. The font is Geist, from the package's own bundle. The
     chart series colours stay the default Perses palette. A `theme` message
     from the host switches the mode and, with it, the tokens.
-15. Spend shows the cost with time (`Cost per $bucket`, stacked by model) and
-    the cost of each model in the range (`Cost by model`). Both read
+15. The Cost panel shows the total cost in the selected range, and `Cost per
+    $bucket by model` shows the cost with time, stacked by model. Both read
     `ariadne_cost_total` (035) in USD, under the `repo` and `model`
     variables. Both give the charges themselves, also of a cost that a model
     recorded one time only (033 rule 3g, 034 rule 11).
@@ -95,7 +99,9 @@ message protocol are spec 015's.
 2. `ui/dashboard/src/shipped-dashboard.test.ts` passes the shipped document
    through the installed Perses layout converter, lays out every panel
    once, names only declared or built-in variables, and proves the legend
-   values of rule 10.
+   values of rule 10. `::has its four sections open, each with its own panels
+   in order` proves rule 7, and `::filters each panel by the repo and model
+   variables its metric has a label for` proves rule 8.
 3. The renderer opens `ViewDashboard` out of edit mode, on first load and
    again after a remount
    (`ui/dashboard/src/page.test.tsx::opens the dashboard in view mode, not
@@ -117,7 +123,7 @@ message protocol are spec 015's.
    every counter held flat rather than absent, and proves none answers
    `NaN`. `ui/dashboard/src/format-value.test.ts` proves the patched
    `formatValue` of rule 12 answers a `NaN` with "No data".
-6. `ui/dashboard/src/shipped-dashboard.test.ts::shows every service and level in its operational log table`
+6. `dashboards.rs::the_log_table_of_the_shipped_dashboard_reads_warnings_and_errors_alone`
    proves rule 13's shipped query. `dashboards.rs::resetting_a_built_in_dashboard_restores_its_shipped_document`
    proves reset restores the shipped document.
 7. `ui/dashboard/src/theme.test.ts::match the app's light tokens in
@@ -140,8 +146,10 @@ message protocol are spec 015's.
     proves the series colours.
 11. `page.test.tsx::switches to the matching theme tokens on a theme message`
     proves the mode switch of rule 14.
-12. `shipped-dashboard.test.ts::%s draws the cost of each model in USD, under both variables`
+12. `shipped-dashboard.test.ts::%s shows the cost in USD, under both variables`
     proves the two panels of rule 15, and
+    `dashboards.rs::the_cost_panel_totals_the_cost_the_variables_select`
+    proves the total of the Cost panel, and
     `dashboards.rs::the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter`
     proves that their queries read the exported counter and give a single
     spend as it is, just after its export and at the last instant of the
