@@ -121,7 +121,9 @@ ariadne query 'ariadne_tasks_active'
 ```
 
 Add `--host NAME` to read another host's metrics, or `--host all` to read
-every ready host at once, with a `host` column in the table. See
+every ready host at once. An aggregation such as `sum` or `max` combines
+the hosts, unless it keeps the `host` label, as `by (host)` does. The table
+has a `HOST` column when the result has that label. See
 [Telemetry](telemetry.md#on-another-host-or-on-all-of-them).
 
 A Prometheus data source pointed at the daemon, such as the dashboard's,
