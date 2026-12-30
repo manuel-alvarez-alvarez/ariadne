@@ -18,10 +18,13 @@ import { consoleViewKey, updateViewState } from "@/features/sessions/console/con
 import { SessionDetailView } from "@/features/sessions/session-detail-view"
 import { TrajectoryConsole } from "@/features/sessions/trajectory/trajectory-console"
 
+import { frames } from "./browser-frames"
 import { daemonFetch } from "./browser-setup"
 import { latestSource, stubEventSource } from "./event-source"
 import { aSession, aTokenUsage } from "./fixtures"
 import { anId, anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn, text } from "./trajectory"
+
+export { frames }
 
 const DAEMON = "http://127.0.0.1:7676"
 
@@ -270,12 +273,6 @@ export function offset(element: Element): number {
 export function fromEnd(): number {
   const box = transcript()
   return box.scrollHeight - box.clientHeight - box.scrollTop
-}
-
-/** Wait for the browser to draw `count` frames: the layout settles, and the observers report. */
-export async function frames(count = 3): Promise<void> {
-  for (let index = 0; index < count; index += 1)
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 }
 
 /** A reply the test answers by hand: `release` lets it through. */
