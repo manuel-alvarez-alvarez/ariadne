@@ -1,7 +1,20 @@
 //! A real `ariadned` process, for the tests about what only the binary
 //! does: its signals, its listeners and the files it leaves in its home.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+/// Turns off the daemon's daily fetch of the model prices (045).
+const PRICE_FETCH: &str = "ARIADNE_PRICE_FETCH";
+
+/// The command of `binary`, an `ariadned` that a test starts itself. Its
+/// daemon fetches nothing from models.dev, whatever the shell that runs the
+/// tests says.
+pub(crate) fn command(binary: impl AsRef<OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(binary);
+    command.env(PRICE_FETCH, "off");
+    command
+}
 
 /// Runs `ariadned` under a python3 parent that kills it if the test process
 /// dies, so no daemon outlives the test however that ends.
@@ -23,10 +36,23 @@ pub(crate) struct Daemon {
 }
 
 impl Daemon {
-    /// Start `ariadned` on `home`, with `env` beside the narrow `PATH`.
+    /// Start `ariadned` on `home`, with `env` beside the narrow `PATH`. Like
+    /// [`command`], it fetches no model prices.
     pub(crate) fn spawn(home: &Path, env: &[(&str, &str)]) -> Self {
+        Self::start(command("python3"), home, env)
+    }
+
+    /// The same daemon with the price fetch a user has: the variable unset.
+    /// Only a test that gives it a proxy of its own starts one.
+    pub(crate) fn spawn_fetching(home: &Path, env: &[(&str, &str)]) -> Self {
+        let mut python = std::process::Command::new("python3");
+        python.env_remove(PRICE_FETCH);
+        Self::start(python, home, env)
+    }
+
+    fn start(mut python: std::process::Command, home: &Path, env: &[(&str, &str)]) -> Self {
         Self {
-            wrapper: std::process::Command::new("python3")
+            wrapper: python
                 .args(["-c", WRAPPER, env!("CARGO_BIN_EXE_ariadned"), "--home"])
                 .arg(home)
                 // The test starts no agent. Keep the daemon from probing any

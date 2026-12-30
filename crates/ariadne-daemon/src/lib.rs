@@ -36,6 +36,7 @@ pub mod link;
 pub mod metrics;
 pub mod model_ranking;
 pub mod portable;
+pub mod prices;
 pub mod resource;
 pub mod scheduler;
 pub(crate) mod sleep;

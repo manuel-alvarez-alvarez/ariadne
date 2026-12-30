@@ -107,6 +107,13 @@ The daemon's integration tests are one test binary, `it`: every file under
 declares, and a new file runs only once it is declared there. Keep one binary
 to avoid rebuilding `common` and relinking the daemon for every file.
 
+A test starts an `ariadned` daemon through `tests/it/common/daemon.rs`:
+`Daemon::spawn`, or `daemon::command` for a command of its own. Both set
+`ARIADNE_PRICE_FETCH=off`. Only the test of the price fetch uses
+`Daemon::spawn_fetching`, with a proxy of its own, so no request leaves the
+machine ([spec 045](../specs/045-model-prices.md), rule 15). A `relay` or
+`--help` run starts no daemon and needs neither.
+
 A daemon test does not wait on a clock. Wait for the thing itself:
 
 - For something that must happen, poll with `eventually(TIMEOUT, …)`. It

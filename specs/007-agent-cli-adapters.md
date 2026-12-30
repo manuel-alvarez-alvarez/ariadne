@@ -1,7 +1,7 @@
 ---
 id: agent-cli-adapters
 status: current
-updated: 2026-12-28
+updated: 2026-12-30
 areas: [daemon, core]
 commits: [ed1c40d3, 03fbf02d, 090c5158, e94647fd, a69b953f, 03f9c8b7]
 tests:
@@ -69,7 +69,8 @@ skill says (017).
    (`agentInfo.version`). A daemon start opens a session only on an agent
    whose command and version have no kept catalog, or whose catalog lacks a
    default model. The store keeps the repaired catalog. An agent that reports
-   no version is read on every start.
+   no version is read on every start. So is a kept catalog that no longer
+   reads, such as one without the option names that 045 needs.
 
    Startup downloads nothing. It takes the stored index only when its fetch
    time is after the shipped snapshot's date at midnight UTC. Otherwise,
