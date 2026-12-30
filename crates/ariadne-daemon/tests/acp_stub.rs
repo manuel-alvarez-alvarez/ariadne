@@ -727,6 +727,15 @@ impl StubState {
             "session/set_config_option" => {
                 let params = &request["params"];
                 let value = params.get("value").cloned().unwrap_or(Value::Null);
+                if let Some(hold) = self.script.get("hold_config_value")
+                    && hold["value"] == value
+                    && let Some(held) = hold["wait_for"].as_str()
+                {
+                    let _ = File::create(format!("{held}.reached"));
+                    while !Path::new(held).exists() {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
                 if self
                     .script
                     .get("reject_config_value")

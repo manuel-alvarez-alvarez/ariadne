@@ -1071,6 +1071,9 @@ impl Launcher {
         reason: &str,
     ) -> Result<AgentSession> {
         let old = self.store.get_session(session_id).await?;
+        // Held until the successor is up, so no scheduler pass finds the
+        // seat empty in between and starts an agent of its own there.
+        let _seats = self.acp.hold_seats(&old).await;
         anyhow::ensure!(
             self.cfg.portable.allows_session(&old),
             "worker maintenance blocks new work"

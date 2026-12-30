@@ -330,6 +330,12 @@ async fn a_queued_message_outlives_its_terminal_and_shows_on_the_next() {
         })
         .await;
 
+    // The daemon shows the message as sent when it hands it over, a moment
+    // before the agent has read it.
+    eventually(TIMEOUT, "the agent to read the message", async || {
+        stub.prompts_for(&session.id).len() > 1
+    })
+    .await;
     let prompts = stub.prompts_for(&session.id);
     assert_eq!(prompts.len(), 2, "{prompts:?}");
     assert_eq!(prompts[1], "and then this");

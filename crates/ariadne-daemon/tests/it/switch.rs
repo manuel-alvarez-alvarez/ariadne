@@ -17,10 +17,13 @@ use serde_json::json;
 use ariadne_api::sessions::SessionDto;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_daemon::agents::prompts;
-use ariadne_store::{AgentPin, AgentSession, NewAgentEvent};
+use ariadne_daemon::scheduler::QUIET_RELAUNCH_SECS;
+use ariadne_store::{AgentPin, AgentSession, NewAgentEvent, SessionFilter};
 
 use common::acp::{pid_is_alive, registry_home, script, stub_acp_agent};
-use common::{Cast, Harness, TIMEOUT, as_session, eventually, harness, post_json, put_json};
+use common::{
+    Cast, Harness, TIMEOUT, as_session, eventually, eventually_some, harness, post_json, put_json,
+};
 
 /// The line every handoff opens with.
 const HANDOFF: &str = "This is the history of the session you continue.";
@@ -89,6 +92,107 @@ async fn briefed_develop(h: &Harness, cast: &Cast) -> (AgentSession, String) {
         .send_prompt(&session.id, briefing.clone())
         .unwrap();
     (session, briefing)
+}
+
+/// A pass that runs while a switch is under way finds the old agent gone and
+/// the new one not up yet. The seat is not empty then: the pass starts no
+/// agent of its own beside the successor.
+#[tokio::test]
+async fn a_pass_during_a_switch_starts_no_second_agent_on_the_seat() {
+    let h = harness().second_agent().scheduler().await;
+    let cast = in_progress(&h).await;
+    h.notify(&cast.task.id);
+    let mut found = None;
+    eventually(TIMEOUT, "the agent to end its first turn", async || {
+        found = task_sessions(&h, &cast).await.pop();
+        found
+            .as_ref()
+            .is_some_and(|session| session.status() == SessionStatus::Idle)
+    })
+    .await;
+    let old = found.unwrap();
+
+    let passes = async {
+        loop {
+            h.notify(&cast.task.id);
+            h.flush_scheduler().await;
+        }
+    };
+    let new = tokio::select! {
+        new = switch(&h, &old, TO) => new,
+        () = passes => unreachable!("the passes go on until the switch ends"),
+    };
+    h.flush_scheduler().await;
+
+    let ids: Vec<_> = task_sessions(&h, &cast)
+        .await
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    assert_eq!(ids, [old.id.clone(), new.id]);
+    assert_eq!(h.agent.launches_for(&old.id).len(), 1, "no second launch");
+}
+
+/// The same for the goal's seat: an orchestrator in planning that went silent
+/// is due a relaunch, and none comes while a switch of it is under way.
+#[tokio::test]
+async fn a_pass_during_a_switch_relaunches_no_silent_orchestrator() {
+    let h = harness().scheduler().await;
+    let release = h.at("release-pin");
+    let mut held = script();
+    held["hold_config_value"] = json!({"value": "b", "wait_for": release.display().to_string()});
+    h.agent.reprogram(held);
+    h.git_repo("repo");
+    let goal = h.planning_goal().await;
+    h.notify_goal(&goal.id);
+    let sessions = async || {
+        h.store
+            .list_sessions(SessionFilter {
+                goal_id: Some(goal.id.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+    };
+    let old = eventually_some(TIMEOUT, "the orchestrator to be idle", || async {
+        let session = sessions().await.pop()?;
+        (session.status() == SessionStatus::Idle).then_some(session)
+    })
+    .await;
+
+    // The agent holds its answer to the new model, so the switch is under way
+    // for the whole pass.
+    let pass = async {
+        let reached = h.at("release-pin.reached");
+        eventually(TIMEOUT, "the switch to reach the agent", async || {
+            reached.exists()
+        })
+        .await;
+        h.launched_ago(&old, QUIET_RELAUNCH_SECS + 60).await;
+        h.notify_goal(&goal.id);
+        h.flush_scheduler().await;
+        let launches = h.agent.launches_for(&old.id).len();
+        std::fs::write(&release, "").unwrap();
+        launches
+    };
+    let (new, launches) = tokio::join!(switch(&h, &old, SAME_TO), pass);
+
+    assert_eq!(launches, 1, "no relaunch");
+    assert_eq!(new.id, old.id);
+    assert_eq!(new.model, SAME_TO);
+    let ids: Vec<_> = sessions().await.into_iter().map(|s| s.id).collect();
+    assert_eq!(ids, [old.id]);
+}
+
+/// Every session of the task of `cast`, oldest first.
+async fn task_sessions(h: &Harness, cast: &Cast) -> Vec<AgentSession> {
+    h.store
+        .list_sessions(SessionFilter {
+            task_id: Some(cast.task.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

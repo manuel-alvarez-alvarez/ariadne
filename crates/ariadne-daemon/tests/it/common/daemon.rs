@@ -2,6 +2,7 @@
 //! does: its signals, its listeners and the files it leaves in its home.
 
 use std::ffi::OsStr;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 /// Turns off the daemon's daily fetch of the model prices (045).
@@ -32,6 +33,8 @@ while child.poll() is None:
 /// A running `ariadned`. Dropping it kills it, the wrapper with it.
 pub(crate) struct Daemon {
     wrapper: std::process::Child,
+    /// All that it wrote, for the report of a test that fails.
+    output: std::fs::File,
     pub(crate) pid_file: PathBuf,
 }
 
@@ -51,6 +54,7 @@ impl Daemon {
     }
 
     fn start(mut python: std::process::Command, home: &Path, env: &[(&str, &str)]) -> Self {
+        let output = tempfile::tempfile().unwrap();
         Self {
             wrapper: python
                 .args(["-c", WRAPPER, env!("CARGO_BIN_EXE_ariadned"), "--home"])
@@ -61,10 +65,11 @@ impl Daemon {
                 // path through the home configuration.
                 .env("PATH", "/usr/bin:/bin")
                 .envs(env.iter().copied())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+                .stdout(output.try_clone().unwrap())
+                .stderr(output.try_clone().unwrap())
                 .spawn()
                 .unwrap(),
+            output,
             pid_file: ariadne_client::endpoint::pid_file(home),
         }
     }
@@ -91,5 +96,12 @@ impl Drop for Daemon {
         self.signal("-KILL");
         let _ = self.wrapper.kill();
         let _ = self.wrapper.wait();
+        // A daemon that never answered says why nowhere else.
+        if std::thread::panicking() {
+            let mut output = String::new();
+            let _ = self.output.rewind();
+            let _ = self.output.read_to_string(&mut output);
+            eprintln!("ariadned wrote:\n{output}");
+        }
     }
 }
