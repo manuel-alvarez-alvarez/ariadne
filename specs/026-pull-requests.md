@@ -391,7 +391,7 @@ The Ariadne work cell shows one link while its session exists, and nothing witho
 - Task, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Task link.
 - Review, while `review_session_id` names a review session.
 - Babysit, while `babysit_session_id` names a keeper session.
-When rows name their host (015 rule 74), each session link has its host's icon, and its hint and accessible name give the host. A row of the cell then has one link for each host with a session. The Ariadne row shows the worst result among the hosts, in this order: findings, in progress, unknown, approved, none. A host that holds another commit gives no result.
+When rows name their host (015 rule 74), each session link has its host's icon, and its hint and accessible name give the host. A row of the cell then has one link for each host with a session. The Ariadne row shows the worst result among the hosts, in this order: findings, in progress, incomplete, unknown, approved, none. A host that holds another commit gives no result.
 Updated shows the update age, right-aligned.
 The actions are in the shared row menu (015 rule 138), named "Actions for #N" followed by the title. It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title over a line of facts, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
