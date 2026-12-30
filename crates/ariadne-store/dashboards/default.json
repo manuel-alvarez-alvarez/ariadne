@@ -552,9 +552,10 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "finished",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -565,9 +566,10 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"cancelled\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"cancelled\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "cancelled",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -578,9 +580,10 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"failed\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "query": "sum(xincrease(ariadne_tasks_ended_total{status=\"failed\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "failed",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -626,9 +629,10 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (model) (increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "query": "sum by (model) (xincrease(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "{{model}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }
@@ -674,9 +678,10 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum by (model) (increase(ariadne_tokens_total{kind=~\"input|output\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
+                    "query": "sum by (model) (xincrease(ariadne_tokens_total{kind=~\"input|output\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$bucket]))",
                     "seriesNameFormat": "{{model}}",
-                    "minStep": "$bucket"
+                    "minStep": "$bucket",
+                    "calendarPeriods": true
                   }
                 }
               }

@@ -472,6 +472,7 @@ async fn series_data_answers_the_points_and_rollups_of_the_named_series() {
         .json(post_json(SERIES_DATA, request), StatusCode::OK)
         .await;
     let hour = (T - 7200) * 1000;
+    // The quarter rows go too, for `xincrease`.
     assert_eq!(
         body,
         json!({"series": [{
@@ -487,6 +488,10 @@ async fn series_data_answers_the_points_and_rollups_of_the_named_series() {
                 "first": 1.5, "last": 4.0, "rise": 2.5,
             }],
             "money": true,
+            "quartered": [{
+                "start": hour, "width": 900_000, "min": 1.5, "max": 4.0, "sum": 5.5,
+                "count": 2.0, "first": 1.5, "last": 4.0, "rise": 2.5,
+            }],
         }]})
     );
 
@@ -727,6 +732,26 @@ async fn an_infinite_sample_or_rollup_of_a_host_reaches_the_query() {
             (r#"{"__name__":"up_total"}"#, "+Inf"),
         ])
     );
+}
+
+#[tokio::test]
+async fn xincrease_on_all_reads_the_quarter_rows_of_another_host() {
+    let (local, far, _dir) = pair().await;
+    // $1 and then $2 more, both before a quarter past the hour.
+    let points = [(-7200, 0.0), (-7100, 1.0), (-7000, 3.0)];
+    write(&far, "ariadne.cost", "USD", json!({}), &points).await;
+    far.telemetry_store
+        .enforce_retention(&at(-3600), &at(-3600), &at(-86_400), &at(-86_400))
+        .await
+        .unwrap();
+    // The window ends at half past that hour, where its hourly row says nothing.
+    let time = (T - 5400).to_string();
+    let params = [
+        ("query", "sum(xincrease(ariadne_cost_total[30m]))"),
+        ("time", time.as_str()),
+    ];
+    let body = data(&local, &query_uri("all", "api/v1/query", &params)).await;
+    assert_eq!(samples(&body), pairs(&[("{}", "3")]), "{body}");
 }
 
 #[tokio::test]

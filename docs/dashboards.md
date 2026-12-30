@@ -36,6 +36,23 @@ spend**, Agent launches and API requests. Scheduler pass, Daemon memory and
 Database size show each host's daemon separately, with the host name. The log
 table shows the records of every host.
 
+In **Activity and spend**, each bar covers one local calendar period: a day
+from midnight, six hours from 00:00, 06:00, 12:00 or 18:00, or one hour. The
+axis and the tooltip give the start of the period. The last bar is not
+complete: it holds what the current period has so far. The first bar covers its
+whole period, also where the selected range starts inside it.
+
+On a day when the clock changes, a bar is one hour shorter or longer. The
+periods follow the time zone of your computer, not the time zone selector of
+the dashboard.
+
+A bar shows what its counter rose in the period, with no estimate. It can miss
+the first tokens or ended task of a new model, or after a daemon restart. In a
+time zone with a half-hour or quarter-hour offset, usage from before this
+version can show in the next bar. This applies only after its raw metric
+retention ends. A host with an older daemon shows no bars when you select it
+alone.
+
 **Cost** is the total in USD that the usage added in the selected range. See
 [Where the cost shows](configuration.md#where-the-cost-shows).
 

@@ -155,6 +155,9 @@ by diagnostic fields, with a nanosecond timestamp.
 - `rate`, `irate`, `increase`, `delta`, `idelta`. For a counter in USD, such as
   `ariadne_cost_total`, `rate` and `increase` give the exact charges, with no
   extrapolation.
+- `xincrease`, which Prometheus does not have. It gives what a counter rose in
+  the window, with no extrapolation. It needs a value from before the window,
+  or two values in it.
 - `sum`, `avg`, `min`, `max`, `count`, `topk`, `bottomk` and `quantile`,
   with `by` or `without`.
 - `avg_over_time`, `sum_over_time`, `min_over_time`, `max_over_time`,
@@ -179,6 +182,10 @@ charged, also over a restart of the daemon. `increase` counts that charge at
 the end of the hour. A sample can arrive late, after the raw samples of its
 hour are gone. That hour then gives only the change from its first value to its
 last.
+
+A counter also keeps a total for each quarter of an hour, for as long as the
+hourly rollup. Only `xincrease` reads it, so a window from one quarter of an
+hour to another stays exact.
 
 ### The supported LogQL
 

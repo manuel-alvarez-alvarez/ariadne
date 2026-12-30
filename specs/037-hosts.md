@@ -32,6 +32,7 @@ tests:
   - crates/ariadne-daemon/tests/it/host_reconnect.rs
   - crates/ariadne-daemon/tests/it/learned_permissions.rs
   - crates/ariadne-daemon/tests/it/host_queries.rs
+  - crates/ariadne-daemon/src/http/query/promql.rs
   - crates/ariadne-daemon/tests/it/far_tasks.rs
   - crates/ariadne-cli/tests/hosts.rs
   - crates/ariadne-cli/src/commands/events.rs
@@ -214,7 +215,11 @@ picker, the Hosts screen and one stream per host — is spec
       `{"series": [{"labels", "points": [[ms, value]], "rollups", "money"}]}`:
       each series that a selector names, with its raw samples and the rollups
       of the hours with none (034, rule 13). `money` marks a counter in USD
-      (034, rule 11). A value is a JSON number that reads back as the same
+      (034, rule 11). A counter with quarter rows (033, rule 4b) also has
+      `quartered`: the rows `xincrease` reads in place of `rollups`, each
+      quarter with its `width` in ms. A rollup with no `width` is an hour. A
+      daemon with no quarter rows sends no `quartered`, so `xincrease` reads
+      its hours (034, rule 11a). A value is a JSON number that reads back as the same
       `f64`; an infinity or `NaN` is the string `"+Inf"`, `"-Inf"` or
       `"NaN"`. A bad selector answers `400`, and so does a selector with a
       bound before the year 0 or after the year 9999. The OpenAPI document does not carry this
@@ -1820,7 +1825,13 @@ picker, the Hosts screen and one stream per host — is spec
   infinite values
   (`::an_infinite_sample_or_rollup_of_a_host_reaches_the_query`), exact ones
   (`::a_host_sends_each_value_exactly_as_it_stores_it`) and its bounds
-  (`::all_reads_the_samples_before_the_epoch_and_no_later_one`). A step past
+  (`::all_reads_the_samples_before_the_epoch_and_no_later_one`), the quarter
+  rows of a host
+  (`::xincrease_on_all_reads_the_quarter_rows_of_another_host`) and a series
+  from a daemon with none
+  (`promql.rs::tests::a_series_from_a_daemon_with_no_quarter_rows_still_reads`). A series
+  with no quarter rows sends no `quartered`
+  (`promql.rs::tests::a_series_with_no_quarter_rows_sends_no_quartered`). A step past
   the end ends the range
   (`::all_ends_a_range_whose_step_is_longer_than_time_itself`).
 - Rule 20 (`tests/hosts.rs::query_host_all_reads_the_merged_answer_and_prints_a_host_column`,

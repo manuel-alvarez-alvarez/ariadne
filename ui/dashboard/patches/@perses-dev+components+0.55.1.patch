@@ -2,7 +2,7 @@ diff --git a/node_modules/@perses-dev/components/dist/model/units.js b/node_modu
 index 417c780..3e0cb54 100644
 --- a/node_modules/@perses-dev/components/dist/model/units.js
 +++ b/node_modules/@perses-dev/components/dist/model/units.js
-@@ -49,6 +49,9 @@ export const UNIT_CONFIG = {
+@@ -49,6 +49,9 @@
      ...DATE_UNIT_CONFIG
  };
  export function formatValue(value, formatOptions) {
@@ -12,3 +12,21 @@ index 417c780..3e0cb54 100644
      if (!formatOptions) {
          return value.toString();
      }
+diff --git a/node_modules/@perses-dev/components/dist/utils/time-series-data.js b/node_modules/@perses-dev/components/dist/utils/time-series-data.js
+index bc39b17..812a34f 100644
+--- a/node_modules/@perses-dev/components/dist/utils/time-series-data.js
++++ b/node_modules/@perses-dev/components/dist/utils/time-series-data.js
+@@ -17,6 +17,13 @@
+  * processes the time series values, filling in any timestamps that are missing
+  * from the time series data with `null` values.
+  */ export function getTimeSeriesValues(series, timeScale) {
++    // A calendar series has a value for each of its bars, and their times are
++    // not all a whole step apart, as around a clock change.
++    if (series.calendarPeriods) {
++        return Object.assign(series.values.slice(), {
++            calendarPeriods: true
++        });
++    }
+     let timestamp = timeScale.startMs;
+     const values = series.values;
+     const processedValues = [];

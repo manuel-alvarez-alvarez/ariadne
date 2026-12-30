@@ -11,6 +11,10 @@ tests:
   - ui/dashboard/src/shipped-dashboard.test.ts
   - ui/dashboard/src/theme.test.ts
   - ui/dashboard/src/page.test.tsx
+  - ui/dashboard/src/plugins.test.ts
+  - ui/dashboard/src/calendar-periods.test.ts
+  - ui/dashboard/src/time-series-values.test.ts
+  - ui/dashboard/src/bar-tooltip.test.tsx
 ---
 
 # Dashboards
@@ -45,7 +49,8 @@ message protocol are spec 015's.
    label. They are spliced in with `regexliteral` escaping, so a model id
    such as `claude-acp:opus[1m]` matches itself only. Its `bucket` variable
    (hour, 6 hours, day) is the width of each bar over time, set as both the
-   window and the query's minimum step.
+   window and the query's minimum step; rule 17 says where the bars of the
+   Activity and spend panels start.
 9. A total over the selected range reads `[$__range] @ end()`, so every step
    of the range query shows the whole range and a series with nothing in
    it drops out instead of showing a count from before the range.
@@ -98,6 +103,28 @@ message protocol are spec 015's.
     series names hold no host. Scheduler pass, Daemon memory and Database size
     give series for each host, and their series names hold `{{host}}`.
     Warnings and errors reads the logs of every host.
+17. The three panels per `$bucket` by status and by model draw one bar for
+    each local calendar period: a day from local midnight, six hours from
+    00:00, 06:00, 12:00 or 18:00, or one local hour. Their queries carry
+    `calendarPeriods`, and the renderer asks the daemon one window
+    `(start, end]` for each period, evaluated at its end. A width shorter than
+    a quarter hour gets the plain range query, with no calendar bars.
+    a. The bars run from the period that holds the start of the range to the
+       period that holds its end. Each bar counts its whole period, also
+       where the range starts or ends inside it.
+    b. The period that is not complete has a bar too, the last one. It counts
+       from the start of the period to now.
+    c. The time of a bar, on the axis and in its tooltip, is the start of its
+       period. The tooltip of a stacked bar gives that date and time.
+    d. When the clock changes, a day or six hours is one bar of its real
+       length, and an hour that the clock shows two times is two bars. Each
+       charge counts in one bar, one time.
+    e. The periods follow the time zone of the machine that shows the
+       dashboard. These panels read `xincrease` (034 rule 11a): what a counter
+       rose between its values, with nothing extrapolated. So a period that is
+       not complete holds what was counted in it. Past the raw retention, it
+       reads quarter-hour rows (033 rule 4b). Each zone offset is a whole
+       number of quarter hours, so each charge stays in its period.
 
 ## Acceptance criteria
 
@@ -164,9 +191,51 @@ message protocol are spec 015's.
     proves that both keep the charges of an hour past the raw retention, and
     `::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`
     that consecutive hours each keep their own.
-
 13. `host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`
     proves rule 16 on two hosts and on one host.
+14. `calendar-periods.test.ts` proves rule 17 through the Prometheus query
+    plugin: `::are one for each local day, the last with today so far, in %s`,
+    `::start at 00:00, 06:00, 12:00 and 18:00 for six hours, in %s` and
+    `::start at each local hour for one hour, in %s`, in zones east and west
+    of UTC and with offsets that are not full hours. `::show today when the
+    first charge is today, on a range of seven days` proves 17b and the axis
+    that holds that bar, `::are whole periods on a range that ended before
+    now` 17a, and `::lose and repeat no charge in %s around %s` with `::give
+    the hour the clock shows two times a bar each time` 17d. `::are the plain
+    query's own for bars shorter than a quarter hour` proves that such a width
+    gets no calendar bars, and `::are the plain query's own without the
+    calendar mark` keeps every other query as it was.
+15. `time-series-values.test.ts::keeps the time of each calendar bar around a
+    day of %i hours` and `bar-tooltip.test.tsx::gives the date and time of the
+    bar, its series and its value, in %s` prove 17c, on the series that
+    `calendar-periods.test.ts::mark their series, so that the chart keeps the
+    time of each one` marks. `::puts a sample of each other series on the
+    grid, as Perses does` and `::leaves the tooltip of a bar chart that asks
+    for no calendar periods to Perses` keep every other chart as it was.
+16. `shipped-dashboard.test.ts::draws a bar for each calendar period in the
+    three charts over time alone` and `plugins.test.ts::runs a Prometheus
+    query marked for calendar periods over local days` prove that rule 17
+    reaches those panels alone.
+17. `dashboards.rs::the_bars_give_what_their_counter_rose_and_extrapolate_nothing`
+    proves 17e's count of a period, and
+    `::the_bars_keep_each_charge_in_its_period_past_the_raw_retention` that of
+    a rolled-up hour, also where two periods meet inside it.
+
+## Known gap
+
+- The time zone selector of the dashboard's toolbar changes the labels of the
+  bars, not their periods.
+- Usage whose raw samples expired before the store kept quarter rows counts
+  at the end of its UTC hour. So does usage with a sample that arrived after
+  its hour expired. In a zone whose offset is not a full hour, a bar there can
+  hold usage of the period before.
+- A bar of tokens or ended tasks can miss a count: the first of a new series,
+  and the first after a daemon restart that is not lower than the value
+  before. Only a cost starts from a written zero (033 rule 3g).
+- A host whose daemon does not know `xincrease` refuses the queries of these
+  three panels when it is named alone. With `all`, this daemon evaluates
+  them, and that host's expired usage counts at the end of its UTC hour (037,
+  rule 18).
 
 ## Sources
 
