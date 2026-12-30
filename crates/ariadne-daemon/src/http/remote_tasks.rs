@@ -30,6 +30,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             "goal-less-tasks-v1".into(),
             ariadne_api::tasks::LINK_STREAM.into(),
             ariadne_api::tasks::TASK_MOVES.into(),
+            ariadne_api::tasks::TASK_TITLES.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],
@@ -95,6 +96,20 @@ pub(super) async fn create(
     {
         return Err(ApiError::bad_request(
             "provide task identity, source identity, title, and workflow columns",
+        ));
+    }
+    if req
+        .title_source
+        .as_deref()
+        .is_some_and(|origin| source.is_some() || !matches!(origin, "daemon" | "agent"))
+    {
+        return Err(ApiError::bad_request(
+            "invalid title source for the remote task",
+        ));
+    }
+    if req.title_session_id.is_some() && (req.title_source.is_none() || req.moved.is_none()) {
+        return Err(ApiError::bad_request(
+            "only moved tasks with a title source carry a naming session",
         ));
     }
     if source_daemon == state.store.daemon_id().await? {
@@ -172,6 +187,8 @@ pub(super) async fn create(
             id,
             repo_id: req.repo_id,
             title: req.title.clone(),
+            title_source: req.title_source,
+            title_session_id: req.title_session_id,
             description: req.description.clone(),
             source_daemon_id: source_daemon,
             source_goal_id: source

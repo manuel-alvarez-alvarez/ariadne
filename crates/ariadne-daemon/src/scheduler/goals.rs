@@ -660,6 +660,8 @@ mod tests {
 
     fn task(title: &str, status: &str, stalled: bool) -> Task {
         Task {
+            title_source: None,
+            title_session_id: None,
             step: None,
             id: format!("01{title}"),
             goal_id: Some("01goal".into()),

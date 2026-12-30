@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
   - crates/ariadne-daemon/tests/it/task_browse.rs
   - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
@@ -693,7 +694,31 @@ Each route reads a head commit against a base.
    The quoted form is between `"` marks. It escapes `"`, `\` and each byte outside printable ASCII.
    `path` and `from_path` use this form. A `path` query takes it, and rule 5 checks the unquoted path.
 
+## Titles
+
+1. `POST /v1/goals` and `POST /v1/tasks` take an optional `title`. The
+   response always has `title`. The rules for a missing title are in
+   [001](001-goal-and-task-lifecycle.md). `title_source` is absent for a
+   supplied title. It is `daemon` for the provisional title and `agent`
+   after its replacement.
+2. `PUT /v1/goals/{id}/title` and `PUT /v1/tasks/{id}/title` take
+   `{ "title": string }` and return `GoalDto` or `TaskDto`. Only the
+   goal's live orchestrator or the standalone task's live agent on its
+   execution daemon may call its route. A different caller or a task in
+   a goal gets 403. A title that was supplied or already replaced gets
+   409. A blank replacement title gets 400.
+3. A replacement publishes the existing `goal_updated` or `task_updated`
+   event with the new title.
+
 ## Acceptance criteria
+
+- `titles.rs::omitted_and_blank_titles_use_description_text` proves title
+  omission and validation. `titles.rs::only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once`
+  proves the owner check, refused replacements, and the goal event.
+  `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`
+  proves the worker route and its events.
+  `titles.rs::openapi_exposes_optional_create_titles_and_the_agent_title_routes`
+  proves the request and response contract.
 
 - The tree lists each file at the head and each deleted file, against the merge base
   (`task_browse.rs::the_tree_lists_each_file_at_the_head_and_each_file_deleted_since_the_base`,

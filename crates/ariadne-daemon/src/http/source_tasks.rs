@@ -27,9 +27,15 @@ pub(super) async fn create(
         depends_on: dependencies,
         ..
     } = request;
+    let (title, title_source) = if goal.is_none() {
+        ariadne_store::creation_title(&title, &description)?
+    } else {
+        (&*title, None)
+    };
     let mut connection = Connection::new(state, host);
     let client = super::tasks::far_client(state, host)?;
     let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
+    check_title_support(host, &protocol, title_source)?;
     let local = state
         .store
         .list_repositories()
@@ -49,7 +55,9 @@ pub(super) async fn create(
     let source_id = state.store.daemon_id().await?;
     let request = CreateRemoteTaskRequest {
         repo_id: worker_repo.clone(),
-        title: title.clone(),
+        title: title.into(),
+        title_source: title_source.map(str::to_owned),
+        title_session_id: None,
         description: description.clone(),
         agents,
         source_daemon_id: goal.is_none().then_some(source_id.clone()),
@@ -64,7 +72,7 @@ pub(super) async fn create(
     };
     let id = new_id();
     let timestamp = chrono::Utc::now().to_rfc3339();
-    let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"description":description,
+    let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,
         "workflow": (!request.workflow.name.is_empty()).then_some(&request.workflow.name), "steps": request.workflow.steps,
         "status":"pending","step":null,"branch":"","agents":[],"depends_on":dependencies,
         "worktree_path":null,"stalled":false,"merge_commit":null,"pr_url":null,"reason":null,
@@ -187,6 +195,26 @@ pub(super) async fn worker_protocol(
         )));
     }
     Ok(protocol)
+}
+
+/// Provisional title provenance must reach the execution owner.
+pub(super) fn check_title_support(
+    host: &str,
+    protocol: &ariadne_api::tasks::RemoteTaskProtocol,
+    title_source: Option<&str>,
+) -> ApiResult<()> {
+    if title_source.is_some()
+        && !protocol
+            .capabilities
+            .iter()
+            .any(|c| c == ariadne_api::tasks::TASK_TITLES)
+    {
+        return Err(ApiError::conflict(format!(
+            "upgrade Ariadne on host {host}: {} is required",
+            ariadne_api::tasks::TASK_TITLES
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) async fn project(store: &Store, task: &Task) -> Result<TaskDto, StoreError> {
@@ -321,6 +349,7 @@ async fn route(
     if suffix == "messages"
         || suffix == "posts"
         || suffix == "move"
+        || suffix == "title"
         || suffix.is_empty() && request.method() == axum::http::Method::GET
     {
         return Ok(next.run(request).await);

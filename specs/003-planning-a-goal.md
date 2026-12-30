@@ -5,6 +5,7 @@ updated: 2026-12-11
 areas: [prompts, daemon, mcp]
 commits: [d421e30b, fdd0c5b6, 09955c22, 305ad2fb, 7bcb30a0, 31bb7611, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-store/src/defaults.rs
   - crates/ariadne-store/src/skill_tests/operate.rs
   - crates/ariadne-daemon/src/agents/prompts.rs
@@ -43,6 +44,8 @@ Out: the columns and their gates (030), the model catalog the sizing reads
    goal is created, or taken from the default of its first repository (030);
    the orchestrator reads it off the briefing and does not ask for it. No
    numbers: how many tasks the goal takes is what the conversation settles.
+   If the daemon named the goal, the first orchestrator turn includes the title
+   instruction from 006.
 2. The orchestrator never writes code. Its whole output is the plan.
 3. It asks the user about every unclear point, until nothing about the goal is
    open, with the question tool of its own client (013): the title, the
@@ -229,6 +232,9 @@ Out: the columns and their gates (030), the model catalog the sizing reads
       and review columns.
 
 ## Acceptance criteria
+
+- The first orchestrator is asked to name a provisionally titled goal
+  (`titles.rs::only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once`).
 
 - Rule 19: the skill names no Ariadne word
   (`skill_tests/operate.rs::the_orchestration_skill_names_no_ariadne_word`),

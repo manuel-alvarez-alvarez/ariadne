@@ -1702,6 +1702,51 @@
         }
       }
     },
+    "/v1/goals/{id}/title": {
+      "put": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Set a provisional goal's title as its own orchestrator.",
+        "operationId": "set_title",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTitleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/health": {
       "get": {
         "tags": [
@@ -7502,6 +7547,51 @@
         }
       }
     },
+    "/v1/tasks/{id}/title": {
+      "put": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Set a provisional standalone task's title as its own agent.",
+        "operationId": "set_title",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTitleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/tasks/{id}/transitions": {
       "get": {
         "tags": [
@@ -9813,7 +9903,6 @@
       "CreateGoalRequest": {
         "type": "object",
         "required": [
-          "title",
           "repository_ids",
           "model"
         ],
@@ -9859,7 +9948,11 @@
             "description": "Ids of registered repositories (`POST /v1/repositories`); at least one."
           },
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit or leave blank to start with a title from the description."
           },
           "workflow": {
             "type": [
@@ -9956,6 +10049,19 @@
           "title": {
             "type": "string"
           },
+          "title_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first agent session of a provisionally titled standalone task."
+          },
+          "title_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workflow": {
             "$ref": "#/components/schemas/TaskWorkflowContext"
           }
@@ -10047,7 +10153,6 @@
         "type": "object",
         "description": "Create user-owned local work with its own saved columns.",
         "required": [
-          "title",
           "repo_id",
           "agents"
         ],
@@ -10072,7 +10177,11 @@
             "type": "string"
           },
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit or leave blank to start with a title from the description."
           },
           "workflow": {
             "type": [
@@ -11940,6 +12049,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "title_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the title came from when the user omitted it."
           },
           "updated_at": {
             "type": "string"
@@ -15972,6 +16088,19 @@
         },
         "additionalProperties": false
       },
+      "SetTitleRequest": {
+        "type": "object",
+        "description": "Replace a provisional title with the owning agent's title.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "SetTunnelRequest": {
         "type": "object",
         "description": "`PUT /v1/forge/tunnel`: turn the tunnel on or off.",
@@ -17151,6 +17280,20 @@
           },
           "title": {
             "type": "string"
+          },
+          "title_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first agent session of a provisionally titled standalone task."
+          },
+          "title_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the title came from when the user omitted it."
           },
           "updated_at": {
             "type": "string"
