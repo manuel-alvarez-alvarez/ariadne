@@ -896,6 +896,64 @@ async fn a_resumed_antigravity_session_skips_a_late_earlier_prompt_of_the_same_s
     assert_eq!(w.usage(&session).await.input_tokens, 1200);
 }
 
+/// The first turn's prompt never gets a line, so the second turn's line
+/// reads as the first prompt's: its request adds nothing to the ended turn's
+/// figure until the turn's own response does.
+#[tokio::test]
+async fn an_antigravity_prompt_with_no_line_delays_the_tokens_of_the_next_turn() {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, second]) = two_held_turns(gate.path(), [1000, 500]).await;
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    w.prompt(&session);
+    reached(&second).await;
+    append(
+        &antigravity_transcript(&w.h),
+        &[user_input(0), planner_response_of_ten(1, 500)],
+    );
+
+    // The line is read: its 500 tokens take their model's price.
+    eventually(TIMEOUT, "the line's price", || async {
+        close_to(w.usage(&session).await.cost_usd, 5000.0 + 500.0)
+    })
+    .await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1000);
+    std::fs::write(&second, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.input_tokens, 1500);
+    assert_cost(&usage, 5000.0 + 1000.0);
+}
+
+/// The same across a resume: the resumed launch's one line reads as the
+/// earlier launch's, so the launch keeps the figures of its response.
+#[tokio::test]
+async fn a_resumed_antigravity_launch_after_a_prompt_with_no_line_keeps_its_response_figures() {
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([{"updates": [], "usage": antigravity_usage(1000, 0, 0)}]);
+    let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let release = w._dir.path().join("release");
+    let mut turn = held(&release, json!([]));
+    turn["usage"] = antigravity_usage(200, 0, 0);
+    w.resumed(&session, turn).await;
+    reached(&release).await;
+    append(
+        &antigravity_transcript(&w.h),
+        &[user_input(0), planner_response_of_ten(1, 200)],
+    );
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.input_tokens, 1200);
+    assert_cost(&usage, 1200.0);
+}
+
 /// The first launch's one line is written after the second launch began.
 #[tokio::test]
 async fn a_resumed_antigravity_session_counts_only_the_requests_it_adds() {
