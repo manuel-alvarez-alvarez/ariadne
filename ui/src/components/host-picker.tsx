@@ -113,7 +113,8 @@ function useTriggerHosts(hosts: HostView[]): HostView[] {
   const pending = new Set(
     hosts
       // A host the app cannot reach waits for longer than a push: it shows at once.
-      .filter((host) => host.sync.state === "pending" && host.url !== null)
+      // One that keeps a failure does too: it must not read as in sync.
+      .filter((host) => host.sync.state === "pending" && host.url !== null && !hasFailures(host))
       .map((host) => host.name),
   )
   for (const name of since.current.keys()) if (!pending.has(name)) since.current.delete(name)
