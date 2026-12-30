@@ -12,13 +12,13 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   LoaderCircleIcon,
-  type LucideIcon,
   MinusIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
 
 import type { PullRequestDto } from "@/api"
+import type { Mark } from "@/components/fact-pill"
 
 export const CHECKS: Record<string, { label: string; tone: string; dot: string } | undefined> = {
   success: {
@@ -64,12 +64,6 @@ export const ARIADNE_RESULT: Record<string, string | undefined> = {
   findings: "Ariadne: findings",
   incomplete: "Ariadne: incomplete review",
 }
-
-/**
- * One fact of a table row: its word, its shape and its colour. The colour is the
- * tint and the text of a pill, or the text colour of the state icon.
- */
-export type Mark = { label: string; icon: LucideIcon; tone: string }
 
 /**
  * The marks of the table's pills. Each has its own shape. A turning ring is work

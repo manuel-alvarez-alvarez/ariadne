@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -387,7 +387,7 @@ The Request column shows the state icon, then the title. The title is plain text
 - Forge, the forge approval: a green check for Approved, a red cross for Changes requested, an amber clock for Review required, a grey dash for No decision.
 - Ariadne, the Ariadne review of the newest commit (029 rule 19): a green check for `no_changes_required`, a red cross for `findings`, an amber warning triangle for `incomplete`, a blue open ring for a review that is asked with no result, a grey dash for no review.
 An unknown value shows a grey question icon and the word "Unknown".
-The Ariadne work cell shows one link while its session exists, and nothing without one. The link is a pill in the review colour, which no value has, with the icon its kind has in the panel and the sidebar. It opens the session panel:
+The Ariadne work cell shows one link while its session exists, and nothing without one. The link is a pill in the colour of its host (015 rule 150), with the icon its kind has in the panel and the sidebar. It opens the session panel:
 - Task, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Task link.
 - Review, while `review_session_id` names a review session.
 - Babysit, while `babysit_session_id` names a keeper session.
@@ -636,8 +636,9 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::offers no Start babysit on a request of mine a task already keeps`.
 - A row has one headed column for each fact, under one row of headings, and the actions heading for screen readers alone:
   `pull-requests-page.test.tsx::heads the table with one row of headings, none over another`.
-- Each session of a row is a pill in the review colour, and no value has that colour:
-  `pull-requests-page.test.tsx::draws each session as a pill, apart from the colours of the values`.
+- Each session of a row is a pill in the colour of its host, and no value has that colour:
+  `pull-requests-page.test.tsx::draws each session as a pill, apart from the colours of the values`,
+  `ui/src/features/pull-requests/hosts.test.tsx::draws each work pill in the colour of the host of its session`.
 - One icon before the title shows the state, open in the text colour and draft muted:
   `pull-requests-page.test.tsx::shows the state of a request as one icon before its title`.
 - The number links to the forge and opens nothing else. The number and the author stand under the title, with no branch and no unanswered count, and a click on the title opens the panel:

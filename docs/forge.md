@@ -434,7 +434,8 @@ with the error, or "Tunnel off". The repositories table's Forge column
 shows a webhook pill for each enabled repository: `smee` while the tunnel is
 switched on, `polling` while it is off. It is green while that works and red
 when it does not; hover it for the hook URL, the error, or how to turn the
-tunnel on. `ariadne repo inspect` prints the same, with the last fetch
+tunnel on. The pill beside it names the forge, and reads `GitHub · off` while
+the integration is disabled. `ariadne repo inspect` prints the same, with the last fetch
 failure as `fetch error`.
 
 Where nothing gives the forge a fixed URL, the tunnel's own state decides
@@ -485,11 +486,11 @@ all three:
 | Grey, dash | No checks | No decision | No review |
 | Grey, question mark | Unknown | Unknown | Unknown |
 
-**Ariadne work** links the sessions that work on the request, as purple pills
-in two rows. The first holds **Task**, the session of the task that opened it,
-or **Babysit**, the keeper that babysits it by hand. The second holds
-**Review**, Ariadne's review. A row with no session is empty. Click a pill
-to open the session. With more than one host, a row has one link for each
+**Ariadne work** links the sessions that work on the request, as pills in two
+rows. Each pill has the colour of its host. The first holds **Task**, the
+session of the task that opened it, or **Babysit**, the keeper that babysits
+it by hand. The second holds **Review**, Ariadne's review. A row with no
+session is empty. Click a pill to open the session. With more than one host, a row has one link for each
 host, with the host's icon.
 The row ends in how long ago the request moved. The **…** button at the end
 of a row offers the panel's controls without opening the panel. A click on

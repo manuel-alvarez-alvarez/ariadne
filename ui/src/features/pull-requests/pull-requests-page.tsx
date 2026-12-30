@@ -23,7 +23,7 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them
- * and the worst Ariadne result, and each session link has its host's icon.
+ * and the worst Ariadne result. Each session link has its host's colour and icon.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -42,11 +42,11 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { ErrorState } from "@/components/error-state"
+import { FactPill, type Mark } from "@/components/fact-pill"
 import { HostDot } from "@/components/host-dot"
 import { NearEnd } from "@/components/near-end"
 import { PageHeader } from "@/components/page-header"
 import { pullRequestName } from "@/components/pr-link"
-import { StatusBadge } from "@/components/status-badge"
 import { StatusIcon } from "@/components/status-icon"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -75,15 +75,17 @@ import {
   NO_LINE,
 } from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
+import { useHostAppearance } from "@/hooks/use-host-appearance"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { cn } from "@/lib/format"
+import { HOST_HUE_CLASSES } from "@/lib/host-colors"
 import { paths, sessionPanelFrom } from "@/routes/paths"
 
 import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
-import { ariadneMark, checksMark, type Mark, reviewMark, stateMark } from "./status"
+import { ariadneMark, checksMark, reviewMark, stateMark } from "./status"
 
 /**
  * Whose requests the list holds: every open one of the repositories, the
@@ -415,24 +417,6 @@ function StateIcon({ mark }: { mark: Mark }) {
   )
 }
 
-/** One fact as a pill: the icon and the word of its value. Its name and its hint say the fact too. */
-function FactPill({ fact, mark }: { fact: string; mark: Mark }) {
-  const { icon: Icon, label, tone } = mark
-  const name = `${fact}: ${label}`
-  return (
-    <StatusBadge
-      label={label}
-      icon={<Icon aria-hidden="true" className="size-3 shrink-0" />}
-      tone={tone}
-      ariaLabel={name}
-      hint={name}
-      // The row is the tab stop: its panel says each fact in words.
-      hintTabIndex={-1}
-      className="gap-1"
-    />
-  )
-}
-
 /** The CI cell. In the narrow layout, which has no headings, "CI" stands before the pill. */
 function ChecksCell({ mark }: { mark: Mark }) {
   return (
@@ -442,7 +426,8 @@ function ChecksCell({ mark }: { mark: Mark }) {
         <span aria-hidden="true" className={cn("text-muted-foreground", FOLDED_ONLY)}>
           CI
         </span>
-        <FactPill fact="CI checks" mark={mark} />
+        {/* The row is the tab stop: its panel says each fact in words. */}
+        <FactPill fact="CI checks" mark={mark} hintTabIndex={-1} />
       </span>
     </TableCell>
   )
@@ -465,7 +450,7 @@ function ApprovalCell({ forge, ariadne }: { forge: Mark; ariadne: Mark }) {
             <span aria-hidden="true" className="text-muted-foreground">
               {word}
             </span>
-            <FactPill fact={fact} mark={mark} />
+            <FactPill fact={fact} mark={mark} hintTabIndex={-1} />
           </span>
         ))}
       </span>
@@ -510,9 +495,13 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
   )
 }
 
-/** A session at work, a pill that links to its panel: its icon, its word and its host's icon. */
+/**
+ * A session at work, a pill that links to its panel: its icon, its word and its
+ * host's icon, in the colour of its host. Muted until the hosts answer.
+ */
 function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
   const { word, icon: Icon } = WORK[work.kind]
+  const { hue } = useHostAppearance(work.host)
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
   return (
     <Tooltip>
@@ -522,13 +511,17 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
             to={work.to}
             aria-label={name}
             data-work={work.kind}
-            className="inline-flex h-5 items-center gap-1 rounded-full bg-status-review-soft px-2 text-xs font-medium whitespace-nowrap text-status-review-fg outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+              hue === null ? "bg-muted text-foreground/75" : HOST_HUE_CLASSES[hue].pill,
+            )}
           />
         }
       >
         <Icon aria-hidden="true" className="size-3 shrink-0" />
         {word}
-        {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
+        {/* The pill has the host's colour, so the icon takes the text colour for contrast. */}
+        {showHost ? <HostDot host={work.host} className="size-3 text-current" decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

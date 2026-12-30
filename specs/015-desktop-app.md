@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1944,18 +1944,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/features/unreachable-hosts.test.tsx::shows the reason of an
     unreachable host on the AI tab, with no skeleton`).
 67. The repositories table has a Hosts column. For each named host it shows one
-    host icon, in a row that wraps, with one of three marks: checkout, no
-    checkout or not known. A host whose `sync.last_in_sync_at` is null never
-    synced. Each of its icons has the neutral mark: full colour, with a muted
-    dash icon. The tooltip and accessible name both show `<host>: Not known yet`.
-    For each other host the mark comes from
-    `sync.missing_repositories` alone. A host with a checkout shows at full
-    colour with a check icon. A host without one is dimmed with a muted cross
-    icon. A repository with no forge is always in the host's
-    `missing_repositories`, since a checkout is matched by forge; its mark is
-    the no-checkout one and reads "no forge to match by", not "no checkout".
-    The tooltip and the accessible name of these pills give the host and the
-    reason: checkout, no checkout or no forge to match by. The column does not
+    tinted pill, in a row that wraps: an icon and a word for the state, then the
+    host's icon. The states are Checkout (a check), No checkout (a cross), No
+    forge to match by (a broken link) and Not known yet (a dash). A host whose
+    `sync.last_in_sync_at` is null never synced, so each of its pills is Not
+    known yet. For each other host the state comes from
+    `sync.missing_repositories` alone. A repository with no forge is always in
+    the host's `missing_repositories`, since a checkout is matched by forge; its
+    pill reads No forge to match by, not No checkout. The hint and the
+    accessible name of a pill are `<host>: <state>`. The column does not
     read `sync.state`. It shows no sync state, no pending style and no sync
     error. With only `local` listed the table has no Hosts column, and a
     skeleton shows while the hosts load. The forge tunnel switch is `local`'s
@@ -1963,9 +1960,27 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::marks each repository of a host that never synced as not known yet, with a dash`,
     `::marks a checkout of a host whose sync is pending with no pending style`,
     `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
-    `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
+    `::shows each host state as a tinted pill with its own icon and word`,
     `::has no Hosts column when only local is listed`,
     `::shows a skeleton in the Hosts column while the hosts load`).
+67a. The repositories table keeps the columns Repository, Forge, Setup, Hosts
+    and Description (025 rule 15 holds the cells of the first three). Its facts
+    are the pills of the Forge pull request table (026): a tint, an icon and a
+    word. The accessible name and the hint of each pill state its fact and its
+    value, such as `Permission mode: Learn`. From 60rem of table the columns lie
+    side by side, and a long path, forge name or workflow name is cut short.
+    Below 60rem the table folds as the Forge tables do: it shows no headings,
+    each row stacks its cells in the order of the columns, and a word stands
+    before each pill, or before the pills of the hosts. The description shares
+    its line with the row menu, which ends the row. The folded table does not
+    scroll sideways, down to 33.9rem
+    (`ui/src/features/repositories/repositories-page.test.tsx::lists what the daemon holds, and says so where a description is missing`,
+    `::says the fact and the value of each pill in its hint`,
+    `ui/src/features/repositories/repositories-table.browser.test.tsx::fits the columns side by side in 960 pixels, with the longest values`,
+    `::fits the columns side by side in 1300 pixels, with the longest values`,
+    `::folds each repository row at the narrowest window, in the light theme, with a word before each pill and nothing scrolled or cut`,
+    `::folds each repository row at the narrowest window, in the dark theme, with a word before each pill and nothing scrolled or cut`,
+    `::folds with no Hosts cell when only local is listed`).
 68. The agents screen reads the agents and models of the selected hosts, and
     `local`'s beside them (rule 30). One tab holds one agent id over every
     selected host, with no chip per host. Refresh reprobes every selected host
@@ -3883,8 +3898,10 @@ content blocks that are not text.
       the reason and a Retry, and keeps the row of `local` and the saved
       setups. Rows that mount do not read the hosts again after that failure.
       When a later read fails, it shows the refresh warning of rule 20.
-    - Repositories, Learned permissions and agent models also scroll sideways
-      with their menus pinned. Repository menus offer Edit and Remove. Learned
+    - The Repositories table folds in the same way (rule 67a). Its menus offer
+      Edit and Remove.
+    - Learned permissions and agent models also scroll sideways
+      with their menus pinned. Learned
       permission menus offer Open and Remove. A pointer click, Enter or Space
       on a learned permission row still opens its detail. The model checkboxes
       and bulk controls keep their places (rule 30d–30e).
@@ -4196,8 +4213,10 @@ content blocks that are not text.
       review.
     - Ariadne work has two rows, level with the rows of Approval. The first
       holds the Task link or the Babysit link, and the second the Review link.
-      Each link is a pill in the review colour, with its icon, its word and,
-      under rule 74, its host's icon. A row has one link for each host,
+      Each link is a pill in the colour of its host (rule 82), with its icon,
+      its word and, under rule 74, its host's icon. The host's icon has the
+      colour of the word. A link is muted until the hosts answer. A row has
+      one link for each host,
       and wraps where the links do not fit. A row with no session is empty and
       keeps its height, so a Review link stands beside the Ariadne review.
     - The words and the pills align in each cell and down each column. No
@@ -4425,6 +4444,7 @@ content blocks that are not text.
   `ui/src/features/models/model-table.test.tsx::shows Rank and Available as values and marks the current rank in the submenu`,
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
+  `ui/src/features/repositories/repositories-table.browser.test.tsx::folds each repository row at the narrowest window, in the light theme, with a word before each pill and nothing scrolled or cut`,
   `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale, one inset and one title style`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -5088,8 +5108,8 @@ content blocks that are not text.
   landing-briefing field
   (`ui/src/features/repositories/repository-form-dialog.test.tsx::refuses to register without a workflow picked`).
 - The repositories screen lists what the daemon holds and says so where a
-  description is missing, and shows each repository's default workflow,
-  opening that workflow when its name is selected
+  description is missing, and shows each repository's default workflow as a pill,
+  opening that workflow when the pill is selected
   (`ui/src/features/repositories/repositories-page.test.tsx::lists what the daemon holds, and says so where a description is missing`,
   `::shows each repository workflow and opens its workflow`).
 - An attention toast opens the blocked session and finishes dismissal before
@@ -5937,8 +5957,8 @@ content blocks that are not text.
   the AI tab
   shows and writes each host's device
   (`::shows each host's own device and writes a device change to that host alone`);
-  the repositories table marks each host with a checkout, with none, or not
-  known yet
+  the repositories table shows a pill for each host with a checkout, with none,
+  with no forge to match by, or not known yet
   (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
   `::marks each repository of a host that never synced as not known yet, with a dash`,
   `::says a repository with no forge has none to match a checkout by, not that it has no checkout`).
@@ -6068,6 +6088,7 @@ Acceptance for rule 137:
   `::links in the first row only the session of the task that opened the request`,
   `::draws each session as a pill, apart from the colours of the values`,
   `::opens the request's panel from a click on the space of a work cell, and its session from the link`,
+  `ui/src/features/pull-requests/hosts.test.tsx::draws each work pill in the colour of the host of its session`,
   `ui/src/features/forge/forge-hosts.test.tsx::links the task session of each host that has one, each on its host`,
   `::names the host of each session link by its dot, its hint and its name`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the pills down each column`,

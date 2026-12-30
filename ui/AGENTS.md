@@ -151,8 +151,9 @@ browser that misses a library names it when it starts.
 
 `src/test/browser-setup.ts` is the setup of the browser tests, in place of
 `src/test/setup.ts`: it loads the app's CSS and stubs the daemon's `fetch`,
-and keeps the browser's own `ResizeObserver` and web storage. It fails a test
-on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
+and keeps the browser's own `ResizeObserver` and web storage. It empties the
+web storage before each file, because the files that one page runs share it.
+It fails a test on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
 turn console in a box of 560 by 480 CSS pixels and answers it as the daemon.
 `src/test/browser-frames.ts` waits for drawn frames; a test without the console
 imports `frames` from there. The rules of the next section apply, with one
@@ -1083,9 +1084,11 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways, expanded gateway models, Repositories, Learned
-permissions, agent models and both sessions tables use horizontal scrolling
-with `pinnedEnd`.
+Hosts, AI Gateways, expanded gateway models, Learned permissions, agent
+models and both sessions tables use horizontal scrolling with `pinnedEnd`.
+The two Forge tables and Repositories use `fold`. Draw a fact of a row there
+with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its
+value for a screen reader and in its hint.
 A gateway expands through **Show models** in its menu. An interactive detail
 row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes

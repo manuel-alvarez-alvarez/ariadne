@@ -1,7 +1,7 @@
 ---
 id: webhooks-and-tunnel
 status: current
-updated: 2026-12-01
+updated: 2026-12-31
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -118,6 +118,8 @@ The session task's tests prove that rule for a prompt.
     The poll worker writes it after every fetch, and only a change publishes `repository_updated`.
     `repo inspect` prints the same fields, and missing values appear as `-`.
     The repositories table's Forge column shows one webhook pill per enabled integration, under `owner/name`.
+    Its icon is a check while green, a triangle while amber and a cross while red. Its accessible name and the first line of its
+    tooltip give the mode and whether it works, such as `Webhook: smee, working`. While the tunnel cannot be read, it reads `Unknown`.
     With the tunnel switched on the pill reads `smee`: green while the hook is `live` and the last fetch worked,
     red otherwise, with the tunnel, hook and fetch errors in its tooltip, or the hook URL while green.
     With the tunnel switched off it reads `polling`: green while the last fetch worked, with how to turn the tunnel on
