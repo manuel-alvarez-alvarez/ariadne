@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** The fold of the session facts: in the panel heading's line, and remembered. */
+/** The fold of the session facts: in the menu of the panel, and remembered. */
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
@@ -8,6 +8,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { aSession, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { stubHosts } from "@/test/hosts"
 import { anUpdate, aSnapshot, aTurn } from "@/test/trajectory"
 
@@ -31,23 +32,24 @@ function renderPanel(host = "local", shown = session) {
   )
 }
 
-it("folds the session facts from a control in the line of the panel heading", () => {
+const factsItem = (name: string) => headerMenuItem("More session actions", name)
+
+it("folds and opens the session facts from the menu of the panel", async () => {
   renderPanel()
-
-  const toggle = screen.getByRole("button", { name: "Collapse session facts" })
-  // The heading shares the line the control is in.
-  expect(toggle.parentElement?.parentElement?.textContent).toContain("session")
   expect(screen.getByText("Agent session id")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Collapse session facts" })).toBeNull()
 
-  fireEvent.click(toggle)
-
+  fireEvent.click(await factsItem("Collapse session facts"))
   expect(screen.queryByText("Agent session id")).toBeNull()
-  expect(screen.getByRole("button", { name: "Expand session facts" })).toBeTruthy()
+
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  fireEvent.click(await factsItem("Expand session facts"))
+  expect(screen.getByText("Agent session id")).toBeTruthy()
 })
 
 it("keeps the fold across a restart of the app", async () => {
   renderPanel()
-  fireEvent.click(screen.getByRole("button", { name: "Collapse session facts" }))
+  fireEvent.click(await factsItem("Collapse session facts"))
   cleanup()
 
   // A restart: the store starts from its default and reads what was saved.
@@ -57,13 +59,14 @@ it("keeps the fold across a restart of the app", async () => {
   await useSettingsStore.persist.rehydrate()
 
   renderPanel()
-  expect(screen.getByRole("button", { name: "Expand session facts" })).toBeTruthy()
   expect(screen.queryByText("Agent session id")).toBeNull()
+  expect(await factsItem("Expand session facts")).toBeTruthy()
 })
 
-it("opens the facts when the user has not folded them", () => {
+it("opens the facts when the user has not folded them", async () => {
   renderPanel()
-  expect(screen.getByRole("button", { name: "Collapse session facts" })).toBeTruthy()
+  expect(screen.getByText("Agent session id")).toBeTruthy()
+  expect(await factsItem("Collapse session facts")).toBeTruthy()
 })
 
 function readFacts() {
@@ -172,7 +175,7 @@ it("shows the cost beside the tokens of the session panel", () => {
   expect(screen.getByText("Tokens").nextElementSibling?.textContent).toContain("out, cost $1.42")
 })
 
-it("shows no fact two times: the model, the context and the cost stay in the console row", () => {
+it("shows no fact two times: the model, the context and the cost stay in the console row", async () => {
   renderPanel()
   readFacts()
 
@@ -180,7 +183,7 @@ it("shows no fact two times: the model, the context and the cost stay in the con
   expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
   expect(screen.getAllByLabelText("Context used: 25%")).toHaveLength(1)
 
-  fireEvent.click(screen.getByRole("button", { name: "Collapse session facts" }))
+  fireEvent.click(await factsItem("Collapse session facts"))
   // Folded, the panel shows no model or tokens of its own.
   expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
   expect(screen.queryByText("Tokens")).toBeNull()

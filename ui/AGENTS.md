@@ -151,8 +151,9 @@ browser that misses a library names it when it starts.
 
 `src/test/browser-setup.ts` is the setup of the browser tests, in place of
 `src/test/setup.ts`: it loads the app's CSS and stubs the daemon's `fetch`,
-and keeps the browser's own `ResizeObserver` and web storage. It fails a test
-on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
+and keeps the browser's own `ResizeObserver` and web storage. It empties the
+web storage before each file, because the files that one page runs share it.
+It fails a test on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
 turn console in a box of 560 by 480 CSS pixels and answers it as the daemon.
 `src/test/browser-frames.ts` waits for drawn frames; a test without the console
 imports `frames` from there. The rules of the next section apply, with one
@@ -234,7 +235,7 @@ src/
   lib/             format, clipboard, keyboard chords, design tokens
   routes/          the route table, URL/panel helpers, the Dashboards page, panel
                    history, and the error and 404 pages
-  components/      app shell, sidebar, theme + settings + connection, and the
+  components/      app shell, sidebar, settings (theme and host pick included) + connection, and the
                    table / form dialog / delete dialog / panel pieces features reuse
     ui/            shadcn/ui primitives
   features/
@@ -501,7 +502,7 @@ that entity's sub-resources.
 knowable), each with the host it writes under, and `useHostLists` (one list
 query per host, its rows tagged with `host`, one error per host that failed).
 `useHostPages` is the same for a list the daemon pages: one infinite query per
-host. A screen that reads the header's pick runs `useHostLists` over
+host. A screen that reads the host pick runs `useHostLists` over
 `useHostFilter()` (`src/hooks/use-host-filter.ts`).
 
 Which host a screen reads follows who owns what it shows:
@@ -509,7 +510,7 @@ Which host a screen reads follows who owns what it shows:
 - The skills, workflows, learned permissions, AI settings and repositories are
   `local`'s and are pushed to every host (037). Their screens read and write
   `local`, and `components/local-note.tsx` says so on them. No screen shows a
-  host's `HostDto.sync` state or problems: the header's hosts drop down
+  host's `HostDto.sync` state or problems: the host picker's drop down
   (`components/host-picker.tsx`) is the one place for sync problems. The
   repositories table reads `sync.missing_repositories` for its checkout marks
   alone. The AI tab has a card per host: `local`'s holds the settings, and
@@ -565,7 +566,7 @@ dispatches under its own host's keys, `dispatchDomainEvent(queryClient,
 host, event)`. Only `local`'s stream writes `useStreamStore` and answers the
 connection banner's Retry: the connection banner and status stay about
 `local`. A named host's stream state and heartbeat go to `useHostStreamStore`,
-which its row in the header's host picker and the Hosts screen's table read.
+which its row in the host picker and the Hosts screen's table read.
 
 `src/events/dispatch.ts` is the only place events meet the cache. Events are fat
 — each carries the full updated DTO — so for every kind the rule is the same:
@@ -1072,8 +1073,8 @@ Build each header from the shared parts (spec 015, rule 149). Each path is under
 
 | Part | Use |
 | --- | --- |
-| `HeaderActions` (`header-actions.tsx`) | The actions of a panel, a section, a card or a screen header. Mark at most two actions `primary`. Mark each destructive one `destructive`: it goes in the menu. Pass `controlRef` to the `finalFocus` of the dialog an action opens. Use `size="icon"` in the screen header alone. |
-| `PanelHeader` (`panel-header.tsx`) | The header of a panel in the pane: the breadcrumb with the ancestor alone, the title, `actions` and the frame controls. |
+| `HeaderActions` (`header-actions.tsx`) | The actions of a panel, a section, a card or a screen header. In a panel of the pane, mark no action `primary`: each one goes in the menu. In another header, mark at most two. Mark each destructive one `destructive`: it goes in the menu. Pass `controlRef` to the `finalFocus` of the dialog an action opens. Use `size="icon"` in the screen header alone. |
+| `PanelHeader` (`panel-header.tsx`) | The header of a panel in the pane: the breadcrumb with the ancestor alone, the title, the menu (`actions`) and the frame controls. Add no other icon to its title row. |
 | `PaneTabsList` (`pane-tabs.tsx`) | The tabs of a panel. They stay in view while the body scrolls. |
 | `OverlayHeader` (`ui/overlay-header.tsx`) | The header of each sheet and each dialog, with its Close. Put a control of the header in `actions`. `DialogContent` and `SheetContent` draw no Close. |
 | `EditorActions` (`editor-actions.tsx`) | Save, Discard and the overflow menu of a document editor, in the screen header. |
@@ -1089,9 +1090,11 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways, expanded gateway models, Repositories, Learned
-permissions, agent models and both sessions tables use horizontal scrolling
-with `pinnedEnd`.
+Hosts, AI Gateways, expanded gateway models, Learned permissions, agent
+models and both sessions tables use horizontal scrolling with `pinnedEnd`.
+The two Forge tables and Repositories use `fold`. Draw a fact of a row there
+with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its
+value for a screen reader and in its hint.
 A gateway expands through **Show models** in its menu. An interactive detail
 row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes

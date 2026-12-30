@@ -108,7 +108,7 @@ export function GoalsListPage() {
     setSearch(next, { replace: true })
   }
 
-  // Every host the header's picker selected, merged newest first: ids are
+  // Every host the host picker selected, merged newest first: ids are
   // ULIDs, so their order is their creation order whichever daemon minted them.
   const selection = useHostSelection()
   // A goal's daemon lists the tasks it runs on another host, so the goals and

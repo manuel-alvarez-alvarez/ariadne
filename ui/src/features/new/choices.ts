@@ -72,7 +72,7 @@ export function usableHost(kind: NewKind, host: HostView): boolean {
 
 /**
  * The host the dialog is on. An edited model holds the host whose catalog it
- * is from. The issue's host comes next, then the header's pick, then the saved
+ * is from. The issue's host comes next, then the host pick, then the saved
  * host. A picked or saved host that cannot be used gives way to `local`, and
  * an edited one does not: a create must not move to another host by itself.
  */
@@ -87,7 +87,7 @@ export function chosenHost({
 }: {
   kind: NewKind
   hosts: readonly HostView[]
-  /** The header's pick, `""` for All. */
+  /** The host pick, `""` for All. */
   picked: Host | ""
   edits: Edits
   /** The workflow of a task, whose rows are the ones on screen. */

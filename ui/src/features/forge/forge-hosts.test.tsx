@@ -13,6 +13,7 @@ import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, heldBox, LOCAL, LOCAL_ORIGIN, stubHosts } from "@/test/hosts"
 import { pull } from "@/test/pull-request"
 
@@ -133,7 +134,7 @@ it("offers the hosts where the repository is registered in the model picker of S
         request.method === "PUT" ? jsonResponse({ ...boxPull, review_asked: true }) : undefined,
     },
   })
-  // The header's host picker is what reads the hosts list in the app.
+  // The host picker is what reads the hosts list in the app.
   renderScreen(
     <>
       <HostPicker />
@@ -144,7 +145,7 @@ it("offers the hosts where the repository is registered in the model picker of S
 
   await userEvent
     .setup({ delay: null })
-    .click(await screen.findByRole("button", { name: "Start review" }))
+    .click(await headerMenuItem("More pull request actions", "Start review"))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
   expect(within(dialog).queryByRole("combobox", { name: "Host" })).toBeNull()
   await userEvent
@@ -188,7 +189,7 @@ it.each([
       { route: "/forge/pull-requests?pr=pull-box&host=box" },
     )
 
-    await user.click(await screen.findByRole("button", { name: `Start ${work}` }))
+    await user.click(await headerMenuItem("More pull request actions", `Start ${work}`))
     const dialog = await screen.findByRole("dialog", { name: title })
     await user.click(within(dialog).getByRole("button", { name: "Model" }))
     const column = await screen.findByRole("listbox", { name: "Hosts" })
@@ -418,7 +419,7 @@ it("offers the hosts of the repository in the model picker of Start babysit, and
 
   await userEvent
     .setup({ delay: null })
-    .click(await screen.findByRole("button", { name: "Start babysit" }))
+    .click(await headerMenuItem("More pull request actions", "Start babysit"))
   const dialog = await screen.findByRole("dialog", { name: "Start Ariadne babysitting" })
   expect(within(dialog).queryByRole("combobox", { name: "Host" })).toBeNull()
   await userEvent
@@ -490,7 +491,7 @@ it("opens the new session on the host Start review picked, not on the panel's ho
 
   await userEvent
     .setup({ delay: null })
-    .click(await screen.findByRole("button", { name: "Start review" }))
+    .click(await headerMenuItem("More pull request actions", "Start review"))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
   await userEvent
     .setup({ delay: null })

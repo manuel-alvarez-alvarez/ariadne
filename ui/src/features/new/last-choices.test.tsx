@@ -291,7 +291,7 @@ it("puts a saved workflow that is gone back on its default, and a saved skill th
   await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("No workflow"))
 })
 
-it("opens on the saved host under All, and on the header's pick where there is one", async () => {
+it("opens on the saved host under All, and on the host pick where there is one", async () => {
   stub()
   const onBox = saved({
     host: "box",

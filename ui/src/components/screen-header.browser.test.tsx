@@ -151,7 +151,6 @@ it.each(
     const bar = within(header)
     await prepare?.()
     const own = await bar.findByRole(control.role, { name: control.name })
-    await bar.findByRole("button", { name: "Host" })
     await bar.findByRole("button", { name: "Needs attention, 12 items" })
     const title = bar.getByRole("heading", { level: 1, name })
 
@@ -176,7 +175,6 @@ async function mountNarrow({ route, control, prepare }: (typeof SCREENS)[number]
   const header = mount(route)
   await prepare?.()
   await within(header).findByRole(control.role, { name: control.name })
-  await within(header).findByRole("button", { name: "Host" })
   await within(header).findByRole("button", { name: /^Needs attention/ })
   await expect.poll(() => header.clientWidth).toBe(576)
   await frames()
@@ -191,7 +189,8 @@ function expectOneSize(header: HTMLElement) {
       button.checkVisibility({ visibilityProperty: true }) &&
       button.getBoundingClientRect().width <= 40,
   )
-  expect(icons.length).toBeGreaterThanOrEqual(5)
+  // The sidebar toggle, Needs attention and Settings are in each header.
+  expect(icons.length).toBeGreaterThanOrEqual(3)
   for (const button of icons) {
     const box = button.getBoundingClientRect()
     const name = button.getAttribute("aria-label") ?? button.textContent
@@ -230,9 +229,7 @@ it.each(["goal", "task"])(
 
 it.each([
   { on: 0, names: ["Collapse sidebar", "Filter by status"] },
-  { on: 0, names: ["Needs attention, 12 items", "Host"] },
-  { on: 0, names: ["Search", "Change theme"] },
-  { on: 0, names: ["Settings"] },
+  { on: 0, names: ["Needs attention, 12 items", "Settings"] },
   { on: 3, names: ["New skill", "Save"] },
   { on: 3, names: ["Discard", "More skill actions"] },
   { on: 5, names: ["New dashboard", "More dashboard actions"] },
@@ -240,7 +237,7 @@ it.each([
   const header = await mountNarrow(SCREENS[on] as (typeof SCREENS)[number])
   for (const name of names) {
     const [text] = name.split(",") as [string]
-    await expectTooltip(within(header).getByRole("button", { name }), name === "Host" ? HOST : text)
+    await expectTooltip(within(header).getByRole("button", { name }), text)
   }
 })
 
