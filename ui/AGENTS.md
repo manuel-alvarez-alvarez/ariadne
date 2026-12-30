@@ -151,8 +151,9 @@ browser that misses a library names it when it starts.
 
 `src/test/browser-setup.ts` is the setup of the browser tests, in place of
 `src/test/setup.ts`: it loads the app's CSS and stubs the daemon's `fetch`,
-and keeps the browser's own `ResizeObserver` and web storage. It fails a test
-on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
+and keeps the browser's own `ResizeObserver` and web storage. It empties the
+web storage before each file, because the files that one page runs share it.
+It fails a test on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
 turn console in a box of 560 by 480 CSS pixels and answers it as the daemon.
 `src/test/browser-frames.ts` waits for drawn frames; a test without the console
 imports `frames` from there. The rules of the next section apply, with one
