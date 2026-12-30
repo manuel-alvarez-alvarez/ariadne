@@ -130,12 +130,15 @@ reads the same names.
 ## The dashboard
 
 The desktop app shows the shipped `default` dashboard over these metrics
-([spec 036](../specs/036-dashboards.md)). A row of headline numbers leads:
-tasks finished, success rate, median lead time, what needs you now, tokens,
-the prompt cache's share, goals completed and active tasks. Below it are
-sections for the work, the spend, agents and models, attention and
-permissions, and, folded away, the daemon's health and its warnings. The spend
-section shows the tokens and the cost in USD, over time and for each model.
+([spec 036](../specs/036-dashboards.md)). It has four sections, all open:
+
+- **Now**: active tasks, what needs you now, live sessions, tasks finished,
+  the success rate and the cost in USD.
+- **Activity and spend**: the tasks that ended by status, and the cost and the
+  tokens by model, over time.
+- **Health**: agent launches, API requests, the scheduler pass, and the
+  daemon's memory and database size.
+- **Logs**: the warnings and errors of every app service.
 
 The Repository and Model pickers at the top narrow every panel whose metric
 carries that label, and Per sets the width of each bar over time: an hour,
