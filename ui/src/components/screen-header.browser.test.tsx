@@ -256,6 +256,22 @@ it("keeps the tabs of Forge and Permissions out of the body", async () => {
   }
 })
 
+it.each([
+  { name: "Goals", route: "/goals" },
+  { name: "Forge", route: "/forge/pull-requests" },
+  { name: "Permissions", route: "/permissions" },
+])("gives the tabs of the $name header the height of its buttons", async ({ route }) => {
+  await page.viewport(1400, 800)
+  const header = mount(route)
+  const tabs = await within(header).findByRole("tablist")
+  for (const width of [576, 1151, 1152]) {
+    await page.viewport(width + 192, 800)
+    await expect.poll(() => header.clientWidth).toBe(width)
+    await frames()
+    expect.soft(tabs.getBoundingClientRect().height, `${width}px header`).toBe(32)
+  }
+})
+
 it("gives the pane, a dialog and the logs drawer the style of the screen title", async () => {
   await page.viewport(1400, 800)
   const header = mount("/goals?goal=g1")

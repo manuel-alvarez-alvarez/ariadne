@@ -21,7 +21,11 @@ export interface PageHeaderSlot {
   setDescription: (description: ReactNode) => void
 }
 
-/** For the tabs of a screen header: a narrow header shows their icons alone. */
-export const HEADER_TABS = "@max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
+/**
+ * For the tabs of a screen header: a narrow header shows their icons alone.
+ * The height is set here because a list that `PageHeaderLead` moves out of its
+ * `Tabs` loses the one that `Tabs` gives it.
+ */
+export const HEADER_TABS = "h-8 @max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
 
 export const PageHeaderContext = createContext<PageHeaderSlot | null>(null)

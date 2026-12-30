@@ -4081,7 +4081,8 @@ content blocks that are not text.
        the status are cut before a control.
      - The tabs of Forge and Permissions follow the title in the screen
        header. No row of the body holds only tabs. Below 72rem of header, a
-       tab shows its icon alone.
+       tab shows its icon alone. The tabs of a screen header are as high as
+       its buttons at each width.
      - The Skills and Workflows editors do not repeat the name that the picker
        shows. Save and Discard are in the screen header, only while the
        document has changes. When they leave, the focus goes back to the text.
@@ -4120,7 +4121,8 @@ content blocks that are not text.
   `::gives each icon button of the $name header one size and a name`,
   `::shows a tooltip on $names`,
   `::gives the clear button of the %s scope the size of the Sessions header and a tooltip`,
-  `::keeps the tabs of Forge and Permissions out of the body`.
+  `::keeps the tabs of Forge and Permissions out of the body`,
+  `::gives the tabs of the $name header the height of its buttons`.
 - Rule 149, the console bar:
   `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the console bar as one row of equal icon buttons with tooltips, at every width`.
 - Rule 149, the editors:
