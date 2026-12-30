@@ -267,7 +267,7 @@ your place in the transcript.
 The two ⌘ chords answer to **either** modifier, on every platform: the app runs
 in a Tauri WebView and in a browser tab, and a chord that silently does nothing
 because the platform was sniffed wrong is worse than one that answers to both.
-Only the hint printed next to the header's search button picks a side
+Only a printed hint, such as a row of the keyboard shortcuts sheet, picks a side
 (`shortcutLabel` in `src/lib/shortcuts.ts`).
 
 See [`AGENTS.md`](AGENTS.md#keyboard) for how chords are bound and guarded, and
