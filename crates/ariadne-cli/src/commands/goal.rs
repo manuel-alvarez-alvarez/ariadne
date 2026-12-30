@@ -101,7 +101,7 @@ pub(crate) enum GoalCommand {
     /// goal id.
     #[command(after_help = CREATE_EXAMPLES)]
     Create {
-        /// Short goal title (what the whole effort is called)
+        /// Short goal title. Omit it to use the issue title or start with a title from the description.
         #[arg(long)]
         title: Option<String>,
         /// Goal description (what should be achieved)
@@ -216,8 +216,8 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
                 None => (None, None),
             };
             let title = title
-                .or_else(|| issue.as_ref().map(|issue| issue.title.clone()))
-                .ok_or_else(|| anyhow::anyhow!("--title or --from-issue is required"))?;
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| issue.as_ref().map(|issue| issue.title.clone()));
             let description = description
                 .or_else(|| issue.as_ref().map(|issue| issue.body.clone()))
                 .unwrap_or_default();
@@ -872,7 +872,7 @@ mod tests {
         server.abort();
         result.unwrap();
         let body = request.lock().unwrap().take().unwrap();
-        assert_eq!(body.title, "Fix widget");
+        assert_eq!(body.title.as_deref(), Some("Fix widget"));
         assert_eq!(body.description, "The widget fails.");
         assert_eq!(
             body.issue_url.as_deref(),

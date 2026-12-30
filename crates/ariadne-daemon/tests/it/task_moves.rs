@@ -1304,6 +1304,39 @@ async fn an_omitted_host_skips_a_worker_without_task_moves() {
     assert_eq!(moved(&p.local, &mover.id, None).await.host, "far");
 }
 
+/// A worker without `task-titles-v1` ranks first, and a task whose title the
+/// daemon made goes to the next host.
+#[tokio::test]
+async fn an_omitted_host_skips_a_worker_without_task_titles() {
+    let (p, _) = setup().await;
+    let (far2, front) = add_far2(&p).await;
+    let mut protocol: Value = far2.get("/v1/remote-tasks/protocol").await;
+    protocol["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c != ariadne_api::tasks::TASK_TITLES);
+    *front.protocol_override.lock().unwrap() = Some(protocol);
+    let repos: Vec<Value> = p.local.get("/v1/repositories").await;
+    let loose = json!({
+        "repo_id": repos[0]["id"], "description": "Name me",
+        "host": LOCAL_HOST, "agents": [{"model": p.model}],
+    });
+    // A task with no goal counts as active at once, so far2 ranks first.
+    let mut filler = loose.clone();
+    filler["title"] = json!("Filler");
+    filler["host"] = json!("far");
+    let _: TaskDto = p
+        .local
+        .json(post_json("/v1/tasks", filler), StatusCode::CREATED)
+        .await;
+    let mover: TaskDto = p
+        .local
+        .json(post_json("/v1/tasks", loose), StatusCode::CREATED)
+        .await;
+
+    assert_eq!(moved(&p.local, &mover.id, None).await.host, "far");
+}
+
 /// first.
 #[tokio::test]
 async fn an_omitted_host_skips_another_name_of_the_same_worker() {

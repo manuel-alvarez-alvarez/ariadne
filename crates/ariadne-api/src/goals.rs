@@ -19,6 +19,9 @@ pub struct GoalDto {
     pub steps: Vec<crate::workflows::WorkflowStepDto>,
     pub id: String,
     pub title: String,
+    /// Where the title came from when the user omitted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_source: Option<String>,
     pub description: String,
     pub issue_url: Option<String>,
     pub status: GoalStatus,
@@ -95,7 +98,9 @@ pub struct CreateGoalRequest {
     /// It cannot change once the goal is created.
     #[serde(default)]
     pub workflow: Option<String>,
-    pub title: String,
+    /// Omit or leave blank to start with a title from the description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -117,4 +122,11 @@ pub struct CreateGoalRequest {
     #[serde(default)]
     #[schema(example = "high")]
     pub effort: Option<String>,
+}
+
+/// Replace a provisional title with the owning agent's title.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetTitleRequest {
+    pub title: String,
 }

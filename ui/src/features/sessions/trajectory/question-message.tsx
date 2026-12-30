@@ -62,6 +62,15 @@ function choiceOf(id: string, title: string, description?: string | null): Choic
 }
 
 /**
+ * The fields an ended question draws. An `_other` field draws as part of its
+ * choice question; a `_custom` one keeps its own title and description.
+ */
+function drawnFields(fields: ReturnType<typeof formFields>) {
+  const joined = new Set(questionSteps(fields).map(({ custom }) => custom?.key))
+  return fields.filter((field) => !(field.key.endsWith("_other") && joined.has(field.key)))
+}
+
+/**
  * The questions of the message. A form the console has read gives each of its
  * questions, with its description and its choices: the step lists the first
  * choice field alone. Without it the step's own options are the choices.
@@ -69,7 +78,7 @@ function choiceOf(id: string, title: string, description?: string | null): Choic
 function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
   if (step.form || form) {
     const steps = step.form
-      ? formFields(step.form).map((field) => ({ field }))
+      ? drawnFields(formFields(step.form)).map((field) => ({ field }))
       : questionSteps(formFields(form?.schema))
     return steps.map(({ field }) => ({
       key: field.key,

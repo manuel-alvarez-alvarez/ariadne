@@ -2427,6 +2427,21 @@ fn a_choice_and_its_other_companion_are_one_step_and_the_typed_answer_stands_for
 }
 
 #[test]
+fn a_choice_and_its_underscore_other_field_are_one_step() {
+    let mut app = asked(json!({"type": "object", "properties": {
+        "q1": {"type": "string", "title": "Base", "oneOf": [{"const": "Main", "title": "Main"}]},
+        "q1_other": {"type": "string", "title": "Other"}
+    }}));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "1 of 2"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Type your own answer"), 1, "{screen:#?}");
+
+    let content = accepted(type_and_enter(&mut app, "release"));
+
+    assert_eq!(Value::Object(content), json!({"q1_other": "release"}));
+}
+
+#[test]
 fn the_keys_answer_each_field_and_the_last_enter_sends_the_content() {
     let mut app = asked(three_fields());
     assert_eq!(press(&mut app, KeyCode::Down), Action::None);
@@ -6468,6 +6483,26 @@ fn an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text() {
 }
 
 #[test]
+fn an_answered_row_shows_the_underscore_other_text_in_the_line_of_its_question() {
+    let form = json!({"type": "object", "properties": {
+        "q1": {"type": "string", "title": "Base", "oneOf": [{"const": "Main", "title": "Main"}]},
+        "q1_other": {"type": "string", "title": "Other"}
+    }});
+    for (answers, answer) in [
+        (json!({"q1_other": "release"}), "q1: release"),
+        (Value::Null, "q1_other: release"),
+    ] {
+        let folded = answered_row("Pick a base", form.clone(), answers, answer);
+
+        assert_eq!(
+            rows_from(&folded, "▸ ✓ Answered", 1),
+            ["▸ ✓ Answered · Base: release"],
+            "{folded:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer() {
     let folded = answered_row(
         "Pick a base",
@@ -8432,6 +8467,19 @@ fn reopened_forms_keep_multi_select_custom_fields_and_closed_states() {
             );
         }
     }
+}
+
+#[test]
+fn an_opened_question_draws_an_underscore_other_field_in_its_choice_question() {
+    let value = a_question_then_a_message(json!({"state": "declined", "question": "Pick a base",
+        "form": {"properties": {
+            "q1": {"type": "string", "enum": ["Main"]},
+            "q1_other": {"type": "string"}}}}));
+
+    let screen = draw(&questions_opened(app_with(vec![value])), 90, 40).join("\n");
+
+    assert!(screen.contains("1. Main"), "{screen}");
+    assert!(!screen.contains("q1"), "{screen}");
 }
 
 #[test]

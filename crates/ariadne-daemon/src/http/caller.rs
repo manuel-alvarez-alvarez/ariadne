@@ -68,3 +68,11 @@ pub(super) fn ensure_task_scope(ctx: &CallCtx, task_id: &str) -> ApiResult<()> {
     }
     Ok(())
 }
+
+pub(super) fn nonblank_title(title: &str) -> ApiResult<&str> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(ApiError::bad_request("provide a nonblank title"));
+    }
+    Ok(title)
+}

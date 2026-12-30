@@ -44,6 +44,7 @@ mod task_moves;
 mod task_parts;
 mod tasks;
 pub mod telemetry;
+mod titles;
 mod usage;
 mod webhooks;
 mod workflows;
@@ -81,6 +82,7 @@ pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
 pub use tasks::{NewTask, TaskFilter, TaskUpdate, agent_column, unstaffed_columns};
+pub use titles::creation_title;
 pub use usage::{AgentUsage, ModelUsage, ReportedCost, SeatUsage, UsageReport};
 pub use workflows::NewWorkflow;
 

@@ -514,8 +514,9 @@ same binary also serves (013).
     `/v1/hosts/{host}` (spec 037, rule 20), so the CLI does not fan it out.
     A named host that is unknown or not ready ends with the usage exit code,
     as for every command; the message names the configured hosts, or gives
-    the status. With `all`, `HOST` is the first column of the table, and each
-    warning of a host prints on stderr as `warning: <host>: <reason>`.
+    the status. With `all`, `HOST` is the first column of a result that has
+    the `host` label, and each warning of a host prints on stderr as
+    `warning: <host>: <reason>`.
 50. `host ls` prints name, kind, status, endpoint, remote, sync (`in_sync`,
     `pending` or `failed`), missing (repositories the host lacks), skipped
     (learned permissions not pushed), error and sync_error. `--columns` selects
@@ -611,6 +612,11 @@ same binary also serves (013).
     `cache_write_input_tokens`, `cost_usd` and `cost_estimated` in each
     `usage` object (012).
 
+69. `goal create` and `task create` with no goal accept an omitted
+    `--title`. The daemon names work from its description (001 rule 27).
+    A goal created from an issue can take its title from the issue.
+    `task create <goal-id>` requires `--title`.
+
 ## Known gap
 
 Live agent events contain no payload. `ariadne events -f` therefore cannot
@@ -621,6 +627,8 @@ does not parse `keeper`. `Seat::Keeper` is a valid value. The core seat test
 lists all four values. Add a CLI parser test before relying on this coverage.
 
 ## Acceptance criteria
+
+- Rule 69: `cli/tests.rs::goal_and_standalone_task_titles_are_optional_but_goal_task_titles_are_required`.
 
 - Each list and each block shows the cost beside the tokens, rule 68
   (`crates/ariadne-cli/tests/cost.rs::each_list_shows_the_cost_beside_the_tokens`,

@@ -130,6 +130,7 @@ impl Store {
                 )));
             }
         }
+        let (title, title_source) = crate::creation_title(&new.title, &new.description)?;
         let (model, effort) = AgentPin::columns(&new.pin);
         let orchestrated = origin_goal_id.is_none();
         let status = if orchestrated {
@@ -140,11 +141,11 @@ impl Store {
         sqlx::query(
             "INSERT INTO goals (id, title, description, issue_url, status,
                                 orchestrated, model, effort, workflow, created_at, updated_at,
-                                origin_goal_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                origin_goal_id, title_source)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
-        .bind(&new.title)
+        .bind(title)
         .bind(&new.description)
         .bind(&new.issue_url)
         .bind(status.as_str())
@@ -155,6 +156,7 @@ impl Store {
         .bind(&ts)
         .bind(&ts)
         .bind(origin_goal_id)
+        .bind(title_source)
         .execute(&mut *tx)
         .await?;
         for (ordinal, step) in steps.iter().enumerate() {
@@ -399,6 +401,31 @@ impl Store {
             self.publish_goal_update(id).await?;
         }
         Ok(())
+    }
+
+    /// Claim naming when this goal's initial prompt is ready to go out.
+    pub async fn claim_goal_title_briefing(&self, goal: &str, session: &str) -> Result<bool> {
+        Ok(sqlx::query("UPDATE goals SET title_session_id=? WHERE id=? AND title_source='daemon' AND title_session_id IS NULL")
+            .bind(session).bind(goal).execute(self.w()).await?.rows_affected() != 0)
+    }
+
+    /// Make naming available again where its prompt was never written.
+    pub async fn release_goal_title_briefing(&self, goal: &str, session: &str) -> Result<()> {
+        sqlx::query("UPDATE goals SET title_session_id=NULL WHERE id=? AND title_source='daemon' AND title_session_id=?")
+            .bind(goal).bind(session).execute(self.w()).await?;
+        Ok(())
+    }
+
+    /// Replace the daemon title once and publish the renamed goal.
+    pub async fn set_goal_title(&self, id: &str, title: &str) -> Result<Goal> {
+        let n = sqlx::query("UPDATE goals SET title=?, title_source='agent', updated_at=? WHERE id=? AND title_source='daemon' AND orchestrated")
+            .bind(title).bind(now()).bind(id).execute(self.w()).await?.rows_affected();
+        let goal = self.get_goal(id).await?;
+        if n == 0 {
+            return Err(crate::titles::title_refusal(goal.title_source.as_deref()));
+        }
+        self.publish(Change::GoalUpdated(goal.clone()));
+        Ok(goal)
     }
 
     /// Announce a goal as it now stands, for a write that changed something

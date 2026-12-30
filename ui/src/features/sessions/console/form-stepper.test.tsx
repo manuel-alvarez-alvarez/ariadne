@@ -181,3 +181,28 @@ it("shows the title of a single field and goes back to the previous question wit
   screen.getByText("1 of 2")
   screen.getByText("Enable telemetry?")
 })
+
+// Shape emitted by Antigravity: `qN` and its `qN_other`.
+const antigravity = {
+  type: "object",
+  properties: {
+    q1: { type: "string", title: "Database", oneOf: [{ const: "SQLite", title: "SQLite" }] },
+    q1_other: { type: "string", title: "Other" },
+  },
+} as unknown as typeof schema
+
+it("shows a choice and its _other field as one step and sends the typed text under its key", async () => {
+  const posts = open(antigravity)
+  screen.getByRole("button", { name: /SQLite/ })
+  expect(screen.queryByText(/of 2/)).toBeNull()
+  const input = screen.getByRole("textbox", { name: "Type your own answer…" })
+  fireEvent.change(input, { target: { value: "Redis" } })
+  fireEvent.keyDown(input, { key: "Enter" })
+  await waitFor(() => expect(posts).toEqual([{ action: "accept", content: { q1_other: "Redis" } }]))
+})
+
+it("shows the _other text of a closed form in the line of its question", () => {
+  open(antigravity, { action: "accept", content: { q1_other: "Redis" } })
+  const card = screen.getByRole("region", { name: "Question form" })
+  expect(card.textContent).toBe("Database → Redis")
+})

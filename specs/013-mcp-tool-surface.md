@@ -278,7 +278,16 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     MCP `create_task` still requires the orchestrator's goal and creates only goal tasks.
 22. The agent of a task with no workflow calls `complete_step` and `fail_step` with no column (001 rule 26).
 
+23. The orchestrator and task agent seats offer `set_title`. It takes
+    a `title` and infers the goal or task ID from the session. It calls
+    the corresponding title route in 012 and returns the item's ID and
+    title. The daemon enforces which title the session can replace.
+
 ## Acceptance criteria
+
+- Rule 23: `mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others`
+  proves tool visibility. `tools.rs::set_title_sends_the_title_to_the_session_subject`
+  proves the request for each owning seat.
 
 - Rule 22: `standalone_tasks::a_task_with_no_workflow_is_finished_by_its_agents_complete_step`, `standalone_tasks::a_failed_task_with_no_workflow_runs_again_after_a_retry`.
 

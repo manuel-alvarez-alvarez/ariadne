@@ -147,7 +147,8 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
     let mut refused = Vec::new();
     loop {
         let goal_less = task.goal_id.is_none();
-        let host = match place_task(state, &repo, &models, goal_less, &exclude).await? {
+        let titled = task.title_source.as_deref();
+        let host = match place_task(state, &repo, &models, goal_less, titled, &exclude).await? {
             Ok(host) => host,
             Err(refusals) => {
                 refused.extend(refusals);
