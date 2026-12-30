@@ -175,6 +175,23 @@ it("shows the load of each host and that one is held in the picker, and only the
   )
 })
 
+it("offers a ready host the daemon reaches through a socket, and posts it", async () => {
+  const lab = { ...loadedBox(), name: "lab", kind: "ssh" as const, endpoint: "/tmp/lab.sock" }
+  const seen = stubHosts({ local: { [MOVE]: PENDING } }, [LOCAL, lab])
+  renderScreen(surface("card", PENDING), {
+    seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, lab]),
+  })
+  const dialog = await openPicker()
+  await user().click(within(dialog).getByRole("combobox", { name: "Host" }))
+  const option = await screen.findByRole("option", { name: /lab/ })
+  expect(option.getAttribute("aria-disabled")).not.toBe("true")
+  await user().click(option)
+  await confirm(dialog)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const posts = seen.filter((request) => request.method === "POST")
+  expect(posts.map((request) => JSON.parse(request.body))).toEqual([{ host: "lab" }])
+})
+
 it.each([
   ["no host for Automatic", null, {}],
   ["the name of a picked host", /box/, { host: "box" }],

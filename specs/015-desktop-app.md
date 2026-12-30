@@ -3463,7 +3463,9 @@ content blocks that are not text.
       rows need, up to 22rem and the window, however narrow its trigger is.
       A longer line wraps, and the summary wraps only between two facts. The
       trigger is one line, with the colour dot and the name.
-    - A held host stays selectable in each of them.
+    - A held host stays selectable in each of them. "Move to host" also keeps
+      each `ready` host selectable that only the app cannot reach, such as
+      one with a socket path.
     - A task card, and a board row's description, show the task's `reason`
       while the task has not ended, for example "Waiting: host over capacity
       (memory 92 %)": a task that waits on a held host says why. The reason
@@ -3479,6 +3481,7 @@ content blocks that are not text.
     `::keeps a held host selectable in the header picker, with the note that new work waits`,
     `ui/src/features/new/new-dialog-hosts.test.tsx::shows the load of each host in the list, and keeps a held host selectable`,
     `ui/src/features/tasks/move-task.test.tsx::shows the load of each host and that one is held in the picker, and only the name once picked`,
+    `::offers a ready host the daemon reaches through a socket, and posts it`,
     `ui/src/features/system/daemon-logs-drawer.test.tsx::shows the load of each host of the drawer's host select, and that one is held`,
     `ui/src/features/forge/forge-hosts.test.tsx::shows the load of each host and that one is held in the model picker of Start %s`,
     `ui/src/features/models/model-table.test.tsx::shows the load of each host of the host filter, and that one is held`,
@@ -3486,6 +3489,7 @@ content blocks that are not text.
     in Chromium and WebKit,
     `ui/src/features/new/new-dialog.browser.test.tsx::shows the load and the hold of a host whole in the host list of a %s, at the narrowest window`,
     `::shows the load and the hold of a host whole in the host column of the model picker`,
+    `ui/src/features/hosts/host-picker.browser.test.tsx::shows a long host name, its Held badge and its wait reason whole, at the narrowest board`,
     `ui/src/features/tasks/task-card.test.tsx::shows why a task waits on a held host, in the daemon's words`,
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,

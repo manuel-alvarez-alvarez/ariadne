@@ -323,8 +323,11 @@ function HostRow({
       <div className="flex items-start gap-1">
         <DropdownMenuRadioItem value={host.name} className="min-w-0 flex-1 items-start py-1.5">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <HostLabel host={host.name} className="truncate" />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <HostLabel
+                host={host.name}
+                className="h-auto max-w-full shrink wrap-anywhere whitespace-normal"
+              />
               <HostLoadMarks load={host} />
             </span>
             <HostSyncState host={host} />

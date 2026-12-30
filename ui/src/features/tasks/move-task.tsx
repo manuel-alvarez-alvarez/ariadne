@@ -59,6 +59,8 @@ export function MoveTaskDialog({
             id={id}
             first={[{ value: AUTOMATIC, label: "Automatic" }]}
             hosts={hosts.filter((one) => one.status === "ready")}
+            // The daemon moves the task, so a host only the app cannot reach is a choice.
+            isDisabled={() => false}
             value={target}
             onChange={(value) => {
               setTarget(value)
