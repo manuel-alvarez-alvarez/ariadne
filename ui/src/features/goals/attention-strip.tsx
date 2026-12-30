@@ -1,6 +1,6 @@
 /** The shell's persistent entry point to the shared live attention list. */
 
-import { ListIcon, RotateCcwIcon } from "lucide-react"
+import { BellIcon, ListIcon, RotateCcwIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { HostLabel } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
@@ -40,7 +40,7 @@ export function AttentionPopover() {
             <button
               type="button"
               ref={triggerRef}
-              className="h-8 rounded-md border px-2 text-sm text-status-warn-fg"
+              className="relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-sm text-status-warn-fg @max-[48rem]/header:w-8 @max-[48rem]/header:px-0"
               aria-label={
                 attention.isPending
                   ? "Needs attention, loading"
@@ -49,8 +49,9 @@ export function AttentionPopover() {
             />
           }
         >
-          Needs attention{" "}
-          <span className="ml-1">
+          <BellIcon aria-hidden className="hidden size-4 @max-[72rem]/header:block" />
+          <span className="@max-[72rem]/header:sr-only">Needs attention</span>
+          <span className="@max-[48rem]/header:absolute @max-[48rem]/header:-top-1 @max-[48rem]/header:-right-1 @max-[48rem]/header:rounded-full @max-[48rem]/header:bg-status-warn-soft @max-[48rem]/header:px-1 @max-[48rem]/header:text-[0.6875rem] @max-[48rem]/header:leading-4 @max-[48rem]/header:font-medium @max-[48rem]/header:tabular-nums">
             {attention.isPending ? (
               <Skeleton className="inline-block h-4 w-6" />
             ) : (

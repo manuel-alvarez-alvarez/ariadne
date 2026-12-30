@@ -343,7 +343,15 @@ export function PullRequestsPage() {
       <PageHeader
         title="Pull requests"
         description="The open pull requests of your repositories: yours, and the ones that ask for your review. A request a task opened is kept by that task's author."
-        actions={
+      />
+      <ForgeFilters
+        repositories={enabled}
+        repository={filterOption(enabled, repositories.known, repo)}
+        onRepository={setRepo}
+        query={text}
+        onQuery={setText}
+        placeholder="Filter by title or description"
+        refresh={
           // A live webhook brings every change here on its own: only a
           // repository that polls, or whose hook is down, waits for one.
           hostsPending || !repositories.isSettled || tunnel.isPending ? (
@@ -355,28 +363,25 @@ export function PullRequestsPage() {
             </Button>
           ) : null
         }
+        view={{
+          id: "whose",
+          active: whose.value !== null,
+          control: (
+            <ButtonGroup aria-label="Whose requests">
+              {WHOSE.map((each) => (
+                <Button
+                  key={each.label}
+                  variant={each === whose ? "secondary" : "outline"}
+                  aria-pressed={each === whose}
+                  onClick={() => setRole(each.value)}
+                >
+                  {each.label}
+                </Button>
+              ))}
+            </ButtonGroup>
+          ),
+        }}
       />
-      <ForgeFilters
-        repositories={enabled}
-        repository={filterOption(enabled, repositories.known, repo)}
-        onRepository={setRepo}
-        query={text}
-        onQuery={setText}
-        placeholder="Filter by title or description"
-      >
-        <ButtonGroup aria-label="Whose requests">
-          {WHOSE.map((each) => (
-            <Button
-              key={each.label}
-              variant={each === whose ? "secondary" : "outline"}
-              aria-pressed={each === whose}
-              onClick={() => setRole(each.value)}
-            >
-              {each.label}
-            </Button>
-          ))}
-        </ButtonGroup>
-      </ForgeFilters>
       {refresh.error ? <ErrorState title="Could not refresh" error={refresh.error} /> : null}
       <DataTable
         fold

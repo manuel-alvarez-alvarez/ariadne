@@ -303,13 +303,26 @@ src-tauri/         the Tauri shell: the per-OS webview setup it needs before it
                    (`terminal.rs`) and the installed-CLI lookup (`cli.rs`)
 ```
 
-Every screen renders under one header bar (`components/app-shell.tsx`), not a
-header of its own: the bar's `h1` is the route's `handle.title`, and a
-screen's `PageHeader` (`components/page-header.tsx`) carries no heading at
-all. Its `actions` portal into that bar through `PageHeaderContext`, and its
-`description` becomes the tooltip of the header's title; mounted with no shell
-around it — every feature test mounts its screen on its own — it renders
-`actions` in place instead. See spec 015 ("Behavior") for the full rule.
+Every screen renders under one header bar (`components/app-shell.tsx`).
+The route's `handle.title` supplies its only `h1`. Use `PageHeader` for the
+title tooltip, the screen's `filters` and its fixed `actions`. Put primary
+buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
+when a selected tab supplies the controls. Give each control a stable ID.
+Set `active` for a filter whose value differs from its default.
+
+The header stays 3rem high. It measures the available space and the actual
+control widths, including when a pinned inspector reduces that space.
+When all controls fit, it shows them inline. Otherwise it reserves space
+for one Filters button, keeps the controls that fit in order, and puts
+the rest in that popover. The button counts only folded, active filters.
+A control does not move while its own popup is open. Below 72rem of header,
+the fixed controls hide their labels with `@max-[72rem]/header:`. Use the
+same width for a new fixed control. Below 48rem, the header also tightens its
+gaps and shows counts as badges on the icon buttons. The title must fit at
+each width from 36rem up.
+A screen mounted without the shell renders its controls in place. Use
+`PageHeaderContext` in screen tests and real layout in browser tests.
+See rule 2 and its acceptance criteria in [spec 015](../specs/015-desktop-app.md).
 
 `ui/src-tauri` is **excluded from the root cargo workspace** (see `exclude` in
 the repository's `Cargo.toml`), so `cargo build --workspace` never builds the

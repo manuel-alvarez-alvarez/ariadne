@@ -35,6 +35,7 @@ import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
+import { PageHeaderFilters } from "@/components/page-header-filters"
 import { RowMenu, RowMenuItem, RowMenuSubmenu } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -408,49 +409,84 @@ function FilterBar({
   hosts: Host[]
 }) {
   return (
-    <fieldset aria-label="Filter models" className="flex flex-wrap items-center gap-2">
-      <Input
-        type="search"
-        aria-label="Search models"
-        placeholder="Search models"
-        autoComplete="off"
-        value={filters.search}
-        onChange={(event) => onChange({ ...filters, search: event.target.value })}
-        className="w-56"
-      />
-      <FilterSelect
-        label="Rank"
-        disabled={valuesPending}
-        value={filters.rank}
-        items={RANK_FILTER_ITEMS}
-        onChange={(rank) => onChange({ ...filters, rank: rank as ModelFilters["rank"] })}
-      />
-      <FilterSelect
-        label="Available"
-        disabled={valuesPending}
-        value={filters.available}
-        items={AVAILABLE_FILTER_ITEMS}
-        onChange={(available) =>
-          onChange({ ...filters, available: available as ModelFilters["available"] })
-        }
-      />
-      {hosts.length > 0 ? (
-        <FilterSelect
-          label="Host"
-          value={filters.host}
-          items={[
-            { value: "all", label: "All" },
-            ...hosts.map((host) => ({ value: host, label: <HostLabel host={host} /> })),
-          ]}
-          onChange={(host) => onChange({ ...filters, host })}
-        />
-      ) : null}
-      {filtersActive(filters) ? (
-        <Button variant="ghost" size="sm" onClick={() => onChange(NO_FILTERS)}>
-          Clear filters
-        </Button>
-      ) : null}
-    </fieldset>
+    <PageHeaderFilters
+      filters={[
+        {
+          id: "search",
+          active: Boolean(filters.search.trim()),
+          control: (
+            <Input
+              type="search"
+              aria-label="Search models"
+              placeholder="Search models"
+              autoComplete="off"
+              value={filters.search}
+              onChange={(event) => onChange({ ...filters, search: event.target.value })}
+              className="w-56"
+            />
+          ),
+        },
+        {
+          id: "rank",
+          active: filters.rank !== NO_FILTERS.rank,
+          control: (
+            <FilterSelect
+              label="Rank"
+              disabled={valuesPending}
+              value={filters.rank}
+              items={RANK_FILTER_ITEMS}
+              onChange={(rank) => onChange({ ...filters, rank: rank as ModelFilters["rank"] })}
+            />
+          ),
+        },
+        {
+          id: "available",
+          active: filters.available !== NO_FILTERS.available,
+          control: (
+            <FilterSelect
+              label="Available"
+              disabled={valuesPending}
+              value={filters.available}
+              items={AVAILABLE_FILTER_ITEMS}
+              onChange={(available) =>
+                onChange({ ...filters, available: available as ModelFilters["available"] })
+              }
+            />
+          ),
+        },
+        ...(hosts.length > 0
+          ? [
+              {
+                id: "host",
+                active: filters.host !== NO_FILTERS.host,
+                control: (
+                  <FilterSelect
+                    label="Host"
+                    value={filters.host}
+                    items={[
+                      { value: "all", label: "All" },
+                      ...hosts.map((host) => ({ value: host, label: <HostLabel host={host} /> })),
+                    ]}
+                    onChange={(host) => onChange({ ...filters, host })}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(filtersActive(filters)
+          ? [
+              {
+                id: "clear",
+                control: (
+                  <Button variant="ghost" size="sm" onClick={() => onChange(NO_FILTERS)}>
+                    Clear filters
+                  </Button>
+                ),
+              },
+            ]
+          : []),
+      ]}
+    />
   )
 }
 

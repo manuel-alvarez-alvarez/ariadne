@@ -10,8 +10,8 @@
  * under a second heading now reach this header through `PageHeaderContext`
  * (`page-header-context.ts`, split out of this file so a screen's test does
  * not pay to import the whole shell for it): `PageHeader` (`page-header.tsx`)
- * portals its `actions` into the slot this file renders at the header's end,
- * and hands its `description` to `setDescription`, which becomes the title's
+ * portals its filters and actions into the header, and hands its
+ * `description` to `setDescription`, which becomes the title's
  * tooltip. That keeps `PageHeader` itself free of layout — it registers
  * content, this file places it — so a feature page's call site never has to
  * know whether it is framed by the real shell or mounted on its own in a test.
@@ -115,6 +115,7 @@ export function AppShell() {
   // The host a screen asked the logs of; null opens the picker's.
   const [logsHost, setLogsHost] = useState<Host | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [filtersSlot, setFiltersSlot] = useState<HTMLDivElement | null>(null)
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
   const [description, setDescription] = useState<ReactNode>(null)
   const pageTitle = usePageTitle()
@@ -145,8 +146,8 @@ export function AppShell() {
   })
 
   const pageHeaderSlot = useMemo<PageHeaderSlot>(
-    () => ({ actionsSlot, setDescription }),
-    [actionsSlot],
+    () => ({ actionsSlot, filtersSlot, setDescription }),
+    [actionsSlot, filtersSlot],
   )
 
   return (
@@ -200,8 +201,8 @@ export function AppShell() {
               />
             </aside>
 
-            <div className="flex min-w-0 flex-1 flex-col">
-              <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+            <div className="@container/header flex min-w-0 flex-1 flex-col">
+              <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 whitespace-nowrap @max-[48rem]/header:gap-1 @max-[48rem]/header:px-2">
                 {/* Beside the edge it moves, and pressed while the rail is down —
                   a toggle, not a command, and the one control that says which
                   way the sidebar is. */}
@@ -230,13 +231,18 @@ export function AppShell() {
                 ) : (
                   <h1 className="truncate text-base font-semibold">{pageTitle}</h1>
                 )}
-                {/* Where a `PageHeader`'s `actions` portal in — the header's
-                  own end, pushed there by this `ml-auto` so they land right
-                  before search, theme and settings rather than beside the
-                  title. Empty on a screen that passes none. */}
-                <div ref={setActionsSlot} className="ml-auto flex items-center gap-2" />
+                {/* The strip gets the space left by the fixed controls. Reserve
+                  at least the Filters button's width when a screen has filters. */}
+                <div
+                  ref={setFiltersSlot}
+                  className="h-full min-w-0 flex-1 [--filters-button-width:7rem] not-empty:min-w-(--filters-button-width) @max-[48rem]/header:[--filters-button-width:2rem]"
+                />
+                <div
+                  ref={setActionsSlot}
+                  className="flex shrink-0 items-center gap-2 empty:hidden @max-[48rem]/header:gap-1"
+                />
                 <AttentionPopover />
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   {/* Which hosts every screen reads (`useHostFilter`). */}
                   <HostPicker />
                   {/* The palette's affordance: a chord nobody can see is a chord

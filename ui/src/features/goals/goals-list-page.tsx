@@ -25,6 +25,7 @@ import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
 import { HostCoverage } from "@/components/host-coverage"
 import { PageHeader } from "@/components/page-header"
+import { PageHeaderFilters } from "@/components/page-header-filters"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -145,16 +146,6 @@ export function GoalsListPage() {
         description="What Ariadne is working on, and what it has finished."
         actions={
           <>
-            <div className="relative">
-              <SearchIcon className="pointer-events-none absolute top-2.5 left-2 size-4 text-muted-foreground" />
-              <Input
-                aria-label="Search goals by title"
-                placeholder="Search titles"
-                className="w-44 pl-8"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
             <div className="flex items-center gap-1">
               <Tabs
                 value={custom ? "custom" : active ? "active" : all ? "all" : "finished"}
@@ -168,7 +159,10 @@ export function GoalsListPage() {
                   )
                 }
               >
-                <TabsList aria-label="Goal status">
+                <TabsList
+                  aria-label="Goal status"
+                  className="@max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
+                >
                   <TabsTrigger value="active" icon={<TAB_ICONS.active />} label="Active" />
                   <TabsTrigger value="all" icon={<TAB_ICONS.all />} label="All" />
                   <TabsTrigger value="finished" icon={<TAB_ICONS.finished />} label="Finished" />
@@ -258,6 +252,29 @@ export function GoalsListPage() {
       ) : null}
 
       <GoalBoard
+        renderControls={(viewFilters) => (
+          <PageHeaderFilters
+            filters={[
+              {
+                id: "title",
+                active: Boolean(query.trim()),
+                control: (
+                  <div className="relative">
+                    <SearchIcon className="pointer-events-none absolute top-2.5 left-2 size-4 text-muted-foreground" />
+                    <Input
+                      aria-label="Search goals by title"
+                      placeholder="Search titles"
+                      className="w-44 pl-8"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </div>
+                ),
+              },
+              ...viewFilters,
+            ]}
+          />
+        )}
         hosts={hosts}
         selected={selection.selected}
         pending={pending}

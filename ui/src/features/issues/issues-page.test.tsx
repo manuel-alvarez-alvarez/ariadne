@@ -7,6 +7,7 @@ import { expect, it } from "vitest"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { aForge, aGoal, aModel, aRepository } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 
 import { IssuesPage } from "./issues-page"
 
@@ -180,4 +181,18 @@ it("narrows the issues to the words of their title or description", async () => 
   await user.type(screen.getByRole("searchbox", { name: "Filter by text" }), "empty")
   await waitFor(() => expect(screen.queryByRole("link", { name: "#13 Add gadgets" })).toBeNull())
   expect(screen.getByRole("link", { name: "#12 Fix the widget" })).toBeDefined()
+})
+
+it("places the Issues filters in the header", () => {
+  renderScreen(
+    <TestPageHeader>
+      <IssuesPage />
+    </TestPageHeader>,
+    { route: "/forge/issues" },
+  )
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByRole("searchbox", { name: "Filter by text" })).toBeTruthy()
+  expect(header.getByRole("combobox", { name: "Filter by repository" })).toBeTruthy()
+  expect(header.getByRole("switch", { name: "Assigned to me" })).toBeTruthy()
 })

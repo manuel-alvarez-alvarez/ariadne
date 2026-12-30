@@ -113,6 +113,15 @@ export function AgentsPage() {
     localLoading: modelReads.loading.includes(LOCAL_HOST),
     refetch: modelReads.refetch,
   }
+  const refresh = useRefreshAcpAgents()
+  // The merged catalog count is whole only once every selected host has answered.
+  const catalogKnown = models.loading.length === 0 && models.errors.length === 0
+  // Which models are off is local's say, so wait for it too.
+  const off =
+    catalogKnown && !models.localLoading
+      ? mergeModels(models.all, hosts).filter((model) => !model.enabled).length
+      : undefined
+
   // What each host's discovery made of its agents, and the registry's icon
   // URLs; the page reads fine without them, so a failed request leaves the
   // bundled icons and the letters, with no error of its own.
@@ -139,7 +148,14 @@ export function AgentsPage() {
       <PageHeader
         title="Agents"
         description="The ACP agents Ariadne spawns sessions with, over every selected host. The flags are appended to every launch of that agent, whichever profile is running on it, and a model turned off is taken out of the catalog the orchestrator sizes a plan from. Flags, ranks and switches are written to local, which pushes them to the other hosts."
-        actions={null}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              Add agent
+            </Button>
+            <RefreshAgents refresh={refresh} hosts={readHosts} off={off} />
+          </>
+        }
       />
 
       {/*
@@ -178,13 +194,12 @@ export function AgentsPage() {
 
       <AgentTabs
         hosts={hosts}
-        readHosts={readHosts}
         localAcp={localAcp}
-        onAdd={() => setAdding(true)}
         configs={configs}
         acp={acp}
         icons={icons}
         models={models}
+        catalogKnown={catalogKnown}
         picked={picked}
         onPick={setPicked}
         onEdit={openEdit}
@@ -240,31 +255,27 @@ interface ModelsQuery {
 
 function AgentTabs({
   hosts,
-  readHosts,
   localAcp,
-  onAdd,
   configs,
   acp,
   icons,
   models,
+  catalogKnown,
   picked,
   onPick,
   onEdit,
 }: {
   hosts: Host[]
-  /** The selected hosts, and `local`. */
-  readHosts: Host[]
   localAcp: HostRow<AcpAgentDto>[]
-  onAdd: () => void
   configs: ConfigsQuery
   acp: HostRow<AcpAgentDto>[]
   icons: Map<string, { icon: string | null | undefined; host: Host }>
   models: ModelsQuery
+  catalogKnown: boolean
   picked: string | undefined
   onPick: (kind: string) => void
   onEdit: (config: AgentConfigDto) => void
 }) {
-  const refresh = useRefreshAcpAgents()
   // The agents of the selected hosts: the configs the daemons list, in their
   // order, then an agent a host discovered that it lists no config for. An
   // agent that each host that knows it reports as not installed has no tab.
@@ -272,35 +283,15 @@ function AgentTabs({
   const agents = [...new Set([...configs.rows.map((row) => row.agent_id), ...present])].filter(
     (agent) => present.includes(agent) || !acp.some((one) => one.id === agent),
   )
-  // Each tab's catalog is merged over the selected hosts, so the count is whole
-  // only once every one of them has answered.
-  const catalogKnown = models.loading.length === 0 && models.errors.length === 0
-  const merged = mergeModels(models.all, hosts)
-  // Which are off is `local`'s say, so that waits for it too.
-  const off =
-    catalogKnown && !models.localLoading
-      ? merged.filter((model) => !model.enabled).length
-      : undefined
-
-  const actions = (
-    <div className="flex items-center gap-2">
-      <RankingNote />
-      <Button variant="outline" onClick={onAdd}>
-        Add agent
-      </Button>
-      <RefreshAgents refresh={refresh} hosts={readHosts} off={off} />
-    </div>
-  )
-
   // Every selected host failed: the errors above say why, and Refresh stays.
   if (agents.length === 0 && configs.errors.length > 0 && configs.errors.length === hosts.length) {
-    return <div className="flex justify-end">{actions}</div>
+    return <RankingNote />
   }
 
   if (configs.isPending && agents.length === 0) {
     return (
       <>
-        <div className="flex justify-end">{actions}</div>
+        <RankingNote />
         {hosts.length ? (
           hosts.map((host) => (
             <Skeleton key={host} aria-label={`Loading agents on ${host}`} className="h-10 w-28" />
@@ -315,7 +306,7 @@ function AgentTabs({
   if (agents.length === 0) {
     return (
       <>
-        <div className="flex justify-end">{actions}</div>
+        <RankingNote />
         <NoAgents />
       </>
     )
@@ -367,7 +358,7 @@ function AgentTabs({
             </TabsTrigger>
           ))}
         </TabsList>
-        {actions}
+        <RankingNote />
       </div>
       {agents.map((agent) => (
         <TabsContent key={agent} value={agent} className="pt-3">

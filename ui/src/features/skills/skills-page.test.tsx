@@ -18,6 +18,7 @@ import type { SkillDto } from "@/api"
 import { paths, SKILL_PARAM } from "@/routes/paths"
 import { aSkill } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 import { SkillsPage } from "./skills-page"
 
 const CODING: SkillDto = aSkill({ name: "coding" })
@@ -501,4 +502,24 @@ describe("writing and deleting", () => {
     await openCombobox(user)
     expect(screen.queryByRole("option", { name: /^api-design/ })).toBeNull()
   })
+})
+
+it("places the Skill picker and its loading skeleton in the header", async () => {
+  stubDaemon([CODING])
+  startAt(paths.skills())
+  const router = createBrowserRouter([
+    {
+      path: paths.skills(),
+      element: (
+        <TestPageHeader>
+          <SkillsPage />
+        </TestPageHeader>
+      ),
+    },
+  ])
+  renderScreen(<RouterProvider router={router} />, { route: null })
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByLabelText("Loading skills")).toBeTruthy()
+  expect(await header.findByRole("button", { name: "Skill" })).toBeTruthy()
 })
