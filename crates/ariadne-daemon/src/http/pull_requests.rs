@@ -1337,7 +1337,10 @@ pub(super) async fn let_go_change(
     link: &TaskPullRequest,
     with_base: bool,
 ) -> ApiResult<Subject> {
-    let forge = integration(state, &link.repository_id).await?;
+    let unknown = |error: ApiError| range_unknown_of(&link.url, &error.body.error.message);
+    let forge = integration(state, &link.repository_id)
+        .await
+        .map_err(unknown)?;
     let wanted = state.launcher.live.reads.running();
     let turn = read_details(state, &forge, link.number, None, wanted).await;
     let pull = turn
@@ -1362,7 +1365,9 @@ pub(super) async fn let_go_change(
     let base = match with_base {
         true => {
             let merge = pull.merge_sha.as_deref();
-            let base = current_base(state, &dir, &repo, &pull.base_branch, merge).await?;
+            let base = current_base(state, &dir, &repo, &pull.base_branch, merge)
+                .await
+                .map_err(unknown)?;
             common_commit(state, &dir, &link.url, &base, head).await?
         }
         false => String::new(),

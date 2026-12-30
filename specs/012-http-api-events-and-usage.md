@@ -682,6 +682,8 @@ Each route reads a head commit against a base.
   `pull_request_babysit.rs::the_reads_of_a_babysit_task_answer_the_change_of_its_request`),
   also after the request merged and its row went
   (`pull_request_reviews.rs::the_reads_of_a_finished_review_task_outlive_the_row_of_its_request`).
+  With the row gone, a range that is not known answers the range error
+  (`::a_review_task_whose_range_is_not_known_answers_the_range_error`).
 - An explainer reads the change its explanation started on
   (`explanations.rs::a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`).
 - The start of an explanation emits `explanation_updated` with the DTO

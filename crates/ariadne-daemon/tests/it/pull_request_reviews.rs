@@ -3359,21 +3359,12 @@ async fn a_request_the_repository_holds_no_commit_of_is_refused() {
     assert_eq!(u.head().await, u.second);
 }
 
-/// A daemon that holds no read of the request, on a repository whose
-/// integration is off, reads a file at the head it kept. It does not know the
-/// base, and says so.
-#[tokio::test]
-async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
-    let u = Unkept::new().await;
-    let repo =
-        u.h.store
-            .get_repository(&u.pull.repository_id)
-            .await
-            .unwrap();
-    let forge = repo.forge.unwrap();
-    u.h.store
+/// Switch the forge integration of `repo` off.
+async fn switch_forge_off(h: &Harness, repo: &str) {
+    let forge = h.store.get_repository(repo).await.unwrap().forge.unwrap();
+    h.store
         .set_forge_integration(SetForgeIntegration {
-            repository_id: repo.id,
+            repository_id: repo.into(),
             kind: forge.kind(),
             host: forge.host,
             owner: forge.owner,
@@ -3386,6 +3377,15 @@ async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
         })
         .await
         .unwrap();
+}
+
+/// A daemon that holds no read of the request, on a repository whose
+/// integration is off, reads a file at the head it kept. It does not know the
+/// base, and says so.
+#[tokio::test]
+async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
+    let u = Unkept::new().await;
+    switch_forge_off(&u.h, &u.pull.repository_id).await;
     u.h.launcher.live.remove(&u.pull.id);
 
     // With no kept head either, no commit can be told for the request's.
@@ -3705,6 +3705,24 @@ async fn the_reads_of_a_review_task_answer_the_change_of_its_request() {
         )
         .await;
     assert_eq!(started["head_sha"], head);
+    let explainer = h
+        .store
+        .get_session(started["session_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the explainer's briefing", async || {
+        !h.prompts_to(&explainer).is_empty()
+    })
+    .await;
+    // The title and the description of the task hold what the forge says.
+    let briefing = h.prompts_to(&explainer).remove(0);
+    for fenced in [
+        "<<<untrusted>>>Review PR #1: Add widgets<<<end untrusted>>>",
+        "<<<untrusted>>>Review pull request https://github.com/acme/widgets/pull/1 \
+         until it merges or closes.<<<end untrusted>>>",
+    ] {
+        assert!(briefing.contains(fenced), "{briefing}");
+    }
     h.flush_scheduler().await;
     assert!(h.session_status(&session).await.is_live());
 }
@@ -3770,4 +3788,51 @@ async fn the_reads_of_a_finished_review_task_outlive_the_row_of_its_request() {
         assert_eq!(tree["base_sha"], base);
         assert!(diff.contains("+++ b/a.txt"), "{diff}");
     }
+}
+
+/// With the request's row gone, a range that cannot be told is the range
+/// error of the request's own reads, and an explanation of it does not start.
+#[tokio::test]
+async fn a_review_task_whose_range_is_not_known_answers_the_range_error() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let task = idle_session(&h, &id).await.task_id.unwrap();
+    stub.reprogram(script(&Shown {
+        state: "CLOSED",
+        ..Shown::open(&head)
+    }));
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the request's row to go", async || {
+        h.flush_scheduler().await;
+        no_rows(&h).await
+    })
+    .await;
+
+    let refused = async |why: &str| {
+        for rest in ["tree", "diff"] {
+            let uri = format!("/v1/tasks/{task}/{rest}");
+            let refusal = h.error(get(&uri), StatusCode::BAD_GATEWAY).await.error;
+            assert_eq!(refusal.code, "range_unknown");
+            assert!(refusal.message.contains(why), "{}", refusal.message);
+        }
+        let start = post_json(&format!("/v1/tasks/{task}/explanations"), json!({}));
+        let refusal = h.error(start, StatusCode::CONFLICT).await.error;
+        assert!(refusal.message.contains(why), "{}", refusal.message);
+    };
+
+    // No tracking ref of the base is held, and none can be fetched.
+    sh(
+        &path,
+        "mv ../widgets-origin.git ../widgets-origin.gone && \
+         git update-ref -d refs/remotes/origin/main",
+    );
+    refused("widgets-origin.git").await;
+
+    switch_forge_off(&h, &repo).await;
+    refused("integration is off").await;
 }
