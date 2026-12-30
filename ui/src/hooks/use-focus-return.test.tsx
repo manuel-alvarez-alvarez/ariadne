@@ -20,7 +20,8 @@ import userEvent from "@testing-library/user-event"
 import { StrictMode, useRef } from "react"
 import { BrowserRouter, useNavigate, useSearchParams } from "react-router-dom"
 import { expect, it } from "vitest"
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { OverlayHeader } from "@/components/ui/overlay-header"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
 import { startAt } from "@/test/harness"
 
 import { useFocusReturn } from "./use-focus-return"
@@ -47,7 +48,7 @@ function Screen({ withRow = true }: { withRow?: boolean }) {
       {task ? (
         <Sheet open onOpenChange={(open) => open || navigate(-1)}>
           <SheetContent ref={panel} aria-describedby={undefined}>
-            <SheetTitle>Task {task}</SheetTitle>
+            <OverlayHeader title={`Task ${task}`} />
             {session ? (
               <div>
                 <button type="button" onClick={() => setSearch({ task }, { replace: true })}>

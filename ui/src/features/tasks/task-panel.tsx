@@ -15,31 +15,32 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
+import { FileDiffIcon, TerminalIcon } from "lucide-react"
 import { useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { type Host, type TaskDto, taskRow } from "@/api"
-import { CopyableIdMenu } from "@/components/copyable-id"
+import { CopyableId } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { Markdown } from "@/components/markdown"
+import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { PanelSheet } from "@/components/panel-sheet"
 import { StatusBadge } from "@/components/status-badge"
 import { TabCount } from "@/components/tab-count"
-import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { goalQueryOptions } from "@/features/goals/queries"
 // Not the barrel: `@/features/sessions` re-exports the sessions table, which
 // imports this feature back (see `sessions-list.tsx`).
 import { sessionsQueryOptions } from "@/features/sessions/queries"
-import { useWebConsole } from "@/features/sessions/web-console"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { taskMenuEntries } from "@/lib/clipboard"
+import { copyDiffCommand, openConsole } from "@/lib/clipboard"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
 import { taskQueryOptions } from "./queries"
@@ -47,6 +48,7 @@ import { useSourceHost } from "./source-host"
 import { StackedLinks } from "./stacked"
 import { StalledBadge } from "./stalled"
 import { TASK_STATUS_META } from "./status"
+import { stepsNeedGoal, taskSteps } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { TaskDiff } from "./task-diff"
 import { TaskFacts } from "./task-facts"
@@ -88,13 +90,9 @@ export function TaskPanel({
   // the same detail entry the header's breadcrumb reads.
   const goal = useQuery({
     ...goalQueryOptions(host, task.data?.goal_id ?? ""),
-    enabled: task.data !== undefined && !task.data.execution_context && !!task.data.goal_id,
+    enabled: stepsNeedGoal(task.data),
   })
-  // A task with no goal keeps its own columns.
-  const steps =
-    task.data?.execution_context?.workflow.steps ??
-    (task.data && !task.data.goal_id ? task.data.steps : goal.data?.steps) ??
-    []
+  const steps = taskSteps(task.data, goal.data)
 
   function setTab(next: Tab) {
     const params = new URLSearchParams(search)
@@ -117,9 +115,7 @@ export function TaskPanel({
         />
       ) : task.isPending ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Loading task</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title="Loading task" />
           <PaneBody>
             <Skeleton className="h-7 w-2/3" />
             <Skeleton className="h-28 w-full" />
@@ -128,9 +124,7 @@ export function TaskPanel({
         </>
       ) : task.error && !task.data ? (
         <>
-          <PaneHeader>
-            <PaneTitle className="sr-only">Task {taskId}</PaneTitle>
-          </PaneHeader>
+          <PanelHeader titleHidden title={`Task ${taskId}`} />
           <PaneBody>
             <ErrorState
               title={hostTitle(`Could not load task ${taskId}`, host, 1)}
@@ -158,7 +152,7 @@ export function TaskPanel({
             {steps.length > 0 ? <WorkflowSteps task={task.data} steps={steps} /> : null}
 
             <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-              <TabsList>
+              <PaneTabsList>
                 <TabsTrigger
                   value="description"
                   icon={<TAB_ICONS.description />}
@@ -169,7 +163,7 @@ export function TaskPanel({
                 <TabsTrigger value="sessions" icon={<TAB_ICONS.sessions />} label="Sessions">
                   <TabCount count={sessions.data?.length} noun="session" />
                 </TabsTrigger>
-              </TabsList>
+              </PaneTabsList>
               <TabsContent value="description" className="pt-3">
                 {task.data.description.trim() ? (
                   <Markdown>{task.data.description}</Markdown>
@@ -203,7 +197,6 @@ export function TaskPanel({
  * replaces this panel with the goal's in the same pane.
  */
 function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
-  const webConsole = useWebConsole({ kind: "task", id: task.id, task }, host)
   const goal = useQuery({
     ...goalQueryOptions(host, task.goal_id ?? ""),
     enabled: !task.execution_context && !!task.goal_id,
@@ -237,9 +230,25 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
       }
       title={task.title}
       actions={
-        <div className="flex items-center gap-2">
-          <TaskMenu host={host} task={taskRow(task)} variant="outline" />
-        </div>
+        <TaskMenu
+          host={host}
+          task={taskRow(task)}
+          variant="outline"
+          leading={[
+            {
+              label: "Open console",
+              icon: <TerminalIcon />,
+              primary: true,
+              onSelect: () => void openConsole(task.id, host),
+            },
+            {
+              label: "Copy diff command",
+              icon: <FileDiffIcon />,
+              primary: true,
+              onSelect: () => void copyDiffCommand(task.id, host),
+            },
+          ]}
+        />
       }
       status={
         <>
@@ -268,13 +277,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
           ) : null}
         </>
       }
-      id={
-        <CopyableIdMenu
-          value={task.id}
-          label="task id"
-          entries={taskMenuEntries(task.id, host, webConsole)}
-        />
-      }
+      id={<CopyableId value={task.id} label="task id" />}
       stamps={
         <>
           <span>created</span>

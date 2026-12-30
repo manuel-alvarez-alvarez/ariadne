@@ -78,8 +78,8 @@ import {
   unwrap,
 } from "@/api"
 import { IconButton } from "@/components/icon-button"
-import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { copyText } from "@/lib/clipboard"
 import { cn, describeError } from "@/lib/format"
 import { matchesShortcut } from "@/lib/shortcuts"
@@ -240,11 +240,8 @@ export function TrajectoryConsole({ autoFocus, className, ...props }: ConsolePro
   if (expanded)
     return (
       <Dialog open onOpenChange={(open) => open || setExpanded(false)}>
-        <DialogContent
-          showCloseButton={false}
-          className="h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] p-0 sm:max-w-[calc(100vw-2rem)]"
-        >
-          <DialogTitle className="sr-only">Session console</DialogTitle>
+        <DialogContent className="h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] p-0 sm:max-w-[calc(100vw-2rem)]">
+          <OverlayHeader hidden title="Session console" />
           <TrajectoryPane
             {...props}
             autoFocus
@@ -1613,7 +1610,7 @@ function TrajectoryPane({
           return
         }
         el.closest<HTMLElement>('[data-slot="docked-pane"]')
-          ?.querySelector<HTMLElement>('[data-slot="pane-close"]')
+          ?.querySelector<HTMLElement>('[data-pane-control="close"]')
           ?.focus()
         return
       }
@@ -1811,9 +1808,12 @@ function TrajectoryPane({
         className,
       )}
     >
-      <div className="relative flex shrink-0 items-center gap-3 border-b px-3 py-1.5 font-mono text-xs text-muted-foreground">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span role="status" className="flex min-w-0 items-center gap-3">
+      <div
+        data-slot="console-bar"
+        className="relative flex h-9 shrink-0 items-center gap-1 border-b pr-1.5 pl-3 font-mono text-xs text-muted-foreground"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span role="status" className="flex min-w-0 items-center">
             <StreamStatusLine status={streamStatus} error={streamError} />
           </span>
           <ConsoleSubtitle title={sessionState?.title} />
@@ -1828,32 +1828,33 @@ function TrajectoryPane({
           loadOlder={() => void loadOlder()}
         />
         <IconButton
-          size="icon-xs"
+          variant="ghost"
           icon={<ChevronUpIcon />}
           label="Previous prompt"
           onClick={() => jumpPrompt(false)}
         />
         <IconButton
-          size="icon-xs"
+          variant="ghost"
           icon={<ChevronDownIcon />}
           label="Next prompt"
           onClick={() => jumpPrompt(true)}
         />
         {onExpand ? (
-          <Button size="icon-xs" variant="ghost" onClick={onExpand} aria-label="Expand the console">
-            <Maximize2Icon />
-          </Button>
+          <IconButton
+            variant="ghost"
+            icon={<Maximize2Icon />}
+            label="Expand the console"
+            onClick={onExpand}
+          />
         ) : null}
         {onCollapse ? (
-          <Button
+          <IconButton
             ref={collapseButton}
-            size="icon-xs"
             variant="ghost"
+            icon={<Minimize2Icon />}
+            label="Collapse the console back into the panel"
             onClick={onCollapse}
-            aria-label="Collapse the console back into the panel"
-          >
-            <Minimize2Icon />
-          </Button>
+          />
         ) : null}
       </div>
       <LaneContext.Provider value={lanesValue}>

@@ -64,6 +64,8 @@ from: **Empty**, a blank dashboard with nothing on it, or `Copy of
 variables and time settings and files them under the new name — a starting
 point rather than a blank one.
 
+**Rename** and **Delete** are in the **⋮** menu of the header.
+
 **Rename** files the picked dashboard's document under the new name and
 then removes the old one, so a name already taken, or any other refusal,
 leaves the old dashboard exactly as it was. **Delete** asks for confirmation
@@ -92,7 +94,7 @@ you had open before.
 
 ## Resetting
 
-**Reset**, beside the picker, throws away everything saved over a shipped
+**Reset**, in the **⋮** menu of the header, throws away everything saved over a shipped
 dashboard and puts it back on the one Ariadne ships. It is disabled once a
 dashboard is already on that shipped document — there is nothing to go back
 to — and it asks before it acts, since there is no undo. A dashboard that is

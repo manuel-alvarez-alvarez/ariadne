@@ -18,6 +18,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { EntityCombobox } from "@/components/entity-combobox"
 import { ErrorState } from "@/components/error-state"
+import { HeaderButton } from "@/components/header-button"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
@@ -111,10 +112,13 @@ export function SkillsPage() {
               ]
         }
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon />
-            New skill
-          </Button>
+          <HeaderButton
+            // Save is the one filled button while the document has changes.
+            variant={dirty ? "outline" : "default"}
+            icon={<PlusIcon />}
+            label="New skill"
+            onClick={() => setCreateOpen(true)}
+          />
         }
       />
       <LocalNote />

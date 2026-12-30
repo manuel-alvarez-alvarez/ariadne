@@ -9,7 +9,8 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it } from "vitest"
 
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { renderScreen } from "@/test/harness"
 import {
   CATALOG,
@@ -150,7 +151,7 @@ it("closes on Escape, and leaves the form dialog open", async () => {
   renderScreen(
     <Dialog open onOpenChange={() => {}}>
       <DialogContent>
-        <DialogTitle>Form</DialogTitle>
+        <OverlayHeader title="Form" />
         <PinPicker
           host="local"
           label={LABEL}

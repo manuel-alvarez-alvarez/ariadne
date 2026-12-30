@@ -122,7 +122,7 @@ it("keeps the fields in a scroll region between the header and footer", () => {
 
   const form = screen.getByRole("button", { name: "Test" }).closest("form")
   const fields = form?.querySelector('[data-slot="ai-test-fields"]')
-  const header = screen.getByText("Test a request").closest('[data-slot="dialog-header"]')
+  const header = screen.getByText("Test a request").closest('[data-slot="overlay-header"]')
   const footer = screen.getByRole("button", { name: "Test" }).closest('[data-slot="dialog-footer"]')
 
   expect(form?.className).not.toMatch(/overflow(?:-[xy])?-/)
@@ -154,7 +154,10 @@ describe("the example picker", () => {
 
     const examples = screen.getByRole("button", { name: "Examples" })
     expect(
-      screen.getByText("Test a request").closest('[data-slot="dialog-header"]')?.contains(examples),
+      screen
+        .getByText("Test a request")
+        .closest('[data-slot="overlay-header"]')
+        ?.contains(examples),
     ).toBe(true)
 
     await user.click(examples)

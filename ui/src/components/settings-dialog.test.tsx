@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
 /**
- * The settings dialog's webhook tunnel against a stubbed daemon (027).
+ * The sections of the settings dialog (spec 015, rule 81), and its webhook
+ * tunnel against a stubbed daemon (027).
  *
- * The daemon URL beside it is a local store write with nothing to stub; the
- * tunnel is the daemon's own switch, written the moment it is flipped, and its
- * state is read back off what the daemon answers.
+ * The daemon URL is a local store write with nothing to stub; the tunnel is
+ * the daemon's own switch, written the moment it is flipped, and its state is
+ * read back off what the daemon answers. The browser test beside this file
+ * proves the size of the dialog.
  */
 
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -53,9 +55,136 @@ beforeEach(() => {
   })
 })
 
+/** The packaged app: its native side answers the terminal and release reads. */
+function stubDesktop() {
+  const invoke = vi.fn(async (command: string) =>
+    command === "terminal_settings"
+      ? { choice: { kind: "automatic" }, options: [], error: null }
+      : {
+          target: "local",
+          current: "1.2.0",
+          available: null,
+          repository: null,
+          can_install: false,
+          relaunch_desktop: false,
+          status: "current",
+          message: "Ariadne is up to date.",
+        },
+  )
+  vi.stubGlobal("isTauri", true)
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, transformCallback: () => 1 })
+  return invoke
+}
+
+const sections = () => screen.getAllByRole("tab").map((tab) => tab.textContent)
+
+/** Shows a section, for a test whose claim is about what the section holds. */
+function show(name: string) {
+  fireEvent.click(screen.getByRole("tab", { name }))
+  return screen.getByRole("tabpanel", { name })
+}
+
 describe("SettingsDialog", () => {
+  it("lists the five sections in order in the desktop app, and opens on Connection", () => {
+    stubDesktop()
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+
+    expect(sections()).toEqual([
+      "Connection",
+      "Updates",
+      "Terminal",
+      "Webhook tunnel",
+      "Diagnostics",
+    ])
+    expect(screen.getByRole("tablist", { name: "Settings sections" })).toBeDefined()
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Connection")
+  })
+
+  it("lists no Updates and no Terminal section in a browser tab", () => {
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    expect(sections()).toEqual(["Connection", "Webhook tunnel", "Diagnostics"])
+  })
+
+  it("shows the settings of one section at a time", async () => {
+    stubDesktop()
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    const settings: [string, () => HTMLElement | null][] = [
+      ["Connection", () => screen.queryByRole("textbox", { name: "Daemon URL" })],
+      ["Updates", () => screen.queryByRole("combobox", { name: "Update target" })],
+      ["Terminal", () => screen.queryByRole("combobox", { name: "Terminal" })],
+      ["Webhook tunnel", () => screen.queryByRole("switch", { name: "Webhook tunnel" })],
+      ["Diagnostics", () => screen.queryByRole("switch", { name: /Send app diagnostics/ })],
+    ]
+    // The tunnel shows its switch once the daemon answers.
+    await screen.findByText("Tunnel up")
+
+    for (const [name] of settings) {
+      const pane = show(name)
+      expect(screen.getAllByRole("tabpanel")).toEqual([pane])
+      expect(within(pane).getByRole("heading", { name })).toBeDefined()
+      for (const [owner, setting] of settings) {
+        expect(setting() !== null, `${owner} while ${name} shows`).toBe(owner === name)
+      }
+    }
+  })
+
+  it("says in each section when its settings apply", () => {
+    stubDesktop()
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    const applies = (name: string) =>
+      show(name).querySelector('[data-slot="settings-apply"]')?.textContent
+
+    expect(applies("Connection")).toBe("Applies when you save the address.")
+    expect(applies("Updates")).toBe(
+      "Applies immediately. An install starts only when you click it.",
+    )
+    expect(applies("Terminal")).toBe(
+      "Applies immediately. A custom command applies when you save it.",
+    )
+    expect(applies("Webhook tunnel")).toBe("Applies immediately.")
+    expect(applies("Diagnostics")).toBe("Applies immediately.")
+  })
+
+  it("opens on Connection again after another section was shown", () => {
+    const { rerender } = renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    show("Diagnostics")
+    rerender(<SettingsDialog open={false} onOpenChange={() => {}} />)
+    rerender(<SettingsDialog open onOpenChange={() => {}} />)
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Connection")
+  })
+
+  it("moves through the sections with the arrow keys and marks the current one", async () => {
+    const user = userEvent.setup({ delay: null })
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    const tab = (name: string) => screen.getByRole("tab", { name })
+    await waitFor(() => expect(document.activeElement).toBe(tab("Connection")))
+    expect(screen.getByRole("tablist").getAttribute("aria-orientation")).toBe("vertical")
+
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(tab("Webhook tunnel").getAttribute("aria-selected")).toBe("true"))
+    expect(document.activeElement).toBe(tab("Webhook tunnel"))
+    expect(tab("Connection").getAttribute("aria-selected")).toBe("false")
+    expect(screen.getByRole("tabpanel", { name: "Webhook tunnel" })).toBeDefined()
+
+    await user.keyboard("{ArrowUp}")
+    await waitFor(() => expect(tab("Connection").getAttribute("aria-selected")).toBe("true"))
+  })
+
+  it("keeps a typed daemon URL while another section shows", () => {
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    fireEvent.change(screen.getByLabelText("Daemon URL"), {
+      target: { value: "http://localhost:9999" },
+    })
+    show("Diagnostics")
+    show("Connection")
+    expect((screen.getByLabelText("Daemon URL") as HTMLInputElement).value).toBe(
+      "http://localhost:9999",
+    )
+  })
+
   it("has no Hosts section", () => {
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+    expect(screen.queryByRole("tab", { name: "Hosts" })).toBeNull()
     expect(screen.queryByRole("table")).toBeNull()
     expect(screen.queryByText("Hosts")).toBeNull()
     expect(screen.queryByLabelText("Worker name")).toBeNull()
@@ -65,6 +194,7 @@ describe("SettingsDialog", () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
+    show("Diagnostics")
     const toggle = screen.getByRole("switch", { name: "Send app diagnostics to the daemon" })
     expect(toggle.getAttribute("aria-checked")).toBe("true")
     await user.click(toggle)
@@ -81,7 +211,7 @@ describe("SettingsDialog", () => {
       </>,
     )
 
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Daemon setup help"))
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Connection"))
     const field = screen.getByLabelText("Daemon URL")
     await user.clear(field)
     await user.type(field, "http://localhost:9999")
@@ -102,7 +232,7 @@ describe("SettingsDialog", () => {
     const onOpenChange = vi.fn()
     renderScreen(<SettingsDialog open onOpenChange={onOpenChange} />)
 
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Daemon setup help"))
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Connection"))
     const field = screen.getByLabelText("Daemon URL")
     await user.clear(field)
     await user.type(field, "not a url")
@@ -113,25 +243,40 @@ describe("SettingsDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("keeps the footer to Reset to default and Close, with no Save button there", () => {
+  it("keeps the footer to Close alone", () => {
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
-    const footer = screen.getByRole("button", { name: "Reset to default" }).closest("div")
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]')
     expect(footer).not.toBeNull()
-    expect(footer?.querySelector("button[type=submit]")).toBeNull()
     expect(
       footer &&
-        Array.from(footer.querySelectorAll("button")).map(
-          (b) => b.getAttribute("aria-label") ?? b.textContent,
-        ),
-    ).toEqual(["Reset to default", "Close"])
+        within(footer)
+          .getAllByRole("button")
+          .map((b) => b.textContent),
+    ).toEqual(["Close"])
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
+  })
+
+  it("resets only the daemon URL draft from the button beside the field", async () => {
+    useSettingsStore.setState({ baseUrl: "http://localhost:9999", diagnosticsEnabled: false })
+    renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
+
+    const field = screen.getByLabelText("Daemon URL") as HTMLInputElement
+    const reset = screen.getByRole("button", { name: "Reset to default" })
+    expect(field.nextElementSibling).toBe(reset)
+    await userEvent.setup({ delay: null }).click(reset)
+
+    expect(field.value).toBe(DEFAULT_BASE_URL)
+    expect(useSettingsStore.getState().baseUrl).toBe("http://localhost:9999")
+    expect(useSettingsStore.getState().diagnosticsEnabled).toBe(false)
+    expect(tunnelWrites).toEqual([])
   })
 
   it("says what the tunnel is for, shows its state, and its switch turns it off and on", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
+    show("Webhook tunnel")
     expect(screen.getByText(/forwards to the daemon/)).toBeDefined()
     expect(await screen.findByText("Tunnel up")).toBeDefined()
     expect(screen.getByText("https://smee.io/Tl13s4JZbHs6Ww60eXq7Ab")).toBeDefined()
@@ -156,6 +301,7 @@ describe("SettingsDialog", () => {
     expect(await screen.findByText("Tunnel down")).toBeDefined()
     expect(screen.getByText("connection refused")).toBeDefined()
   })
+
   it("shows the saved address and live connection state with recovery guidance", () => {
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
     expect(screen.getByText(/Configured address:/)).toBeDefined()
@@ -167,7 +313,7 @@ describe("SettingsDialog", () => {
   it("announces stream changes without moving focus and gives neutral failure guidance", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Daemon setup help"))
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Connection"))
     const field = screen.getByLabelText("Daemon URL")
     await user.click(field)
     act(() => useStreamStore.getState().setStatus("reconnecting"))

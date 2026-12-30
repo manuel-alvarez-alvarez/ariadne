@@ -32,6 +32,7 @@ import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
 import { HostListErrors } from "@/components/error-state"
 import { HostCoverage } from "@/components/host-coverage"
 import { HostLabel } from "@/components/host-label"
+import { IconButton } from "@/components/icon-button"
 import { PageHeader } from "@/components/page-header"
 import { TokenFigure } from "@/components/token-figure"
 import { Badge } from "@/components/ui/badge"
@@ -713,20 +714,19 @@ function ScopeChip({
   onClear: () => void
 }) {
   return (
-    <Badge variant="outline" className="max-w-80 gap-1.5 pr-1 pl-2.5">
+    <div className="flex h-8 max-w-80 items-center gap-1.5 rounded-lg border pl-2.5 text-xs font-medium">
       <span className="text-muted-foreground">{what}</span>
       <span className="min-w-0 truncate" title={name}>
         {name}
       </span>
-      <Button
+      <IconButton
         variant="ghost"
         size="icon"
-        aria-label={`Show sessions for every ${what.toLowerCase()}`}
+        icon={<XIcon />}
+        label={`Show sessions for every ${what.toLowerCase()}`}
         onClick={onClear}
-        className="size-6 rounded-full text-muted-foreground hover:text-foreground"
-      >
-        <XIcon className="size-4" />
-      </Button>
-    </Badge>
+        className="-my-px -mr-px text-muted-foreground hover:text-foreground"
+      />
+    </div>
   )
 }

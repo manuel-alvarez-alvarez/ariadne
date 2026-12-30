@@ -61,9 +61,10 @@ Out: the daemon endpoints themselves (012).
    The title is never cut from 36rem up, the narrowest header.
    Primary buttons such as New and Add machine stay inline. The header stays
    one row high at every window width, including with a pinned inspector.
+   Rule 149 states the tabs, the count and the actions that a screen adds.
    Each control keeps its accessible name, behavior, URL state and loading
    Skeleton where it has one. Without the shell, screens render controls in place.
-   - Goals shows Group and Tree in the header. The Tasks line shows its count.
+   - Goals shows Group, Tree and the task count in the header.
    - Sessions shows search, Agent, Status, Seat, Directory, Activity, scope
      chips, Clear filters and the count in the header.
    - Both Forge tabs show search and the repository filter in the header.
@@ -71,8 +72,8 @@ Out: the daemon endpoints themselves (012).
    - Agents shows Add agent, Refresh and the current tab's model filters in
      the header. Its model table keeps bulk actions in the body.
    - Permissions shows the repository filter in the header while Learned is open.
-   - Skills and Workflows show their document pickers in the header and keep
-     editing actions in the body.
+   - Skills and Workflows show their document pickers and their editing
+     actions in the header.
 
    Goal, task, session, and pull request (026) details
    occupy one pane that floats over the screen at its right edge. The URL
@@ -81,8 +82,9 @@ Out: the daemon endpoints themselves (012).
    on the scrim closes the pane, the same as the close button, and Tab stays
    inside the pane while it is open. The pane slides in from the right and
    the scrim fades in, unless the system asks for reduced motion. The close
-   button sits in the pane's header, as its first tab stop. A toggle beside
-   it expands the pane to near-fullscreen, centered, the same size as the
+   button is the last control of the pane's header, in view and in tab order
+   (rule 149). The pane opens on the first control of its panel, not on a
+   control of the frame. A toggle beside the close button expands the pane to near-fullscreen, centered, the same size as the
    console's own expanded modal; a second press collapses it back to its
    docked width, and the resize handle hides while it is expanded. Each open
    starts docked — nothing remembers the expanded choice. The left handle
@@ -445,10 +447,11 @@ Out: the daemon endpoints themselves (012).
 20. The goal, task and session panels, and the session drill-downs inside the
     goal's and the task's own, share one header component: an optional
     breadcrumb row back to the entity this one is drilled into (a goal, for a
-    task's or a session's own panel; a task, for one of its sessions), with
+    task's or a session's own panel; a task, for one of its sessions), which
+    names that ancestor alone, with
     the focus ring every other control in the app wears; the title row, the
-    title truncating to one line with the full text as its `title` attribute
-    and the panel's own actions at the row's end; and the dense meta row,
+    title truncating to one line with the full text as its `title` attribute,
+    then the panel's own actions, Pin, Expand and Close; and the dense meta row,
     the entity's status badge first, then its id, then when it was made and
     when it last moved. A goal opened straight from the board carries no
     breadcrumb, nor does a session opened on its own. A session drill-down's
@@ -834,7 +837,9 @@ Out: the daemon endpoints themselves (012).
     models of the catalog whose `agent_id` is that agent, one row for each
     model `id`. The flags shown are `local`'s where it lists the agent, else
     the first selected host's, and a Skeleton stands for them, and disables
-    Edit flags, until `local`'s agents answer (rule 113). A flag edit replaces the list whole through
+    the Edit flags icon, until `local`'s agents answer (rule 113). The flags are
+    in one row with the version of the agent and its actions: Edit flags and
+    Upgrade are icons, and Uninstall is in the menu (rule 149). A flag edit replaces the list whole through
     `PUT /v1/agents/{id}` on `local`, even for an agent only a remote host
     reports, and the dialog and the toast name `local` while several hosts are
     selected. No note names a host whose flags are not `local`'s yet. While a
@@ -975,6 +980,13 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
+    The session panel shows Open console as its first icon, for each status of
+    the session. The second icon is Switch on a live session. On an ended one
+    it is Resume session, and Switch is in the menu (rule 149). Open console does what "Open console" does in rule 64, on the host of the
+    session. The panel heading copies the session id from one button, with no menu beside the id
+    (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from an icon button beside %s`,
+    `::keeps Switch in the menu of a session that ended`,
+    `::copies the session id from one button of the panel heading, with no menu`).
 33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
     `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
     is `null`.
@@ -995,8 +1007,8 @@ Out: the daemon endpoints themselves (012).
      the submenu.
 34. The Permissions screen's AI tab holds one card, "AI". Its header is one
     row: the title, a state badge — `disabled`, `ready` or `unavailable` —
-    the enabled switch, and "Test a request" as an icon-only button,
-    `variant="outline"` and `size="icon"`, with a tooltip and an `aria-label`
+    the enabled switch, and "Test a request" as an icon button of the shared
+    header actions (rule 149), with a tooltip and an `aria-label`
     carrying its full text. One line below the header says what the state
     means: the model is off, the model and the gateway that answer (and that
     they are the default decision model, where they are), or that
@@ -1103,8 +1115,8 @@ Out: the daemon endpoints themselves (012).
     the cap and the tags where the model was called`,
     `ui/src/events/dispatch.test.ts::patches created and updated details and
     refetches lists`).
-36. The AI tab's card carries a "Test a request" button in its header button
-    group, beside Refresh.
+36. The AI tab's card carries a "Test a request" button at the end of its
+    header.
     It opens a wide dialog for `POST /v1/permissions/ai/test`: Title, Kind,
     Input (JSON, at least six rows), Options (one name per line), Locations
     (one path per line) and Workspace fields. Title is the tool call title the
@@ -1210,9 +1222,10 @@ Out: the daemon endpoints themselves (012).
     `PUT /v1/dashboards/{name}` from `ViewDashboard`'s own `onSave`.
 38. Toasts show at the bottom left, clear of the header and the pane
     (`ui/src/components/ui/sonner.test.tsx::renders toasts at the bottom left`).
-39. The goals board shows one global "Tasks" heading with the number of
+39. The goals screen has one global "Tasks" heading in the screen header, with the number of
     shown task rows, the tasks of folded goals included. The number is a
-    badge beside the word, and the heading's name is "Tasks (N)". The board
+    badge beside the word, and the heading's name is "Tasks (N)". Below 72rem
+    of header, the badge shows without the word. The board
     draws no frame around the list. The board is one
     list, and each shown task is one full-width row. Active hides finished
     and cancelled tasks; All, Finished and custom filters show every task in
@@ -1404,7 +1417,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     goal's own `steps` rather than a daemon call: the staffed agent of
     `task_agent_id`, its `step`, and that step's `title` — the id itself
     where the workflow no longer names one. A row with no staffed agent
-    shows no step. The Sessions screen takes the column from the `step` of the
+    shows no step. The **Task workflow** table of the pull request panel names
+    its rows the same way, from the task and the goal on the host of the row.
+    A Skeleton stands in for the step while they load. The step id of the
+    session stands where the task cannot be read. The Sessions screen takes the column from the `step` of the
     session row (012), and its title from the goal, else from the loaded row
     of the task. The id of the column stands where neither is loaded. The
     title of a task is on its loaded row, else on the session row. A session
@@ -1481,10 +1497,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 50. The request panel shows a **Review** button group on an open request (029 rule 8).
     It offers **Start review** when no review runs, and **Stop review** with **New turn** while one runs.
     The **Babysit** group is the rule of 032 rules 16 and 17.
-    The group label tells the two **New turn** buttons apart.
+    Each **New turn** is an icon in the header, and each **Stop** is in the menu More pull request actions (rule 149).
+    The group label and the tooltip tell the two **New turn** buttons apart.
     The Review **New turn** button calls the round route and shows the daemon's refusal text.
     Proof: `ui/src/features/pull-requests/pull-request-panel.test.tsx::asks for another review round and shows the daemon refusal`.
-    Proof: `pull-request-panel.test.tsx::groups the review and babysit buttons, each group by what runs`, `…::shows Start review and Start babysit in their groups when nothing runs`, `…::shows only New turn in the babysit group of a task-kept request` and `…::shows no group on a request that is not open`.
+    Proof: `pull-request-panel.test.tsx::draws one New turn icon for each group that runs, and puts each Stop in the menu`, `…::shows Start review and Start babysit in their groups when nothing runs`, `…::shows only New turn in the babysit group of a task-kept request` and `…::shows no group on a request that is not open`.
 
 51. The app reads every host of the settings daemon's `GET /v1/hosts` (037).
     `local` is the settings daemon, at the settings base URL. A named host is
@@ -1979,13 +1996,14 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts. Its Ariadne column has one line per host for each review,
-      keeper and task session on the request (026), each a link to the session
-      panel on that host. Under rule 74 each line names its host, and a
-      request with no Ariadne work names no host. A click opens the panel on a host that lists
+      those hosts, and the worst Ariadne result among them. Its Task, Review
+      and Babysit columns have one icon per host for each session on the
+      request (026), each a link to the session panel on that host. Under rule
+      74 each icon has the dot of its host, and a request with no session
+      names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
-      them. Under rule 74 it names each host that lists it. Create goal opens
+      them. Under rule 74 it has the dot of each host that lists it. Create goal opens
       the New dialog on Goal, on the picked host if that host has the repository,
       else on `local`, else on the first host that has it. The dialog has the
       repository of that host selected (rule 148).
@@ -1993,8 +2011,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each Review and Babysit line in the Ariadne column”
-    proves the work labels;
+    “names the host of each session icon by its dot, its hint and its name”
+    proves the host dots;
+    “shows the worst Ariadne result among the hosts: %s” proves the result;
     “links the task session of each host that has one, each on its host” proves
     the session links;
     “opens the panel on the host that holds Ariadne work” and
@@ -2074,7 +2093,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
 74. One rule says where a host label shows, and `HostLabel`
-    (`components/host-label.tsx`) draws every one. `useRowsShowHost()` and
+    (`components/host-label.tsx`) draws every one. The rows of the two Forge
+    tables have no pill, so under the same rule they draw `HostDot` alone, with
+    the host in its hint and its accessible name (026, 028). `useRowsShowHost()` and
     `usePanelShowsHost()` (`hooks/use-host-label.ts`) hold the rule:
     - A row shows its host when the pick is All and `GET /v1/hosts` lists a
       named host. A row of `local` then shows `local`.
@@ -2184,7 +2205,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     tokens are `--host-<name>` in `index.css`, for the light and the dark theme.
     - `HostLabel` draws the pill. `HostDot` draws the dot beside a name in the
       header picker's trigger and in the logs drawer's
-      host select. The picker rows and the Name column of the Hosts screen
+      host select. In a row of the Forge tables the dot stands alone, and its
+      hint and accessible name give the host (rule 74). The picker rows and the Name column of the Hosts screen
       draw `HostLabel`.
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
@@ -2212,13 +2234,61 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
 
-81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics, the terminal (rule 7a) and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
-81a. In the packaged app, Settings offers release checks for this machine, the
-    connected daemon, and named hosts. Settings identifies the target and
+81. The settings dialog shows its settings in named sections, one at a time.
+    - A list at the left names the sections in this order: Connection,
+      Updates, Terminal, Webhook tunnel, Diagnostics. The list omits a section
+      with no content in the current runtime: a browser tab has no Updates and
+      no Terminal. There is no Hosts section
+      (`ui/src/components/settings-dialog.test.tsx::lists the five sections in order in the desktop app, and opens on Connection`,
+      `::lists no Updates and no Terminal section in a browser tab`,
+      `::has no Hosts section`).
+    - The dialog shows the pane of the current section alone, and opens on
+      Connection each time. A hidden pane stays mounted, so a draft or a check
+      under way survives a change of section. Each pane has one title, one short
+      description, and a line that says if its settings apply immediately or
+      on save
+      (`::shows the settings of one section at a time`,
+      `::opens on Connection again after another section was shown`,
+      `::keeps a typed daemon URL while another section shows`,
+      `::says in each section when its settings apply`).
+    - The list is a vertical tab list. Up and Down move to a section and show
+      it, and `aria-selected` marks the current one
+      (`::moves through the sections with the arrow keys and marks the current one`).
+    - The dialog keeps one size when the section changes, and a long pane
+      scrolls. No pane is wider than its space, in a desktop window of 900
+      pixels or a browser tab of 400. Where the dialog is narrower than 26rem,
+      the list shows icons alone, as rule 110 states for a narrow pane
+      (`ui/src/components/settings-dialog.browser.test.tsx::keeps one size and overflows in no section at $width px`).
+    - Connection shows the configured daemon address and the event stream
+      connection state together, `Retry connection`, the daemon URL field,
+      `Save address` and the daemon setup help. Saving the address starts a
+      connection attempt and does not confirm success. Retry requests a stream
+      reconnection. The help gives daemon startup and TCP listener guidance,
+      and expands with the keyboard. The live status announces changes without
+      moving focus
+      (`ui/src/components/settings-dialog.test.tsx::shows the saved address and live connection state with recovery guidance`,
+      `::saves the daemon URL from the button beside the field, and closes`,
+      `::shows the field error and saves nothing for an invalid URL`,
+      `::announces stream changes without moving focus and gives neutral failure guidance`).
+    - `Reset to default` is next to the daemon URL field and resets only its
+      draft. The footer holds only `Close`
+      (`::resets only the daemon URL draft from the button beside the field`,
+      `::keeps the footer to Close alone`).
+    - Updates holds the release checks (rule 81a), Terminal the terminal choice
+      (rule 7a), Webhook tunnel the tunnel switch and state (027, rule 20), and
+      Diagnostics the app diagnostics switch
+      (`::sends app diagnostics by default and lets the user disable them`).
+    - The sidebar connection status keeps daemon logs reachable. Host errors
+      remain in Hosts.
+81a. In the packaged app, the Updates section of Settings offers release checks
+    for this machine, the connected daemon, and named hosts. It identifies the target and
     version before install and shows progress, failures, and relaunch guidance.
     The app checks this machine at startup and every 24 hours while open.
     It notifies the user when a release is available and requires a click to
     install. Release selection and installation follow spec 016, rules 22–24.
+    (`ui/src/components/release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`,
+    `::checks a named SSH host through the connected daemon`,
+    `::checks again after 24 hours without requesting an installation`)
 
 
 83. Each goal task card shows its host in that host's colour when `host` is
@@ -3200,7 +3270,8 @@ content blocks that are not text.
     icon in the whole app, kept in `ui/src/lib/tab-icons.tsx`: Description,
     History, Diff, Tasks, Sessions, Console, Agent activity, Pull requests,
     Issues, Learned, AI, Write, Preview, and the goals board's Active, All and
-    Finished. Sessions is the same icon in the task, goal and pull request
+    Finished, and the settings dialog's Connection, Updates, Terminal, Webhook
+    tunnel and Diagnostics. Sessions is the same icon in the task, goal and pull request
     panes. A tab the sidebar also names has the sidebar's icon: Sessions and
     Forge's Pull requests. The agents screen's tabs show the agent's own icon.
     The goals board's status filter is the same `Tabs` component as the panes.
@@ -3229,10 +3300,12 @@ content blocks that are not text.
      tooltip of its own may add to the name, and a `mark` is a dot with text
      for a screen reader. It is a `Button`: it keeps `aria-pressed`, `pending`
      and `disabled`.
-     - The goal actions (New task, Complete goal, Cancel goal, Delete goal),
-       the task menu trigger (More task actions) and the session
-       actions (Switch, Kill session, Resume session) use it. Cancel goal,
-       Delete goal, Cancel task and Kill session keep their confirmation.
+     - The goal actions New task and Complete goal, the session actions Open
+       console, Switch (on a live session) and Resume session, and each overflow
+       menu trigger (More goal actions, More task actions, More session actions)
+       use it. Cancel goal,
+       Delete goal, Cancel task and Kill session are in those menus (rule 149)
+       and keep their confirmation.
        The task menu explains what a retry keeps.
      - The attention block shows its open action (in the drawer) and Dismiss,
        and the attention strip shows View all and Retry, as icon buttons.
@@ -3242,7 +3315,8 @@ content blocks that are not text.
      - The header shows Search, whose tooltip names the palette chord, and
        Settings and the sidebar toggle. The composer's plus and Send use it.
      - The settings dialog shows `Retry connection` and `Reset to default` as
-       icon buttons. `Save address` and `Close` keep their words.
+       icon buttons in its Connection section. `Save address` and `Close`, the
+       one button of the footer, keep their words.
      - A tooltip opened by focus never keeps the pane open: Escape on an icon
        button of the pane still closes the pane
        (`ui/src/components/pane-focus.test.tsx::returns focus to the board opener after closing the replacement goal breadcrumb`).
@@ -3253,16 +3327,17 @@ content blocks that are not text.
        `::shows a tooltip of its own without changing the accessible name`,
        `::shows a mark only when it has one`,
        `::keeps its pressed state and click`;
-       `ui/src/features/goals/goal-action-icons.test.tsx::draws Complete goal and Cancel goal as icon-only buttons on an active goal`,
-       `::draws Delete goal as an icon-only button on a stopped goal`,
+       `ui/src/features/goals/goal-action-icons.test.tsx::draws Complete goal as an icon and Cancel goal in the menu of an active goal`,
+       `::draws Delete goal in the menu of a stopped goal`,
        `::draws New task as an icon-only button in the goal panel header`,
        `::draws New task as an icon-only button in the empty task list`,
        `::draws More task actions as an icon-only button`,
        `::draws Resume session as an icon-only button on a session that ended`;
-       `ui/src/features/sessions/session-actions.test.tsx::draws Switch and Kill session as icon-only buttons, and Kill session still asks first`;
+       `ui/src/features/sessions/session-actions.test.tsx::draws Switch as an icon and Kill session in the menu, and Kill session still asks first`;
        `ui/src/features/tasks/task-action-feedback.test.tsx::explains what Retry task keeps in the menu`;
        `ui/src/components/app-shell.test.tsx::shows Search as an icon whose tooltip names the palette chord`;
-       `ui/src/components/settings-dialog.test.tsx::keeps the footer to Reset to default and Close, with no Save button there`;
+       `ui/src/components/settings-dialog.test.tsx::keeps the footer to Close alone`,
+       `::resets only the daemon URL draft from the button beside the field`;
        `ui/src/features/goals/attention-blocks.test.tsx::draws the content of a drawer row: summary, action, age, links, target and Dismiss`;
        `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`;
        `ui/src/features/sessions/trajectory/step-detail.test.tsx::shows the raw input and the raw output only behind Raw`).
@@ -3533,7 +3608,12 @@ content blocks that are not text.
      keeps the branch and worktree, and disables while the request is pending.
      Cancel task appears when the task can be cancelled and opens a confirmation.
      Each action uses the daemon that supplied the task. The panel groups these
-     actions in the menu. On the Active board, cancellation waits for the daemon
+     actions in the menu. Before the menu, the panel header has two icon
+     buttons, Open console and Copy diff command. Open console does what "Open
+     console" does in rule 64, on the host of the task. Copy diff command
+     copies `ariadne task diff <id>`, with `--host NAME` for a named host. The
+     panel heading copies the task id from one button, with no menu beside the
+     id. On the Active board, cancellation waits for the daemon
      response before the row can leave the list. The dialog stays open during
      the request and shows a refusal. Success reports the daemon's result.
      Attention block updates keep an open task dialog on a standalone row.
@@ -3569,7 +3649,7 @@ content blocks that are not text.
      column, the agent of the column it names, with its session link and the
      line "shares <title>". A workflow with no `session:` shows as before.
 132. The worktree browser. The task panel's Diff tab and the pull request
-     panel's Changes tab mount one component on a subject, a task or a pull
+     panel's Diff tab mount one component on a subject, a task or a pull
      request, with its host. It has a tree pane and a content pane, and it
      reads on the panel's host through `api(host)`.
      - The tree folds the flat entries of `GET …/tree` by directory, with the
@@ -3693,9 +3773,9 @@ content blocks that are not text.
        control then has a dashed edge, no fill, and an icon named "Outdated".
        Its steps stay to read. A `failed` explanation of another head shows
        both: its reason in the notice, and the outdated control.
-     - The explanation adds no pane and no row to the browser. The width of the
-       browser alone sets the height of the toolbar: one row from 28rem, and
-       two rows under that. Each state of the control has that height, and so
+     - The explanation adds no pane and no row to the browser. The toolbar is
+       one row at each width of the browser. Below 32rem, the choice of the
+       files and Wrap are in one menu, More diff options. Each state of the control has that height, and so
        has a change with no explanation, in the panel down to its narrowest
        width of 24rem and in the expanded view. The count of the files is cut
        short where the control needs its room. A notice row shows
@@ -3835,10 +3915,11 @@ content blocks that are not text.
     read, so a cancelled read that waits leaves the queue and is never sent.
     A fast read never waits. The duration of rule 6 includes the wait.
 141. The rows and the columns of the goals board. The list is a dense table
-     under the "Tasks" heading. One line names its columns: Task, Workflow,
+     with no line of its own for the "Tasks" heading, which is in the screen
+     header. One line names its columns: Task, Workflow,
      Tokens, Cost, Updated and PR. A Host column stands after Task while a row
      names its host (rules 57a and 74), and a Goal column directly after Task
-     where rule 143 says so. The line and the heading stay at the
+     where rule 143 says so. The line stays at the
      top while the rows scroll.
      - A task row is one line, 28 CSS pixels high. It has no border and no
        fill, and pointer hover and keyboard focus give it a soft tint.
@@ -4037,8 +4118,96 @@ content blocks that are not text.
      - A filled setting is no edit. A dialog with no edit closes with no
        question.
 
+149. Each header has one layout and one action model.
+     - One component, `HeaderActions` (`ui/src/components/header-actions.tsx`),
+       draws the actions of the goal, task, session and pull request panels,
+       of a gateway section, of the AI card and of the flags row of an agent.
+       It shows at most two primary actions as icon buttons, then one overflow
+       menu. Cancel, Delete, Kill, Stop, Remove, Uninstall and each other
+       destructive action are in the menu.
+     - A pane has no row for its frame controls. The title row ends with the
+       actions, then Pin, Expand and Close. This holds for each panel and for
+       each session drill-down. Close is last in view and in tab order. The
+       breadcrumb names the ancestor alone. A header that replaces the header
+       of a loading panel keeps the focus on the same frame control.
+     - The tabs of a panel stay in view while the panel body scrolls.
+     - One component, `OverlayHeader`
+       (`ui/src/components/ui/overlay-header.tsx`), draws the header of each
+       sheet and each dialog. Close is at the top right, and no other control
+       is under it, in the daemon logs drawer too. A sheet or a dialog opens
+       on its first control after Close, and on Close where it has no other.
+     - The titles of a screen, a pane, a sheet and a dialog have one style
+       (`HEADER_TITLE`). The titles of the sections in them have one style
+       (`SectionTitle`).
+     - The icon buttons of one header have one size, a tooltip and an
+       accessible name, also the clear button of a scope chip: 2rem in the
+       screen header, 1.75rem in the other
+       headers. The small copy control beside an id or a path is a part of
+       that value and keeps the size of its text.
+     - The console bar is one row of icon buttons of one size. The title and
+       the status are cut before a control.
+     - The tabs of Forge and Permissions follow the title in the screen
+       header. No row of the body holds only tabs. Below 72rem of header, a
+       tab shows its icon alone. The tabs of a screen header are as high as
+       its buttons at each width.
+     - The Skills and Workflows editors do not repeat the name that the picker
+       shows. Save and Discard are in the screen header, only while the
+       document has changes. When they leave, the focus goes back to the text.
+       Reset or Delete is in the overflow menu beside them.
+     - The Dashboards screen keeps its picker and New dashboard inline. Reset,
+       Rename and Delete are in one overflow menu.
+     - A dialog that an action opens returns the focus to the icon button, or
+       to the menu trigger, that opened it.
+
 ## Acceptance criteria
 
+- Rule 129, the task panel header:
+  `ui/src/features/tasks/task-panel.test.tsx::copies the task id from one button of the panel heading, with no menu`,
+  `::runs %s from an icon button before the task menu`.
+- Rule 149, the actions:
+  `ui/src/components/header-actions.test.tsx::draws at most two primary actions as icons, then one overflow menu`,
+  `::keeps a destructive action in the menu, also when it is marked primary`,
+  `::draws the actions of each surface`,
+  `::returns the focus to the control that opened a dialog`,
+  `ui/src/features/pull-requests/pull-request-panel.test.tsx::draws one New turn icon for each group that runs, and puts each Stop in the menu`,
+  `ui/src/features/agents/agent-install.test.tsx::asks before an uninstall`,
+  `ui/src/features/ai-gateways/ai-gateways-page.test.tsx::gives the focus back to the control that opened each dialog`.
+- Rule 149, the panes:
+  `ui/src/components/pane-header.browser.test.tsx::draws the actions, Pin, Expand and Close on the title row of the $name panel at $width px`,
+  `::keeps the tabs of the $name panel in view as its body scrolls`,
+  `ui/src/components/panel-sheet.test.tsx::ends the header with the actions, the id, Pin, Expand and Close, in tab order`,
+  `::names the ancestor alone in the breadcrumb`,
+  `::keeps the focus on Close when the loaded header replaces the loading one`.
+- Rule 149, the sheets and the dialogs:
+  `ui/src/components/ui/overlay-header.test.tsx::is the one header of each sheet and each dialog`,
+  `::is the only place that draws the title of an overlay`,
+  `::opens a %s on its first control after Close`,
+  `ui/src/components/ui/overlay-header.browser.test.tsx::puts Close at the top right of $name, over no other control, at $width px`.
+- Rule 149, the titles:
+  `ui/src/components/screen-header.browser.test.tsx::gives the pane, a dialog and the logs drawer the style of the screen title`,
+  `ui/src/components/section-title.test.ts::draws every section title of a screen, a pane and a dialog with SectionTitle`.
+- Rule 149, the screen header:
+  `ui/src/components/screen-header.browser.test.tsx::keeps the $name header one row high with its whole title and every control, at $widths px`,
+  `::gives each icon button of the $name header one size and a name`,
+  `::shows a tooltip on $names`,
+  `::gives the clear button of the %s scope the size of the Sessions header and a tooltip`,
+  `::keeps the tabs of Forge and Permissions out of the body`,
+  `::gives the tabs of the $name header the height of its buttons`.
+- Rule 149, the console bar:
+  `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the console bar as one row of equal icon buttons with tooltips, at every width`.
+- Rule 149, the editors:
+  `ui/src/features/skills/skill-editor.test.tsx::shows Save and Discard only while the document has changes`,
+  `::gives the keyboard back to the text once Discard leaves the header`,
+  `::returns the focus to the menu trigger when the reset dialog closes`,
+  `::does not repeat the name the picker shows`,
+  `ui/src/features/workflows/workflow-editor.test.tsx::shows Save and Discard in the screen header only while the document has changes`,
+  `::does not repeat the name the picker shows`,
+  `::offers Reset for a shipped workflow and Delete for a user workflow`.
+- Rule 149, Dashboards:
+  `ui/src/routes/dashboards.test.tsx::keeps the picker and New dashboard inline, and the other actions in one menu`,
+  `::returns the focus to the menu trigger when a dialog of the menu closes`.
+- Rule 133, the narrow toolbar:
+  `ui/src/features/tasks/worktree-browser-toolbar.browser.test.tsx::chooses the files and the wrap from the menu of a narrow toolbar`.
 - Rule 146: `ui/src/features/new/new-dialog.test.tsx::has a switch of the three kinds, no title field, and the focus in the description`,
   `::shows the settings of each kind in its row`,
   `::names each required setting with no value, and creates nothing`,
@@ -4168,7 +4337,7 @@ content blocks that are not text.
   `scrolls sideways below 33.9rem, and cuts no column more`,
   `starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns`,
   `joins the marks of a pipeline with a line, and keeps all nine of a long workflow` and
-  `keeps the heading and the names of the columns at the top while the rows scroll under them`.
+  `keeps the names of the columns at the top of the board while the rows scroll under them`.
 
 - Rule 140: `ui/src/api/slow-reads.test.ts::has two of six in flight, sends a fast read at once, and the others in order`,
   `::counts each host alone`, `::keeps a read in flight until its body has arrived`,
@@ -4207,7 +4376,7 @@ content blocks that are not text.
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
   `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
-  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`,
+  `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale, one inset and one title style`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::loads request actions on first open and returns keyboard focus after the menu or its dialog`,
@@ -4304,7 +4473,7 @@ content blocks that are not text.
   `::posts %s to the move route`,
   `::shows the reason of a %i refusal and leaves the task as it was`,
   `::shows the new host from the event stream after a move`,
-  `::closes the panel on Escape from the focus tooltip of its menu button`,
+  `::closes the panel on Escape from the focus tooltip of its first button`,
   `::keeps the panel open on Escape in its open menu`,
   `::offers a task of a named host the ready hosts of that daemon, with their pressure dots`,
   `::posts a picked host of a named host's daemon to that daemon`,
@@ -4464,8 +4633,8 @@ content blocks that are not text.
 - Pinning reserves space without a scrim, and mode changes preserve content
   (`ui/src/components/pinned-inspector.test.tsx::reserves overview space only when pinned and preserves content through fallback and expansion`).
 - The icon-only pin control exposes `aria-pressed`, an accessible name of
-  Pin inspector or Unpin inspector, and the same text in its native title tooltip
-  (`ui/src/components/pinned-inspector.test.tsx::shows an icon-only pin control without focus buttons`).
+  Pin inspector or Unpin inspector, and the same text in its tooltip
+  (`ui/src/components/pinned-inspector.test.tsx::shows an icon-only pin control with a tooltip, without focus buttons`).
   The icon follows the pin state
   (`ui/src/components/pinned-inspector.test.tsx::shows a pin icon while unpinned and an unpin icon while pinned`).
 - Nested confirmations remain modal and own Escape
@@ -4659,9 +4828,10 @@ content blocks that are not text.
 - A click on the scrim closes the pane through the same close as the close
   button
   (`ui/src/components/panel-sheet.test.tsx::closes the pane from a click on its scrim, as from its close button`).
-- The close button is the pane's first tab stop, and Tab from the last stop
-  stays in the pane
-  (`ui/src/components/panel-sheet.test.tsx::puts the close button first in the pane's tab order`,
+- The close button is the last control of the pane's header, the pane opens on
+  a control of its panel, and Tab from the last stop stays in the pane
+  (`ui/src/components/panel-sheet.test.tsx::ends the header with the actions, the id, Pin, Expand and Close, in tab order`,
+  `::opens on the first control of the panel, never on a control of the frame`,
   `::keeps Tab inside the pane while it is open`).
 - A task opened from a goal replaces the goal's own session view entirely,
   mounting only the task's panel, and Escape empties the pane rather than
@@ -4702,7 +4872,7 @@ content blocks that are not text.
   (`ui/src/components/panel-sheet.test.tsx::still closes the expanded pane from its scrim and from Escape`).
 - Tab stays inside an expanded pane, over the close and toggle buttons, with
   no resize handle to land on
-  (`ui/src/components/panel-sheet.test.tsx::keeps Tab inside the expanded pane, past the close and toggle, with no resize handle to land on`).
+  (`ui/src/components/panel-sheet.test.tsx::keeps Tab inside the expanded pane, past the frame controls, with no resize handle to land on`).
 - Closing an expanded pane returns focus to the board opener, the same as a
   docked one
   (`ui/src/components/pane-focus.test.tsx::returns focus to the board opener after closing an expanded pane`).
@@ -5290,8 +5460,8 @@ content blocks that are not text.
   `::renders no footer, and ends the sidebar with the connection status,
   whose click opens the logs drawer`).
 - The shell renders controls inline when they fit. The Goals header contains
-  Group and Tree, and the Tasks line has no controls
-  (`ui/src/components/app-shell.browser.test.tsx::places the Goals view controls inline and leaves the Tasks line clear`).
+  Group and Tree, and the board has none
+  (`ui/src/components/app-shell.browser.test.tsx::places the Goals view controls inline and leaves the board clear`).
 - At narrow widths, one Filters popover holds the overflow. Its count covers
   only active folded filters. New stays inline
   (`ui/src/components/app-shell.browser.test.tsx::folds the controls by available width and counts active folded filters`,
@@ -5351,6 +5521,10 @@ content blocks that are not text.
   `ui/src/features/sessions/sessions-list.test.tsx::names a row by its
   workflow step where the caller gives one, and names none where it gives
   none`).
+- The Task workflow table of the pull request panel names a row by the same
+  step title, with a Skeleton while the goal loads
+  (`ui/src/features/pull-requests/pull-request-panel.test.tsx::names each task
+  workflow session by the title of its agent's workflow step`).
 - The History tab renders a transition's reason as Markdown: lists, inline
   code and links, a link opening outside the app
   (`ui/src/features/tasks/task-history.test.tsx::renders a transition's
@@ -5468,7 +5642,7 @@ content blocks that are not text.
   (`ui/src/events/dispatch.test.ts::reads the request and the lists again on %s, and not its worktree`,
   `::reads every request again on pull_requests_changed, and no worktree`,
   `::reads again a worktree read that failed`).
-- A pull request's Changes tab reads the tree, stat, diff and files again when
+- A pull request's Diff tab reads the tree, stat, diff and files again when
   it opens and when the head or the base moves, and not while both stay
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::reads the change once, and not again while its head and base stay`,
   `::reads the tree, stat, diff and files again when the %s moves`,
@@ -5485,7 +5659,7 @@ content blocks that are not text.
 - The expanded diff fills the window less its margin for a short file and for a
   long one, and the file scrolls inside it
   (`ui/src/features/tasks/worktree-browser.browser.test.tsx::fills the window with the expanded view, whatever the length of the file`).
-- The pull request panel's Changes tab mounts the browser on the request. On
+- The pull request panel's Diff tab mounts the browser on the request. On
   a `409` it says that the repository holds no commit of the request, with Start
   review beside it. On a `502` it shows the daemon's reason. It reads nothing for a request Ariadne holds no row of
   (`ui/src/features/pull-requests/pull-request-panel.test.tsx::browses the change of a request a session works on, one file at a time`,
@@ -5558,8 +5732,8 @@ content blocks that are not text.
   `::blocks unsafe link schemes before the webview follows them`,
   `::ignores an internal link`, `::leaves a same-origin Tauri fragment link alone`,
   `::leaves a plain browser's link behavior alone`).
-- Every pull request reference (task card, task facts, session pull request,
-  Forge table and panel) is a `PrLink`: a pull request icon and `#number`, the
+- Every pull request reference outside the Forge table (task card, task facts,
+  session pull request and panel) is a `PrLink`: a pull request icon and `#number`, the
   real URL as its `href`, the repository and full URL on hover, an accessible
   name carrying the number, repository and task or title, truncation inside its
   container, and a `PR` fallback when no number can be read from the URL

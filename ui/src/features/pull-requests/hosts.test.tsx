@@ -9,6 +9,7 @@ import { forgeItemKey } from "@/features/forge/forge-hosts"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
 import { pull } from "@/test/pull-request"
 import { byContent } from "@/test/text-content"
@@ -102,20 +103,21 @@ it("shows one row for the same request on two hosts, with the session link of ea
     { route: "/forge/pull-requests" },
   )
   const row = await screen.findByRole("row", { name: "Open #42 Fix widgets" })
-  const box = await within(row).findByRole("link", { name: "Open the session of #42 on box" })
+  const box = await within(row).findByRole("link", { name: "Open the task session of #42 on box" })
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
   const review = within(row).getByRole("link", { name: "Open the review session of #42 on box" })
-  // The pill names the work, then how it stands.
-  expect(review.textContent).toBe("Review Approved")
-  const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
+  // Each link stands in the column of its work.
+  expect(review.closest("td")).not.toBe(box.closest("td"))
+  const local = within(row).getByRole("link", { name: "Open the task session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
+  expect(local.closest("td")).toBe(box.closest("td"))
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/)
   errors.mockRestore()
 })
 
-it("keeps the Review row above the Babysit row when the newest host only babysits", async () => {
+it("keeps the review before the babysit when the newest host only babysits", async () => {
   const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })
   stubHosts({
     local: {
@@ -149,9 +151,11 @@ it("keeps the Review row above the Babysit row when the newest host only babysit
   )
   const row = await screen.findByRole("row", { name: "Open #42 Fix widgets" })
   await within(row).findByRole("link", { name: "Open the babysit session of #42 on box" })
-  await within(row).findByRole("link", { name: "Open the review session of #42 on local" })
-  const lines = [...row.querySelectorAll("[data-session-line]")]
-  expect(lines.map((line) => line.getAttribute("data-session-line"))).toEqual(["review", "babysit"])
+  const work = within(row).getAllByRole("link", { name: /^Open the/ })
+  expect(work.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Open the review session of #42 on local",
+    "Open the babysit session of #42 on box",
+  ])
 })
 
 it("shows the panel host label when a named host is listed", async () => {
@@ -371,7 +375,7 @@ it("sends New turn and Stop review to the host that reviews, with its repository
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/review-round", "POST"),
     ).toBe(true),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Stop review" }))
+  fireEvent.click(await headerMenuItem("More pull request actions", "Stop review"))
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/ariadne-review", "PUT"),
@@ -408,7 +412,7 @@ it("sends New turn and Stop babysit to the host that keeps, with its repository 
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/keeper-turn", "POST"),
     ).toBe(true),
   )
-  fireEvent.click(screen.getByRole("button", { name: "Stop babysit" }))
+  fireEvent.click(await headerMenuItem("More pull request actions", "Stop babysit"))
   await waitFor(() =>
     expect(
       posted(seen, BOX_ORIGIN, "/v1/repositories/repo-box/pull-requests/42/ariadne-babysit", "PUT"),
@@ -473,7 +477,7 @@ it("warns of a host it cannot read, by name and reason, and keeps the other host
   expect(await screen.findByText(byContent("Could not load the pull request on box"))).toBeTruthy()
   expect(screen.getByText(/The forge did not answer/)).toBeTruthy()
   expect(hostOfWork("Ariadne reviewing")).toBe("local")
-  expect(screen.getByRole("button", { name: "Stop review" })).toBeTruthy()
+  expect(await headerMenuItem("More pull request actions", "Stop review")).toBeTruthy()
 })
 
 it.each([

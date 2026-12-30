@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -720,7 +720,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `::pr_review_refuses_stop_combined_with_an_asking_flag_and_a_bare_default_model`.
 
 
-- Explicit results are separate from approval: the Pull requests table shows an approval of the current head as the Approved pill of the Review line of the Ariadne column, not in a column of its own (026): `pull-requests-page.test.tsx::shows the Review pill Approved only when Ariadne approves the current head, else Ongoing`.
+- Explicit results are separate from approval: the Pull requests table shows the result for the newest commit in its Ariadne column, apart from the forge approval in its Forge column (026): `pull-requests-page.test.tsx::shows the review result %s, asked %s, as one icon in the Ariadne column`.
 - Results bind to commits and clear on a new round: `pull_request_reviews.rs::an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it`, `store.rs::a_review_result_is_explicit_and_bound_to_its_commit`.
 
 ## Sources

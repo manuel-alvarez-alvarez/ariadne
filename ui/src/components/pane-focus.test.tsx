@@ -83,16 +83,12 @@ it.each([
 ] as const)("keeps focus in the pane after confirming %s", async (label, route) => {
   mount(route, "in_progress")
   const user = userEvent.setup({ delay: null })
-  if (label === "Cancel task") {
-    await user.click(
-      within(screen.getByRole("region", { name: task.title })).getByRole("button", {
-        name: "More task actions",
-      }),
-    )
-    await user.click(await screen.findByRole("menuitem", { name: label }))
-  } else {
-    await user.click(screen.getByRole("button", { name: label }))
-  }
+  const [title, menu] =
+    label === "Cancel task" ? [task.title, "More task actions"] : [goal.title, "More goal actions"]
+  await user.click(
+    within(screen.getByRole("region", { name: title })).getByRole("button", { name: menu }),
+  )
+  await user.click(await screen.findByRole("menuitem", { name: label }))
   const dialog = await screen.findByRole("dialog")
   await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
   await user.click(within(dialog).getByRole("button", { name: label }))

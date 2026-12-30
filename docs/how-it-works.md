@@ -75,7 +75,7 @@ loads it. The daemon loads it when you ask for an explanation of a change.
 
 ## Explain a change
 
-The Diff tab of a task and the Changes tab of a pull request have an
+The Diff tab of a task and of a pull request has an
 **Explain** control. It starts a fresh agent session that reads the change and
 writes a walkthrough of it. The session changes no file.
 

@@ -7,8 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it, vi } from "vitest"
 import { renderScreen } from "@/test/harness"
 import { InspectorLayoutContext } from "./inspector-layout-context"
+import { PanelHeader } from "./panel-header"
 import { PanelSheet } from "./panel-sheet"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog"
+import { Dialog, DialogContent } from "./ui/dialog"
+import { OverlayHeader } from "./ui/overlay-header"
 
 /** The shell's half of the pane: it holds the pin and takes the width. */
 function Shell({ reserve, children }: { reserve: (width: number) => void; children: ReactNode }) {
@@ -26,6 +28,7 @@ it("reserves overview space only when pinned and preserves content through fallb
   renderScreen(
     <Shell reserve={reserve}>
       <PanelSheet onClose={() => {}}>
+        <PanelHeader title="Thing" />
         <textarea aria-label="Draft" defaultValue="Keep this" />
       </PanelSheet>
     </Shell>,
@@ -55,20 +58,23 @@ it("reserves overview space only when pinned and preserves content through fallb
   expect(reserve).toHaveBeenLastCalledWith(0)
 })
 
-it("shows an icon-only pin control without focus buttons", () => {
+it("shows an icon-only pin control with a tooltip, without focus buttons", async () => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
   renderScreen(
     <Shell reserve={() => {}}>
-      <PanelSheet onClose={() => {}}>Details</PanelSheet>
+      <PanelSheet onClose={() => {}}>
+        <PanelHeader title="Thing" />
+        Details
+      </PanelSheet>
     </Shell>,
   )
   const pin = screen.getByRole("button", { name: "Pin inspector" })
   expect(pin.textContent).toBe("")
-  expect(pin.getAttribute("title")).toBe("Pin inspector")
+  fireEvent.focus(pin)
+  await screen.findByText("Pin inspector", { selector: "[data-slot=tooltip-content]" })
   expect(pin.getAttribute("aria-pressed")).toBe("false")
   fireEvent.click(pin)
   expect(pin.getAttribute("aria-label")).toBe("Unpin inspector")
-  expect(pin.getAttribute("title")).toBe("Unpin inspector")
   expect(pin.getAttribute("aria-pressed")).toBe("true")
   expect(screen.queryByRole("button", { name: "Focus overview" })).toBeNull()
   expect(screen.queryByRole("button", { name: "Focus inspector" })).toBeNull()
@@ -85,7 +91,10 @@ it("shows a pin icon while unpinned and an unpin icon while pinned", () => {
   vi.stubGlobal("innerWidth", 1440)
   renderScreen(
     <Shell reserve={() => {}}>
-      <PanelSheet onClose={() => {}}>Details</PanelSheet>
+      <PanelSheet onClose={() => {}}>
+        <PanelHeader title="Thing" />
+        Details
+      </PanelSheet>
     </Shell>,
   )
   const pin = screen.getByRole("button", { name: "Pin inspector" })
@@ -109,8 +118,7 @@ it("keeps nested confirmations modal and gives Escape to the dialog first", asyn
         </button>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogContent>
-            <DialogTitle>Confirmation</DialogTitle>
-            <DialogDescription>Check the action.</DialogDescription>
+            <OverlayHeader title="Confirmation" description="Check the action." />
           </DialogContent>
         </Dialog>
       </>
@@ -119,6 +127,7 @@ it("keeps nested confirmations modal and gives Escape to the dialog first", asyn
   renderScreen(
     <Shell reserve={() => {}}>
       <PanelSheet onClose={close}>
+        <PanelHeader title="Thing" />
         <Content />
       </PanelSheet>
     </Shell>,

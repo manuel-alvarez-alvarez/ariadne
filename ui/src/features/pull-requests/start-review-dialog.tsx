@@ -15,16 +15,9 @@ import { type RefObject, useEffect, useState } from "react"
 import type { Host, PullRequestDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
@@ -114,13 +107,15 @@ export function StartReviewDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg" finalFocus={finalFocus}>
-        <DialogHeader>
-          <DialogTitle>Start an Ariadne review</DialogTitle>
-          <DialogDescription>
-            An agent reviews #{pull.number} at its head, and again on every push. It posts its
-            findings as a comment in your name; the approval stays yours.
-          </DialogDescription>
-        </DialogHeader>
+        <OverlayHeader
+          title="Start an Ariadne review"
+          description={
+            <>
+              An agent reviews #{pull.number} at its head, and again on every push. It posts its
+              findings as a comment in your name; the approval stays yours.
+            </>
+          }
+        />
         <div className="flex flex-col gap-5 py-2">
           <Field>
             <FieldLabel htmlFor="review-pin">Model</FieldLabel>

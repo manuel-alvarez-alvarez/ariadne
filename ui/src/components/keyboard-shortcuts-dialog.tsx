@@ -12,13 +12,9 @@
  * other.
  */
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { SectionTitle } from "@/components/section-title"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { SHORTCUT_HELP } from "@/hooks/use-global-shortcuts"
 
 /** The rows of the sheet in their order: the app's chords, then each zone of a console. */
@@ -42,13 +38,15 @@ export function KeyboardShortcutsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>
-            The ⌘ chords answer to Ctrl as well, on every platform. The typed ones are ignored while
-            a field, an editor or a session's console has the keystroke.
-          </DialogDescription>
-        </DialogHeader>
+        <OverlayHeader
+          title="Keyboard shortcuts"
+          description={
+            <>
+              The ⌘ chords answer to Ctrl as well, on every platform. The typed ones are ignored
+              while a field, an editor or a session's console has the keystroke.
+            </>
+          }
+        />
         {/* A description list, because that is what this is: the chord names
             the row and the sentence defines it. */}
         {groups().map((group) => (
@@ -57,7 +55,7 @@ export function KeyboardShortcutsDialog({
             aria-label={group.zone ? `Console: ${group.zone}` : "App"}
           >
             {group.zone ? (
-              <h3 className="pt-2 text-sm font-medium">Console · {group.zone}</h3>
+              <SectionTitle className="pt-2">Console · {group.zone}</SectionTitle>
             ) : null}
             <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 py-2 text-sm">
               {group.rows.map((shortcut) => (

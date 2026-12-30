@@ -2,7 +2,8 @@
  * One skill's document, editable.
  *
  * A skill owns exactly one text — the whole `SKILL.md`, frontmatter and body —
- * so this is a single textarea and the two things that can be done to it. What
+ * so this is a single textarea, and the two things that can be done to it are in
+ * the screen header. The picker there names the skill, so this does not. What
  * differs is where the text came from: a skill Ariadne ships is *reset* back
  * to the shipped one and cannot be deleted, and a skill of the user's own is
  * *deleted* and cannot be reset, because there is nothing behind it to go back
@@ -28,12 +29,13 @@ import { useEffect, useRef, useState } from "react"
 
 import type { SkillDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { EditorActions } from "@/components/editor-actions"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
-import { cn, describeError } from "@/lib/format"
+import { describeError } from "@/lib/format"
 
 import { useDeleteSkill, useResetSkill, useUpdateSkill } from "./queries"
 
@@ -51,6 +53,8 @@ export function SkillEditor({
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [changedElsewhere, setChangedElsewhere] = useState(false)
+
+  const control = useRef<HTMLButtonElement | null>(null)
 
   const update = useUpdateSkill()
   const reset = useResetSkill()
@@ -107,12 +111,48 @@ export function SkillEditor({
     setChangedElsewhere(false)
   }
 
+  function save() {
+    saving.current = document
+    update.mutate(
+      { name: skill.name, body: { document } },
+      {
+        onError: () => {
+          saving.current = null
+        },
+      },
+    )
+  }
+
   const error = update.error
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <EditorActions
+        documentId="skill-document"
+        dirty={dirty}
+        saving={update.isPending}
+        onSave={save}
+        onDiscard={syncToRow}
+        controlRef={control}
+        menuLabel="More skill actions"
+        action={
+          skill.builtin
+            ? {
+                label: "Reset",
+                icon: <Undo2Icon />,
+                // Nothing to go back to while it is already on the shipped text.
+                disabled: skill.document_is_default || reset.isPending,
+                onSelect: () => setConfirmReset(true),
+              }
+            : {
+                label: "Delete",
+                icon: <Trash2Icon />,
+                destructive: true,
+                onSelect: () => setConfirmDelete(true),
+              }
+        }
+      />
       <header className="flex flex-wrap items-baseline gap-2">
-        <h2 className="font-medium text-lg">{skill.name}</h2>
         <Badge variant={skill.builtin ? "secondary" : "outline"}>
           {skill.builtin ? (skill.document_is_default ? "shipped" : "shipped · edited") : "yours"}
         </Badge>
@@ -161,54 +201,10 @@ export function SkillEditor({
         </p>
       ) : null}
 
-      <footer className="flex flex-wrap items-center gap-2">
-        <Button
-          disabled={!dirty || update.isPending}
-          onClick={() => {
-            saving.current = document
-            update.mutate(
-              { name: skill.name, body: { document } },
-              {
-                onError: () => {
-                  saving.current = null
-                },
-              },
-            )
-          }}
-        >
-          {update.isPending ? "Saving…" : "Save"}
-        </Button>
-        <Button variant="ghost" disabled={!dirty} onClick={syncToRow}>
-          Discard
-        </Button>
-
-        <span className="flex-1" />
-
-        {skill.builtin ? (
-          <Button
-            variant="outline"
-            // Nothing to go back to while it is already on the shipped text.
-            disabled={skill.document_is_default || reset.isPending}
-            onClick={() => setConfirmReset(true)}
-          >
-            <Undo2Icon />
-            Reset
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            className={cn("text-destructive")}
-            onClick={() => setConfirmDelete(true)}
-          >
-            <Trash2Icon />
-            Delete
-          </Button>
-        )}
-      </footer>
-
       <ConfirmDialog
         open={confirmReset}
         onClose={() => setConfirmReset(false)}
+        finalFocus={control}
         title={`Reset ${skill.name}?`}
         description="Throws away the text written over this skill and goes back to the one Ariadne ships. Agents staffed on it read the shipped text from their next launch."
         confirmLabel="Reset"
@@ -219,6 +215,7 @@ export function SkillEditor({
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
+        finalFocus={control}
         title={`Delete ${skill.name}?`}
         description="This skill is yours, so there is no shipped text behind it: deleting it is permanent. It is refused while any staffed agent still loads it."
         confirmLabel="Delete"

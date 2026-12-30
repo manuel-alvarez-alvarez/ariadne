@@ -5,6 +5,7 @@
  * the Dashboards screen keeps that action out of reach itself.
  */
 
+import type { ComponentProps } from "react"
 import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
@@ -28,11 +29,14 @@ export function RenameDashboardDialog({
   dashboard,
   open,
   onOpenChange,
+  finalFocus,
   onRenamed,
 }: {
   dashboard: DashboardDto
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Where the focus goes when the dialog closes. */
+  finalFocus?: ComponentProps<typeof FormDialogContent>["finalFocus"]
   onRenamed?: (dashboard: DashboardDto) => void
 }) {
   const rename = useRenameDashboard()
@@ -69,6 +73,7 @@ export function RenameDashboardDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={formState.isDirty}>
       <FormDialogContent
+        finalFocus={finalFocus}
         title={`Rename ${dashboardDisplayName(dashboard)}`}
         description="Files this dashboard's panels, layouts, variables and time settings under a new name, then removes the old one."
         onSubmit={handleSubmit(submit)}

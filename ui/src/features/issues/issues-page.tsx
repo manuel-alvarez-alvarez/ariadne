@@ -3,7 +3,8 @@
  * tab of the Forge screen. A row reads in one order: the issue, its labels,
  * who it is assigned to, its age, and the goal it can start. The issue is its
  * title, a link to the forge, over a line of facts: its number, its
- * repository and, under many hosts, the hosts that list it. The look is the
+ * repository and, under many hosts, the dot of each host that lists it. The
+ * labels are plain text after one tag icon. The look is the
  * Forge tables' own (`forge-table.tsx`), the Pull requests tab's.
  *
  * Under many hosts an issue every host lists is one row, matched by its forge
@@ -12,7 +13,7 @@
  * the first host that has it.
  */
 import { useQueries } from "@tanstack/react-query"
-import { CircleDotIcon, RefreshCwIcon, TargetIcon, UsersIcon } from "lucide-react"
+import { CircleDotIcon, RefreshCwIcon, TagIcon, TargetIcon, UsersIcon } from "lucide-react"
 import { useRef } from "react"
 
 import {
@@ -26,10 +27,8 @@ import {
   unwrap,
 } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
-import { HostLabel } from "@/components/host-label"
 import { PageHeader } from "@/components/page-header"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { When } from "@/components/when"
@@ -52,13 +51,13 @@ import {
 import {
   Activity,
   FactGap,
+  ForgeLink,
+  HostMark,
   ITEM_CELL,
   Item,
   ItemTitle,
   LINE,
   NO_LINE,
-  Pills,
-  ROW_HOST,
 } from "@/features/forge/forge-table"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { useHostSelection, usePickedHost } from "@/hooks/use-host-filter"
@@ -244,15 +243,12 @@ export function IssuesPage() {
                 <Item
                   title={
                     <ItemTitle>
-                      <a
+                      <ForgeLink
                         href={row.issue.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`#${row.issue.number} ${row.issue.title}`}
-                        className="underline-offset-3 hover:underline"
+                        name={`#${row.issue.number} ${row.issue.title}`}
                       >
                         {row.issue.title}
-                      </a>
+                      </ForgeLink>
                     </ItemTitle>
                   }
                   facts={
@@ -265,11 +261,16 @@ export function IssuesPage() {
                       <span className="min-w-0 font-mono break-all">
                         {forgeName(row.repository)}
                       </span>
-                      {showHost
-                        ? group.map((each) => (
-                            <HostLabel key={each.host} host={each.host} className={ROW_HOST} />
-                          ))
-                        : null}
+                      {showHost ? (
+                        <>
+                          <FactGap />
+                          <span className="inline-flex flex-wrap items-center">
+                            {group.map((each) => (
+                              <HostMark key={each.host} host={each.host} />
+                            ))}
+                          </span>
+                        </>
+                      ) : null}
                     </>
                   }
                 />
@@ -279,18 +280,17 @@ export function IssuesPage() {
                 className={cn("max-w-72 min-w-44 whitespace-normal", labelled ? LINE : NO_LINE)}
               >
                 {labelled ? (
-                  <Pills>
-                    {row.issue.labels.map((label) => (
-                      <Badge
-                        key={label}
-                        variant="outline"
-                        title={label}
-                        className="max-w-full justify-start"
-                      >
-                        <span className="truncate">{label}</span>
-                      </Badge>
-                    ))}
-                  </Pills>
+                  <span
+                    data-labels
+                    className="flex min-h-5 items-start gap-1 text-xs leading-5 text-muted-foreground"
+                  >
+                    <TagIcon aria-hidden="true" className="mt-0.75 size-3.5 shrink-0" />
+                    <span className="sr-only">Labels: </span>
+                    {/* The dot stays on the line of the label before it. */}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {row.issue.labels.join("\u00a0· ")}
+                    </span>
+                  </span>
                 ) : null}
               </TableCell>
               <TableCell className="min-w-32 whitespace-normal">

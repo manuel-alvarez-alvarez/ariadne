@@ -3,8 +3,8 @@
  * what jsdom cannot lay out. A row reads in one order and stays short; at the
  * narrowest Forge width, beside a pinned pane, nothing scrolls sideways and
  * no cell leaves its row; the keyboard meets the controls in the order the
- * eye does; the pills read in both themes; and both tables share one type
- * scale and one inset.
+ * eye does; the icons read in both themes; and both tables share one type
+ * scale, one inset and one title style.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -56,15 +56,19 @@ const repository = aRepository({ id: "repo", forge: aForge({ enabled: true }) })
 /** A login with no break in it, longer than any column of the narrow layout. */
 const LONG_LOGIN = "enterpriseserviceaccountloginthatgoesonandonwithoutanybreakinitatall_acme"
 
-/** A request with every Status block, and Ariadne reviewing and babysitting it. */
+/** A request with every fact bad, and a session in each column of Ariadne's work. */
 const worked: PullRequestDto = {
   ...pull,
   title: "Refactor the scheduler so that a held host releases its permits before the next pass",
   author_login: LONG_LOGIN,
   checks: "failure",
   review_decision: "changes_requested",
+  role: "author",
+  origin_task_id: "task-1",
+  session_id: "author-1",
   review_asked: true,
   review_session_id: "review-1",
+  ariadne_review_result: "findings",
   babysit_asked: true,
   babysit_session_id: "keeper-1",
   head_branch: "dependabot/npm_and_yarn/ui/vite-7.3.1",
@@ -75,6 +79,18 @@ const quiet: PullRequestDto = {
   id: "pull-7",
   number: 7,
   title: "Bump the gadget client",
+}
+/** A request both hosts list and both review, with every fact good. */
+const shared: PullRequestDto = {
+  ...pull,
+  id: "pull-5",
+  number: 5,
+  title: "Name the widgets",
+  checks: "success",
+  review_decision: "approved",
+  review_asked: true,
+  review_session_id: "review-5",
+  ariadne_review_result: "no_changes_required",
 }
 
 const issue: IssueDto = {
@@ -89,10 +105,15 @@ const issue: IssueDto = {
 }
 
 /**
- * Answer both daemons: one repository each, its requests and its issues. The
- * worker works on request 42, so its sessions carry the worker's long name.
+ * Answer both daemons: one repository each, its requests and its issues, with
+ * `extra` requests on `local`. The worker works on request 42, so its sessions
+ * carry the worker's long name.
  */
-function answer(readCopy: () => Promise<Response>, readWorkerIssues: () => Promise<Response>) {
+function answer(
+  readCopy: () => Promise<Response>,
+  readWorkerIssues: () => Promise<Response>,
+  extra: PullRequestDto[],
+) {
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
@@ -101,7 +122,10 @@ function answer(readCopy: () => Promise<Response>, readWorkerIssues: () => Promi
     if (path === "/v1/hosts") return Response.json([LOCAL, WORKER])
     if (path === "/v1/repositories") return Response.json([repository])
     if (path === "/v1/pull-requests")
-      return Response.json({ pull_requests: worker ? [worked] : [quiet], next_cursor: null })
+      return Response.json({
+        pull_requests: worker ? [worked, shared] : [quiet, shared, ...extra],
+        next_cursor: null,
+      })
     if (path.startsWith("/v1/repositories/repo/pull-requests/")) return readCopy()
     if (path === "/v1/repositories/repo/issues")
       return worker ? readWorkerIssues() : Response.json([issue])
@@ -118,11 +142,12 @@ async function mount(
     readCopy = async () => Response.json(quiet),
     readWorkerIssues = async () => Response.json([issue]),
     panels = false,
+    extra = [] as PullRequestDto[],
   } = {},
 ) {
   await page.viewport(Math.max(width + 40, 640), 900)
   if (theme === "dark") document.documentElement.classList.add("dark")
-  answer(readCopy, readWorkerIssues)
+  answer(readCopy, readWorkerIssues, extra)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   render(
     <QueryClientProvider client={client}>
@@ -151,8 +176,8 @@ async function mount(
   } else {
     await screen.findByRole("link", { name: /^#12 / })
   }
-  // The host labels come in once the hosts answer.
-  await expect.poll(() => document.querySelectorAll("[title='Host']").length).toBeGreaterThan(0)
+  // The host dots come in once the hosts answer.
+  await expect.poll(() => document.querySelectorAll("[data-host-color]").length).toBeGreaterThan(0)
 }
 
 function PanelLocation() {
@@ -203,9 +228,9 @@ function scrollport(): HTMLElement {
   return document.querySelector("[data-slot=table-container]") as HTMLElement
 }
 
-/** Whether box `b` comes after box `a` as the eye reads: on a lower line, or further right. */
+/** Whether box `b` comes after box `a` as the eye reads: on a lower line, or further right on its line. */
 function after(a: DOMRect, b: DOMRect): boolean {
-  return b.top >= a.bottom - 1 || (b.left >= a.right - 1 && b.top < a.bottom)
+  return b.top >= a.bottom - 1 || (b.left >= a.right - 1 && b.top < a.bottom && b.bottom > a.top)
 }
 
 /**
@@ -233,31 +258,72 @@ function expectReadingOrder(row: HTMLElement) {
   }
 }
 
-it("lays a wide request row in one order of columns, each Status pill on the title's line, and keeps the row short", async () => {
+type Cell = HTMLElement
+type Nine = [Cell, Cell, Cell, Cell, Cell, Cell, Cell, Cell, Cell]
+
+/** The cells of request `number`, by the heading each stands under. */
+function requestCells(number: number) {
+  const row = screen.getByRole("row", { name: new RegExp(`^Open #${number} `) })
+  const cells = [...row.querySelectorAll("td")]
+  expect(cells).toHaveLength(9)
+  const [request, ci, forge, ariadne, task, review, babysit, updated, actions] =
+    cells as HTMLElement[] as Nine
+  return { request, ci, forge, ariadne, task, review, babysit, updated, actions }
+}
+
+const FACTS = ["ci", "forge", "ariadne", "task", "review", "babysit"] as const
+
+it("lays a wide request row in one order of columns, each icon on the title's line, and keeps the row short", async () => {
   await mount("pulls", WIDE)
   const row = screen.getByRole("row", { name: /^Open #7 / })
   const cells = [...row.querySelectorAll("td")].map(box)
-  // Request, Status, Ariadne, Activity, Actions: left to right.
   for (const [index, cell] of cells.entries())
     if (index > 0) expect(cell.left).toBeGreaterThan((cells[index - 1] as DOMRect).left)
 
-  const pills = [...row.querySelectorAll("[data-status-pill]")].map(box)
-  expect(pills).toHaveLength(3)
-  const title = box(row.querySelector("td span") as Element)
-  for (const pill of pills) expect(Math.abs(pill.top - title.top)).toBeLessThan(2)
-  // Three pill rows under one another took 88 pixels; the row is now the
-  // title and its facts.
+  const middle = (rect: DOMRect) => rect.top + rect.height / 2
+  const title = middle(box(row.querySelector("[data-item-title]") as Element))
+  const icons = [...row.querySelectorAll("[data-status-icon] svg")].map(box)
+  expect(icons).toHaveLength(4)
+  for (const icon of icons) expect(Math.abs(middle(icon) - title)).toBeLessThan(2)
+  // The row is the title over its facts.
   expect(box(row).height).toBeLessThanOrEqual(64)
   expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+})
+
+it("puts each group heading under the names of its columns, and each icon in the middle of its column", async () => {
+  await mount("pulls", WIDE)
+  const heads = [...document.querySelectorAll("th")]
+  const head = (name: string) =>
+    box(heads.find((each) => each.textContent === name) as HTMLTableCellElement)
+  for (const [group, first, last] of [
+    ["Approval", "Forge", "Ariadne"],
+    ["Ariadne work", "Task", "Babysit"],
+  ] as const) {
+    expect(Math.abs(head(group).left - head(first).left)).toBeLessThan(1)
+    expect(Math.abs(head(group).right - head(last).right)).toBeLessThan(1)
+    expect(head(group).top).toBeGreaterThanOrEqual(head(first).bottom - 1)
+  }
+  const middle = (rect: DOMRect) => rect.left + rect.width / 2
+  for (const number of [42, 7]) {
+    const cells = requestCells(number)
+    for (const [name, cell] of [
+      ["CI", cells.ci],
+      ["Forge", cells.forge],
+      ["Ariadne", cells.ariadne],
+    ] as const) {
+      const icon = box(cell.querySelector("svg") as Element)
+      expect(Math.abs(middle(icon) - middle(head(name)))).toBeLessThan(1.5)
+    }
+  }
 })
 
 for (const width of [THRESHOLD, 1024, WIDE]) {
   it(`fits the wide request columns in ${width} pixels, with a long login and a long host name`, async () => {
     await mount("pulls", width)
-    // The columns lie side by side: the Status pills are right of the request.
-    const row = screen.getByRole("row", { name: /^Open #42 / })
-    const [request, status] = [...row.querySelectorAll("td")].map(box)
-    expect(status?.left).toBeGreaterThanOrEqual(request?.right ?? 0)
+    // The columns lie side by side: the first icon is right of the request.
+    const { request, ci } = requestCells(42)
+    expect(box(ci).left).toBeGreaterThanOrEqual(box(request).right - 1)
+    expect(box(ci).top).toBe(box(request).top)
     expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
     for (const each of itemRows()) expectContained(each)
   })
@@ -269,19 +335,41 @@ for (const theme of ["light", "dark"] as const) {
     expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
     for (const row of itemRows()) expectContained(row)
 
-    const row = screen.getByRole("row", { name: /^Open #42 / })
-    const [request, status, work, activity, actions] = [...row.querySelectorAll("td")].map(box)
-    // The request across the row, then the Status pills, then Ariadne's work
-    // with the activity and the actions at the end of its line.
-    expect(request?.width).toBeGreaterThan(box(row).width * 0.8)
-    expect(status?.top).toBeGreaterThanOrEqual(request?.bottom ?? 0)
-    expect(work?.top).toBeGreaterThanOrEqual(status?.bottom ?? 0)
-    expect(activity?.left).toBeGreaterThan(work?.right ?? 0)
-    expect(actions?.left).toBeGreaterThan(activity?.right ?? 0)
-    // A row with no work puts the activity on the Status pills' line.
-    const plain = [...screen.getByRole("row", { name: /^Open #7 / }).querySelectorAll("td")]
-    expect(box(plain[2] as Element).height).toBe(0)
-    expect(Math.abs(box(plain[3] as Element).top - box(plain[1] as Element).top)).toBeLessThan(8)
+    for (const number of [42, 7]) {
+      const cells = requestCells(number)
+      const row = box(cells.request.closest("tr") as Element)
+      // The request across the row, with the age in its line of facts.
+      expect(box(cells.request).width).toBeGreaterThan(row.width * 0.8)
+      const under = cells.request.querySelector("[data-item-facts]") as HTMLElement
+      expect((under.textContent ?? "").replace(/\s+/g, " ")).toMatch(
+        new RegExp(`^#${number} ?· ?by \\S+( you)? ?· ?\\S+$`),
+      )
+      expect(box(cells.updated).width).toBe(0)
+      // Then the facts in one line, in their order, each a label before its icon.
+      const drawn = FACTS.map((name) => cells[name]).filter((cell) => box(cell).width > 0)
+      expect(drawn.map((cell) => cell.textContent)).toEqual(
+        number === 42
+          ? ["CI", "Forge", "Ariadne", "Task", "Review", "Babysit"]
+          : ["CI", "Forge", "Ariadne"],
+      )
+      // The first label stands under the title.
+      const title = box(cells.request.querySelector("[data-item-title]") as Element)
+      expect(Math.abs(box(drawn[0] as Element).left - title.left)).toBeLessThan(1)
+      for (const [index, cell] of drawn.entries()) {
+        expect(box(cell).top).toBeGreaterThanOrEqual(box(cells.request).bottom)
+        expect(Math.abs(box(cell).top - box(drawn[0] as Element).top)).toBeLessThan(2)
+        if (index > 0)
+          expect(box(cell).left).toBeGreaterThan(box(drawn[index - 1] as Element).right)
+        const label = cell.querySelector("[aria-hidden=true]") as Element
+        expect(box(cell.querySelector("svg") as Element).left).toBeGreaterThan(box(label).right)
+      }
+      // The menu ends that line, at the edge of the row.
+      const last = box(drawn.at(-1) as Element)
+      const menu = box(cells.actions)
+      expect(menu.left).toBeGreaterThan(last.right)
+      expect(row.right - menu.right).toBeLessThanOrEqual(13)
+      expect(Math.abs((menu.top + menu.bottom) / 2 - (last.top + last.bottom) / 2)).toBeLessThan(2)
+    }
   })
 }
 
@@ -342,36 +430,62 @@ function luminance([r, g, b]: [number, number, number]) {
   return 0.2126 * x + 0.7152 * y + 0.0722 * z
 }
 
-/** The contrast of `element`'s text on its own background over the page's. */
-function contrastOf(element: Element): number {
+/** The contrast of an icon's own colour against the page it is drawn on. */
+function contrastOf(icon: Element): number {
   const page = getComputedStyle(screen.getByTestId("overview")).backgroundColor
-  const style = getComputedStyle(element)
-  const ground = drawn(style.backgroundColor, page)
-  const ink = drawn(style.color, `rgb(${ground.join(",")})`)
+  const ground = drawn(page, "white")
+  const ink = drawn(getComputedStyle(icon).color, `rgb(${ground.join(",")})`)
   const [x, y] = [luminance(ground), luminance(ink)]
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
+/** One request for each value of each fact, so every icon of the table is drawn. */
+const everyValue: PullRequestDto[] = [
+  { checks: "success", review_decision: "approved", ariadne_review_result: "no_changes_required" },
+  { checks: "failure", review_decision: "changes_requested", ariadne_review_result: "findings" },
+  { checks: "pending", review_decision: "review_required", review_asked: true, draft: true },
+  { checks: "none", review_decision: "none", state: "merged" },
+  { checks: "?", review_decision: "?", ariadne_review_result: "?", state: "closed" },
+].map((facts, index) => ({ ...pull, id: `pull-${100 + index}`, number: 100 + index, ...facts }))
+
 for (const theme of ["light", "dark"] as const) {
-  it(`reads every Status and Ariadne pill at AA contrast in the ${theme} theme`, async () => {
-    await mount("pulls", WIDE, theme)
-    const pills = [
-      ...document.querySelectorAll("[data-status-pill]"),
-      ...document.querySelectorAll("[data-work-kind], [data-work-state]"),
-    ]
-    expect(pills.length).toBeGreaterThan(6)
-    for (const pill of pills)
-      expect(contrastOf(pill), `${pill.textContent} in ${theme}`).toBeGreaterThanOrEqual(4.5)
+  // An icon is a graphical object, for which WCAG AA asks 3:1 (1.4.11).
+  it(`draws every icon of a request row at AA contrast in the ${theme} theme`, async () => {
+    await mount("pulls", WIDE, theme, { extra: everyValue })
+    const icons = [...document.querySelectorAll("tr[data-table-row] td:not(:last-child) svg")]
+    const names = new Set(icons.map((icon) => icon.parentElement?.ariaLabel))
+    for (const name of [
+      "State: Open",
+      "State: Draft",
+      "State: Merged",
+      "State: Closed",
+      "CI checks: Passing",
+      "CI checks: Failing",
+      "CI checks: Running",
+      "CI checks: No checks",
+      "CI checks: Unknown",
+      "Forge approval: Approved",
+      "Ariadne review: Findings",
+    ])
+      expect(names).toContain(name)
+    expect(document.querySelectorAll("[data-work]").length).toBeGreaterThan(3)
+    for (const icon of icons)
+      expect(
+        contrastOf(icon),
+        `${icon.parentElement?.ariaLabel} in ${theme}`,
+      ).toBeGreaterThanOrEqual(3)
   })
 }
 
-it("draws both tables in one type scale and one inset", async () => {
+it("draws both tables in one type scale, one inset and one title style", async () => {
   await mount("pulls", WIDE)
   const pullRow = screen.getByRole("row", { name: /^Open #7 / })
   const look = (row: Element) => {
     const [head] = document.querySelectorAll("th")
-    const title = row.querySelector("td span") as Element
-    const facts = row.querySelector("td span + span") as Element
+    const title = row.querySelector("[data-item-title]") as Element
+    // An issue's title is a link, and a request's is plain text: they look the same.
+    const text = title.querySelector("a") ?? title
+    const facts = row.querySelector("[data-item-facts]") as Element
     const cell = row.querySelector("td") as Element
     const trigger = row.querySelector("button[aria-haspopup=menu]") as Element
     expect(trigger.querySelector(".lucide-ellipsis-vertical")).toBeTruthy()
@@ -383,6 +497,7 @@ it("draws both tables in one type scale and one inset", async () => {
       cell: [style(cell).fontSize, style(cell).verticalAlign],
       trigger: [style(trigger).width, style(trigger).height, style(trigger).backgroundColor],
       title: [style(title).fontSize, style(title).fontWeight, style(title).lineHeight],
+      text: [style(text).color, style(text).textDecorationLine],
       facts: [style(facts).fontSize, style(facts).color],
       inset: [style(cell).paddingLeft, style(cell).paddingTop],
     }

@@ -21,17 +21,10 @@ import { type AgentConfigDto, type Host, LOCAL_HOST } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { describeError } from "@/lib/format"
 import {
   type AgentFlagsFormValues,
@@ -111,16 +104,20 @@ export function AgentFlagsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={handleSubmit(submit)} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>
-              {label} flags{at}
-            </DialogTitle>
-            <DialogDescription>
-              Appended to {label}'s argv on every spawn and resume, after the arguments Ariadne
-              needs itself. An edit lands on the next launch; sessions already running keep the
-              flags they were started with.
-            </DialogDescription>
-          </DialogHeader>
+          <OverlayHeader
+            title={
+              <>
+                {label} flags{at}
+              </>
+            }
+            description={
+              <>
+                Appended to {label}'s argv on every spawn and resume, after the arguments Ariadne
+                needs itself. An edit lands on the next launch; sessions already running keep the
+                flags they were started with.
+              </>
+            }
+          />
 
           <FieldGroup>
             <Field>

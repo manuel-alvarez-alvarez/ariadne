@@ -4,13 +4,8 @@ import { Command as CommandPrimitive } from "cmdk"
 import { CheckIcon, SearchIcon } from "lucide-react"
 import type * as React from "react"
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { OverlayHeader } from "@/components/ui/overlay-header"
 import { cn } from "@/lib/format"
 
 /**
@@ -57,25 +52,17 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
-  showCloseButton = false,
   ...props
 }: Omit<React.ComponentProps<typeof Dialog>, "children"> & {
   title?: string
   description?: string
   className?: string
-  showCloseButton?: boolean
   children: React.ReactNode
 }) {
   return (
     <Dialog {...props}>
-      <DialogContent
-        className={cn("mt-[25vh] overflow-hidden rounded-xl p-0", className)}
-        showCloseButton={showCloseButton}
-      >
-        <DialogHeader className="sr-only">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+      <DialogContent className={cn("mt-[25vh] overflow-hidden rounded-xl p-0", className)}>
+        <OverlayHeader hidden title={title} description={description} />
         {children}
       </DialogContent>
     </Dialog>

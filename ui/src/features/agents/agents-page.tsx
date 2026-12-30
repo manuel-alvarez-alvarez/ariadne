@@ -32,7 +32,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { PencilIcon, RefreshCwIcon } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   type AcpAgentDto,
@@ -45,6 +45,7 @@ import {
 } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
+import { HeaderActions } from "@/components/header-actions"
 import { HostLabel } from "@/components/host-label"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
@@ -64,7 +65,7 @@ import { describeError, plural } from "@/lib/format"
 import { AgentFlagsDialog } from "./agent-flags-dialog"
 import { sameFlags } from "./agent-flags-values"
 import { AgentIcon } from "./agent-icon"
-import { AddAgentDialog, InstallControls, MissingAgents, OperationNote } from "./agent-install"
+import { AddAgentDialog, MissingAgents, OperationNote, useInstallActions } from "./agent-install"
 import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } from "./queries"
 
 /**
@@ -537,6 +538,8 @@ function AgentPanel({
 }) {
   // A pill per host where the rows show their host.
   const showHosts = useRowsShowHost()
+  const control = useRef<HTMLButtonElement>(null)
+  const install = useInstallActions(localAgent, control)
   // The flags are `local`'s where it has the agent, else the first host's that
   // does; an agent no host lists a config for starts from an empty list.
   const local = configs.find((one) => one.host === LOCAL_HOST)
@@ -552,7 +555,6 @@ function AgentPanel({
   const statuses = localAgent?.operation && !hosts.includes(LOCAL_HOST) ? [...acp, localAgent] : acp
   return (
     <div className="flex flex-col gap-3">
-      {localAgent ? <InstallControls agent={localAgent} /> : null}
       {statuses.length > 0 ? (
         <ul aria-label="ACP status" className="flex flex-col gap-1">
           {statuses.map((one) => (
@@ -565,49 +567,62 @@ function AgentPanel({
           ))}
         </ul>
       ) : null}
-      <div className="flex items-center gap-2 overflow-x-auto">
-        <span className="text-muted-foreground text-sm">Extra flags</span>
-        {localConfigPending ? (
-          // The flags are `local`'s: a host's would be shown as its own value.
-          <Skeleton aria-label="Loading flags" className="h-5 w-40" />
-        ) : config.extra_flags.length > 0 ? (
-          <div className="flex gap-1.5">
-            {config.extra_flags.map((flag) => (
-              <Badge key={flag} variant="outline" className="font-mono">
-                {flag}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <span className="text-muted-foreground text-sm italic">
-            none — Ariadne's own arguments only
-          </span>
-        )}
-        {/* Whether this list is still what Ariadne ships — the one thing a
+      <div data-slot="agent-flags" className="flex items-center gap-2">
+        {/* The flags scroll, and the actions keep their place. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+          {install.version ? (
+            <span className="shrink-0 text-muted-foreground text-sm tabular-nums">
+              {install.version}
+            </span>
+          ) : null}
+          <span className="shrink-0 text-muted-foreground text-sm">Extra flags</span>
+          {localConfigPending ? (
+            // The flags are `local`'s: a host's would be shown as its own value.
+            <Skeleton aria-label="Loading flags" className="h-5 w-40" />
+          ) : config.extra_flags.length > 0 ? (
+            <div className="flex gap-1.5">
+              {config.extra_flags.map((flag) => (
+                <Badge key={flag} variant="outline" className="font-mono">
+                  {flag}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <span className="text-muted-foreground text-sm italic">
+              none — Ariadne's own arguments only
+            </span>
+          )}
+          {/* Whether this list is still what Ariadne ships — the one thing a
             flag list does not say about itself — and the way to change it.
             Both to the trailing end, away from the flags: a pill beside the
             mono ones reads as another flag rather than as a word about them. */}
-        {localConfigPending ? (
-          <Skeleton aria-label="Loading flag state" className="ms-auto h-5 w-20" />
-        ) : customized ? (
-          <Badge variant="secondary" className="ms-auto">
-            Customized
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="ms-auto text-muted-foreground">
-            Default
-          </Badge>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={localConfigPending}
-          onClick={() => onEdit(config)}
-          aria-label={`Edit ${agent} flags`}
-        >
-          <PencilIcon />
-          Edit flags
-        </Button>
+          {localConfigPending ? (
+            <Skeleton aria-label="Loading flag state" className="ms-auto h-5 w-20" />
+          ) : customized ? (
+            <Badge variant="secondary" className="ms-auto">
+              Customized
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="ms-auto text-muted-foreground">
+              Default
+            </Badge>
+          )}
+        </div>
+        <HeaderActions
+          menuLabel={`Actions for ${agent}`}
+          controlRef={control}
+          actions={[
+            {
+              label: `Edit ${agent} flags`,
+              icon: <PencilIcon />,
+              primary: true,
+              disabled: localConfigPending,
+              onSelect: () => onEdit(config),
+            },
+            ...install.actions,
+          ]}
+        />
+        {install.dialog}
       </div>
 
       <ModelTable

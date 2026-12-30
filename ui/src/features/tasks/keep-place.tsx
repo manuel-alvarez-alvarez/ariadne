@@ -41,7 +41,9 @@ export class KeepPlace extends Component<KeepPlaceProps> {
     if (previous.cards === this.props.cards || previous.ask !== this.props.ask) return null
     const box = this.pane && scrollBoxOf(this.pane)
     if (!this.pane || !box) return null
-    const edge = box.getBoundingClientRect().top
+    // The tabs of the panel cover the top of the box, by its scroll padding.
+    const covered = Number.parseFloat(getComputedStyle(box).scrollPaddingTop) || 0
+    const edge = box.getBoundingClientRect().top + covered
     // The start of the file is in view: what arrives there is for the reader to see.
     if (this.pane.getBoundingClientRect().top >= edge) return null
     for (const row of this.pane.querySelectorAll(ROWS)) {

@@ -5,10 +5,10 @@
  * An id is almost never wanted for its own sake: it is on its way into a
  * terminal, as the argument of one of a handful of `ariadne` commands. Those
  * command lines are spelled out here, once, so that the goal panel, the task
- * panel and both places a session id shows up offer the same entries — and so
+ * panel and the sessions tables agree on them — and so
  * that a change to the CLI's surface is a change to one file. Only commands
  * that take *this* id are listed; `ariadne attach` is the one that takes all
- * three kinds, which is why the console actions appear in every list.
+ * three kinds, which is why each of the three offers a console action.
  *
  * Getting the text there has two routes. `navigator.clipboard` is the modern
  * one and the only one worth using in a browser tab, but it exists solely in a
@@ -125,6 +125,11 @@ export async function openConsole(id: string, host: string = LOCAL_HOST): Promis
   else toast.error("Could not copy", { description: `Paste it in a terminal: ${command}` })
 }
 
+/** Puts `ariadne task diff <id>` on the clipboard, aimed at the host. */
+export function copyDiffCommand(taskId: string, host: string = LOCAL_HOST): Promise<void> {
+  return copyToast(withHost(`ariadne task diff ${taskId}`, host))
+}
+
 /** The command line, aimed at a named host with the CLI's global `--host`. */
 function withHost(command: string, host: string): string {
   return host === LOCAL_HOST ? command : `${command} --host ${host}`
@@ -146,18 +151,6 @@ export function goalMenuEntries(
   web: WebConsole = null,
 ): MenuEntry[] {
   return [copyEntry("Copy goal ID", goalId), ...consoleEntries(goalId, host, web)]
-}
-
-export function taskMenuEntries(
-  taskId: string,
-  host: string = LOCAL_HOST,
-  web: WebConsole = null,
-): MenuEntry[] {
-  return [
-    copyEntry("Copy task ID", taskId),
-    ...consoleEntries(taskId, host, web),
-    copyEntry("Copy diff command", withHost(`ariadne task diff ${taskId}`, host)),
-  ]
 }
 
 export function sessionMenuEntries(

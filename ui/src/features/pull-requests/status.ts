@@ -1,33 +1,22 @@
 /**
- * How a request's checks and review decision read as pills, in the table
- * and in its panel alike. The table labels missing and unknown states explicitly.
+ * How the facts of a request read: as pills in its panel, and as one icon
+ * each in the table, where a mark says the same in every column.
  */
 
-/** What a table pill reads for a value this app does not know. */
-export const UNKNOWN = "Unknown"
+import {
+  CheckIcon,
+  CircleHelpIcon,
+  CircleXIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+  LoaderCircleIcon,
+  type LucideIcon,
+  MinusIcon,
+} from "lucide-react"
 
-/** What the table's CI pill reads where it names a state the panel does not. */
-export const TABLE_CHECKS_LABEL: Record<string, string | undefined> = {
-  pending: "Pending",
-  none: "No checks",
-}
-
-/**
- * The request's own state, the third pill of the table's Status column. An
- * open request is the list's usual case, so Draft and Active wear no colour
- * and leave it to the checks and the approval; their icons tell them apart.
- */
-export const REQUEST_STATE: Record<string, { label: string; tone?: string } | undefined> = {
-  draft: { label: "Draft" },
-  active: { label: "Active" },
-  merged: { label: "Merged", tone: "bg-status-review-soft text-status-review-fg" },
-  closed: { label: "Closed", tone: "bg-status-danger-soft text-status-danger-fg" },
-}
-
-/** Which {@link REQUEST_STATE} a request is in: an open one is a draft or active. */
-export function requestState(pull: { state: string; draft: boolean }): string {
-  return pull.state === "open" ? (pull.draft ? "draft" : "active") : pull.state
-}
+import type { PullRequestDto } from "@/api"
 
 export const CHECKS: Record<string, { label: string; tone: string; dot: string } | undefined> = {
   success: {
@@ -68,17 +57,87 @@ export const ARIADNE_BABYSITTING = {
   tone: "bg-status-review-soft text-status-review-fg",
 }
 
-/**
- * The pill of a Review or Babysit line of the table's Ariadne column: Approved
- * once its work is approved, else Ongoing.
- */
-export const SESSION_PROGRESS = {
-  ongoing: { label: "Ongoing", tone: "bg-status-review-soft text-status-review-fg" },
-  approved: { label: "Approved", tone: "bg-status-done-soft text-status-done-fg" },
-}
-
 export const ARIADNE_RESULT: Record<string, string | undefined> = {
   no_changes_required: "Ariadne: no changes required",
   findings: "Ariadne: findings",
   incomplete: "Ariadne: incomplete review",
+}
+
+/** One fact of a table row as an icon: its words, its shape and its colour. */
+export type Mark = { label: string; icon: LucideIcon; tone: string }
+
+/**
+ * The marks of the table. A good value is a thin check and a bad one a ringed
+ * cross, so a row with nothing wrong stays quiet. Each has its own shape.
+ */
+const good = (label: string): Mark => ({ label, icon: CheckIcon, tone: "text-status-done" })
+const bad = (label: string): Mark => ({ label, icon: CircleXIcon, tone: "text-status-danger" })
+const running = (label: string): Mark => ({
+  label,
+  icon: LoaderCircleIcon,
+  tone: "text-status-active",
+})
+const none = (label: string): Mark => ({ label, icon: MinusIcon, tone: "text-muted-foreground" })
+
+/** The mark of a value this app does not know. */
+const UNKNOWN: Mark = { label: "Unknown", icon: CircleHelpIcon, tone: "text-muted-foreground" }
+
+const CHECKS_MARKS: Record<string, Mark | undefined> = {
+  success: good("Passing"),
+  failure: bad("Failing"),
+  pending: running("Running"),
+  none: none("No checks"),
+}
+
+const REVIEW_MARKS: Record<string, Mark | undefined> = {
+  approved: good("Approved"),
+  changes_requested: bad("Changes requested"),
+  review_required: running("Review required"),
+  none: none("No decision"),
+}
+
+const STATE_MARKS: Record<string, Mark | undefined> = {
+  open: { label: "Open", icon: GitPullRequestIcon, tone: "text-foreground" },
+  draft: { label: "Draft", icon: GitPullRequestDraftIcon, tone: "text-muted-foreground" },
+  merged: { label: "Merged", icon: GitMergeIcon, tone: "text-status-review" },
+  closed: { label: "Closed", icon: GitPullRequestClosedIcon, tone: "text-status-danger" },
+}
+
+/** The results of an Ariadne review, the worst first: the order hosts are read in. */
+const ARIADNE_MARKS = {
+  findings: bad("Findings"),
+  asked: running("In progress"),
+  incomplete: running("Incomplete"),
+  unknown: UNKNOWN,
+  no_changes_required: good("No changes required"),
+  none: none("No review"),
+}
+const WORST_FIRST = Object.keys(ARIADNE_MARKS) as (keyof typeof ARIADNE_MARKS)[]
+
+export function checksMark(pull: PullRequestDto): Mark {
+  return CHECKS_MARKS[pull.checks] ?? UNKNOWN
+}
+
+export function reviewMark(pull: PullRequestDto): Mark {
+  return REVIEW_MARKS[pull.review_decision] ?? UNKNOWN
+}
+
+export function stateMark(pull: PullRequestDto): Mark {
+  return STATE_MARKS[pull.state === "open" && pull.draft ? "draft" : pull.state] ?? UNKNOWN
+}
+
+/**
+ * The Ariadne review of the newest commit of a request, over the copies of it
+ * the hosts hold, the newest first: the worst result among them. A copy still
+ * on another commit has no result for this one.
+ */
+export function ariadneMark(copies: readonly PullRequestDto[]): Mark {
+  const results = copies.map((copy): keyof typeof ARIADNE_MARKS => {
+    const result = copy.head_sha === copies[0]?.head_sha ? copy.ariadne_review_result : null
+    if (!result) return copy.review_asked ? "asked" : "none"
+    return result === "findings" || result === "incomplete" || result === "no_changes_required"
+      ? result
+      : "unknown"
+  })
+  return ARIADNE_MARKS[WORST_FIRST.find((each) => results.includes(each)) ?? "none"]
 }

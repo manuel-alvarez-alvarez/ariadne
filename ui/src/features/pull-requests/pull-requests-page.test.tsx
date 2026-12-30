@@ -50,7 +50,7 @@ it("renders rows, updates from an event, and opens the floating panel", async ()
       data: { repository_id: "repo" },
     }),
   )
-  expect(await screen.findByText("Passing")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "CI checks: Passing" })).toBeTruthy()
   expect(screen.getByRole("button", { name: "Actions for #42 Fix widgets" })).toBeTruthy()
   await userEvent
     .setup({ delay: null })
@@ -76,74 +76,159 @@ async function cellOf(number: number, column: string) {
   return row.querySelectorAll("td")[headers.indexOf(column)] as HTMLElement
 }
 
-/** Each Status pill of request `number`: its block, then the word it shows. */
-async function statusPillsOf(number: number) {
-  const pills = (await cellOf(number, "Status")).querySelectorAll("[data-status-pill]")
-  return [...pills].map(
-    (pill) =>
-      `${pill.getAttribute("data-status-pill")} ${pill.querySelector("[data-pill-value]")?.textContent}`,
+/** The one icon of `column` in the row of request `number`: its words, its shape and its colour. */
+async function iconOf(number: number, column: string) {
+  const icon = within(await cellOf(number, column)).getByRole("img")
+  const shape = [...(icon.querySelector("svg")?.classList ?? [])].find((name) =>
+    name.startsWith("lucide-"),
   )
-}
-
-/** Each line of the Ariadne column of request `number`: the work's name, then how it stands. */
-async function sessionRowsOf(number: number) {
-  const rows = (await cellOf(number, "Ariadne")).querySelectorAll("[data-session-line]")
-  return [...rows].map((row) => row.querySelector("a")?.textContent)
-}
-
-it("reads each row in one order: the request, its status, Ariadne's work, its activity, its actions", async () => {
-  renderRows([pull])
-  await cellOf(42, "Status")
-  const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
-  expect(headers).toEqual(["Request", "Status", "Ariadne", "Activity", "Actions"])
-  // The actions column is named for a screen reader alone.
-  expect(screen.getAllByRole("columnheader")[4]?.querySelector(".sr-only")).toBeTruthy()
-})
-
-it("shows the CI, forge approval and request state pills in that order in the Status column", async () => {
-  renderRows([
-    { ...pull, number: 1, checks: "pending", review_decision: "review_required", draft: true },
-    { ...pull, number: 2, checks: "success", review_decision: "approved" },
-    {
-      ...pull,
-      number: 3,
-      checks: "failure",
-      review_decision: "changes_requested",
-      state: "merged",
-    },
-    { ...pull, number: 4, checks: "none", review_decision: "none", state: "closed" },
-  ])
-  expect(await statusPillsOf(1)).toEqual(["CI Pending", "Forge Review required", "State Draft"])
-  expect(await statusPillsOf(2)).toEqual(["CI Passing", "Forge Approved", "State Active"])
-  expect(await statusPillsOf(3)).toEqual(["CI Failing", "Forge Changes requested", "State Merged"])
-  expect(await statusPillsOf(4)).toEqual(["CI No checks", "Forge No decision", "State Closed"])
-  expect((await cellOf(1, "Request")).textContent).not.toContain("Draft")
-})
-
-it("shows Unknown in a Status pill whose value it does not know", async () => {
-  renderRows([
-    {
-      ...pull,
-      checks: "stale" as typeof pull.checks,
-      review_decision: "dismissed" as typeof pull.review_decision,
-      state: "locked" as typeof pull.state,
-    },
-  ])
-  expect(await statusPillsOf(42)).toEqual(["CI Unknown", "Forge Unknown", "State Unknown"])
-})
-
-it("names the block of each Status pill and draws an icon beside its word, so no status is a colour alone", async () => {
-  renderRows([{ ...pull, checks: "failure", review_decision: "approved" }])
-  const pills = (await cellOf(42, "Status")).querySelectorAll("[data-status-pill]")
-  expect([...pills].map((pill) => pill.textContent)).toEqual([
-    "CI checks: Failing",
-    "Forge approval: Approved",
-    "Request state: Active",
-  ])
-  for (const pill of pills) {
-    expect(pill.querySelector("svg[aria-hidden='true']")).toBeTruthy()
-    expect(pill.getAttribute("title")).toBe(pill.textContent)
+  return {
+    name: icon.getAttribute("aria-label"),
+    shape,
+    tone: [...icon.classList].find((name) => name.startsWith("text-")),
   }
+}
+
+const GOOD = "text-status-done"
+const BAD = "text-status-danger"
+const RUNNING = "text-status-active"
+const QUIET = "text-muted-foreground"
+
+/** The session links of request `number`, by the column each is in. */
+async function workOf(number: number) {
+  const work: Record<string, string[]> = {}
+  for (const column of ["Task", "Review", "Babysit"]) {
+    const links = within(await cellOf(number, column)).queryAllByRole("link")
+    if (links.length > 0) work[column] = links.map((link) => link.getAttribute("aria-label") ?? "")
+  }
+  return work
+}
+
+it("heads one column for each fact, and groups the approvals and Ariadne's work", async () => {
+  renderRows([pull])
+  await cellOf(42, "CI")
+  const [names, groups] = [...document.querySelectorAll("thead tr")].map((row) =>
+    [...row.querySelectorAll("th")].map((head) => head.textContent),
+  )
+  expect(names).toEqual([
+    "Request",
+    "CI",
+    "Forge",
+    "Ariadne",
+    "Task",
+    "Review",
+    "Babysit",
+    "Updated",
+    "Actions",
+  ])
+  expect(groups).toEqual(["Approval", "Ariadne work"])
+  // The cells each group stands over: Forge and Ariadne, then the three of the work.
+  const spans = [...document.querySelectorAll<HTMLTableCellElement>("thead th[scope=colgroup]")]
+  expect(spans.map((head) => head.colSpan)).toEqual([2, 3])
+  // The actions column is named for a screen reader alone.
+  expect(screen.getAllByRole("columnheader")[8]?.querySelector(".sr-only")).toBeTruthy()
+})
+
+it("shows the state of a request as one icon before its title", async () => {
+  renderRows([
+    { ...pull, number: 1 },
+    { ...pull, number: 2, draft: true },
+    { ...pull, number: 3, state: "merged" },
+    { ...pull, number: 4, state: "closed" },
+    { ...pull, number: 5, state: "locked" },
+  ])
+  expect(await iconOf(1, "Request")).toEqual({
+    name: "State: Open",
+    shape: "lucide-git-pull-request",
+    tone: "text-foreground",
+  })
+  expect(await iconOf(2, "Request")).toEqual({
+    name: "State: Draft",
+    shape: "lucide-git-pull-request-draft",
+    tone: QUIET,
+  })
+  expect((await iconOf(3, "Request")).name).toBe("State: Merged")
+  expect((await iconOf(4, "Request")).name).toBe("State: Closed")
+  expect((await iconOf(5, "Request")).name).toBe("State: Unknown")
+  const cell = await cellOf(1, "Request")
+  const [icon, title] = [within(cell).getByRole("img"), within(cell).getByText("Fix widgets")]
+  expect(icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it("links only the number to the forge, under a plain title and before the author", async () => {
+  const { location } = renderRows([
+    { ...pull, number: 1 },
+    { ...pull, number: 2, role: "author", author_login: "me" },
+  ])
+  const request = await cellOf(1, "Request")
+  const link = within(request).getByRole("link")
+  expect(link.textContent).toBe("#1")
+  expect(link.getAttribute("href")).toBe(pull.url)
+  const facts = request.querySelector("[data-item-facts]") as HTMLElement
+  expect(facts.textContent).toMatch(/^#1·by someone/)
+  expect(facts.contains(link)).toBe(true)
+  expect((await cellOf(2, "Request")).querySelector("[data-item-facts]")?.textContent).toMatch(
+    /^#2·by you/,
+  )
+  // No branch and no unanswered comment count anywhere in the row.
+  const row = request.closest("tr") as HTMLElement
+  expect(row.textContent).not.toMatch(/→|unanswered|fix\b/)
+
+  // The number opens only the forge; the title opens the panel.
+  fireEvent.click(link)
+  expect(location.url).toBe("/forge/pull-requests")
+  fireEvent.click(within(request).getByText("Fix widgets"))
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
+})
+
+it.each([
+  ["success", "Passing", "lucide-check", GOOD],
+  ["failure", "Failing", "lucide-circle-x", BAD],
+  ["pending", "Running", "lucide-loader-circle", RUNNING],
+  ["none", "No checks", "lucide-minus", QUIET],
+  ["stale", "Unknown", "lucide-circle-question-mark", QUIET],
+])("shows the checks %s as one icon in the CI column", async (checks, value, shape, tone) => {
+  renderRows([{ ...pull, checks }])
+  expect(await iconOf(42, "CI")).toEqual({ name: `CI checks: ${value}`, shape, tone })
+})
+
+it.each([
+  ["approved", "Approved", "lucide-check", GOOD],
+  ["changes_requested", "Changes requested", "lucide-circle-x", BAD],
+  ["review_required", "Review required", "lucide-loader-circle", RUNNING],
+  ["none", "No decision", "lucide-minus", QUIET],
+  ["dismissed", "Unknown", "lucide-circle-question-mark", QUIET],
+])(
+  "shows the forge decision %s as one icon in the Forge column",
+  async (review_decision, value, shape, tone) => {
+    renderRows([{ ...pull, review_decision }])
+    expect(await iconOf(42, "Forge")).toEqual({ name: `Forge approval: ${value}`, shape, tone })
+  },
+)
+
+it.each([
+  ["no_changes_required", false, "No changes required", "lucide-check", GOOD],
+  ["findings", true, "Findings", "lucide-circle-x", BAD],
+  ["incomplete", false, "Incomplete", "lucide-loader-circle", RUNNING],
+  [null, true, "In progress", "lucide-loader-circle", RUNNING],
+  [null, false, "No review", "lucide-minus", QUIET],
+  ["postponed", false, "Unknown", "lucide-circle-question-mark", QUIET],
+])(
+  "shows the review result %s, asked %s, as one icon in the Ariadne column",
+  async (ariadne_review_result, review_asked, value, shape, tone) => {
+    renderRows([{ ...pull, ariadne_review_result, review_asked }])
+    expect(await iconOf(42, "Ariadne")).toEqual({ name: `Ariadne review: ${value}`, shape, tone })
+  },
+)
+
+it("shows the words of an icon in its hint", async () => {
+  renderRows([{ ...pull, checks: "failure", review_asked: true, review_session_id: "review-1" }])
+  const user = userEvent.setup({ delay: null })
+  const hint = () => document.querySelector("[data-slot=tooltip-content]")?.textContent
+  await user.hover(within(await cellOf(42, "CI")).getByRole("img"))
+  await waitFor(() => expect(hint()).toBe("CI checks: Failing"))
+  await user.hover(within(await cellOf(42, "Review")).getByRole("link"))
+  await waitFor(() => expect(hint()).toBe("Open the review session of #42"))
 })
 
 it("names the request's repository in its group heading and not in its row", async () => {
@@ -163,30 +248,13 @@ it("names the request's repository in its group heading and not in its row", asy
   expect(heading.textContent).toBe("github.com/acme/widgets")
   const request = await cellOf(42, "Request")
   expect(request.textContent).not.toContain("acme/widgets")
-  // The author and the branches stay on the row; the link names the repository.
-  expect(request.textContent).toContain("by someone")
-  expect(request.querySelector("[data-branches]")?.textContent).toBe("fix → main")
+  // The link names the repository.
   expect(
     within(request).getByRole("link", { name: "Pull request #42 in acme/widgets: Fix widgets" }),
   ).toBeTruthy()
 })
 
-it("has no Ariadne review column and no Ariadne pill in the Request column", async () => {
-  renderRows([
-    {
-      ...pull,
-      review_asked: true,
-      review_session_id: "review-1",
-      babysit_asked: true,
-      babysit_session_id: "keeper-1",
-    },
-  ])
-  const request = await cellOf(42, "Request")
-  expect(request.textContent).not.toMatch(/Ariadne|Review|Babysit/)
-  expect(screen.queryByRole("columnheader", { name: "Ariadne review" })).toBeNull()
-})
-
-it("shows a Review row whose pill links to the review session while Ariadne reviews", async () => {
+it("links the review session in the Review column while Ariadne reviews", async () => {
   renderRows([
     {
       ...pull,
@@ -198,28 +266,14 @@ it("shows a Review row whose pill links to the review session while Ariadne revi
     { ...pull, number: 2 },
   ])
   const link = await screen.findByRole("link", { name: "Open the review session of #1" })
-  expect(link.textContent).toBe("Review Ongoing")
   expect(link.getAttribute("href")).toContain("session=review-1")
-  // The newest session is the review session, so there is no Open link.
-  expect(await sessionRowsOf(1)).toEqual(["Review Ongoing"])
-  expect((await cellOf(2, "Ariadne")).textContent).toBe("")
+  // The newest session is the review session, so the Task column has no link.
+  expect(await workOf(1)).toEqual({ Review: ["Open the review session of #1"] })
+  for (const column of ["Task", "Review", "Babysit"])
+    expect((await cellOf(2, column)).childElementCount).toBe(0)
 })
 
-it("shows the Review pill Approved only when Ariadne approves the current head, else Ongoing", async () => {
-  const reviewing = { ...pull, review_asked: true, review_session_id: "review" }
-  renderRows([
-    { ...reviewing, number: 1, ariadne_review_result: "no_changes_required" },
-    { ...reviewing, number: 2, ariadne_review_result: "findings" },
-    { ...reviewing, number: 3, ariadne_review_result: "incomplete" },
-    { ...reviewing, number: 4, ariadne_review_result: null },
-  ])
-  expect(await sessionRowsOf(1)).toEqual(["Review Approved"])
-  expect(await sessionRowsOf(2)).toEqual(["Review Ongoing"])
-  expect(await sessionRowsOf(3)).toEqual(["Review Ongoing"])
-  expect(await sessionRowsOf(4)).toEqual(["Review Ongoing"])
-})
-
-it("shows a Babysit row whose pill links to the babysit session while Ariadne babysits", async () => {
+it("links the keeper session in the Babysit column while Ariadne babysits", async () => {
   renderRows([
     {
       ...pull,
@@ -231,59 +285,56 @@ it("shows a Babysit row whose pill links to the babysit session while Ariadne ba
     },
   ])
   const link = await screen.findByRole("link", { name: "Open the babysit session of #42" })
-  expect(link.textContent).toBe("Babysit Ongoing")
   expect(link.getAttribute("href")).toContain("session=keeper-1")
-  expect(await sessionRowsOf(42)).toEqual(["Babysit Ongoing"])
+  expect(await workOf(42)).toEqual({ Babysit: ["Open the babysit session of #42"] })
 })
 
-it("shows the Babysit pill Approved only when the forge approves the request, else Ongoing", async () => {
-  const babysat = { ...pull, babysit_asked: true, babysit_session_id: "keeper" }
-  renderRows([
-    { ...babysat, number: 1, review_decision: "approved" },
-    { ...babysat, number: 2, review_decision: "changes_requested" },
-    { ...babysat, number: 3, review_decision: "none" },
-  ])
-  expect(await sessionRowsOf(1)).toEqual(["Babysit Approved"])
-  expect(await sessionRowsOf(2)).toEqual(["Babysit Ongoing"])
-  expect(await sessionRowsOf(3)).toEqual(["Babysit Ongoing"])
-})
-
-it("shows the Review row above the Babysit row when Ariadne does both", async () => {
-  renderRows([
-    {
-      ...pull,
-      review_asked: true,
-      review_session_id: "review-1",
-      ariadne_review_result: "no_changes_required",
-      babysit_asked: true,
-      babysit_session_id: "keeper-1",
-    },
-  ])
-  expect(await sessionRowsOf(42)).toEqual(["Review Approved", "Babysit Ongoing"])
-})
-
-it("shows an Open link only for the session of the task that opened the request", async () => {
+it("links in the Task column only the session of the task that opened the request", async () => {
   renderRows([
     { ...pull, number: 1, role: "author", origin_task_id: "task-1", session_id: "author-1" },
     // A review that stopped leaves its session the newest on the request.
     { ...pull, number: 2, session_id: "review-old" },
   ])
-  const open = await screen.findByRole("link", { name: "Open the session of #1" })
-  expect(open.textContent).toBe("Task Open")
+  const open = await screen.findByRole("link", { name: "Open the task session of #1" })
   expect(open.getAttribute("href")).toContain("session=author-1")
-  expect(await sessionRowsOf(1)).toEqual(["Task Open"])
-  expect((await cellOf(2, "Ariadne")).textContent).toBe("")
+  expect(await workOf(1)).toEqual({ Task: ["Open the task session of #1"] })
+  expect(await workOf(2)).toEqual({})
 })
 
-it("opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill", async () => {
+it("shows no pill around a status or a session", async () => {
+  renderRows([
+    {
+      ...pull,
+      checks: "failure",
+      role: "author",
+      origin_task_id: "task-1",
+      session_id: "author-1",
+      review_asked: true,
+      review_session_id: "review-1",
+      babysit_asked: true,
+      babysit_session_id: "keeper-1",
+    },
+  ])
+  const row = (await cellOf(42, "CI")).closest("tr") as HTMLElement
+  expect(await workOf(42)).toEqual({
+    Task: ["Open the task session of #42"],
+    Review: ["Open the review session of #42"],
+    Babysit: ["Open the babysit session of #42"],
+  })
+  expect(row.querySelector("[data-slot=badge]")).toBeNull()
+  for (const part of row.querySelectorAll("td :is(span, a, div)"))
+    expect(part.className).not.toMatch(/(^|\s)(border|bg-|rounded-full)/)
+})
+
+it("opens the request's panel from a click on the space of a work cell, and its session from the icon", async () => {
   const { location } = renderRows([
     { ...pull, number: 1, review_asked: true, review_session_id: "review-1" },
     { ...pull, number: 2 },
   ])
-  // An empty Ariadne cell, and the space beside a pill in a full one.
-  fireEvent.click(await cellOf(2, "Ariadne"))
+  // An empty cell, and the space beside an icon in a full one.
+  fireEvent.click(await cellOf(2, "Review"))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A2")
-  fireEvent.click((await cellOf(1, "Ariadne")).querySelector("[data-session-line]") as Element)
+  fireEvent.click(await cellOf(1, "Review"))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
   fireEvent.click(screen.getByRole("link", { name: "Open the review session of #1" }))
   expect(location.url).toBe("/forge/pull-requests?session=review-1")
@@ -294,7 +345,7 @@ it("opens the request's panel from a click beside the Actions button, and only t
   fireEvent.click(await screen.findByRole("button", { name: "Actions for #42 Fix widgets" }))
   expect(location.url).toBe("/forge/pull-requests")
   const row = screen.getByRole("row", { name: /^Open #42 / })
-  fireEvent.click(row.querySelectorAll("td")[4] as Element)
+  fireEvent.click(row.querySelector("td:last-child") as Element)
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A42")
 })
 
@@ -379,7 +430,7 @@ it("filters and refreshes through the same routes as the CLI", async () => {
   ).toBe(true)
 })
 
-it("opens a request's session panel from its row and shows its unanswered comments", async () => {
+it("opens a request's session panel from its row", async () => {
   const row = {
     ...pull,
     role: "author",
@@ -394,10 +445,9 @@ it("opens a request's session panel from its row and shows its unanswered commen
   const { location } = renderScreen(<PullRequestsPage />, {
     route: "/forge/pull-requests?pr=repo%3A42",
   })
-  const link = await screen.findByRole("link", { name: "Open the session of #42" })
+  const link = await screen.findByRole("link", { name: "Open the task session of #42" })
   // A request with no session yet has nothing to open.
-  expect(screen.queryByRole("link", { name: "Open the session of #7" })).toBeNull()
-  expect(link.closest("tr")?.textContent).toContain(String(pull.unanswered_comments))
+  expect(screen.queryByRole("link", { name: "Open the task session of #7" })).toBeNull()
   await userEvent.setup({ delay: null }).click(link)
   expect(location.url).toBe(`/forge/pull-requests?session=${row.session_id}`)
 })

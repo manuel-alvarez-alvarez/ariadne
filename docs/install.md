@@ -72,8 +72,8 @@ An uninstall removes the files of the agent. It keeps your flags, pins and
 model settings, and it is refused while a session runs the agent.
 
 The Agents page of the desktop app does the same. **Add agent** installs an
-agent. The tab of an agent has **Upgrade** and **Uninstall**, and **Refresh**
-reads the newest registry.
+agent. The tab of an agent has **Upgrade**, and **Uninstall** in its **⋮**
+menu. **Refresh** reads the newest registry.
 
 With a [default decision model](ai-gateways.md#choose-the-default-decision-model),
 a refresh on `local` also ranks each model that has no rank, in the
@@ -248,7 +248,7 @@ the machine that checks for releases. For a named SSH install, the controller
 daemon also needs signed-in GitHub CLI. Asset verification requires version
 2.102.0 or later.
 
-In Ariadne Desktop, open **Settings → Release updates**. Select **This machine**,
+In Ariadne Desktop, open **Settings → Updates**. Select **This machine**,
 the connected daemon, or a named host. Check the target and version on the
 install button before selecting it. Desktop checks this machine on startup and
 every 24 hours while open. It notifies you when a release is available and waits

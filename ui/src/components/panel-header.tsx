@@ -8,23 +8,30 @@
  *
  * The rows, top to bottom, every one but the title optional:
  *
- * - a breadcrumb back to the entity this panel is drilled into — a goal, for
- *   a task's or a session's own panel; a task, for one of its sessions;
+ * - a link back to the ancestor this panel is drilled into — a goal, for a
+ *   task's or a session's own panel; a task, for one of its sessions. It names
+ *   the ancestor alone: the title is on the next line;
  * - the title, which always truncates to one line with the full text as its
- *   `title` attribute, a control before it where the panel has one, and the
- *   panel's own actions at the row's end;
+ *   `title` attribute, a control before it where the panel has one, then the
+ *   panel's own actions, then Pin, Expand and Close;
  * - the dense meta row: the entity's status first, then its id, then when it
  *   was made and when it last moved.
+ *
+ * The frame's controls are last in the DOM and drawn on the title row, so
+ * Close is the last tab stop of the header, after the id of the meta row.
  */
 
-import { ChevronRightIcon } from "lucide-react"
+import { ChevronLeftIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
-import { PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import { HEADER_TITLE } from "@/components/title-style"
+import { PaneControls, usePaneTitleId } from "@/components/ui/docked-pane"
+import { cn } from "@/lib/format"
 
 export function PanelHeader({
   breadcrumb,
   title,
+  titleHidden = false,
   lead,
   actions,
   status,
@@ -39,9 +46,11 @@ export function PanelHeader({
     onClick: () => void
   }
   title: string
+  /** Keeps the title for a screen reader, while the body says that it loads or failed. */
+  titleHidden?: boolean
   /** A control in the title's line, before the title. */
   lead?: ReactNode
-  /** What can be done to the entity, at the title row's end. */
+  /** What can be done to the entity, before the controls of the frame. */
   actions?: ReactNode
   /** The entity's own status badge, or badges, leading the meta row. */
   status?: ReactNode
@@ -50,14 +59,18 @@ export function PanelHeader({
   /** When it was made and when it last moved, after the id. */
   stamps?: ReactNode
 }) {
+  const titleId = usePaneTitleId()
   return (
-    <PaneHeader>
+    <div
+      data-slot="pane-header"
+      className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5"
+    >
       {breadcrumb ? (
         <nav
           aria-label="Breadcrumb"
-          // Clears the sheet's own close button, which floats over this row.
-          className="flex shrink-0 min-w-0 items-center gap-1.5 pr-8 text-xs text-muted-foreground"
+          className="col-span-2 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
         >
+          <ChevronLeftIcon className="size-3 shrink-0" aria-hidden />
           <button
             type="button"
             onClick={breadcrumb.onClick}
@@ -68,26 +81,27 @@ export function PanelHeader({
           >
             {breadcrumb.label}
           </button>
-          <ChevronRightIcon className="size-3 shrink-0" aria-hidden />
-          <span className="min-w-0 truncate font-medium text-foreground" aria-current="page">
-            {title}
-          </span>
         </nav>
       ) : null}
-      <div className="flex items-start gap-3">
-        {lead ? <div className="shrink-0">{lead}</div> : null}
-        <PaneTitle className="min-w-0 flex-1 truncate" title={title}>
+      <div className="col-start-1 flex min-w-0 items-center gap-2">
+        {lead}
+        <h2
+          id={titleId}
+          className={cn(HEADER_TITLE, titleHidden ? "sr-only" : "min-w-0 flex-1 truncate")}
+          title={title}
+        >
           {title}
-        </PaneTitle>
-        {actions ? <div className="shrink-0">{actions}</div> : null}
+        </h2>
+        {actions}
       </div>
       {status || id || stamps ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="col-span-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {status}
           {id}
           {stamps}
         </div>
       ) : null}
-    </PaneHeader>
+      <PaneControls className={cn("col-start-2", breadcrumb ? "row-start-2" : "row-start-1")} />
+    </div>
   )
 }
