@@ -3794,7 +3794,8 @@ content blocks that are not text.
      - Workflow: a mini pipeline, with one mark for each step of the workflow
        and a line between each two marks, then the name of the current step. A
        done step is a check, the current step a filled mark, and a later step
-       a ring. No mark folds away. The tooltip of a mark gives the step, its
+       a ring. No mark folds away. Rule 142 says up to how many steps each
+       mark keeps this form and its tooltip. The tooltip of a mark gives the step, its
        description, and the model, effort, skills and session link of its
        agent, or says "none staffed" (rule 39). A task with no workflow shows
        the model of its one agent (012) in place of the marks. The row of a
@@ -3832,11 +3833,12 @@ content blocks that are not text.
        28px. These run from left to right and back in turn, so a line still
        joins each two steps that follow each other. The marks of one workflow
        have one size.
-     - Up to 200 steps, no mark touches another, and each is whole in its cell,
+     - The form and the tooltip of each mark (rule 141) hold for a workflow of
+       up to 200 steps. Up to there, no mark touches another, and each is whole in its cell,
        at least 3px wide, and takes the pointer. The daemon sets no limit of
        steps. A longer workflow still has one mark for each step, but its marks
-       can be too small for their form and their tooltips; the task panel
-       shows its steps in full.
+       can be too small for their form and their tooltips, by decision: 28px
+       of height has no room for more. The task panel shows its steps in full.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
