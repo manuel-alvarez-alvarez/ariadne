@@ -3318,6 +3318,11 @@ impl AcpRuntime {
                 tracing::warn!(session = %launch.session_id, %error, "stopping relay pane failed");
             }
         }
+        // The last lines of an Antigravity transcript, or all of it, can be on
+        // disk only now.
+        if sink.runs_antigravity().await {
+            sink.record_spend(None).await;
+        }
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         // The queue went with the protocol.
@@ -3649,6 +3654,42 @@ impl LaunchSpend {
             .ok()
             .flatten()
     }
+
+    /// Tell the transcript that a prompt goes out
+    /// ([`LaunchTranscript::begin_turn`]).
+    async fn begin_turn(&self, prompts: u64) {
+        let Some(transcript) = self.transcript.lock().expect("launch transcript").clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut transcript = transcript.lock().expect("transcript lock");
+            transcript.begin_turn(prompts);
+        })
+        .await;
+    }
+
+    /// Tell the transcript that a turn ended ([`LaunchTranscript::end_turn`]).
+    async fn end_turn(&self, turn: TokenUsage, responses: TokenUsage) {
+        let Some(transcript) = self.transcript.lock().expect("launch transcript").clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut transcript = transcript.lock().expect("transcript lock");
+            transcript.end_turn(turn, responses);
+        })
+        .await;
+    }
+
+    /// Ask the launch's transcript a question it answers from what it has
+    /// read. A read under way answers no: its own write follows.
+    fn transcript_says(&self, question: fn(&LaunchTranscript) -> bool) -> bool {
+        let transcript = self.transcript.lock().expect("launch transcript").clone();
+        transcript.is_some_and(|transcript| {
+            transcript
+                .try_lock()
+                .is_ok_and(|transcript| question(&transcript))
+        })
+    }
 }
 
 /// A live-only event as the trajectory reads it: an id and a timestamp
@@ -3940,6 +3981,36 @@ impl EventSink {
             });
         }
         priced
+    }
+
+    async fn runs_antigravity(&self) -> bool {
+        let session = self.runtime.inner.store.get_session(&self.session_id).await;
+        session.is_ok_and(|session| agent_of(&session.model) == "antigravity-acp")
+    }
+
+    /// The prompts recorded for the conversation `agent_session`, a message
+    /// that went into a turn included.
+    async fn prompts_of(&self, agent_session: &str) -> u64 {
+        let store = &self.runtime.inner.store;
+        let kinds = ["user_prompt_submit", "user_message"];
+        let prompts = async {
+            let heads = store
+                .session_event_heads(&self.session_id, None, None, &kinds)
+                .await?;
+            let ids: Vec<String> = heads.into_iter().map(|head| head.id).collect();
+            store.events_by_ids(&ids).await
+        };
+        match prompts.await {
+            Ok(events) => events
+                .iter()
+                .filter_map(|event| serde_json::from_str::<Value>(&event.payload).ok())
+                .filter(|payload| payload["session_id"] == agent_session)
+                .count() as u64,
+            Err(error) => {
+                tracing::warn!(session = %self.session_id, %error, "counting the prompts failed");
+                0
+            }
+        }
     }
 
     /// Record what this launch has spent so far by its transcript, if one is
@@ -5616,6 +5687,15 @@ async fn run_protocol(
         cwd.to_path_buf(),
     );
     let resumed = config.resume_session_id.is_some();
+    let earlier_prompts = match resumed {
+        true => rpc.sink.prompts_of(&session_id).await,
+        false => 0,
+    };
+    let open = move |homes, internal: String, cwd: PathBuf| {
+        let mut transcript = LaunchTranscript::open(homes, &internal, &cwd, resumed);
+        transcript.follows(earlier_prompts);
+        transcript
+    };
     let baseline = rpc
         .effects
         .as_ref()
@@ -5636,18 +5716,20 @@ async fn run_protocol(
                     return Ok(transcript);
                 }
             }
-            let transcript = LaunchTranscript::open(homes, &internal, &cwd_owned, resumed);
+            let transcript = open(homes, internal, cwd_owned);
             save_relay_metadata(&path, &(launch, &transcript))?;
             Ok(transcript)
         })
         .await
         .context("reading relay transcript baseline")??;
-        let transcript = rpc.split_past_usage(transcript).await?;
+        let mut transcript = rpc.split_past_usage(transcript).await?;
+        // What the daemon before learned at each turn's end was not saved.
+        if rpc.sink.runs_antigravity().await {
+            transcript.took_over(rpc.launch_usage);
+        }
         rpc.sink.spend.read(transcript).await;
-    } else if let Ok(transcript) = tokio::task::spawn_blocking(move || {
-        LaunchTranscript::open(homes, &internal, &cwd_owned, resumed)
-    })
-    .await
+    } else if let Ok(transcript) =
+        tokio::task::spawn_blocking(move || open(homes, internal, cwd_owned)).await
     {
         rpc.sink.spend.read(transcript).await;
     }
@@ -5846,6 +5928,12 @@ async fn serve_with_input(
                 }
             }
             () = rpc.connection.incoming_closed() => return Ok(()),
+            // A line of an ended turn can arrive late (012, rule 16).
+            () = tokio::time::sleep(rpc.sink.runtime.inner.timeouts.transcript_poll),
+                if rpc.sink.spend.transcript_says(LaunchTranscript::owes_lines) =>
+            {
+                rpc.sink.record_spend(None).await;
+            }
         }
     }
 }
@@ -6931,6 +7019,12 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // figure moves before its `stop`.
     let sink = rpc.sink.clone();
     *sink.spend.reported.lock().expect("reported cost") = None;
+    // Antigravity's transcript tells this turn's requests by the count of the
+    // prompts before its own, which is recorded by now (012, rule 16).
+    if sink.runs_antigravity().await {
+        let prompts = sink.prompts_of(session_id).await;
+        sink.spend.begin_turn(prompts.saturating_sub(1)).await;
+    }
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response = loop {
         let response: Result<Value> = async {
@@ -7059,17 +7153,24 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // resumed conversation's transcript that holds nothing of this launch,
     // while the response does, is not the one the agent writes now.
     let spent = |usage: &TokenUsage| usage.input_tokens + usage.output_tokens > 0;
-    let from_response = usage_for_prompt_response(&response).map(|usage| {
+    let turn_usage = usage_for_prompt_response(&response);
+    let from_response = turn_usage.map(|usage| {
         rpc.launch_usage += usage;
         BTreeMap::from([(String::new(), rpc.launch_usage)])
     });
+    rpc.sink
+        .spend
+        .end_turn(turn_usage.unwrap_or_default(), rpc.launch_usage)
+        .await;
     let from_transcript = rpc
         .sink
         .spend
         .usage()
         .await
         .filter(|models| models.values().any(spent) || !spent(&rpc.launch_usage));
-    if from_transcript.is_none() {
+    // Antigravity's transcript can appear after a turn ends, so its reader
+    // stays (012, rule 16).
+    if from_transcript.is_none() && !rpc.sink.runs_antigravity().await {
         *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
     }
     let models = from_transcript.or(from_response);

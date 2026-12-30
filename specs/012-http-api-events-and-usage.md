@@ -375,6 +375,33 @@ the ACP runtime that reports the agent events (021), and the price table (045).
       `cache_creation_input_tokens`, cached input as the cache reads, and cache
       writes as `cache_creation_input_tokens`. Each request takes the price of its
       own `message.model`, a subagent's request included.
+    - An Antigravity transcript, `~/.gemini/antigravity-cli/brain/<id>`
+      `/.system_generated/logs/transcript.jsonl`: each `PLANNER_RESPONSE` line
+      is one request, counted once by `step_index`. Its input is `input_tokens`
+      + `cache_read_tokens`, its cached input the cache reads, and its output
+      `output_tokens`, the reasoning included. Each request takes the price of
+      its own `model` (045, rule 17).
+      A line can reach the disk after the response of its turn. Its place is
+      its `step_index`, and each prompt is a `USER_INPUT` line. The daemon
+      takes the file to have one for each recorded prompt of the conversation,
+      a message that went into a turn included. A new prompt is thus one that follows as many
+      prompts as were recorded before it. So an earlier prompt that is written
+      late is not taken for it, also in a transcript that was not there
+      before. The line times are not used: they are whole seconds. When a turn
+      ends, no counter is below what the prompt responses add up to. A running
+      turn adds the requests after its prompt to that figure. What the launch
+      spent beyond the lines names no model, and moves to a line's model when
+      the line arrives. While lines are owed, the transcript is also read
+      between turns, and it is read one more time when the agent ends. No
+      counter is below the lines, which hold the requests of a turn whose
+      response reports no usage. A resumed launch counts the requests after
+      its first prompt. The reader stays where no transcript is found by the
+      end of a turn. A daemon that takes a relayed launch over takes what the
+      ended turns spent from the prompt responses that the relay kept. No line
+      tells the cache writes apart, so the ones of the responses are counted in
+      the input of one model each, and take no price twice. A launch that a daemon without this reader started keeps
+      the figures of its prompt responses. A prompt that never gets a line
+      delays the live figures (Known gap).
     A launch that resumes a conversation counts only what the file gains
     after the launch starts: the rest is an earlier launch's, under its own
     source. The transcript is read again every `Timeouts::transcript_poll`
@@ -382,7 +409,8 @@ the ACP runtime that reports the agent events (021), and the price table (045).
     the turn's end, onto its `stop` event.
     Where no transcript is found by the end of a turn, or where it holds nothing
     of the launch while the prompt responses do, the launch falls back to the
-    prompt response for the rest of its life: its well-formed
+    prompt response for the rest of its life (an Antigravity launch keeps its
+    reader, as above): its well-formed
     `_meta.quota.token_count`, or its `usage` where quota is absent or
     malformed, as what that one turn spent (ACP). It adds cache reads and
     cache writes to input, records only the cache reads as cached input (a
@@ -981,6 +1009,48 @@ Each route reads a head commit against a base.
 - A resumed launch whose transcript holds nothing of it counts its prompt
   responses
   (`it/usage_cost.rs::a_resumed_launch_with_nothing_in_its_transcript_counts_its_prompt_responses`).
+- A running Antigravity turn shows its tokens and its cost, at the price of
+  its transcript's model without the effort
+  (`it/usage_cost.rs::an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs`).
+  A line written after its turn takes its model's price with no next turn
+  (`::an_antigravity_line_written_after_its_turn_takes_its_models_price`), or
+  when the agent ends
+  (`::an_antigravity_launch_reads_its_late_line_when_it_ends`). It leaves the
+  running turn its own requests
+  (`::an_antigravity_line_of_an_earlier_turn_leaves_the_running_turn_its_requests`).
+  A transcript that appears after a turn keeps two prompts of one second apart
+  (`::an_antigravity_transcript_that_appears_after_a_turn_keeps_prompts_of_one_second_apart`),
+  a resumed launch counts only the requests it adds, also where a line of the
+  earlier launch arrives late
+  (`::a_resumed_antigravity_session_counts_only_the_requests_it_adds`). An
+  earlier launch's transcript that appears after a resume adds nothing
+  (`::a_resumed_antigravity_session_skips_a_late_earlier_prompt_of_the_same_second`,
+  `transcript.rs::a_resumed_antigravity_launch_takes_no_earlier_prompt_of_the_same_second`).
+  A transcript that appears between turns counts once
+  (`::an_antigravity_transcript_that_appears_between_turns_counts_once`), and
+  one that appears just before the agent ends is read then
+  (`::an_antigravity_launch_finds_its_transcript_when_it_ends`), a
+  transcript with no usage keeps the figures of the prompt responses
+  (`::an_antigravity_transcript_with_no_usage_keeps_the_prompt_responses_figures`),
+  a turn whose response reports no usage keeps its requests
+  (`transcript.rs::an_antigravity_turn_with_no_reported_usage_keeps_its_requests`),
+  and a launch saved without the Antigravity home reads no Antigravity
+  transcript
+  (`transcript.rs::a_launch_saved_before_the_antigravity_home_reads_no_antigravity_transcript`),
+  and reads no file while idle
+  (`transcript.rs::a_launch_with_no_antigravity_home_owes_no_lines`).
+- A daemon that takes a relayed Antigravity launch over keeps the figures of
+  its ended turns
+  (`it/usage_cost.rs::a_reconnected_antigravity_launch_keeps_the_figures_of_its_ended_turns`),
+  and a cache write is a part of one model's input
+  (`transcript.rs::antigravity_cache_writes_are_a_part_of_one_models_input`).
+- A prompt with no line delays the tokens of the next turn until it ends
+  (`it/usage_cost.rs::an_antigravity_prompt_with_no_line_delays_the_tokens_of_the_next_turn`),
+  and a resumed launch after it keeps the figures of its responses
+  (`::a_resumed_antigravity_launch_after_a_prompt_with_no_line_keeps_its_response_figures`).
+  The running turn's figure rises where its lines hold more than the ended
+  turns spent
+  (`::an_antigravity_request_above_the_ended_turns_raises_the_figure_after_a_prompt_with_no_line`).
 - A Codex session stores its rollout's `total_token_usage`, not its prompt
   response (`transcript_usage.rs::a_codex_session_stores_its_rollouts_total_not_its_prompt_response`);
   a Claude session counts each request once, its subagents' included
@@ -1104,6 +1174,17 @@ usage is read, all of that total is its cost.
 
 Where claude does not answer the first start after the upgrade, the past
 sessions on its aliases keep an empty cost.
+
+An Antigravity prompt that never gets a `USER_INPUT` line makes the count of
+rule 16 one too high. A later turn's line then reads as an earlier prompt's.
+While that turn runs, its requests are not added to what the ended turns
+spent. The figure rises only where the lines of the launch hold more than
+that. Below it, a line can still move tokens to its model's price. A resumed launch
+can lag like this for all of its turns, and it keeps the price of the
+session's model for a request that it takes for an earlier launch's. The
+tokens at the end of each turn still match the prompt responses. In 40 real
+sessions, each recorded prompt that started a turn had its line. A message
+that went into a running turn was not measured.
 
 ## Sources
 

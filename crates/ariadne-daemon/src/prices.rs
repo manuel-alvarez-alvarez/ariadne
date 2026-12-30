@@ -296,9 +296,17 @@ impl Prices {
             _ => model,
         };
         let table = self.table.read().unwrap();
-        providers
-            .iter()
-            .find_map(|provider| table.get(provider, model))
+        let find = |model: &str| {
+            providers
+                .iter()
+                .find_map(|provider| table.get(provider, model))
+        };
+        // An Antigravity transcript adds the effort to the model's name.
+        find(model).or_else(|| {
+            let (name, effort) = model.rsplit_once('-')?;
+            let effort = ["minimal", "low", "medium", "high"].contains(&effort);
+            find(name).filter(|_| effort && agent_id == "antigravity-acp")
+        })
     }
 
     /// Give the usage from before there were costs one cost each (012): what

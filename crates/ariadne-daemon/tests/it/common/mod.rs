@@ -1127,6 +1127,7 @@ fn transcript_homes(dir: &Path) -> TranscriptHomes {
         codex: dir.join("codex"),
         claude: dir.join("claude"),
         opencode: dir.join("opencode"),
+        antigravity: dir.join("antigravity"),
     }
 }
 
