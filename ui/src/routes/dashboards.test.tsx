@@ -297,6 +297,24 @@ describe("DashboardsPage", () => {
     expect(screen.queryByText(/is not reachable/)).toBeNull()
   })
 
+  it("drops the unreachable reason when the iframe leaves the screen", async () => {
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    await screen.findByTitle("Default dashboard")
+    act(() =>
+      queryClient.setQueryData(qk.hosts.list(), [
+        LOCAL,
+        { ...BOX, status: "down", endpoint: null, error: "ssh closed" },
+      ]),
+    )
+    expect(await screen.findByText("Host box is not reachable: ssh closed")).toBeTruthy()
+
+    act(() => queryClient.setQueryData(qk.dashboards.list("local"), []))
+    expect(await screen.findByText("No dashboard to show.")).toBeTruthy()
+    expect(screen.queryByText(/is not reachable/)).toBeNull()
+  })
+
   it("opens on All when the header's host drops before the iframe opens", async () => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {

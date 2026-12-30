@@ -5606,6 +5606,7 @@ content blocks that are not text.
   (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
   `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
   `::opens no iframe before the hosts answer, then opens on the header's host`,
+  `::drops the unreachable reason when the iframe leaves the screen`,
   `::stays on All when the header's host leaves the list and returns unreachable`,
   `::opens on All when the header's host drops before the iframe opens`,
   `::opens no iframe when the hosts cannot be read, and opens it once a retry reads them`,

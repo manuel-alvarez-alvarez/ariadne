@@ -86,16 +86,6 @@ export function DashboardsPage() {
     refetch: refetchHosts,
   } = useHosts()
   const pick = useSettingsStore((state) => state.hostFilter)
-  // The header picker's host when the app can reach it, else every host.
-  const pickedRow = hosts.find((host) => host.name === pick)
-  // A picked host the iframe is open on stays queried when it drops, so the
-  // iframe neither switches to All nor reloads; one that is unreachable before
-  // the iframe opens on it opens on All.
-  const held = useRef<string | null>(null)
-  const reachable = pickedRow !== undefined && pickedRow.url !== null
-  const queried = pickedRow && (reachable || held.current === pick) ? pick : ALL_HOSTS
-  const unreachable =
-    queried !== ALL_HOSTS && pickedRow?.url === null ? pickedRow.unreachable : null
   const { resolvedTheme } = useTheme()
   const theme = resolvedTheme ?? "light"
   const dashboards = useQuery(dashboardsQueryOptions())
@@ -115,7 +105,20 @@ export function DashboardsPage() {
   const selectedName = search.get(DASHBOARD_PARAM) || fallbackName
   const selected = dashboards.data?.find((dashboard) => dashboard.name === selectedName)
   const opens = hostsLoaded && !dashboards.isPending && !dashboards.isError && selected
-  held.current = opens && queried === pick ? pick : null
+
+  // The header picker's host when the app can reach it, else every host.
+  const pickedRow = hosts.find((host) => host.name === pick)
+  // A picked host the iframe is open on stays queried when it drops, so the
+  // iframe neither switches to All nor reloads; one that is unreachable before
+  // the iframe opens on it opens on All.
+  const held = useRef<string | null>(null)
+  const reachable = pickedRow !== undefined && pickedRow.url !== null
+  const queried = pickedRow && (reachable || held.current === pick) ? pick : ALL_HOSTS
+  const unreachable =
+    opens && queried !== ALL_HOSTS && pickedRow?.url === null ? pickedRow.unreachable : null
+  useEffect(() => {
+    held.current = opens && queried === pick ? pick : null
+  })
 
   // The iframe's `src` carries the theme only as its *opening* value — once
   // open, a theme change is a `postMessage`, never a fresh `src`, which would
