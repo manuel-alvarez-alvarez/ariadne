@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
-import { aSession } from "@/test/fixtures"
+import { aSession, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, renderScreen } from "@/test/harness"
 import {
   aMessageStep,
@@ -356,7 +356,7 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
     ],
     context: { used: 50_000, size: 200_000 },
     cost: { amount: 0.42, currency: "USD" },
-    usage: { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 600 },
+    usage: aTokenUsage({ input_tokens: 1200, output_tokens: 340, cached_input_tokens: 600 }),
   }
   renderConsole(snapshot, "running")
 

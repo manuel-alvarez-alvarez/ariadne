@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { ApiError } from "@/api"
+import { aTokenUsage } from "@/test/fixtures"
 import {
   cachedShare,
   describeError,
@@ -77,7 +78,7 @@ describe("formatTokens", () => {
 describe("cachedShare", () => {
   /** A share is only ever read off the input pair; the output is along for the ride. */
   const share = (input: number, cached: number) =>
-    cachedShare({ input_tokens: input, cached_input_tokens: cached, output_tokens: 0 })
+    cachedShare(aTokenUsage({ input_tokens: input, cached_input_tokens: cached, output_tokens: 0 }))
 
   it("is the cached part of the input, to one decimal place", () => {
     // The fixture the figure's own tests use: 1,100,000 of 1,234,567 is

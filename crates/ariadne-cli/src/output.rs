@@ -688,6 +688,7 @@ mod tests {
             input_tokens: input,
             cached_input_tokens: cached,
             output_tokens: output,
+            ..TokenUsageDto::default()
         }
     }
 

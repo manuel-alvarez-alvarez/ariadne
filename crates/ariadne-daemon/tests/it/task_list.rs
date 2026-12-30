@@ -84,6 +84,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
                     input_tokens,
                     cached_input_tokens: 5,
                     output_tokens: 1,
+                    ..TokenUsage::default()
                 },
             )
             .await
@@ -277,7 +278,8 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
         assert_eq!(staffed["running"], true);
         assert_eq!(
             staffed["usage"],
-            json!({"input_tokens": 120, "cached_input_tokens": 10, "output_tokens": 2})
+            json!({"input_tokens": 120, "cached_input_tokens": 10, "cache_write_input_tokens": 0,
+                   "output_tokens": 2, "cost_usd": null, "cost_estimated": false})
         );
 
         let stacked = row(rows, &filled.stacked.id);

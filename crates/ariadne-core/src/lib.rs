@@ -13,7 +13,7 @@ pub mod probe;
 pub mod state_machine;
 pub mod workflow;
 
-pub use models::TokenUsage;
+pub use models::{Price, TokenUsage};
 pub use probe::{
     PROBE_TIMEOUT, PathState, is_executable, path_state, probe_auth, probe_status, probe_version,
     which,

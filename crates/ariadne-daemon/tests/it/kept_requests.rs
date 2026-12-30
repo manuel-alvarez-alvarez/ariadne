@@ -1380,8 +1380,22 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
         .await;
         stub.reprogram(script.clone());
         std::fs::write(&reply_gate, "go").unwrap();
+        // The reply is in the cache, and the poll's read is still held. The
+        // reply's own read, and the one of the poll it wakes, run only after
+        // the held one published: the forge reads of a request take turns.
+        eventually(TIMEOUT, "the reply to be in the cache", async || {
+            h.launcher
+                .live
+                .get(&id)
+                .and_then(|live| live.details)
+                .is_some_and(|d| d.comments.iter().any(|c| c.body == "Thanks!"))
+        })
+        .await;
+        let answered = conversation_reads(&stub);
+        std::fs::write(&gate, "go").unwrap();
+        answered
     };
-    let (reply, ()) = tokio::join!(
+    let (reply, answered) = tokio::join!(
         h.json::<Value>(
             as_session(
                 &format!("/v1/pull-requests/{id}/comments/{other_side}/reply"),
@@ -1393,12 +1407,7 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
         release_when_posted
     );
 
-    // The reply is answered, and the poll's read is still held. The reply
-    // woke the next poll, and one worker runs the polls in turn: its
-    // conversation read starts only after the held poll published.
-    let answered = conversation_reads(&stub);
-    std::fs::write(&gate, "go").unwrap();
-    eventually(TIMEOUT, "the poll after the held one", async || {
+    eventually(TIMEOUT, "a read after the held one", async || {
         conversation_reads(&stub) > answered
     })
     .await;

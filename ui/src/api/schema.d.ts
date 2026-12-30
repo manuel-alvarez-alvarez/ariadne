@@ -7816,17 +7816,36 @@ export interface components {
             turn_id: string;
         };
         /**
-         * @description Tokens spent, as the agents' own transcripts report them.
+         * @description Tokens spent, as the agents' own transcripts report them, and their cost.
          *
-         *     Always present and always a number: nothing reported is zero, not null.
+         *     A counter is always present and always a number: nothing reported is zero,
+         *     not null. Only the cost can be null.
          */
         TokenUsageDto: {
+            /**
+             * Format: int64
+             * @description The subset of `input_tokens` written to the prompt cache, so never
+             *     added to it. No cache read is counted here.
+             */
+            cache_write_input_tokens: number;
             /**
              * Format: int64
              * @description The subset of `input_tokens` served from the prompt cache, so never
              *     added to it.
              */
             cached_input_tokens: number;
+            /**
+             * @description Whether a part of `cost_usd` was computed after the fact, for usage
+             *     from before the daemon kept costs.
+             */
+            cost_estimated: boolean;
+            /**
+             * Format: double
+             * @description The cost in USD: what the agent reported, else what the tokens cost at
+             *     the prices of the time. Null where no part has a cost; a total adds
+             *     only the parts that have one.
+             */
+            cost_usd: number | null;
             /**
              * Format: int64
              * @description Prompt tokens, cache reads and cache writes included.

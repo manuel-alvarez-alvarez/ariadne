@@ -15,7 +15,7 @@ import type { QuestionDto, StepDto, TrajectorySnapshotDto, TurnDto } from "@/api
 import { shortcutLabel } from "@/lib/shortcuts"
 import { drawnColours } from "@/test/colours"
 import { FakeEventSource, latestSource, stubEventSource } from "@/test/event-source"
-import { aSession } from "@/test/fixtures"
+import { aSession, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
 import {
   aMessageStep,
@@ -1021,7 +1021,11 @@ it("replaces the state on a reconnect and shows no item two times", () => {
 it("shows the session's status and the running turn in the status row, and no token totals", () => {
   const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
   snapshot.session.status = "running"
-  snapshot.session.usage = { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 0 }
+  snapshot.session.usage = aTokenUsage({
+    input_tokens: 1200,
+    output_tokens: 340,
+    cached_input_tokens: 0,
+  })
   renderConsole(snapshot, "running")
 
   const row = screen.getByRole("region", { name: "Session status" })

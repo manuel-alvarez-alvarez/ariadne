@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -29,6 +29,7 @@ tests:
   - crates/ariadne-daemon/src/acp.rs
   - crates/ariadne-daemon/src/http/console.rs
   - crates/ariadne-daemon/tests/it/transcript_usage.rs
+  - crates/ariadne-daemon/tests/it/usage_cost.rs
   - crates/ariadne-daemon/tests/it/auto_switch.rs
   - crates/ariadne-daemon/tests/it/ai_permissions_decisions.rs
   - crates/ariadne-daemon/tests/it/switch.rs
@@ -189,12 +190,14 @@ it leaves nothing to delete.
    rollout or a Claude Code transcript (012 rule 16). While a turn runs, the
    runtime reads the transcript again every `Timeouts::transcript_poll` and
    writes the totals to the store, so a long turn's figure moves. Where no
-   transcript is found by the end of a turn, the launch uses the prompt
-   responses instead: quota totals before standard usage, read as what that
+   transcript is found by the end of a turn, or it holds nothing of the launch
+   while the responses do, the launch uses the prompt responses instead: quota totals before standard usage, read as what that
    turn spent and added to the launch's earlier turns. A launch never
-   reports both.
+   reports both. The report also has the tokens and the price of each model,
+   and the last cost that the agent reported in the turn (012 rule 14).
    A `usage_update` keeps its latest `used` and `size` on the session while
-   the turn runs. Its `cost` goes to the display state (rule 24).
+   the turn runs. Its `cost` goes to the display state (rule 24). A `cost` in
+   USD also goes to the store at once, as the cost of the launch (012 rule 15).
    An `available_commands_update` keeps the agent's latest complete command
    list while it runs, including between turns and through every `session/load`
    replay. It goes live to the trajectory alone (040) as
@@ -1405,8 +1408,11 @@ it leaves nothing to delete.
   `::a_prompt_without_usage_keeps_zero_totals_and_records_stop`,
   `::resumed_prompt_usage_adds_a_new_launch_total`).
 - Context updates keep a session's current used and size figures before its
-  turn ends, and ignore a reported cost
+  turn ends
   (`acp_console.rs::context_updates_keep_the_sessions_window_current_while_it_runs`).
+- A cost that a `usage_update` reports is the cost of its launch, during the turn
+  and after its `stop`
+  (`usage_cost.rs::a_cost_that_claude_reports_replaces_the_computed_one`).
 - A transcript's figure wins over the prompt response, moves while a turn
   runs, and adds up across launches
   (`transcript_usage.rs::a_codex_session_stores_its_rollouts_total_not_its_prompt_response`,

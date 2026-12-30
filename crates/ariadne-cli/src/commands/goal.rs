@@ -370,6 +370,7 @@ fn usage_lines(g: &GoalDto) -> String {
             input_tokens: sum.input_tokens + agent.usage.input_tokens,
             cached_input_tokens: sum.cached_input_tokens + agent.usage.cached_input_tokens,
             output_tokens: sum.output_tokens + agent.usage.output_tokens,
+            ..sum
         });
     let seats = [
         ("orchestrator".to_string(), g.usage.orchestrator),
@@ -888,6 +889,7 @@ mod tests {
             input_tokens: input,
             cached_input_tokens: cached,
             output_tokens: output,
+            ..TokenUsageDto::default()
         }
     }
 

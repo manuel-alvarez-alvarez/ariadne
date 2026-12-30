@@ -84,7 +84,8 @@ async fn loaded(h: &Harness) -> Prices {
     Prices::load(&h.store, h.launcher.registry.clone()).await
 }
 
-async fn fetched(h: &Harness, document: String) {
+/// Give the daemon the prices of `document`, a models.dev document.
+pub(crate) async fn fetched(h: &Harness, document: String) {
     let models_dev = ModelsDev::new(Ok(document));
     h.state
         .prices
