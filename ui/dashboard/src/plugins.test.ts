@@ -13,7 +13,7 @@
  */
 
 import { getPluginModuleCompoundKey } from "@perses-dev/plugin-system"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 const { fake } = vi.hoisted(() => ({
   fake: (kind: string, ...names: string[]) => ({
@@ -104,6 +104,9 @@ describe("pluginLoader", () => {
       version: "1.0.0",
     })
     const rangeQuery = vi.fn(async (_: { query: string }) => ({ status: "success" }))
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => void vi.useRealTimers())
+    vi.setSystemTime(new Date(2026, 11, 30, 14, 20))
     const now = new Date()
     await module[key]?.getTimeSeriesData(
       { query: "increase(x[$bucket])", minStep: "$bucket", calendarPeriods: true },
@@ -115,11 +118,7 @@ describe("pluginLoader", () => {
     )
 
     // Today so far: a window from local midnight, not the whole day of the step.
-    const window = /x\[(\d+)s\]/.exec(rangeQuery.mock.calls[0]?.[0].query ?? "")
-    const midnight = new Date(now).setHours(0, 0, 0, 0)
-    expect(Number(window?.[1])).toBeGreaterThanOrEqual(
-      Math.floor((now.getTime() - midnight) / 1000),
-    )
-    expect(Number(window?.[1])).toBeLessThan((Date.now() - midnight) / 1000 + 1)
+    // 14 hours and 20 minutes.
+    expect(rangeQuery.mock.calls[0]?.[0].query).toBe("increase(x[51600s])")
   })
 })
