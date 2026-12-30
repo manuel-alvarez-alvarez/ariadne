@@ -1644,7 +1644,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its id belongs to, and takes it out of each one whose filter it left. The
     `total` of the list moves with it. A task older than the last loaded page
     is not added while a page is left: its page brings it. The event reads no
-    task list for that. A list in a read, or
+    task list for that. A `goal_updated` of a completed or cancelled goal reads
+    the `live` lists again, since they leave out its tasks. A list in a read, or
     marked stale, is read again instead. A read that a screen waits for is not
     cancelled: it lands, and one more read follows it for all the events that
     arrived in it. The
@@ -4004,11 +4005,14 @@ content blocks that are not text.
   `ui/src/features/goals/goal-board.browser.test.tsx::reads the next page of tasks when the reader scrolls to the end`,
   `::reads no page on its own when the end is in view, and one for each press of the button`),
   a press during a read of the list loads its page after that read
-  (`::loads the page of a press that came during a read of the list, once that read ends`),
+  (`ui/src/features/tasks/task-pages.test.tsx::loads the page of a press that came during a read of the list, once that read ends`),
   the Active view has no page left for the tasks of ended goals
   (`::shows an old task of a live goal on the Active board, with no page left for the ended goals`),
-  an event keeps its `live` list right
-  (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`),
+  also once a goal ends while the board is open
+  (`::takes the pages of a goal that ends off the Active board, and shows the older goal`),
+  an event keeps the `live` list right
+  (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`,
+  `::reads the live lists alone again when a goal is %s, and none while a goal goes on`),
   the board counts nothing it has not read
   (`ui/src/features/tasks/task-pages.test.tsx::gives no finished count and calls no goal empty while pages are left`),
   the goal panel counts every task

@@ -145,6 +145,36 @@ it("shows an old task of a live goal on the Active board, with no page left for 
   expect(await screen.findByRole("button", { name: "Load more tasks" })).toBeTruthy()
 })
 
+it("takes the pages of a goal that ends off the Active board, and shows the older goal", async () => {
+  const old = aGoal({ id: "g-old", title: "Old goal", status: "active" })
+  const ending = aGoal({ id: "g-ending", title: "Ending goal", status: "active" })
+  const ended: GoalDto[] = []
+  const tasks = [...tasksOf(old, 1), ...tasksOf(ending, 250, 1)]
+  stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/goals": () => Response.json([old, ending].filter((goal) => !ended.includes(goal))),
+        ...pagedTasks(tasks, 200, ended),
+      },
+    },
+    [LOCAL],
+  )
+  const { queryClient } = renderScreen(<GoalsListPage />, {
+    route: "/goals?status=planning,active",
+    seed: () => {},
+  })
+  await screen.findByRole("heading", { name: "Tasks (200 loaded)" })
+
+  ended.push(ending)
+  const data: GoalDto = { ...ending, status: "completed" }
+  act(() => dispatchDomainEvent(queryClient, "local", { event: "goal_updated", data }))
+
+  expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
+  expect(screen.getByText("Task 00000")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
+})
+
 it("loads the page of a press that came during a read of the list, once that read ends", async () => {
   const goal = aGoal()
   const answers = pagedTasks(tasksOf(goal, 5), 3)

@@ -6,17 +6,16 @@ import { aTaskPage } from "./fixtures"
  * `GET /v1/tasks` of a daemon with these tasks, as `stubHosts` takes an answer:
  * newest first, cut by `limit` and `cursor`, narrowed by `goal` and `live`. The
  * single task route answers each whole task. `most` is the most rows of one
- * page, and `ended` the goals that `live` leaves out.
+ * page, and `ended` the goals that `live` leaves out: a test adds one as it ends.
  */
 export function pagedTasks(
   tasks: TaskDto[],
   most = 200,
   ended: GoalDto[] = [],
 ): Record<string, (url: URL) => Response> {
-  const endedGoals = new Set(ended.map((goal) => goal.id))
   const isLive = (task: TaskDto) =>
     task.goal_id
-      ? !endedGoals.has(task.goal_id)
+      ? !ended.some((goal) => goal.id === task.goal_id)
       : task.status !== "finished" && task.status !== "cancelled"
   return {
     ...Object.fromEntries(

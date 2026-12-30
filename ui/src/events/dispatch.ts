@@ -92,6 +92,11 @@ export function dispatchDomainEvent(
     case "goal_updated": {
       queryClient.setQueryData(qk.goals.detail(host, event.data.id), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
+      // The `live` task lists leave out the tasks of an ended goal, and a task
+      // row does not say that its goal ended: their pages are read again.
+      if (event.data.status === "completed" || event.data.status === "cancelled") {
+        void queryClient.invalidateQueries({ queryKey: qk.tasks.list(host, { live: true }) })
+      }
       // The orchestrator's own confirmed-turn and give-up evidence rides on
       // this same event (`Goal::orchestrator_answered_failed_task_ids`,
       // `Goal::orchestrator_given_up_at`) — both a failed task's own item

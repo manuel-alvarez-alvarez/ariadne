@@ -359,6 +359,24 @@ describe("task lists", () => {
     expect(ids(client, { live: true })).toEqual(["01B", "01A"])
   })
 
+  it.each(["completed", "cancelled"] as const)(
+    "reads the live lists alone again when a goal is %s, and none while a goal goes on",
+    (status) => {
+      const client = new QueryClient()
+      const live = qk.tasks.list("local", { live: true })
+      client.setQueryData(live, list(TASK))
+      client.setQueryData(qk.tasks.list("local"), list(TASK))
+      const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
+
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status: "active" } })
+      expect(stale(live)).toBe(false)
+
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
+      expect(stale(live)).toBe(true)
+      expect(stale(qk.tasks.list("local"))).toBe(false)
+    },
+  )
+
   /** A list of two pages, "05" and "04" then "03" and "02", with more behind them. */
   function twoPages(): TaskPages {
     const page = (ids: string[], next_cursor: string) =>
