@@ -51,8 +51,10 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
    Prometheus duration (`1m30s`). A range query with no `step` steps by the
    span over 250, rounded up to a whole second. A range query refuses an
    end before its start, a step of zero or less, and more than 11,000
-   points. A PromQL query refuses a time before the year 0 or after the year
-   9999, its own or one that a selector reads: the store holds no other.
+   points. A PromQL query with a selector refuses a time before the year 0 or
+   after the year 9999, its own or one that the selector reads: the store
+   holds no sample there. A query with no selector reads no sample, and
+   answers at any time.
 4. The Loki routes are `GET /loki/api/v1/query_range` (`query`, `start`,
    `end`, `limit`, `direction`, `step`), `GET /loki/api/v1/query` (`query`,
    `time`, `limit`, `direction`), `GET /loki/api/v1/labels`,
@@ -218,8 +220,10 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
   (`mod.rs::tests::times_and_durations_take_every_spelling`); the default
   step is the span over 250 and a step past 11,000 points refuses
   (`mod.rs::tests::the_default_step_is_the_span_over_250_in_whole_seconds`);
-  a PromQL time that the store cannot hold refuses
-  (`telemetry_query.rs::a_time_the_store_cannot_hold_answers_bad_data`);
+  a query with a selector refuses a time the store cannot hold
+  (`telemetry_query.rs::a_time_the_store_cannot_hold_answers_bad_data`), and
+  a query with no selector answers there
+  (`telemetry_query.rs::a_query_that_reads_no_series_answers_at_any_time`);
   values are strings in the Prometheus spellings
   (`mod.rs::tests::values_are_strings_with_prometheus_spellings`).
 - `service` and `job` come from the reserved key alone, and an attribute

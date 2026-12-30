@@ -353,7 +353,7 @@ fn check(expr: &Expr) -> Result<()> {
 const FIRST_TIME_MS: i64 = -62_167_219_200_000;
 
 /// `ms`, or a refusal if the store cannot hold a sample at that time.
-pub(super) fn stored_time(ms: i64) -> Result<i64> {
+fn stored_time(ms: i64) -> Result<i64> {
     if !(FIRST_TIME_MS..=MAX_TIME_MS).contains(&ms) {
         return out_of_range();
     }
@@ -695,8 +695,11 @@ pub(super) struct Reads<'a> {
 pub(super) fn reads(expr: &Expr, start: i64, end: i64) -> Result<Reads<'_>> {
     let mut wanted = Vec::new();
     selectors(expr, &mut wanted);
-    let mut from = start;
-    let mut to = end;
+    let (mut from, mut to) = (start, end);
+    if !wanted.is_empty() {
+        stored_time(start)?;
+        stored_time(end)?;
+    }
     for (selector, range) in &wanted {
         let back = [duration_ms(*range)?, LOOKBACK_MS, HOUR_MS];
         for t in [start, end] {
@@ -713,7 +716,7 @@ pub(super) fn reads(expr: &Expr, start: i64, end: i64) -> Result<Reads<'_>> {
 }
 
 /// Load every series one of `selectors` names, with its points from `from`
-/// to `to`.
+/// to `to`. Bounds that the store cannot hold are refused.
 pub(super) async fn load(
     store: &TelemetryStore,
     selectors: &[&VectorSelector],
@@ -723,6 +726,7 @@ pub(super) async fn load(
     if selectors.is_empty() {
         return Ok(Vec::new());
     }
+    let (from, to) = (stored_time(from)?, stored_time(to)?);
     let span = TimeRange {
         since: rfc3339(from),
         until: rfc3339(to),

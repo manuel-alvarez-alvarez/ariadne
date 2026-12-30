@@ -200,8 +200,10 @@ picker, the Hosts screen and one stream per host — is spec
       remote host with `POST /v1/telemetry/series-data`. It puts a `host`
       label on each series (an attribute already named `host` becomes
       `exported_host`, with another `exported_` added while that key is
-      taken), and evaluates the query over all of them. So an aggregation
-      with no `by (host)` combines the hosts, and a scalar stays a scalar;
+      taken), and evaluates the query over all of them. `host` is
+      then a label like any other: an aggregation combines the hosts unless
+      it keeps `host`, with a `by` that names it or a `without` that does
+      not. A scalar stays a scalar;
     - a `host` matcher picks the hosts a selector reads, and a host that no
       selector takes gets no request. The request to a host leaves out the
       matchers on `host` and on its `exported_` names, and the evaluation
@@ -213,8 +215,8 @@ picker, the Hosts screen and one stream per host — is spec
       of the hours with none (034, rule 13). `money` marks a counter in USD
       (034, rule 11). A value is a JSON number that reads back as the same
       `f64`; an infinity or `NaN` is the string `"+Inf"`, `"-Inf"` or
-      `"NaN"`. A bad selector answers `400`, and so does a bound before the
-      year 0 or after the year 9999. The OpenAPI document does not carry this
+      `"NaN"`. A bad selector answers `400`, and so does a selector with a
+      bound before the year 0 or after the year 9999. The OpenAPI document does not carry this
       route: only daemons call it;
     - a Loki vector, matrix or stream result is the concatenation of every
       host's, each series or stream with the same `host` label;
@@ -1791,7 +1793,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_query_every_host_refuses_answers_its_400`,
   `::all_keeps_the_flat_shape_of_the_index_stats`,
   `::all_keeps_the_warnings_on_a_parsed_query`). For PromQL: one evaluation
-  over every host, `by (host)`, a scalar and money
+  over every host, `by` and `without`, a scalar and money
   (`::all_evaluates_a_query_once_over_the_series_of_every_host`), a range
   (`::all_evaluates_a_form_posted_range_query_over_every_host`), the `host`
   matchers

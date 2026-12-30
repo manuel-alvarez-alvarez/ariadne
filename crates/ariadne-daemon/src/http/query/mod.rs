@@ -146,6 +146,7 @@ impl Params {
     }
 
     fn step(&self, start: i64, end: i64) -> Result<i64, QueryError> {
+        let span = end.saturating_sub(start);
         let step = match self.get("step") {
             Some(text) => duration_ms(text).ok_or_else(|| {
                 QueryError(format!(
@@ -153,7 +154,7 @@ impl Params {
                 ))
             })?,
             // Loki's default, and the CLI's: the span over 250, in seconds.
-            None => ((end - start).max(1) + 249_999) / 250_000 * 1000,
+            None => span.max(1).saturating_add(249_999) / 250_000 * 1000,
         };
         if step <= 0 {
             return Err(QueryError(
@@ -167,7 +168,7 @@ impl Params {
                 "end timestamp must not be before start time".into(),
             ));
         }
-        if (end - start) / step >= promql::MAX_POINTS {
+        if span / step >= promql::MAX_POINTS {
             return Err(QueryError(
                 "exceeded maximum resolution of 11,000 points per timeseries. \
                  Try decreasing the query resolution (?step=XX)"
@@ -336,7 +337,7 @@ struct PromQuery {
 
 impl PromQuery {
     fn instant(params: &Params) -> Result<Self, QueryError> {
-        let t = promql::stored_time(params.time("time", Some(now_ms()))?)?;
+        let t = params.time("time", Some(now_ms()))?;
         Ok(Self {
             expr: promql::parse(params.get("query").unwrap_or(""))?,
             start: t,
@@ -346,8 +347,8 @@ impl PromQuery {
     }
 
     fn range(params: &Params) -> Result<Self, QueryError> {
-        let start = promql::stored_time(params.time("start", None)?)?;
-        let end = promql::stored_time(params.time("end", None)?)?;
+        let start = params.time("start", None)?;
+        let end = params.time("end", None)?;
         let step = params.step(start, end)?;
         let expr = promql::parse(params.get("query").unwrap_or(""))?;
         match expr.value_type() {
@@ -486,8 +487,8 @@ async fn read_series(
     let series = promql::load(
         &state.telemetry_store,
         &selectors.iter().collect::<Vec<_>>(),
-        promql::stored_time(request.from_ms)?,
-        promql::stored_time(request.to_ms)?,
+        request.from_ms,
+        request.to_ms,
     )
     .await?;
     Ok(SeriesData { series })

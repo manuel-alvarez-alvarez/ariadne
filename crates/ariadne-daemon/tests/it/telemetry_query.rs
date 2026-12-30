@@ -665,7 +665,12 @@ async fn a_time_the_store_cannot_hold_answers_bad_data() {
         ("/api/v1/query", vec![("query", "up"), ("time", "1e300")]),
         (
             "/api/v1/query_range",
-            vec![("query", "up"), ("start", "-1e300"), ("end", "1e300")],
+            vec![
+                ("query", "up"),
+                ("start", "-1e300"),
+                ("end", "1e300"),
+                ("step", "1e300"),
+            ],
         ),
         ("/api/v1/query", vec![("query", "up offset 9000y")]),
     ] {
@@ -675,5 +680,38 @@ async fn a_time_the_store_cannot_hold_answers_bad_data() {
         assert_eq!(body["errorType"], "bad_data", "{body}");
         let error = body["error"].as_str().unwrap();
         assert!(error.contains("out of range"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_query_that_reads_no_series_answers_at_any_time() {
+    let h = harness().await;
+    // The first second of the year 10000, past the times the store holds.
+    let late = "253402300800";
+    for prefix in ["", "/v1/hosts/local", "/v1/hosts/all"] {
+        let params = [("query", "1"), ("time", late)];
+        let data = ok(&h, get(&uri(&format!("{prefix}/api/v1/query"), &params))).await;
+        let want = json!({"resultType": "scalar", "result": [253402300800.0, "1"]});
+        assert_eq!(data, want, "{prefix}");
+
+        let params = [("query", "1"), ("start", late), ("end", late)];
+        let range = format!("{prefix}/api/v1/query_range");
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        assert_eq!(
+            data["result"],
+            json!([{"metric": {}, "values": [[253402300800.0, "1"]]}]),
+            "{prefix}"
+        );
+
+        // The widest range there is ends, with no overflow.
+        let params = [
+            ("query", "1"),
+            ("start", "-1e300"),
+            ("end", "1e300"),
+            ("step", "1e300"),
+        ];
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        let values = data["result"][0]["values"].as_array().unwrap();
+        assert_eq!(values.len(), 3, "{prefix}: {data}");
     }
 }

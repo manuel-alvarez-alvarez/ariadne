@@ -510,6 +510,19 @@ async fn all_evaluates_a_query_once_over_the_series_of_every_host() {
         samples(&by_host),
         pairs(&[(r#"{"host":"far"}"#, "7"), (r#"{"host":"local"}"#, "30")])
     );
+    // `without` keeps each label it does not name, the host too.
+    let without = on_all(
+        &local,
+        "sum without (seat, job, service) (ariadne_tokens_total)",
+    )
+    .await;
+    assert_eq!(samples(&without), samples(&by_host));
+    let over = on_all(
+        &local,
+        "max without (host, job, service) (ariadne_tokens_total)",
+    )
+    .await;
+    assert_eq!(samples(&over), pairs(&[(r#"{"seat":"agent"}"#, "30")]));
     let top = on_all(&local, "topk(1, ariadne_tokens_total)").await;
     assert_eq!(top["data"]["result"].as_array().unwrap().len(), 1, "{top}");
     assert_eq!(top["data"]["result"][0]["metric"]["host"], "local");
@@ -616,6 +629,10 @@ async fn a_bad_query_on_all_is_refused_before_a_host_is_read() {
         ("api/v1/query", vec![("query", "up"), ("time", "1e300")]),
         ("api/v1/query", vec![("query", "up offset 9000y")]),
         ("api/v1/query", vec![("query", "up @ 1e15")]),
+        (
+            "api/v1/query",
+            vec![("query", "up @ 100"), ("time", "253402300800")],
+        ),
         ("api/v1/query_range", vec![("query", "up")]),
         (
             "api/v1/query_range",
