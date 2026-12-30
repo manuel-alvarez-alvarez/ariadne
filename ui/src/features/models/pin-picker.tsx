@@ -554,15 +554,14 @@ function TriggerLabel({
     <>
       {where}
       <AgentIcon agentId={ref.agent} icon={icons.get(ref.agent)} host={iconHost} />
-      <span className="truncate">
-        <span className="font-mono">{ref.model}</span>
-        {effort.length > 0 ? (
-          <>
-            <span className="text-muted-foreground"> · </span>
-            <span className="font-mono">{effort}</span>
-          </>
-        ) : null}
-      </span>
+      <span className="truncate font-mono">{ref.model}</span>
+      {/* The model gives way in a narrow trigger, and the effort never does. */}
+      {effort.length > 0 ? (
+        <span className="-ml-1.5 shrink-0 whitespace-pre">
+          <span className="text-muted-foreground"> · </span>
+          <span className="font-mono">{effort}</span>
+        </span>
+      ) : null}
     </>
   )
 }

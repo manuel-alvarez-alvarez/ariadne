@@ -138,6 +138,7 @@ export function FormDialogContent({
   cancelLabel = "Cancel",
   className,
   onKeyDown,
+  initialFocus,
   finalFocus,
   children,
 }: {
@@ -169,13 +170,15 @@ export function FormDialogContent({
    * the disabled submit button the way a click does.
    */
   onKeyDown?: (event: KeyboardEvent<HTMLFormElement>) => void
+  /** What takes the keyboard as the dialog opens; its first control without it. */
+  initialFocus?: ComponentProps<typeof DialogContent>["initialFocus"]
   finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"]
   children: ReactNode
 }) {
   const reasonId = useId()
   const disabled = submitDisabled || !!disabledReason
   return (
-    <DialogContent className={className} finalFocus={finalFocus}>
+    <DialogContent className={className} initialFocus={initialFocus} finalFocus={finalFocus}>
       <form
         onSubmit={onSubmit}
         onKeyDown={pending || disabled ? undefined : onKeyDown}

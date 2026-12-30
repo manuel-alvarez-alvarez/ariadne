@@ -5,7 +5,7 @@
  * that read hosts: it is named, with its reason, and never left loading.
  */
 
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ApiError, type HostDto } from "@/api"
@@ -15,7 +15,6 @@ import { anAiPermissionsStatus, aSession, aSessionPage, aTaskPage } from "@/test
 import { errorResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
-import { CreateGoalDialog } from "./goals/create-goal-dialog"
 import { GoalsListPage } from "./goals/goals-list-page"
 import { PermissionsPage } from "./permissions/permissions-page"
 import { SessionsPage } from "./sessions/sessions-page"
@@ -32,32 +31,6 @@ beforeEach(() => {
 afterEach(() => {
   forgetHosts()
   useSettingsStore.setState({ hostFilter: "" })
-})
-
-const dialogAnswers = { "/v1/repositories": [], "/v1/models": [], "/v1/workflows": [] }
-
-it("opens the goal dialog on local when the picked host cannot be reached", async () => {
-  useSettingsStore.setState({ hostFilter: "box" })
-  stubHosts({ local: dialogAnswers }, [LOCAL, DOWN])
-  renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
-
-  const pin = await screen.findByRole("button", { name: "Orchestrator runs on" })
-  await waitFor(() => expect(pin.textContent).toContain("local"))
-  expect(pin.textContent).not.toContain("box")
-})
-
-it("lists an unreachable host in the goal dialog's model picker as a disabled row with its reason", async () => {
-  const user = userEvent.setup({ delay: null })
-  stubHosts({ local: dialogAnswers }, [LOCAL, DOWN])
-  renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
-
-  await user.click(await screen.findByRole("button", { name: "Orchestrator runs on" }))
-  const hosts = await screen.findByRole("listbox", { name: "Hosts" })
-  const option = within(hosts).getByRole("option", { name: new RegExp(`^box.*${REASON}`) })
-  expect(option.getAttribute("aria-disabled")).toBe("true")
-  expect(
-    within(hosts).getByRole("option", { name: "local" }).getAttribute("aria-disabled"),
-  ).not.toBe("true")
 })
 
 it("shows the reason of an unreachable host on the AI tab, with no skeleton", async () => {

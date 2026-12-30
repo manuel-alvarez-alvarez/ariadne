@@ -33,7 +33,6 @@ import {
   ListPlusIcon,
   MoonIcon,
   PanelLeftIcon,
-  PlusIcon,
   RadioTowerIcon,
   RefreshCwIcon,
   ScrollTextIcon,
@@ -66,11 +65,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useAttention, useFollowAttention } from "@/features/goals/attention"
 import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
 import { isTerminalGoalStatus } from "@/features/goals/status"
+import type { NewKind } from "@/features/new/choices"
+import { useOpenNew } from "@/features/new/open-new-context"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
 import { skillsQueryOptions } from "@/features/skills/queries"
-import { CreateStandaloneTaskDialog } from "@/features/tasks/create-standalone-task-dialog"
 import { useEveryTaskPage, useTaskLists } from "@/features/tasks/queries"
 import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
 import { CreateTaskDialog } from "@/features/tasks/task-form-dialog"
@@ -78,7 +78,7 @@ import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useConnection } from "@/hooks/use-connection"
 import {
   HELP_SHORTCUT,
-  NEW_GOAL_SHORTCUT,
+  NEW_SHORTCUT,
   SETTINGS_SHORTCUT,
   SIDEBAR_SHORTCUT,
   screenShortcut,
@@ -88,6 +88,7 @@ import { openConsole } from "@/lib/clipboard"
 import { shortId } from "@/lib/format"
 import { keySequenceLabel, shortcutLabel } from "@/lib/shortcuts"
 import { hostOf, paths, shownPanel, taskPanelFrom } from "@/routes/paths"
+import { useSettingsStore } from "@/stores/settings"
 
 import { splitDetail } from "./detail"
 import {
@@ -106,7 +107,6 @@ export function CommandPalette({
   open,
   onOpenChange,
   onOpenSettings,
-  onNewGoal,
   onOpenLogs,
   onOpenShortcuts,
   onToggleSidebar,
@@ -115,8 +115,6 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void
   /** Settings is the shell's dialog: the palette asks for it rather than owning it. */
   onOpenSettings: () => void
-  /** So is the create-goal dialog, which `N` opens from outside the palette too. */
-  onNewGoal: () => void
   /** And the daemon-logs drawer, which the footer's status button also opens. */
   onOpenLogs: () => void
   /** And the cheat sheet, which `?` opens from outside the palette. */
@@ -152,10 +150,9 @@ export function CommandPalette({
       : { kind: "goal", id: goalId }
   const consoleTo = subject.id
   const webConsole = useWebConsole(subject, panelHost)
-  // A screen with a goal open already has a "New task" for it, so the one for
-  // a task outside any goal goes by another name there. Read off the URL, not
-  // off the goal's own query, so the name does not change as that loads.
-  const standaloneLabel = goalId ? "Add a task outside any goal" : "New task"
+  const openNew = useOpenNew()
+  /** The kind `N` opens the New dialog on, whose row shows the chord. */
+  const lastKind = useSettingsStore((state) => state.lastNewKind)
   /**
    * The goal the create-task dialog is open for. Held here rather than by the
    * shell, which knows nothing about which goal is on screen — and held as the
@@ -163,8 +160,6 @@ export function CommandPalette({
    * closes.
    */
   const [newTaskGoal, setNewTaskGoal] = useState<HostRow<GoalDto> | null>(null)
-  /** Whether the dialog for a task with no goal is open. */
-  const [newStandaloneTask, setNewStandaloneTask] = useState(false)
 
   /** A pick always closes the palette; what it then does is the argument. */
   function run(action: () => void) {
@@ -205,27 +200,34 @@ export function CommandPalette({
             <PaletteAttention onPick={go} />
 
             <CommandGroup heading="Actions">
-              <CommandItem
-                value="New goal"
-                keywords={["create", "add"]}
-                onSelect={() => run(onNewGoal)}
-              >
-                <PlusIcon />
-                New goal
-                <CommandShortcut>{keySequenceLabel(NEW_GOAL_SHORTCUT)}</CommandShortcut>
-              </CommandItem>
+              {/* The New dialog, on each of its kinds. Its task belongs to no
+                  goal, on every screen. */}
+              {NEW_ACTIONS.map(({ kind, label, icon: Icon, keywords }) => (
+                <CommandItem
+                  key={kind}
+                  value={label}
+                  keywords={["create", "add", ...keywords]}
+                  onSelect={() => run(() => openNew({ kind }))}
+                >
+                  <Icon />
+                  {label}
+                  {kind === lastKind ? (
+                    <CommandShortcut>{keySequenceLabel(NEW_SHORTCUT)}</CommandShortcut>
+                  ) : null}
+                </CommandItem>
+              ))}
               {/* Only where there is a goal to create it in — its panel, or
                   on the sessions screen the goal that screen is narrowed to —
                   and only while that goal can still do anything with a task,
                   which is the rule its own panel puts on the button. */}
               {openGoal && !isTerminalGoalStatus(openGoal.status) ? (
                 <CommandItem
-                  value="New task"
+                  value="New task in this goal"
                   keywords={["create", "add", openGoal.title]}
                   onSelect={() => run(() => setNewTaskGoal(openGoal))}
                 >
                   <ListPlusIcon />
-                  New task
+                  New task in this goal
                   {/* Which goal it would be created in — a name, so it drops
                       the letter-spacing this slot gives a chord. */}
                   <CommandShortcut className="max-w-[40%] truncate tracking-normal">
@@ -233,16 +235,6 @@ export function CommandPalette({
                   </CommandShortcut>
                 </CommandItem>
               ) : null}
-              {/* A task with no goal can be made from any screen. Beside a
-                  goal's own "New task" it says what it is. */}
-              <CommandItem
-                value={standaloneLabel}
-                keywords={["new task", "create", "add", "standalone", "goal-less"]}
-                onSelect={() => run(() => setNewStandaloneTask(true))}
-              >
-                <ListPlusIcon />
-                {standaloneLabel}
-              </CommandItem>
               {consoleTo ? (
                 // The id is on its way into a terminal. "Open console" takes
                 // the user there; "Open web console" is the same session in
@@ -351,14 +343,6 @@ export function CommandPalette({
       </CommandDialog>
       {/* Outside the palette, which is gone by the time this opens: the pick
           closes it and hands the dialog the goal it was made against. */}
-      <CreateStandaloneTaskDialog
-        open={newStandaloneTask}
-        onOpenChange={setNewStandaloneTask}
-        onCreated={(task) => {
-          const target = taskPanelFrom(pathname, search, task.id)
-          void navigate(target, { replace: target.replace })
-        }}
-      />
       {newTaskGoal ? (
         <CreateTaskDialog
           host={newTaskGoal.host}
@@ -446,6 +430,23 @@ const PAGES = [
   { label: "Hosts", path: paths.hosts(), icon: ServerIcon },
   { label: "Repositories", path: paths.repositories(), icon: FolderGit2Icon },
 ] as const
+
+/** The kinds of the New dialog, in the order of its switch. */
+const NEW_ACTIONS = [
+  { kind: "session", label: "New session", icon: RadioTowerIcon, keywords: ["agent", "chat"] },
+  {
+    kind: "task",
+    label: "New task",
+    icon: ListPlusIcon,
+    keywords: ["standalone", "goal-less", "outside any goal"],
+  },
+  { kind: "goal", label: "New goal", icon: TargetIcon, keywords: [] },
+] as const satisfies readonly {
+  kind: NewKind
+  label: string
+  icon: typeof TargetIcon
+  keywords: readonly string[]
+}[]
 
 /** The entity groups, in the order they are listed when nothing separates them. */
 const GROUPS = [

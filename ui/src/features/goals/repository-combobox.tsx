@@ -1,5 +1,5 @@
 /**
- * The repositories field of the goal form: the registered checkouts, searched
+ * The repositories field of the New dialog and the task form: the registered checkouts, searched
  * rather than scrolled.
  *
  * The registry is unbounded, so the list this replaces — every repository as a
@@ -33,6 +33,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
+import { cn, folderName } from "@/lib/format"
 
 export function RepositoryCombobox({
   id,
@@ -43,6 +44,7 @@ export function RepositoryCombobox({
   invalid,
   single = false,
   disabled = false,
+  compact = false,
 }: {
   /** The trigger's id, for the field's `<label for>`. */
   id: string
@@ -56,6 +58,8 @@ export function RepositoryCombobox({
   invalid?: boolean
   single?: boolean
   disabled?: boolean
+  /** Name each pick by its folder, with the path in its title: for a narrow field. */
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const fieldRef = useRef<HTMLDivElement>(null)
@@ -68,6 +72,9 @@ export function RepositoryCombobox({
     [repositories],
   )
   const picked = value.map((one) => byId.get(one)).filter((one) => one !== undefined)
+
+  const named = (path: string) => (compact ? folderName(path) : path)
+  const chips = picked.length + missing.length
 
   function toggle(repositoryId: string) {
     if (single) {
@@ -95,7 +102,9 @@ export function RepositoryCombobox({
             variant="secondary"
             className="max-w-full gap-1 pr-1 font-mono"
           >
-            <span className="truncate">{repository.path}</span>
+            <span className="truncate" title={compact ? repository.path : undefined}>
+              {named(repository.path)}
+            </span>
             {!disabled && !single ? (
               <button
                 type="button"
@@ -110,7 +119,9 @@ export function RepositoryCombobox({
         ))}
         {missing.map(({ key, path, onRemove }) => (
           <Badge key={key} variant="destructive" className="max-w-full gap-1 pr-1 font-mono">
-            <span className="truncate">{path}</span>
+            <span className="truncate" title={compact ? path : undefined}>
+              {named(path)}
+            </span>
             <button
               type="button"
               aria-label={`Remove ${path}`}
@@ -129,15 +140,20 @@ export function RepositoryCombobox({
           aria-invalid={invalid ? true : undefined}
           // Filling the rest of the row keeps the whole field clickable, which
           // is what the box would do if it were the control it looks like.
-          className="flex min-w-32 flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground"
+          className={cn(
+            "flex flex-1 items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground",
+            compact ? "min-w-7" : "min-w-32",
+          )}
         >
-          {single
-            ? picked.length
-              ? ""
-              : "Select a repository…"
-            : picked.length + missing.length > 0
-              ? "Add another…"
-              : "Select repositories…"}
+          <span className="truncate">
+            {chips === 0
+              ? single
+                ? "Select a repository…"
+                : "Select repositories…"
+              : single || compact
+                ? ""
+                : "Add another…"}
+          </span>
           <ChevronsUpDownIcon className="size-4 shrink-0 opacity-50" />
         </Popover.Trigger>
       </div>
@@ -151,7 +167,7 @@ export function RepositoryCombobox({
         >
           <Popover.Popup
             initialFocus={searchRef}
-            className="w-(--anchor-width) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+            className="w-(--anchor-width) min-w-80 rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
           >
             <Command label="Search repositories">
               <CommandInput ref={searchRef} placeholder="Search repositories…" />

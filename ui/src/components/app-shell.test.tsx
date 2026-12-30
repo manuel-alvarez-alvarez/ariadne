@@ -307,3 +307,17 @@ it("shows Search as an icon whose tooltip names the palette chord", async () => 
   await user.hover(search)
   expect(await screen.findByText(shortcutLabel(PALETTE_SHORTCUT))).not.toBeNull()
 })
+
+it("opens the New dialog on N, on Goal at first and then on the kind of the last create", async () => {
+  useSettingsStore.setState({ lastNewKind: "goal" })
+  const { user } = mountShell()
+  await user.keyboard("n")
+  expect(await screen.findByRole("dialog", { name: "New goal" })).toBeTruthy()
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+
+  act(() => useSettingsStore.setState({ lastNewKind: "session" }))
+  await user.keyboard("n")
+  expect(await screen.findByRole("dialog", { name: "New session" })).toBeTruthy()
+  useSettingsStore.setState({ lastNewKind: "goal" })
+})

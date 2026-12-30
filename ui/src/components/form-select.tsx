@@ -34,22 +34,7 @@ interface SelectOption {
   disabled?: boolean
 }
 
-export function FormSelect<V extends FieldValues>({
-  control,
-  name,
-  id,
-  ariaLabel,
-  options,
-  placeholder,
-  disabled,
-  invalid,
-  className,
-  empty = "",
-  renderOption,
-  onValueChange,
-}: {
-  control: Control<V>
-  name: FieldPath<V>
+interface SelectFieldProps {
   /** For the fields a `<FieldLabel htmlFor>` points at. */
   id?: string
   /** For the rows of a repeated list, which have no label of their own. */
@@ -59,54 +44,81 @@ export function FormSelect<V extends FieldValues>({
   disabled?: boolean
   invalid?: boolean
   className?: string
-  /** What clearing the select stores; the empty string unless a value is required. */
-  empty?: string
   /** A richer item body than its label — a path in mono, a title beside its id. */
   renderOption?: (option: SelectOption) => ReactNode
-  /**
-   * A pick reaching the form, for a caller that keeps another field in step
-   * with this one. Fired only from an actual pick — `field.onChange` alone
-   * covers a programmatic `reset`, which must not retrigger it.
-   */
-  onValueChange?: (value: string) => void
+  /** The body on the trigger, where it is not the item's own. */
+  renderValue?: (option: SelectOption) => ReactNode
+}
+
+/** The same select outside react-hook-form, for a form that holds its own values. */
+export function ValueSelect({
+  value,
+  onChange,
+  id,
+  ariaLabel,
+  options,
+  placeholder,
+  disabled,
+  invalid,
+  className,
+  renderOption,
+  renderValue = renderOption,
+}: SelectFieldProps & { value: string; onChange: (value: string | null) => void }) {
+  return (
+    <Select
+      value={value || null}
+      onValueChange={(next, { reason }) => {
+        // Base UI puts the first value it had back when the options lose the
+        // current one. Nobody picked that, so the value stays.
+        if (reason === "none" && !options.some((option) => option.value === value)) return
+        onChange(next)
+      }}
+      disabled={disabled}
+      // Without this the trigger would show the stored value rather than
+      // the option's label.
+      items={
+        renderValue
+          ? options.map((option) => ({ value: option.value, label: renderValue(option) }))
+          : options
+      }
+    >
+      <SelectTrigger
+        id={id}
+        aria-label={ariaLabel}
+        aria-invalid={invalid ? true : undefined}
+        className={cn("w-full", className)}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
+            {renderOption ? renderOption(option) : option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+export function FormSelect<V extends FieldValues>({
+  control,
+  name,
+  ...select
+}: SelectFieldProps & {
+  control: Control<V>
+  name: FieldPath<V>
 }) {
   return (
     <Controller
       control={control}
       name={name}
       render={({ field }) => (
-        <Select
-          value={field.value || null}
-          onValueChange={(value) => {
-            const next = value ?? empty
-            field.onChange(next)
-            onValueChange?.(next)
-          }}
-          disabled={disabled}
-          // Without this the trigger would show the stored value rather than
-          // the option's label.
-          items={
-            renderOption
-              ? options.map((option) => ({ value: option.value, label: renderOption(option) }))
-              : options
-          }
-        >
-          <SelectTrigger
-            id={id}
-            aria-label={ariaLabel}
-            aria-invalid={invalid ? true : undefined}
-            className={cn("w-full", className)}
-          >
-            <SelectValue placeholder={placeholder} />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option) => (
-              <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
-                {renderOption ? renderOption(option) : option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ValueSelect
+          {...select}
+          value={field.value}
+          onChange={(value) => field.onChange(value ?? "")}
+        />
       )}
     />
   )

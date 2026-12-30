@@ -13,7 +13,7 @@
  */
 import { useQueries } from "@tanstack/react-query"
 import { CircleDotIcon, RefreshCwIcon, TargetIcon, UsersIcon } from "lucide-react"
-import { useRef, useState } from "react"
+import { useRef } from "react"
 
 import {
   api,
@@ -60,7 +60,7 @@ import {
   Pills,
   ROW_HOST,
 } from "@/features/forge/forge-table"
-import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
+import { useOpenNew } from "@/features/new/open-new-context"
 import { useHostSelection, usePickedHost } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { cn } from "@/lib/format"
@@ -112,10 +112,8 @@ export function IssuesPage() {
   const assignedToMe = assignedParam !== "all"
   const [text, setText] = useSearchFilter("q")
   const picked = usePickedHost()
-  const [selected, setSelected] = useState<{ row: Row; host: Host; repository: string } | null>(
-    null,
-  )
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const openNew = useOpenNew()
+  /** The row menu that opened the dialog, which takes the keyboard back. */
   const goalTrigger = useRef<HTMLButtonElement>(null)
   // The repository filter is one forge repository, whichever host has it.
   const visible = repositories.rows.filter(
@@ -322,30 +320,24 @@ export function IssuesPage() {
                   issue={row.issue}
                   onCreate={(trigger) => {
                     goalTrigger.current = trigger
-                    setSelected({ row, ...goalHost(repositories.known, row, picked) })
-                    setDialogOpen(true)
+                    const { host, repository } = goalHost(repositories.known, row, picked)
+                    openNew({
+                      kind: "goal",
+                      finalFocus: goalTrigger,
+                      issue: {
+                        title: row.issue.title,
+                        description: `${row.issue.body}\n\nIssue: ${row.issue.url}`,
+                        repository_id: repository,
+                        issue_url: row.issue.url,
+                        host,
+                      },
+                    })
                   }}
                 />
               </TableCell>
             </TableRow>
           )
         }}
-      />
-      <CreateGoalDialog
-        open={dialogOpen}
-        finalFocus={goalTrigger}
-        onOpenChange={setDialogOpen}
-        initial={
-          selected
-            ? {
-                title: selected.row.issue.title,
-                description: `${selected.row.issue.body}\n\nIssue: ${selected.row.issue.url}`,
-                repository_id: selected.repository,
-                issue_url: selected.row.issue.url,
-                host: selected.host,
-              }
-            : undefined
-        }
       />
     </div>
   )

@@ -18,6 +18,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionListDto, GoalDto, RepositoryDto, SessionDto, TaskDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
+import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useStreamStore } from "@/stores/stream"
 import {
   aGoal,
@@ -94,7 +95,6 @@ function stubDaemon(tasks: TaskDto[] = [TASK, STUCK]) {
 const handlers = {
   onOpenChange: vi.fn(),
   onOpenSettings: vi.fn(),
-  onNewGoal: vi.fn(),
   onOpenLogs: vi.fn(),
   onOpenShortcuts: vi.fn(),
   onToggleSidebar: vi.fn(),
@@ -155,7 +155,7 @@ it("drops the attention group as soon as the entities can answer instead", async
 it("offers a new task in the goal whose panel is open", async () => {
   renderPalette(`/goals?goal=${GOAL.id}`)
 
-  expect(await screen.findByText("New task")).toBeTruthy()
+  expect(await screen.findByText("New task in this goal")).toBeTruthy()
 })
 
 /**
@@ -205,21 +205,20 @@ it("replaces the open goal with a task picked from the palette, and Escape empti
   )
 })
 
-it("offers a task with no goal over a screen with no goal open, and opens its dialog", async () => {
+it.each([
+  ["New session", "New session"],
+  ["New task", "New task"],
+  ["New goal", "New goal"],
+])("opens the New dialog on its kind from %s, over an open goal too", async (row, title) => {
   const user = userEvent.setup({ delay: null })
-  renderPalette()
-
-  await user.click(await screen.findByText("New task"))
-
-  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
-  expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy()
-})
-
-it("offers the goal-less task beside the goal's own when a goal is open", async () => {
-  renderPalette(`/goals?goal=${GOAL.id}`)
-
-  expect(await screen.findByText("New task")).toBeTruthy()
-  expect(screen.getByText("Add a task outside any goal")).toBeTruthy()
+  renderScreen(
+    <NewDialogProvider>
+      <CommandPalette open {...handlers} />
+    </NewDialogProvider>,
+    { route: `/goals?goal=${GOAL.id}` },
+  )
+  await user.click(await screen.findByText(row))
+  expect(await screen.findByRole("dialog", { name: title })).toBeTruthy()
 })
 
 it("offers both consoles for the session the screen has open", async () => {
@@ -232,8 +231,7 @@ it("offers both consoles for the session the screen has open", async () => {
 it("acts on the goal and the task of a panel carried onto the sessions screen", async () => {
   renderPalette(`/sessions?panel_goal=${GOAL.id}`)
 
-  expect(await screen.findByText("New task")).toBeTruthy()
-  expect(screen.getByText("Add a task outside any goal")).toBeTruthy()
+  expect(await screen.findByText("New task in this goal")).toBeTruthy()
 })
 
 it("offers both consoles for a task panel carried onto the sessions screen", async () => {

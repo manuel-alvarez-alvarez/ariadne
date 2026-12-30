@@ -29,6 +29,8 @@ type Mode = "write" | "preview"
  * padding and border they share.
  */
 const TEN_LINES = "min-h-56"
+/** Six lines, for a form that has to fit the smallest window whole. */
+const SIX_LINES = "min-h-36"
 
 export function MarkdownField({
   id,
@@ -40,6 +42,7 @@ export function MarkdownField({
   onBlur,
   name,
   ref,
+  short = false,
 }: {
   /** What the label points at, so the box is found by its name. */
   id: string
@@ -52,7 +55,10 @@ export function MarkdownField({
   onBlur?: () => void
   name?: string
   ref?: Ref<HTMLTextAreaElement>
+  /** Open the box on six lines in place of ten. */
+  short?: boolean
 }) {
+  const lines = short ? SIX_LINES : TEN_LINES
   const [mode, setMode] = useState<Mode>("write")
 
   return (
@@ -76,11 +82,11 @@ export function MarkdownField({
             onChange={onChange}
             onBlur={onBlur}
             placeholder={placeholder}
-            className={`${TEN_LINES} field-sizing-fixed resize-y`}
+            className={`${lines} field-sizing-fixed resize-y`}
           />
         </TabsContent>
         <TabsContent value="preview">
-          <div className={`${TEN_LINES} rounded-lg border px-2.5 py-2`}>
+          <div className={`${lines} rounded-lg border px-2.5 py-2`}>
             {value.trim().length > 0 ? (
               <Markdown>{value}</Markdown>
             ) : (

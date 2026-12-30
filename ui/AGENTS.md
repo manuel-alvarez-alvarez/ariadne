@@ -264,7 +264,13 @@ src/
                    user's own, or the ones that ask for their review — and the
                    pane over one
     issues/        the Forge tab of open issues from an enabled repository's
-                   forge, and filling a goal dialog from one
+                   forge, and starting a goal from one
+    new/           the New dialog, which starts a session, a task or a goal:
+                   `choices.ts` derives each value (the user's edit, else the
+                   saved choice, else the default), `use-new-form.ts` reads the
+                   lists, `new-dialog-provider.tsx` mounts the one dialog in the
+                   shell, and `starting.tsx` waits for the console. Open it
+                   with `useOpenNew` (`open-new-context.ts`)
     sessions/      the sessions screen, the session panel and its console: the
                    turns of the daemon's trajectory
     models/        the pin picker, the model catalog and the agent summary
@@ -970,13 +976,21 @@ fall behind them. `ui/README.md`'s keyboard table is kept by hand: match it to
 `SHORTCUT_HELP`, row for row, in the same order, when a chord changes.
 "Keyboard shortcuts" in the palette opens the same sheet.
 
+The New dialog (`src/features/new/new-dialog.tsx`) binds ⌘1, ⌘2 and ⌘3 itself,
+while it is the top dialog: the shell's chords do not fire over a dialog. Their
+rows in `SHORTCUT_HELP` come from `NEW_KIND_SHORTCUTS`.
+
+Never write a filled value of the New dialog into its edits. A value that is
+derived stays valid when a list, the host or the kind changes, and an untouched
+dialog closes with no question (spec 015, rule 148).
+
 The palette (`src/features/command-palette/`) leads with **Needs attention** —
 the attention list's own rows (`features/goals/attention.ts`), which decide
 where a pick lands through the same `attentionTarget` the strip and the alerts
 ask, so a prompt opens the console it is waiting in and anything else opens
 wherever it is otherwise read — and then the actions, including the ones that only
 exist for what the screen underneath has open: a new task in the goal whose
-panel is up, `ariadne attach <id>` for the task or session that is. It searches
+panel is up, beside New session, New task and New goal, `ariadne attach <id>` for the task or session that is. It searches
 the goal, task, session and skill lists that are **already in the query
 cache** — the same keys their own screens read, fetched only while it is open,
 and every page of the task lists once a search is typed —

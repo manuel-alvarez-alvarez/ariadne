@@ -76,7 +76,7 @@ repositories, skipped agents and skipped permissions, each failure and warning
 with a copy control. The trigger counts the hosts with failures in red, else
 the hosts with warnings or pending work in amber. The footer link "Manage
 hosts" opens the Hosts screen, where a host is managed. The goals board, the
-goal panel, the goal dialog, the task panel, the sessions screen, the session
+goal panel, the New dialog, the task panel, the sessions screen, the session
 panel and its console, the Needs attention list and the command palette read
 and write on the host each item belongs to. The agents screen (one tab per agent
 over every picked host; its flags, ranks and switches are written to `local`) and
@@ -87,9 +87,37 @@ repositories and AI Gateways screens read and write `local`, and say so. They sh
 state: the hosts drop down is the one place for sync problems. The AI tab also shows each host's own
 device and install. The daemon logs drawer has a
 host select of its own, defaulting to the pick. The dashboards screen follows the pick alone. A goal lives on one host: the
-goal dialog's model picker has a host column that says which, and its tasks and
-agents run there. A change of host keeps the picked repositories, and the dialog
+New dialog names it, and the goal's orchestrator runs there. A change of host keeps the picked repositories, and the dialog
 creates nothing while the host has no checkout of one of them.
+
+## Starting work
+
+Press `N` on any screen to open the New dialog. **New** on the goals board and
+the command palette open it too.
+
+1. Pick Session, Task or Goal at the top.
+2. Write what you want in the description. Ariadne names the work from it.
+3. Check the settings under the description.
+4. Press `⌘Enter`.
+
+- A **session** is one agent in one repository, with no workflow. Its console
+  opens when the agent is up.
+- A **task** runs one agent, or one agent for each column of the workflow you
+  pick. Its panel opens.
+- A **goal** starts an orchestrator, which plans the tasks with you. Its console
+  opens when the orchestrator is up.
+
+If the agent does not start in one minute, the app shows the task or the goal
+with its reason.
+
+The dialog opens on the choices of your last session, task or goal, each on its
+own. The app saves them after each successful create and keeps them on this
+machine. With complete choices, a description and `⌘Enter` are enough. A choice
+that is no longer available is empty, or goes back to its default. A host picked
+in the header wins over the saved host. A change of kind keeps your description
+and the settings that you changed.
+
+## Connection status
 
 The sidebar's last child carries the connection state, and it has exactly one
 source: the event stream. Green while it is open and the daemon is beating,
@@ -140,7 +168,11 @@ Regenerating the API types after a daemon change is covered in
 |---|---|
 | `⌘K` / `Ctrl+K` | the command palette |
 | `⌘,` / `Ctrl+,` | settings |
-| `N` | new goal, from any screen |
+| `N` | new session, task or goal, from any screen |
+| `⌘1` / `Ctrl+1` | Session, in the New dialog |
+| `⌘2` / `Ctrl+2` | Task, in the New dialog |
+| `⌘3` / `Ctrl+3` | Goal, in the New dialog |
+| `⌘Enter` / `Ctrl+Enter` | creates, or saves the open form |
 | `[` | fold the sidebar down to an icon rail, and back |
 | `G` then `G`/`S`/`K`/`A`/`H`/`R` | goals, sessions, skills, agents, hosts, repositories |
 | `?` | the cheat sheet: this table, in the app |
