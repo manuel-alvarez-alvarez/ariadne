@@ -3739,8 +3739,8 @@ content blocks that are not text.
        subject. The first use has no pick.
      - While an explanation runs, the control says so and links the panel of
        the explainer's session. No notice shows, and no second start.
-     - With a `done` explanation of the head on show, the control has the
-       accent fill. It shows the count of the steps, then "Step 2 of 7", with
+     - With a `done` explanation of the head on show, the control has an
+       outline and no accent fill. It shows the count of the steps, then "Step 2 of 7", with
        Previous and Next. A click on it opens a popover with the model, the
        effort and the short head. The popover lists each step with its number,
        its title and the file of its first anchor, and marks the current one. A
@@ -3770,7 +3770,7 @@ content blocks that are not text.
        with Explain again. That opens the picker of the control.
      - Where `head_sha` is not the head that the tree answers, the notice says
        that the change moved, and offers Explain again the same way. The
-       control then has a dashed edge, no fill, and an icon named "Outdated".
+       control then has a dashed edge and an icon named "Outdated".
        Its steps stay to read. A `failed` explanation of another head shows
        both: its reason in the notice, and the outdated control.
      - The explanation adds no pane and no row to the browser. The toolbar is
@@ -4419,7 +4419,7 @@ content blocks that are not text.
   `::shows a skeleton in place of the action until the explanation is read`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the picker open from Explain again until a model is picked in it`.
 - Rule 133, the control of a `done` explanation:
-  `ui/src/features/tasks/walkthrough.test.tsx::fills the control of an explanation of the head on show with the accent`,
+  `ui/src/features/tasks/walkthrough.test.tsx::keeps the accent off the control of an explanation of the head on show`,
   `::lists what the explanation ran on and its steps, and goes to the one picked`,
   `::explains with another model from the list of the steps`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.

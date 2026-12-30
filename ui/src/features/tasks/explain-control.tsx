@@ -67,7 +67,6 @@ export function ExplainControl({
     explanation?.status === "done" && explanation.steps.length > 0 ? explanation : undefined
   // A failed one of an earlier head is as old as a done one.
   const outdated = explanation != null && explanation.head_sha !== head
-  const variant = done && !outdated ? "default" : "outline"
   const count = done?.steps.length ?? 0
 
   return (
@@ -78,7 +77,7 @@ export function ExplainControl({
       <ButtonGroup aria-label={done ? "Steps" : "Explanation control"}>
         <PopoverTrigger
           render={
-            <Button variant={variant} size="sm" className={cn(outdated && "border-dashed")} />
+            <Button variant="outline" size="sm" className={cn(outdated && "border-dashed")} />
           }
         >
           {outdated ? <HistoryIcon role="img" aria-label="Outdated" /> : <LightbulbIcon />}
@@ -93,14 +92,14 @@ export function ExplainControl({
         {done ? (
           <>
             <IconButton
-              variant={variant}
+              variant="outline"
               icon={<ChevronUpIcon />}
               label="Previous step"
               disabled={current <= 0}
               onClick={() => onGo(current - 1)}
             />
             <IconButton
-              variant={variant}
+              variant="outline"
               icon={<ChevronDownIcon />}
               label="Next step"
               disabled={current >= count - 1}
