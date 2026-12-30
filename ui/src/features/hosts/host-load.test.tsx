@@ -232,6 +232,7 @@ it("keeps a held host selectable in the header picker, with the note that new wo
   const box = (await screen.findAllByRole("menuitemradio")).find((option) =>
     option.textContent?.startsWith("box"),
   ) as HTMLElement
+  expect(within(box).getByText("Held")).toBeTruthy()
   expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
   expect(within(box).getByRole("img", { name: "Load over limit" }).className).toContain(
     "bg-status-danger",

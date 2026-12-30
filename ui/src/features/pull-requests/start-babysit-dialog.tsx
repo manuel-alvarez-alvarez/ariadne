@@ -123,7 +123,7 @@ export function StartBabysitDialog({
             <PinPicker
               host={target?.host ?? host}
               // One host is no choice: the picker offers hosts once there are two.
-              hosts={targets.length > 1 ? targets.map((each) => ({ host: each.host })) : undefined}
+              hosts={targets.length > 1 ? targets : undefined}
               id="babysit-pin"
               label="Model"
               model={pin.model}

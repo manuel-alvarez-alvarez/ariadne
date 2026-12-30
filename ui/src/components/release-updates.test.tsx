@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it, vi } from "vitest"
+import { qk } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { heldBox, LOCAL } from "@/test/hosts"
 import { ReleaseUpdateNotifications, ReleaseUpdates } from "./release-updates"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -30,7 +32,7 @@ beforeEach(() => {
   daemonFetch.mockResolvedValue(
     jsonResponse([
       { name: "local", kind: "local", status: "ready" },
-      { name: "lab", kind: "ssh", status: "ready", endpoint: "/tmp/lab.sock" },
+      { ...heldBox(), name: "lab", kind: "ssh", endpoint: "/tmp/lab.sock" },
     ]),
   )
 })
@@ -68,14 +70,22 @@ it("notifies at startup and installs a tagged release only after a click", async
   )
 })
 
-it("checks a named SSH host through the connected daemon", async () => {
+it("checks a named SSH host through the connected daemon, from a list with its load and that it is held", async () => {
   invoke.mockImplementation(async (_command, args) =>
     args.host ? { ...available, target: args.host } : available,
   )
   renderScreen(<ReleaseUpdates />)
-  await screen.findByRole("option", { name: "lab (SSH)" })
   const user = userEvent.setup({ delay: null })
-  await user.selectOptions(screen.getByLabelText("Update target"), "host:lab")
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Update target" }).hasAttribute("disabled")).toBe(
+      false,
+    ),
+  )
+  await user.click(screen.getByRole("combobox", { name: "Update target" }))
+  const lab = await screen.findByRole("option", { name: /lab/ })
+  expect(within(lab).getByText("Held")).toBeTruthy()
+  expect(within(lab).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  await user.click(lab)
   await user.click(screen.getByRole("button", { name: "Check for updates" }))
 
   await waitFor(() =>
@@ -85,6 +95,24 @@ it("checks a named SSH host through the connected daemon", async () => {
     "release_update",
     expect.objectContaining({ host: "lab", endpoint: expect.stringMatching(/^https?:\/\//) }),
   )
+})
+
+it("shows this machine as the target once the picked host is no longer listed", async () => {
+  const { queryClient } = renderScreen(<ReleaseUpdates />)
+  const user = userEvent.setup({ delay: null })
+  const trigger = screen.getByRole("combobox", { name: "Update target" })
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false))
+  await user.click(trigger)
+  await user.click(await screen.findByRole("option", { name: /lab/ }))
+  const shown = () => trigger.querySelector("[data-slot=select-value]")?.textContent
+  await waitFor(() => expect(shown()).toBe("lab"))
+
+  act(() => void queryClient.setQueryData(qk.hosts.list(), [LOCAL]))
+
+  await waitFor(() => expect(shown()).toBe("This machine"))
+  await user.click(screen.getByRole("button", { name: "Check for updates" }))
+  await screen.findByRole("button", { name: "Install v1.3.0 on this machine" })
+  expect(invoke.mock.lastCall?.[1].host).toBeUndefined()
 })
 
 it("checks again after 24 hours without requesting an installation", async () => {

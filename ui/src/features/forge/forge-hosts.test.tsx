@@ -13,7 +13,7 @@ import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, heldBox, LOCAL, LOCAL_ORIGIN, stubHosts } from "@/test/hosts"
 import { pull } from "@/test/pull-request"
 
 afterEach(() => {
@@ -160,6 +160,45 @@ it("offers the hosts where the repository is registered in the model picker of S
   await userEvent.setup({ delay: null }).click(within(hostsColumn).getByText("local"))
   await waitFor(() => expect(modelReads()).toContain("http://127.0.0.1:7676"))
 })
+
+it.each([
+  ["review", "Start an Ariadne review"],
+  ["babysit", "Start Ariadne babysitting"],
+])(
+  "shows the load of each host and that one is held in the model picker of Start %s",
+  async (work, title) => {
+    const user = userEvent.setup({ delay: null })
+    const answers = { "/v1/models": [], "/v1/skills": [], "/v1/pull-requests/pull-box": boxPull }
+    stubHosts(
+      {
+        local: {
+          ...answers,
+          "/v1/repositories": [LOCAL_REPO],
+          "/v1/repositories/repo-local/pull-requests/42": { ...localPull, id: null },
+        },
+        box: { ...answers, "/v1/repositories": [BOX_REPO] },
+      },
+      [LOCAL, heldBox()],
+    )
+    renderScreen(
+      <>
+        <HostPicker />
+        <DetailPanels />
+      </>,
+      { route: "/forge/pull-requests?pr=pull-box&host=box" },
+    )
+
+    await user.click(await screen.findByRole("button", { name: `Start ${work}` }))
+    const dialog = await screen.findByRole("dialog", { name: title })
+    await user.click(within(dialog).getByRole("button", { name: "Model" }))
+    const column = await screen.findByRole("listbox", { name: "Hosts" })
+    const box = within(column).getByRole("option", { name: /box/ })
+    expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+    expect(within(box).getByText("Held")).toBeTruthy()
+    expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+    expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
+  },
+)
 
 it("merges the issues of every host, and names the host of each", async () => {
   const issue = (title: string) => ({

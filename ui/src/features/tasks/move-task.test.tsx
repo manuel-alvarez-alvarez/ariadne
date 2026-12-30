@@ -15,7 +15,7 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
 import { aTask, aTaskList, aTaskPage, GOAL_ID } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, heldBox, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
 import { TaskCard } from "./task-card"
 import { TaskPanel } from "./task-panel"
@@ -152,6 +152,44 @@ it("opens a picker of the ready hosts with their pressure dots, Automatic first"
   expect(options[1]?.textContent).toContain("local")
   expect(options[2]?.textContent).toContain("box")
   expect(within(options[2] as HTMLElement).getByRole("img", { name: /^Load / })).toBeTruthy()
+})
+
+it("shows the load of each host and that one is held in the picker, and only the name once picked", async () => {
+  const hosts = [LOCAL, heldBox()]
+  stubHosts({}, hosts)
+  renderScreen(surface("card", PENDING), {
+    seed: (client) => client.setQueryData(qk.hosts.list(), hosts),
+  })
+  const dialog = await openPicker()
+  const trigger = within(dialog).getByRole("combobox", { name: "Host" })
+  await user().click(trigger)
+  const box = await screen.findByRole("option", { name: /box/ })
+  expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+  expect(within(box).getByText("Held")).toBeTruthy()
+  expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
+
+  await user().click(box)
+  await waitFor(() =>
+    expect(trigger.querySelector("[data-slot=select-value]")?.textContent).toBe("box"),
+  )
+})
+
+it("offers a ready host the daemon reaches through a socket, and posts it", async () => {
+  const lab = { ...loadedBox(), name: "lab", kind: "ssh" as const, endpoint: "/tmp/lab.sock" }
+  const seen = stubHosts({ local: { [MOVE]: PENDING } }, [LOCAL, lab])
+  renderScreen(surface("card", PENDING), {
+    seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, lab]),
+  })
+  const dialog = await openPicker()
+  await user().click(within(dialog).getByRole("combobox", { name: "Host" }))
+  const option = await screen.findByRole("option", { name: /lab/ })
+  expect(option.getAttribute("aria-disabled")).not.toBe("true")
+  await user().click(option)
+  await confirm(dialog)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const posts = seen.filter((request) => request.method === "POST")
+  expect(posts.map((request) => JSON.parse(request.body))).toEqual([{ host: "lab" }])
 })
 
 it.each([

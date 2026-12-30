@@ -25,7 +25,7 @@ type Connection = ReturnType<typeof useConnection>
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, latestSource, stubEventSource } from "@/test/event-source"
 import { startAt } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, heldBox, LOCAL, stubHosts } from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
 
 vi.mock("@/hooks/use-connection", () => ({
@@ -189,6 +189,20 @@ it("draws each host of the drawer's host select with its colour dot", async () =
   expect(hues).toEqual(["grey", "violet"])
 })
 
+it("shows the load of each host of the drawer's host select, and that one is held", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubHosts({}, [LOCAL, heldBox()])
+  const footerButton = mountShell()
+
+  await user.click(footerButton)
+  await user.click(await screen.findByRole("combobox", { name: "Host" }))
+  const box = await screen.findByRole("option", { name: /box/ })
+  expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+  expect(within(box).getByText("Held")).toBeTruthy()
+  expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
+})
+
 it("defaults to local under All hosts", async () => {
   const user = userEvent.setup({ delay: null })
   stubHosts({})
@@ -219,7 +233,7 @@ it("lists a host it cannot reach as a disabled option with its reason, and defau
   await user.click(footerButton)
   await user.click(await screen.findByRole("combobox", { name: "Host" }))
   const option = await screen.findByRole("option", { name: /^box/ })
-  expect(option.textContent).toBe("box (not reachable: ssh closed)")
+  expect(within(option).getByText("Not reachable: ssh closed")).toBeTruthy()
   expect(option.getAttribute("aria-disabled")).toBe("true")
   expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
 })

@@ -5,12 +5,13 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { beforeEach, expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { PinPicker } from "@/features/models/pin-picker"
 import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
@@ -29,6 +30,24 @@ const LOCAL = {
   endpoint: "http://127.0.0.1:7676",
   sync: { state: "in_sync", missing_repositories: [], skipped_permissions: 0 },
 }
+/** The widest load a host can show, held for a long reason. */
+const HELD = {
+  stats: {
+    sampled_at: "2026-12-30T10:00:00Z",
+    cpu_percent: 100,
+    load_per_core: 12,
+    cores: 8,
+    memory_used_percent: 100,
+    memory_total_bytes: 16 * 1024 ** 3,
+    memory_available_bytes: 0,
+    swap_used_bytes: 0,
+    disk_free_bytes: 99.9 * 1024 ** 3,
+    disk_total_bytes: 500 * 1024 ** 3,
+  },
+  pressure: { level: "hold", cpu: "hold", load: "hold", memory: "hold", swap: "ok", disk: "ok" },
+  held: true,
+  held_reason: "CPU 100 %, load 12 per core, memory 100 %",
+} as const
 const MODEL = aModel({
   id: "claude-agent-acp:claude-sonnet-5-with-a-long-name",
   efforts: [anEffort({ id: "medium" })],
@@ -104,7 +123,7 @@ beforeEach(() => {
     const answers: Record<string, unknown> = {
       "/v1/hosts": [
         LOCAL,
-        { ...LOCAL, name: HOST, kind: "direct", endpoint: "http://127.0.0.1:7676/worker" },
+        { ...LOCAL, ...HELD, name: HOST, kind: "direct", endpoint: "http://127.0.0.1:7676/worker" },
       ],
       "/v1/repositories": REPOSITORIES,
       "/v1/workflows": [WORKFLOW],
@@ -180,4 +199,56 @@ it("opens with the keyboard in the description, and changes kind with its chord"
   await userEvent.keyboard("{Control>}1{/Control}")
   await expect.element(page.getByRole("dialog", { name: "New session" })).toBeVisible()
   await expect.element(page.getByRole("textbox", { name: "Description" })).toHaveFocus()
+})
+
+/** Every text of a host's row is drawn whole, inside the row and the window. */
+function expectWhole(option: HTMLElement) {
+  const row = option.getBoundingClientRect()
+  expect(row.left).toBeGreaterThanOrEqual(0)
+  expect(row.right).toBeLessThanOrEqual(window.innerWidth)
+  for (const text of [HOST, "Held", /^CPU 100%/, /^New work waits/]) {
+    const line = within(option).getByText(text)
+    expect(line.scrollWidth, `${text} is not cut`).toBeLessThanOrEqual(line.clientWidth + 1)
+    const drawn = line.getBoundingClientRect()
+    expect(drawn.width).toBeGreaterThan(0)
+    expect(drawn.left).toBeGreaterThanOrEqual(row.left)
+    expect(drawn.right).toBeLessThanOrEqual(row.right + 1)
+  }
+}
+
+it.each(["session", "task", "goal"] as const)(
+  "shows the load and the hold of a host whole in the host list of a %s, at the narrowest window",
+  async (kind) => {
+    const dialog = await open(kind)
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Host" }))
+    const option = await screen.findByRole("option", { name: new RegExp(HOST) })
+    await expect
+      .poll(() => option.closest('[data-slot="select-content"]')?.getAnimations().length)
+      .toBe(0)
+    await frames()
+    expectWhole(option)
+  },
+)
+
+it("shows the load and the hold of a host whole in the host column of the model picker", async () => {
+  await page.viewport(WINDOW?.minWidth ?? 0, WINDOW?.minHeight ?? 0)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PinPicker
+        host="local"
+        hosts={[{ host: "local" }, { host: HOST, load: HELD }]}
+        label="Model"
+        model=""
+        effort=""
+        onChange={() => {}}
+        models={[MODEL]}
+      />
+    </QueryClientProvider>,
+  )
+  await userEvent.click(screen.getByRole("button", { name: "Model" }))
+  const option = await screen.findByRole("option", { name: new RegExp(HOST) })
+  await frames()
+  expectWhole(option)
+  const column = option.parentElement?.parentElement as HTMLElement
+  expect(column.scrollWidth).toBeLessThanOrEqual(column.clientWidth)
 })

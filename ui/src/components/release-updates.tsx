@@ -1,8 +1,9 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
+import { HostSelect } from "@/components/host-select"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -71,6 +72,10 @@ export function ReleaseUpdateNotifications() {
   return null
 }
 
+/** The targets that are no host of the list; a host name has no colon. */
+const THIS_MACHINE = ":local"
+const CONNECTED = ":connected"
+
 export function ReleaseUpdates() {
   if (!isTauri()) return null
   return <ReleaseUpdateControls />
@@ -80,12 +85,13 @@ function ReleaseUpdateControls() {
   const queryClient = useQueryClient()
   const endpoint = useSettingsStore((state) => state.baseUrl)
   const { hosts } = useHosts()
-  const [selected, setSelected] = useState("local")
+  const targetId = useId()
+  const [selected, setSelected] = useState(THIS_MACHINE)
   const [progress, setProgress] = useState("")
   const local = useLocalRelease()
   const choices = hosts.filter((host) => host.kind !== "local")
-  const host = choices.find((host) => `host:${host.name}` === selected)
-  const target = host ? { host: host.name, endpoint } : selected === "connected" ? { endpoint } : {}
+  const host = choices.find((host) => host.name === selected)
+  const target = host ? { host: host.name, endpoint } : selected === CONNECTED ? { endpoint } : {}
   const targetKey = JSON.stringify(target)
   const remote = useQuery({
     queryKey: target.endpoint ? releaseKey(target) : ["releaseUpdates", "unselected"],
@@ -111,23 +117,26 @@ function ReleaseUpdateControls() {
 
   return (
     <section aria-label="Release updates" className="space-y-3 text-sm">
-      <label className="flex items-center gap-2 whitespace-nowrap">
-        Update target
-        <select
-          className="min-w-0 rounded-md border bg-background p-1"
+      <div className="flex items-center gap-2">
+        <label htmlFor={targetId} className="shrink-0 whitespace-nowrap">
+          Update target
+        </label>
+        <HostSelect
+          id={targetId}
+          first={[
+            { value: THIS_MACHINE, label: "This machine" },
+            { value: CONNECTED, label: `Connected daemon (${endpoint})` },
+          ]}
+          hosts={choices}
+          value={host || selected === CONNECTED ? selected : THIS_MACHINE}
+          onChange={setSelected}
+          // The daemon says why it cannot update a host it does not reach.
+          isDisabled={() => false}
           disabled={pending}
-          value={selected}
-          onChange={(event) => setSelected(event.target.value)}
-        >
-          <option value="local">This machine</option>
-          <option value="connected">Connected daemon ({endpoint})</option>
-          {choices.map((host) => (
-            <option key={host.name} value={`host:${host.name}`}>
-              {host.name} ({host.kind === "ssh" ? "SSH" : "direct"})
-            </option>
-          ))}
-        </select>
-      </label>
+          size="sm"
+          className="min-w-0 flex-1"
+        />
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"

@@ -8,7 +8,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it } from "vitest"
@@ -97,13 +97,18 @@ afterEach(() => {
 })
 
 /** Mount the picker at the right end of a header as wide as the window, and open it. */
-async function openAt(width: number, height: number, theme: "light" | "dark") {
+async function openAt(
+  width: number,
+  height: number,
+  theme: "light" | "dark",
+  others: object[] = OTHERS,
+) {
   await page.viewport(width, height)
   if (theme === "dark") document.documentElement.classList.add("dark")
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const path = new URL(request.url).pathname
-    if (path === "/v1/hosts") return Response.json([LOCAL, FAILED, ...OTHERS])
+    if (path === "/v1/hosts") return Response.json([LOCAL, FAILED, ...others])
     return Response.json([])
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
@@ -228,3 +233,24 @@ for (const theme of ["light", "dark"] as const) {
     }
   })
 }
+
+it("shows a long host name, its Held badge and its wait reason whole, at the narrowest board", async () => {
+  const name = "desktop-build-worker-west-".repeat(3)
+  const held = {
+    ...LOCAL,
+    name,
+    kind: "direct",
+    pressure: { level: "hold", cpu: "ok", load: "ok", memory: "hold", swap: "ok", disk: "ok" },
+    held: true,
+    held_reason: "memory 92 %",
+  }
+  const menu = await openAt(NARROWEST, 720, "light", [held])
+  const row = menu.querySelector(`[data-host-row="${name}"] [role="menuitemradio"]`) as HTMLElement
+  for (const text of [name, "Held", "New work waits: memory 92 %"]) {
+    const line = within(row).getByText(text)
+    expect(line.scrollWidth, `${text} is not cut`).toBeLessThanOrEqual(line.clientWidth + 1)
+    expect(line.scrollHeight, `${text} is not cut`).toBeLessThanOrEqual(line.clientHeight + 1)
+    expect(box(line).left).toBeGreaterThanOrEqual(box(row).left)
+    expect(box(line).right).toBeLessThanOrEqual(box(row).right + 1)
+  }
+})

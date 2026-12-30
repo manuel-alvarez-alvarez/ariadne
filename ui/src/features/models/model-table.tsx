@@ -32,9 +32,10 @@
 
 import { type ReactNode, useRef, useState } from "react"
 import { toast } from "sonner"
-import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank } from "@/api"
+import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank, useHosts } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
+import { HostSelect } from "@/components/host-select"
 import { PageHeaderFilters } from "@/components/page-header-filters"
 import { RowMenu, RowMenuItem, RowMenuSubmenu } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
@@ -408,6 +409,7 @@ function FilterBar({
   /** The hosts to filter by; none where there is only one. */
   hosts: Host[]
 }) {
+  const { hosts: rows } = useHosts()
   return (
     <PageHeaderFilters
       filters={[
@@ -460,15 +462,19 @@ function FilterBar({
                 id: "host",
                 active: filters.host !== NO_FILTERS.host,
                 control: (
-                  <FilterSelect
-                    label="Host"
-                    value={filters.host}
-                    items={[
-                      { value: "all", label: "All" },
-                      ...hosts.map((host) => ({ value: host, label: <HostLabel host={host} /> })),
-                    ]}
-                    onChange={(host) => onChange({ ...filters, host })}
-                  />
+                  <LabelledFilter label="Host">
+                    <HostSelect
+                      hosts={hosts.map((name) => rows.find((row) => row.name === name) ?? { name })}
+                      first={[{ value: "all", label: "All" }]}
+                      value={filters.host}
+                      onChange={(host) => onChange({ ...filters, host })}
+                      // The filter reads the rows on screen, whatever the host does now.
+                      isDisabled={() => false}
+                      ariaLabel="Filter by host"
+                      size="sm"
+                      className="w-fit min-w-24"
+                    />
+                  </LabelledFilter>
                 ),
               },
             ]
@@ -490,6 +496,16 @@ function FilterBar({
   )
 }
 
+/** One filter of the bar: its label before its control. */
+function LabelledFilter({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-muted-foreground text-xs">{label}</span>
+      {children}
+    </div>
+  )
+}
+
 function FilterSelect({
   label,
   value,
@@ -500,12 +516,11 @@ function FilterSelect({
   disabled?: boolean
   label: string
   value: string
-  items: { value: string; label: ReactNode }[]
+  items: { value: string; label: string }[]
   onChange: (value: string) => void
 }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-muted-foreground text-xs">{label}</span>
+    <LabelledFilter label={label}>
       <Select
         value={value}
         onValueChange={(next) => next !== null && onChange(next)}
@@ -527,7 +542,7 @@ function FilterSelect({
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </LabelledFilter>
   )
 }
 

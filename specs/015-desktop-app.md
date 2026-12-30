@@ -375,7 +375,8 @@ Out: the daemon endpoints themselves (012).
     or default model; `auto` is an effort choice only.
     A form that offers a host list gives the picker a host column to the
     left of the agent column; the form passes the list only while a named host
-    is listed. Each row has the host's colour dot (rule 82) and name. A host
+    is listed. Each row has the host's colour dot (rule 82), and its name and
+    load in the format of rule 119. A host
     the app cannot reach is a disabled row with its reason. A host pick fills
     the agent and model columns with the models of that host and yields the
     host with an empty model and effort. The search finds models only within
@@ -1701,7 +1702,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     whatever its own status says, so a host with a socket path never reads as
     ready (`hostStatus`, which the Hosts screen and the host selects also
     use).
-    - Each host row shows its name, its pressure dot, one state line, the
+    - Each host row shows its name, its pressure dot and "Held" badge, one state line, the
       reason of a host the app cannot reach, the app's stream note, and the
       load line and held note of the "Host load" rules. The state line
       (`HostSyncState`, `ui/src/components/host-sync-state.tsx`) is one of:
@@ -2285,9 +2286,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     version before install and shows progress, failures, and relaunch guidance.
     The app checks this machine at startup and every 24 hours while open.
     It notifies the user when a release is available and requires a click to
-    install. Release selection and installation follow spec 016, rules 22–24.
+    install. When the picked host is no longer listed, the target is this
+    machine again, and the list shows it. Release selection and installation follow spec 016, rules 22–24.
     (`ui/src/components/release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`,
-    `::checks a named SSH host through the connected daemon`,
+    `::checks a named SSH host through the connected daemon, from a list with its load and that it is held`,
+    `::shows this machine as the target once the picked host is no longer listed`,
     `::checks again after 24 hours without requesting an installation`)
 
 
@@ -3495,14 +3498,27 @@ content blocks that are not text.
       `null` stats shows no meters and a muted "No data".
     - The Status cell of a held host also shows a red "Held" badge with the
       reason, for example "Held: memory 92 %".
-    - The header host picker shows each host's pressure dot, one dot in the
-      colour of the worst level, and a summary line under its name, for
-      example "CPU 40% · Mem 72% · Disk 120 GB free". The host list of the
-      New dialog (rule 146) shows the same dot and line. A host with no
-      stats shows neither. In the select, the line shows in the list and not
-      in the trigger.
-    - A held host stays selectable in each of them. Its row shows the note
-      "New work waits: <reason>".
+    - Every list of hosts in a dialog, a drawer or a popover shows a host in
+      one format. The first line has its name, its pressure dot, which is one
+      dot in the colour of the worst level, and a red "Held" badge while it
+      is held. The summary line is under it, for example
+      "CPU 40% · Mem 72% · Disk 120 GB free". A held host then shows the note
+      "New work waits: <reason>", and a host the app cannot reach shows
+      "Not reachable: <reason>". A host with no stats shows no dot and no
+      summary line.
+    - `HostOption` draws this format. `HostSelect` is the one select over
+      hosts: the New dialog (rule 146), "Move to host" (rule 129), the
+      daemon logs drawer (rule 71), the host filter of the models table and
+      the update target in Settings (rule 81a) use it. The host column of the
+      model picker (rule 14) draws `HostOption` too. The header host picker
+      shows the same marks and lines beside its state line (rule 55).
+    - No line of a host is cut. The list of a `HostSelect` is as wide as its
+      rows need, up to 22rem and the window, however narrow its trigger is.
+      A longer line wraps, and the summary wraps only between two facts. The
+      trigger is one line, with the colour dot and the name.
+    - A held host stays selectable in each of them. "Move to host" also keeps
+      each `ready` host selectable that only the app cannot reach, such as
+      one with a socket path.
     - A task card, and a board row's description, show the task's `reason`
       while the task has not ended, for example "Waiting: host over capacity
       (memory 92 %)": a task that waits on a held host says why. The reason
@@ -3517,6 +3533,16 @@ content blocks that are not text.
     `::draws one pressure dot of the worst level and the summary line of each host in the header picker`,
     `::keeps a held host selectable in the header picker, with the note that new work waits`,
     `ui/src/features/new/new-dialog-hosts.test.tsx::shows the load of each host in the list, and keeps a held host selectable`,
+    `ui/src/features/tasks/move-task.test.tsx::shows the load of each host and that one is held in the picker, and only the name once picked`,
+    `::offers a ready host the daemon reaches through a socket, and posts it`,
+    `ui/src/features/system/daemon-logs-drawer.test.tsx::shows the load of each host of the drawer's host select, and that one is held`,
+    `ui/src/features/forge/forge-hosts.test.tsx::shows the load of each host and that one is held in the model picker of Start %s`,
+    `ui/src/features/models/model-table.test.tsx::shows the load of each host of the host filter, and that one is held`,
+    `ui/src/components/release-updates.test.tsx::checks a named SSH host through the connected daemon, from a list with its load and that it is held`,
+    in Chromium and WebKit,
+    `ui/src/features/new/new-dialog.browser.test.tsx::shows the load and the hold of a host whole in the host list of a %s, at the narrowest window`,
+    `::shows the load and the hold of a host whole in the host column of the model picker`,
+    `ui/src/features/hosts/host-picker.browser.test.tsx::shows a long host name, its Held badge and its wait reason whole, at the narrowest board`,
     `ui/src/features/tasks/task-card.test.tsx::shows why a task waits on a held host, in the daemon's words`,
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
@@ -4482,7 +4508,7 @@ content blocks that are not text.
   `::says a failed read of a named host's hosts, and reads them again on Retry`.
 
 - Rule 81a: `release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`
-  `::checks a named SSH host through the connected daemon`, and
+  `::checks a named SSH host through the connected daemon, from a list with its load and that it is held`, and
   `::checks again after 24 hours without requesting an installation`.
 
 - Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;

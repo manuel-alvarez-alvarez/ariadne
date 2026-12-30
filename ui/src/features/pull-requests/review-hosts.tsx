@@ -10,7 +10,14 @@
 
 import { useQueries } from "@tanstack/react-query"
 
-import { type Host, type HostRow, type PullRequestDto, useHostLists, useHosts } from "@/api"
+import {
+  type Host,
+  type HostRow,
+  type HostView,
+  type PullRequestDto,
+  useHostLists,
+  useHosts,
+} from "@/api"
 import { forgeKey } from "@/features/forge/forge-hosts"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 
@@ -20,6 +27,8 @@ import { pullRequestByKeyQueryOptions, pullRequestKey } from "./queries"
 interface ReviewTarget {
   host: Host
   repository_id: string
+  /** The host's row, whose load the model picker shows. */
+  load?: HostView
 }
 
 export function useReviewTargets(pull: PullRequestDto, host: Host, enabled = true): ReviewTarget[] {
@@ -40,7 +49,11 @@ function useTargets(pull: PullRequestDto, host: Host, enabled: boolean) {
     .filter((row) =>
       row.host === host ? row.id === pull.repository_id : key !== null && forgeKey(row) === key,
     )
-    .map((row) => ({ host: row.host, repository_id: row.id }))
+    .map((row) => ({
+      host: row.host,
+      repository_id: row.id,
+      load: hosts.find((each) => each.name === row.host),
+    }))
   // The row's own host first, whatever order the lists answered in.
   const ordered = [
     ...matches.filter((target) => target.host === host),
