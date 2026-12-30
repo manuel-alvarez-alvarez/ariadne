@@ -55,7 +55,7 @@ impl TranscriptHomes {
 }
 
 /// One launch's reading of its session's transcript.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LaunchTranscript {
     homes: TranscriptHomes,
     internal_session_id: String,
@@ -66,7 +66,7 @@ pub(crate) struct LaunchTranscript {
     found: Option<Found>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Found {
     Codex(CodexRollout),
     Claude(ClaudeTranscript),
@@ -105,6 +105,20 @@ impl LaunchTranscript {
         }
     }
 
+    /// What each model had spent when this launch had spent `past` in all: the
+    /// first point of the transcript that holds that much. `None` where there is
+    /// no such point. The reading itself does not move.
+    pub(crate) fn usage_at(&self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let mut reading = self.clone();
+        if reading.found.is_none() {
+            reading.find();
+        }
+        match reading.found.as_mut()? {
+            Found::Codex(rollout) => rollout.read_to(past),
+            Found::Claude(transcript) => transcript.read_to(past),
+        }
+    }
+
     /// Look the file up; one found on a resume is read to its end as the
     /// baseline. A file that first appears later is new to this launch.
     fn find(&mut self) {
@@ -135,6 +149,14 @@ impl LaunchTranscript {
             }
         }
     }
+}
+
+/// Whether `usage` holds at least the tokens of `past`, whose cache writes
+/// nobody counted.
+pub(crate) fn holds(usage: &TokenUsage, past: &TokenUsage) -> bool {
+    usage.input_tokens >= past.input_tokens
+        && usage.cached_input_tokens >= past.cached_input_tokens
+        && usage.output_tokens >= past.output_tokens
 }
 
 /// Claude Code's project directory for `cwd`: the real path, with every
@@ -177,7 +199,7 @@ fn codex_rollout(dir: &Path, id: &str) -> Option<PathBuf> {
 /// A file read a line at a time as it grows: each read hands back the whole
 /// lines written since the last, and keeps a line still being written for
 /// the next.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Tail {
     path: PathBuf,
     offset: u64,
@@ -224,6 +246,10 @@ impl Tail {
 /// read on 2026-12-30, 337 of the 340 totals that started again were that, and
 /// 2 of them were above the total before.
 ///
+/// Codex also writes a total again where nothing was spent. A total equal to
+/// the last one is of a new request only where a turn began since and the model
+/// answered in it: none of the 10 repeats of a first request's total was.
+///
 /// `input_tokens` already holds `cached_input_tokens`, and `output_tokens`
 /// already holds `reasoning_output_tokens`, so neither pair is added. Nor is
 /// `cache_write_input_tokens`: in 14156 `token_count` lines of Codex 0.13x
@@ -231,7 +257,7 @@ impl Tail {
 /// output_tokens` and `cache_write_input_tokens` always 0. A cache write is
 /// part of the prompt, so it stays inside `input_tokens`, and
 /// `cached_input_tokens` counts cache reads only.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct CodexRollout {
     tail: Tail,
     /// What each model has spent.
@@ -242,6 +268,13 @@ struct CodexRollout {
     model: String,
     /// The last total written, an earlier launch's included.
     current: Option<TokenUsage>,
+    /// Whether a turn began since that total was written.
+    #[serde(default)]
+    began: bool,
+    /// Whether the model answered in that turn: the next total is of a new
+    /// request, also where it is equal to the last one.
+    #[serde(default)]
+    answered: bool,
 }
 
 impl CodexRollout {
@@ -251,6 +284,8 @@ impl CodexRollout {
             models: BTreeMap::new(),
             model: String::new(),
             current: None,
+            began: false,
+            answered: false,
         }
     }
 
@@ -263,50 +298,83 @@ impl CodexRollout {
 
     fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         for line in self.tail.new_lines() {
-            let Some(payload) = line.get("payload") else {
-                continue;
-            };
-            if line.get("type").and_then(Value::as_str) == Some("turn_context")
-                && let Some(model) = payload.get("model").and_then(Value::as_str)
-            {
-                self.model = model.to_string();
-                continue;
-            }
-            if payload.get("type").and_then(Value::as_str) != Some("token_count") {
-                continue;
-            }
-            let Some(total) = payload
-                .pointer("/info/total_token_usage")
-                .map(codex_token_usage)
-            else {
-                continue;
-            };
-            let request = payload
-                .pointer("/info/last_token_usage")
-                .map(codex_token_usage);
-            let last = self
-                .current
-                .filter(|last| {
-                    total == *last
-                        || request != Some(total)
-                            && total.input_tokens >= last.input_tokens
-                            && total.output_tokens >= last.output_tokens
-                })
-                .unwrap_or_default();
-            *self.models.entry(self.model.clone()).or_default() += TokenUsage {
-                input_tokens: total.input_tokens - last.input_tokens,
-                cached_input_tokens: total
-                    .cached_input_tokens
-                    .saturating_sub(last.cached_input_tokens),
-                cache_write_input_tokens: total
-                    .cache_write_input_tokens
-                    .saturating_sub(last.cache_write_input_tokens),
-                output_tokens: total.output_tokens - last.output_tokens,
-                ..TokenUsage::default()
-            };
-            self.current = Some(total);
+            self.take(&line);
         }
         self.models.clone()
+    }
+
+    /// Read until this launch has spent `past`.
+    fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let lines = self.tail.new_lines();
+        lines.iter().find(|line| {
+            self.take(line);
+            holds(&self.models.values().sum(), past)
+        })?;
+        Some(self.models.clone())
+    }
+
+    fn take(&mut self, line: &Value) {
+        let Some(payload) = line.get("payload") else {
+            return;
+        };
+        let text = |value: &Value, key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kind = text(payload, "type");
+        match (text(line, "type").as_str(), kind.as_str()) {
+            ("turn_context", _) => {
+                if let Some(model) = payload.get("model").and_then(Value::as_str) {
+                    self.model = model.to_string();
+                }
+                (self.began, self.answered) = (true, false);
+            }
+            ("event_msg", "task_started") => (self.began, self.answered) = (true, false),
+            ("response_item", "message") => {
+                self.answered |= self.began && text(payload, "role") == "assistant";
+            }
+            ("response_item", kind) => {
+                self.answered |= self.began && (kind == "reasoning" || kind.ends_with("_call"));
+            }
+            (_, "token_count") => self.take_total(payload),
+            _ => {}
+        }
+    }
+
+    fn take_total(&mut self, payload: &Value) {
+        let usage = |path: &str| payload.pointer(path).map(codex_token_usage);
+        let Some(total) = usage("/info/total_token_usage") else {
+            return;
+        };
+        let request_alone = usage("/info/last_token_usage") == Some(total);
+        let last = self
+            .current
+            .filter(|last| {
+                if total == *last {
+                    !(request_alone && self.answered)
+                } else {
+                    !request_alone
+                        && total.input_tokens >= last.input_tokens
+                        && total.output_tokens >= last.output_tokens
+                }
+            })
+            .unwrap_or_default();
+        *self.models.entry(self.model.clone()).or_default() += TokenUsage {
+            input_tokens: total.input_tokens - last.input_tokens,
+            cached_input_tokens: total
+                .cached_input_tokens
+                .saturating_sub(last.cached_input_tokens),
+            cache_write_input_tokens: total
+                .cache_write_input_tokens
+                .saturating_sub(last.cache_write_input_tokens),
+            output_tokens: total.output_tokens - last.output_tokens,
+            ..TokenUsage::default()
+        };
+        self.current = Some(total);
+        (self.began, self.answered) = (false, false);
     }
 }
 
@@ -326,7 +394,7 @@ fn codex_token_usage(usage: &Value) -> TokenUsage {
 /// written over as many lines as it has content blocks, each with the same
 /// usage, so requests are counted once each by `message.id`
 /// ([`claude_request_usage`]).
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct ClaudeTranscript {
     main: Tail,
     subagents_dir: PathBuf,
@@ -355,6 +423,29 @@ impl ClaudeTranscript {
     }
 
     fn read(&mut self) -> BTreeMap<String, TokenUsage> {
+        for line in self.new_lines() {
+            self.take(&line);
+        }
+        self.models()
+    }
+
+    /// Read until this launch has spent `past`. The files take turns by the time
+    /// each line was written, as they did while the launch ran.
+    fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
+        let mut lines = self.new_lines();
+        lines.sort_by_cached_key(|line| {
+            line.get("timestamp")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        });
+        lines
+            .iter()
+            .find(|line| self.take(line) && holds(&self.models().values().sum(), past))?;
+        Some(self.models())
+    }
+
+    fn new_lines(&mut self) -> Vec<Value> {
         if let Ok(entries) = std::fs::read_dir(&self.subagents_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -367,32 +458,35 @@ impl ClaudeTranscript {
                 }
             }
         }
-        let lines: Vec<Value> = std::iter::once(&mut self.main)
+        std::iter::once(&mut self.main)
             .chain(self.subagents.iter_mut())
             .flat_map(Tail::new_lines)
-            .collect();
-        for line in lines {
-            if line.get("type").and_then(Value::as_str) != Some("assistant") {
-                continue;
-            }
-            let (Some(id), Some(usage)) = (
-                line.pointer("/message/id").and_then(Value::as_str),
-                line.pointer("/message/usage"),
-            ) else {
-                continue;
-            };
-            if self.baseline.contains(id) {
-                continue;
-            }
-            let model = line
-                .pointer("/message/model")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            self.requests.insert(
-                id.to_string(),
-                (model.to_string(), claude_request_usage(usage)),
-            );
+            .collect()
+    }
+
+    /// Answers whether the line changed what the launch spent.
+    fn take(&mut self, line: &Value) -> bool {
+        if line.get("type").and_then(Value::as_str) != Some("assistant") {
+            return false;
         }
+        let (Some(id), Some(usage)) = (
+            line.pointer("/message/id").and_then(Value::as_str),
+            line.pointer("/message/usage"),
+        ) else {
+            return false;
+        };
+        if self.baseline.contains(id) {
+            return false;
+        }
+        let model = line
+            .pointer("/message/model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let request = (model.to_string(), claude_request_usage(usage));
+        self.requests.insert(id.to_string(), request.clone()) != Some(request)
+    }
+
+    fn models(&self) -> BTreeMap<String, TokenUsage> {
         let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
         for (model, usage) in self.requests.values() {
             *models.entry(model.clone()).or_default() += *usage;
@@ -558,6 +652,120 @@ mod tests {
                 output_tokens: 50,
                 ..TokenUsage::default()
             })
+        );
+    }
+
+    fn turn(model: &str) -> [String; 2] {
+        [
+            json!({"type": "turn_context", "payload": {"model": model}}).to_string(),
+            json!({"type": "response_item", "payload": {"type": "message", "role": "assistant"}})
+                .to_string(),
+        ]
+    }
+
+    /// The first request of the resumed launch spends what the first request
+    /// of the launch before did, to the token.
+    #[test]
+    fn a_resumed_codex_total_equal_to_the_last_one_is_a_new_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = token_count_after([300, 200, 30], [300, 200, 30]);
+        append(&rollout(dir.path()), &turn("gpt-one"));
+        append(&rollout(dir.path()), std::slice::from_ref(&first));
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        // Codex can write the last total again when a turn begins.
+        append(
+            &rollout(dir.path()),
+            &[turn("gpt-two")[0].clone(), first.clone()],
+        );
+        assert_eq!(spent(&mut transcript), Some(TokenUsage::default()));
+
+        append(&rollout(dir.path()), &turn("gpt-two"));
+        // The same total twice is one request.
+        append(&rollout(dir.path()), &[first.clone(), first]);
+        assert_eq!(
+            transcript.usage().unwrap()["gpt-two"],
+            TokenUsage {
+                input_tokens: 300,
+                cached_input_tokens: 200,
+                output_tokens: 30,
+                ..TokenUsage::default()
+            }
+        );
+    }
+
+    /// A daemon from before the costs read 300 tokens of this rollout. All of
+    /// them are of the first model, whatever was written since.
+    #[test]
+    fn the_past_usage_of_a_codex_launch_is_what_its_total_was_spent_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = rollout(dir.path());
+        append(&path, &turn("gpt-one"));
+        append(&path, &[token_count(100, 0, 1), token_count(300, 0, 3)]);
+        append(&path, &turn("gpt-two"));
+        append(&path, &[token_count(301, 0, 3)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let past = |input| TokenUsage {
+            input_tokens: input,
+            output_tokens: 3,
+            ..TokenUsage::default()
+        };
+        assert_eq!(
+            transcript.usage_at(&past(300)),
+            Some([("gpt-one".to_string(), past(300))].into())
+        );
+        assert_eq!(transcript.usage_at(&past(302)), None, "it never got there");
+        assert_eq!(
+            spent(&mut transcript),
+            Some(past(301)),
+            "the reading is as it was"
+        );
+    }
+
+    /// The subagent's first request came between the two of the main file. The
+    /// past usage holds its cache writes, which the past counters do not name.
+    #[test]
+    fn the_past_usage_of_a_claude_launch_follows_the_times_of_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        let line = |time: &str, id: &str, model: &str, usage: [u64; 2]| {
+            json!({"type": "assistant", "timestamp": time, "message": {
+                "id": id, "model": model, "usage": {
+                    "input_tokens": usage[0], "cache_creation_input_tokens": usage[1]}}})
+            .to_string()
+        };
+        append(
+            &project.join("abc.jsonl"),
+            &[
+                line("2026-12-30T10:00:00.000Z", "msg_1", "opus", [1, 99]),
+                line("2026-12-30T10:00:02.000Z", "msg_3", "opus", [1, 0]),
+            ],
+        );
+        append(
+            &project.join("abc/subagents/agent-a.jsonl"),
+            &[
+                line("2026-12-30T10:00:01.000Z", "msg_2", "haiku", [10, 40]),
+                line("2026-12-30T10:00:03.000Z", "msg_4", "haiku", [7, 0]),
+            ],
+        );
+        let transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let past = TokenUsage {
+            input_tokens: 150,
+            ..TokenUsage::default()
+        };
+        let of = |input_tokens, cache_write_input_tokens| TokenUsage {
+            input_tokens,
+            cache_write_input_tokens,
+            ..TokenUsage::default()
+        };
+        assert_eq!(
+            transcript.usage_at(&past),
+            Some(
+                [
+                    ("opus".to_string(), of(100, 99)),
+                    ("haiku".to_string(), of(50, 40))
+                ]
+                .into()
+            )
         );
     }
 

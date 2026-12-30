@@ -190,8 +190,8 @@ it leaves nothing to delete.
    rollout or a Claude Code transcript (012 rule 16). While a turn runs, the
    runtime reads the transcript again every `Timeouts::transcript_poll` and
    writes the totals to the store, so a long turn's figure moves. Where no
-   transcript is found by the end of a turn, the launch uses the prompt
-   responses instead: quota totals before standard usage, read as what that
+   transcript is found by the end of a turn, or it holds nothing of the launch
+   while the responses do, the launch uses the prompt responses instead: quota totals before standard usage, read as what that
    turn spent and added to the launch's earlier turns. A launch never
    reports both. The report also has the tokens and the price of each model,
    and the last cost that the agent reported in the turn (012 rule 14).

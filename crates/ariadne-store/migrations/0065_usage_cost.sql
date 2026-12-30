@@ -12,10 +12,16 @@ ALTER TABLE session_usage ADD COLUMN cost_estimated INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session_usage ADD COLUMN reported_usd REAL;
 ALTER TABLE session_usage ADD COLUMN reported_tokens INTEGER;
 ALTER TABLE session_usage ADD COLUMN unreported_usd REAL NOT NULL DEFAULT 0;
--- The part of the reported total that earlier launches spent: NULL until this
--- launch reports, and settled once a turn ended with its usage read.
+-- The part of the reported total that earlier launches spent, and NULL until
+-- this launch reports. The columns after it say whether the total holds them:
+-- a total this launch reported, and how far its tokens and its cost were above
+-- what was read of the launch, both NULL where nothing was. They settle once a
+-- turn ended with its usage read.
 ALTER TABLE session_usage ADD COLUMN cost_base_usd REAL;
-ALTER TABLE session_usage ADD COLUMN cost_base_settled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE session_usage ADD COLUMN judged_usd REAL;
+ALTER TABLE session_usage ADD COLUMN judged_excess_tokens INTEGER;
+ALTER TABLE session_usage ADD COLUMN judged_excess_usd REAL;
+ALTER TABLE session_usage ADD COLUMN judged_settled INTEGER NOT NULL DEFAULT 0;
 
 -- The tokens of a transcript that already have their price, by model: a write
 -- prices only what each model gained since. An empty model is the session's.

@@ -59,7 +59,7 @@ use crate::prices::Prices;
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
 use crate::trajectory::brief_of;
-use crate::transcript::{LaunchTranscript, TranscriptHomes};
+use crate::transcript::{LaunchTranscript, TranscriptHomes, holds};
 
 /// Live console events buffered per subscriber before it is told to resync.
 const CONSOLE_CAPACITY: usize = 1024;
@@ -3169,6 +3169,7 @@ impl AcpRuntime {
                                 && let Some(usage) = usage_for_prompt_response(&response["result"])
                             {
                                 rpc.launch_usage += usage;
+                                rpc.launch_totals.push(rpc.launch_usage);
                             }
                         }
                     }
@@ -3959,6 +3960,9 @@ struct Rpc {
     /// reports one turn (ACP), and the `stop` carries their running sum.
     /// Reported only where the launch has no transcript.
     launch_usage: TokenUsage,
+    /// That sum after each turn that ended before this daemon took the launch
+    /// over.
+    launch_totals: Vec<TokenUsage>,
     /// Set once the agent is being killed: no queued prompt starts after it.
     closing: Arc<AtomicBool>,
     /// Told each time a turn's `stop` has been recorded.
@@ -4012,6 +4016,38 @@ struct Rpc {
 }
 
 impl Rpc {
+    /// Tell apart, by model and kind of token, the usage this launch wrote
+    /// before there were costs, so the next write prices only what comes after
+    /// it (012, rule 15). Its totals name the point of the transcript, or the
+    /// prompt response, that they were read at.
+    async fn split_past_usage(&self, transcript: LaunchTranscript) -> Result<LaunchTranscript> {
+        let (store, session, launch) = (
+            &self.sink.runtime.inner.store,
+            &self.sink.session_id,
+            &self.sink.launch_id,
+        );
+        let Some(past) = store.past_usage(session, launch).await? else {
+            return Ok(transcript);
+        };
+        let (transcript, models) = tokio::task::spawn_blocking(move || {
+            let models = transcript.usage_at(&past);
+            (transcript, models)
+        })
+        .await
+        .context("reading the past usage of the launch")?;
+        let models = models.or_else(|| {
+            let total = self
+                .launch_totals
+                .iter()
+                .find(|total| holds(total, &past))?;
+            Some(BTreeMap::from([(String::new(), *total)]))
+        });
+        if let Some(models) = models {
+            store.split_past_usage(session, launch, &models).await?;
+        }
+        Ok(transcript)
+    }
+
     fn new(
         connection: ConnectionTo<Agent>,
         outbound: Outbound,
@@ -4029,6 +4065,7 @@ impl Rpc {
             sink,
             turn,
             launch_usage: TokenUsage::default(),
+            launch_totals: Vec::new(),
             closing,
             turn_ended,
             questions: Questions::default(),
@@ -5545,6 +5582,7 @@ async fn run_protocol(
         })
         .await
         .context("reading relay transcript baseline")??;
+        let transcript = rpc.split_past_usage(transcript).await?;
         rpc.sink.spend.read(transcript);
     } else if let Ok(transcript) = tokio::task::spawn_blocking(move || {
         LaunchTranscript::open(homes, &internal, &cwd_owned, resumed)
@@ -6941,15 +6979,23 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         "stop_reason": response.get("stopReason"),
     });
     // The transcript's figure where there is one, else the prompt
-    // responses': both report under this launch, so only one of them may.
-    let from_transcript = rpc.sink.spend.usage().await;
-    if from_transcript.is_none() {
-        *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
-    }
+    // responses': both report under this launch, so only one of them may. A
+    // resumed conversation's transcript that holds nothing of this launch,
+    // while the response does, is not the one the agent writes now.
+    let spent = |usage: &TokenUsage| usage.input_tokens + usage.output_tokens > 0;
     let from_response = usage_for_prompt_response(&response).map(|usage| {
         rpc.launch_usage += usage;
         BTreeMap::from([(String::new(), rpc.launch_usage)])
     });
+    let from_transcript = rpc
+        .sink
+        .spend
+        .usage()
+        .await
+        .filter(|models| models.values().any(spent) || !spent(&rpc.launch_usage));
+    if from_transcript.is_none() {
+        *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
+    }
     let models = from_transcript.or(from_response);
     let reported = rpc
         .sink

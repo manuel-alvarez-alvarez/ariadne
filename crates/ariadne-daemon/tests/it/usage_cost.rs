@@ -15,6 +15,7 @@ use ariadne_api::tasks::TaskDto;
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_client::Client;
 use ariadne_core::{SessionStatus, TaskStatus};
+use ariadne_daemon::acp::AcpRuntime;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{AgentSession, NewSession, Store};
 use serde_json::{Value, json};
@@ -23,7 +24,7 @@ use crate::common::acp::{
     StubAcpAgent, discovery_accepted, registry_home_as, script, stub_acp_agent,
 };
 use crate::common::daemon::Daemon;
-use crate::common::{Cast, Harness, TIMEOUT, eventually, eventually_some, harness};
+use crate::common::{Cast, Harness, RelayCleanup, TIMEOUT, eventually, eventually_some, harness};
 use crate::prices::fetched;
 
 /// A model that costs `unit` dollars for each fresh token, and a hundredth, a
@@ -57,7 +58,12 @@ struct World {
 }
 
 impl World {
-    async fn new(agent_id: &str, model: &str, mut scripted: Value) -> Self {
+    async fn new(agent_id: &str, model: &str, scripted: Value) -> Self {
+        Self::placed("none", agent_id, model, scripted).await
+    }
+
+    /// The same, with the agents' relays in panes of `place`.
+    async fn placed(place: &str, agent_id: &str, model: &str, mut scripted: Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
         scripted["agent_info"] = json!({"name": agent_id, "version": "1.0"});
         scripted["config_options"] = json!([{"id": "model", "name": "Model",
@@ -66,6 +72,7 @@ impl World {
         let stub = stub_acp_agent(dir.path(), scripted.clone());
         let h = harness()
             .home(registry_home_as(&stub, agent_id))
+            .session_place(place)
             .discover_agents()
             .timeouts(Timeouts {
                 transcript_poll: Duration::from_millis(20),
@@ -109,6 +116,36 @@ impl World {
         self.stub.reprogram(script);
         let resumed = self.started().await;
         assert_eq!(resumed.id, session.id, "the launch resumed the session");
+    }
+
+    /// Upgrade the daemon under a session whose relay lives on: leave its usage
+    /// as a release without costs wrote it, and let a new daemon give it its
+    /// one cost and take the relay over. `meanwhile` runs with no daemon there.
+    async fn upgraded(&self, session: &AgentSession, meanwhile: impl FnOnce()) -> AcpRuntime {
+        self.h.launcher.acp.detach_relays().await;
+        for statement in [
+            "DELETE FROM session_usage_models",
+            "UPDATE session_usage SET cache_write_input_tokens = 0, cost_usd = NULL",
+            "INSERT INTO usage_cost_backfill SELECT session_id, source FROM session_usage",
+        ] {
+            sqlx::query(statement).execute(&self.h.db).await.unwrap();
+        }
+        meanwhile();
+        let prices = self.h.state.prices.clone();
+        prices.backfill(&self.h.store).await;
+        let runtime = AcpRuntime::with_transcripts(
+            self.h.store.clone(),
+            self.h.timeouts,
+            self.h.transcript_homes(),
+        )
+        .with_prices(prices)
+        .with_places(
+            self.h.launcher.cfg.root.clone(),
+            env!("CARGO_BIN_EXE_ariadned").into(),
+            Some("none".into()),
+        );
+        assert_eq!(runtime.reconnect_relays().await.unwrap(), 1, "{session:?}");
+        runtime
     }
 
     fn prompt(&self, session: &AgentSession) {
@@ -397,12 +434,77 @@ async fn a_restarted_total_reported_before_its_usage_adds_to_the_launch_before()
     w.resumed(&session, turn).await;
     reached(&release).await;
     eventually(TIMEOUT, "the report to be stored", || async {
-        close_to(w.usage(&session).await.cost_usd, 5.0)
+        close_to(w.usage(&session).await.cost_usd, 8.0)
     })
     .await;
     std::fs::write(&release, "go").unwrap();
     w.turns_ended(&session, 2).await;
     assert_cost(&w.usage(&session).await, 8.0);
+}
+
+/// The resumed launch reports 5 dollars and is killed before its turn ends.
+/// Nothing says that they hold the 3 of the launch before.
+#[tokio::test]
+async fn a_total_of_an_interrupted_turn_with_no_usage_adds_to_the_launch_before() {
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([{"updates": [cost_update(3.0, 300)],
+        "usage": {"inputTokens": 300, "outputTokens": 0}}]);
+    let w = World::new("claude-acp", "opus", scripted).await;
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    w.resumed(&session, held(&release, json!([cost_update(5.0, 500)])))
+        .await;
+    reached(&release).await;
+    eventually(TIMEOUT, "the report to be stored", || async {
+        close_to(w.usage(&session).await.cost_usd, 8.0)
+    })
+    .await;
+    w.h.launcher.kill_session(&session.id).await.unwrap();
+
+    let usage = w.usage(&session).await;
+    assert_cost(&usage, 8.0);
+    let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
+    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+    assert_eq!((task.usage.total, goal.usage.total), (usage, usage));
+}
+
+/// The transcript of the conversation is there, and holds nothing of the
+/// resumed launch. The response of the prompt then counts, and says what the
+/// reported total holds.
+#[tokio::test]
+async fn a_resumed_launch_with_nothing_in_its_transcript_counts_its_prompt_responses() {
+    // The total started again, or carries the 3 dollars on.
+    for (tokens, cost) in [(500, 8.0), (200, 5.0)] {
+        let mut scripted = script();
+        scripted["stored_sessions"] = json!(["stub-session"]);
+        let gate = tempfile::tempdir().unwrap();
+        let (first, second) = (gate.path().join("first"), gate.path().join("second"));
+        scripted["prompts"] = json!([held(&first, json!([cost_update(3.0, 300)]))]);
+        let w = World::new("claude-acp", "opus", scripted).await;
+        let session = w.started().await;
+        reached(&first).await;
+        append(
+            &w.claude_project(&session).await.join("stub-session.jsonl"),
+            &[request("msg_1", "claude-opus-9", [300, 0, 0, 0])],
+        );
+        std::fs::write(&first, "go").unwrap();
+        w.turns_ended(&session, 1).await;
+        assert_cost(&w.usage(&session).await, 3.0);
+
+        let mut turn = held(&second, json!([cost_update(5.0, 500)]));
+        turn["usage"] = json!({"inputTokens": tokens, "outputTokens": 0});
+        w.resumed(&session, turn).await;
+        reached(&second).await;
+        std::fs::write(&second, "go").unwrap();
+        w.turns_ended(&session, 2).await;
+        let usage = w.usage(&session).await;
+        assert_eq!(usage.input_tokens, 300 + tokens);
+        assert_cost(&usage, cost);
+    }
 }
 
 /// The two prompt responses that `agy acp` 1.6.5 gave to two short prompts of
@@ -544,6 +646,78 @@ async fn the_first_start_settles_all_past_usage_when_an_agent_does_not_answer() 
     discovery_accepted(&w.h, &w.stub, "claude-acp").await;
     w.h.state.prices.backfill(&w.h.store).await;
     assert_eq!(cost(&alias).await, None);
+}
+
+/// 100 tokens of the main model, 99 of them cache writes, are the past usage of
+/// a launch that lives on. The one token of the subagent's model, which costs a
+/// thousand times more, is all that gets a price after the upgrade.
+#[tokio::test]
+async fn a_launch_that_outlives_the_upgrade_pays_for_its_new_requests_alone() {
+    let mut scripted = script();
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    scripted["relay_parent"] = json!(true);
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([held(&release, json!([]))]);
+    let w = World::placed("tmux", "claude-acp", "opus", scripted).await;
+    let _cleanup = RelayCleanup(w.h.launcher.cfg.root.clone());
+    let session = w.started().await;
+    reached(&release).await;
+    let project = w.claude_project(&session).await;
+    append(
+        &project.join("stub-session.jsonl"),
+        &[request("msg_1", "claude-opus-9", [1, 0, 99, 0])],
+    );
+    eventually(TIMEOUT, "the usage before the upgrade", || async {
+        w.usage(&session).await.input_tokens == 100
+    })
+    .await;
+
+    let runtime = w
+        .upgraded(&session, || {
+            append(
+                &project.join("stub-session/subagents/agent-a1.jsonl"),
+                &[request("msg_2", "claude-haiku-9", [1, 0, 0, 0])],
+            );
+            std::fs::write(&release, "go").unwrap();
+        })
+        .await;
+    w.turns_ended(&session, 1).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(
+        (usage.input_tokens, usage.cache_write_input_tokens),
+        (101, 99)
+    );
+    // The estimate has the 100 tokens as fresh ones of the session's model.
+    assert!(close_to(usage.cost_usd, 100.0 + 1000.0), "{usage:?}");
+    assert!(usage.cost_estimated);
+    runtime.kill_and_wait(&session.id).await;
+}
+
+/// The same for an agent with no transcript: the responses that the relay kept
+/// say what the past usage was.
+#[tokio::test]
+async fn an_antigravity_launch_that_outlives_the_upgrade_pays_for_its_new_turn_alone() {
+    let mut scripted = script();
+    scripted["relay_parent"] = json!(true);
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["prompts"] = json!([
+        {"updates": [], "usage": {"inputTokens": 10, "outputTokens": 0, "cachedWriteTokens": 5}},
+        {"updates": [], "usage": {"inputTokens": 3, "outputTokens": 0}},
+    ]);
+    let w = World::placed("tmux", "antigravity-acp", "gemini-4-neon", scripted).await;
+    let _cleanup = RelayCleanup(w.h.launcher.cfg.root.clone());
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+
+    let runtime = w.upgraded(&session, || {}).await;
+    runtime.send_prompt(&session.id, "Go on.".into()).unwrap();
+    w.turns_ended(&session, 2).await;
+    let usage = w.usage(&session).await;
+    assert_eq!(usage.input_tokens, 18);
+    assert!(close_to(usage.cost_usd, 15.0 + 3.0), "{usage:?}");
+    assert!(usage.cost_estimated);
+    runtime.kill_and_wait(&session.id).await;
 }
 
 /// The binary itself, on a home that a release without costs left behind.

@@ -240,23 +240,62 @@ async fn a_total_that_carries_on_holds_a_launch_that_reported_nothing() {
     assert_eq!(w.cost().await, Some(6.0));
 }
 
-/// A report can come before any usage of its launch. It is then taken to carry
-/// on, until the usage says that it started again.
+/// A report can come before any usage of its launch, and the launch can end
+/// there. Nothing then says that the total holds the launch before, so none of
+/// it is taken off. The usage says so when it arrives.
 #[tokio::test]
-async fn a_total_reported_before_its_usage_is_judged_when_the_usage_arrives() {
+async fn a_total_reported_before_its_usage_keeps_its_amount_until_the_usage_tells() {
     let models = |millions| vec![spent("m", millions, flat(1.0))];
-    for usage in [
-        reported(models(5), 5.0, Some(5)),
-        // The counters alone are the tokens that the report is for.
-        computed(models(5)),
+    for (usage, total) in [
+        // All of the 5M are the launch's own: the total started again.
+        (reported(models(5), 5.0, Some(5)), 8.0),
+        (computed(models(5)), 8.0),
+        // 2M are, so the total holds the 3M of the first launch.
+        (reported(models(2), 5.0, Some(5)), 5.0),
+        (computed(models(2)), 5.0),
     ] {
         let w = World::new().await;
         w.write("first", reported(models(3), 3.0, Some(3))).await;
-        w.write("second", reported(Vec::new(), 5.0, Some(5))).await;
-        assert_eq!(w.cost().await, Some(5.0));
-        assert_eq!(w.write("second", usage.clone()).await, Some(3.0));
-        assert_eq!(w.cost().await, Some(8.0), "{usage:?}");
+        let added = w.write("second", reported(Vec::new(), 5.0, Some(5))).await;
+        assert_eq!((added, w.cost().await), (Some(5.0), Some(8.0)));
+        w.write("second", usage.clone()).await;
+        assert_eq!(w.cost().await, Some(total), "{usage:?}");
     }
+}
+
+/// The turn that a relaunch cancelled reports what it spent only after the
+/// relaunch, and the relaunch can report first.
+#[tokio::test]
+async fn the_late_usage_of_an_earlier_launch_counts_once() {
+    let models = |millions| vec![spent("m", millions, flat(1.0))];
+    for late in [
+        reported(models(3), 3.0, Some(3)),
+        // It was cut before it could report.
+        computed(models(3)),
+    ] {
+        let w = World::new().await;
+        let stop = w.event().await;
+        w.store
+            .upsert_session_usage_of_event(
+                &w.session.id,
+                "second",
+                reported(models(2), 5.0, Some(5)),
+                &stop,
+            )
+            .await
+            .unwrap();
+        assert_eq!(w.cost().await, Some(5.0));
+        assert_eq!(w.write("first", late.clone()).await, None, "{late:?}");
+        assert_eq!(w.cost().await, Some(5.0), "{late:?}");
+        w.write("second", reported(models(3), 6.0, Some(6))).await;
+        assert_eq!(w.cost().await, Some(6.0), "{late:?}");
+    }
+    // A total that started again holds none of it.
+    let w = World::new().await;
+    w.write("second", reported(models(5), 5.0, Some(5))).await;
+    let late = reported(models(3), 3.0, Some(3));
+    assert_eq!(w.write("first", late).await, Some(3.0));
+    assert_eq!(w.cost().await, Some(8.0));
 }
 
 /// A turn that ended with a report and its usage settles what the earlier
@@ -379,6 +418,18 @@ fn models(claude: Option<Price>) -> Vec<(String, Option<Price>)> {
     ]
 }
 
+/// What the launch `l1` of `session` spent before the costs, by model.
+async fn split(store: &Store, session: &str, past: Vec<ModelUsage>) {
+    let models = past
+        .into_iter()
+        .map(|part| (part.model, part.tokens))
+        .collect();
+    store
+        .split_past_usage(session, "l1", &models)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn an_upgrade_gives_past_usage_one_estimated_cost_and_changes_no_counter() {
     let dir = tempfile::tempdir().unwrap();
@@ -423,6 +474,7 @@ async fn a_launch_that_outlives_the_upgrade_keeps_its_estimate_and_prices_the_re
         .await
         .unwrap();
     store.backfill_costs(&models(past())).await.unwrap();
+    split(&store, "codex", vec![spent("gpt", 2, None)]).await;
     let write = async |report: UsageReport| {
         store
             .upsert_session_usage("codex", "l1", report)
@@ -471,45 +523,79 @@ async fn a_first_write_with_no_price_keeps_the_estimate_of_past_usage() {
     assert_eq!((usage.cost_usd, usage.cost_estimated), (Some(2.0), true));
 }
 
-/// Past usage has neither its models nor its cache writes. Each model has its
-/// share of it, and what the prompt gained since is a cache write first.
+/// The first write after the upgrade adds one token of another model, or of
+/// another kind. It prices that token alone, at its own price.
 #[tokio::test]
-async fn what_a_launch_spends_after_the_upgrade_is_told_apart_by_model_and_kind() {
+async fn the_first_write_after_the_upgrade_prices_only_the_new_tokens() {
+    let of = |model: &str, input, cache_write, price| ModelUsage {
+        model: model.into(),
+        tokens: TokenUsage {
+            input_tokens: input,
+            cache_write_input_tokens: cache_write,
+            ..TokenUsage::default()
+        },
+        price,
+    };
+    let million = 1_000_000;
+    for (past_models, now) in [
+        (
+            vec![of("a", 2 * million, 0, None)],
+            vec![of("a", 2 * million, 0, flat(1e6)), of("b", 1, 0, flat(1e3))],
+        ),
+        (
+            vec![of("a", 2 * million, 2 * million, None)],
+            vec![of(
+                "a",
+                2 * million + 1,
+                2 * million,
+                Some(Price {
+                    input: 1e3,
+                    cache_read: 1e6,
+                    cache_write: 1e6,
+                    output: 1e6,
+                }),
+            )],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(before_the_costs(dir.path()).await)
+            .await
+            .unwrap();
+        store.backfill_costs(&models(past())).await.unwrap();
+        let held = store.past_usage("codex", "l1").await.unwrap().unwrap();
+        assert_eq!(held.input_tokens, 2 * million);
+        split(&store, "codex", past_models).await;
+        assert_eq!(store.past_usage("codex", "l1").await.unwrap(), None);
+        store
+            .upsert_session_usage("codex", "l1", computed(now))
+            .await
+            .unwrap();
+        let cost = store.session_usage("codex").await.unwrap().cost_usd;
+        assert!((cost.unwrap() - 2.001).abs() < 1e-9, "{cost:?}");
+    }
+}
+
+/// Where nobody could tell the past usage apart, the first write is the point
+/// that the prices start from: no old token gets a second price.
+#[tokio::test]
+async fn past_usage_that_cannot_be_told_apart_is_never_priced_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(before_the_costs(dir.path()).await)
         .await
         .unwrap();
     store.backfill_costs(&models(past())).await.unwrap();
-    let added = async |session: &str, models| {
+    for (millions, cost) in [(3, 2.0), (4, 12.0)] {
         store
-            .upsert_session_usage(session, "l1", computed(models))
+            .upsert_session_usage(
+                "codex",
+                "l1",
+                computed(vec![spent("gpt", millions, flat(10.0))]),
+            )
             .await
-            .unwrap()
-            .unwrap()
-            .cost_usd
-    };
-    // 2M of 4M are new: 1.5M of the main model and 0.5M of the helper.
-    assert_eq!(
-        added(
-            "codex",
-            vec![spent("main", 3, flat(10.0)), spent("helper", 1, flat(2.0))]
-        )
-        .await,
-        Some(16.0)
-    );
-    // 1M of the prompt is new, and it is one of the 2M cache writes.
-    let claude = ModelUsage {
-        model: "claude-sonnet".into(),
-        tokens: TokenUsage {
-            input_tokens: 4_000_000,
-            cached_input_tokens: 1_000_000,
-            cache_write_input_tokens: 2_000_000,
-            output_tokens: 500_000,
-            ..TokenUsage::default()
-        },
-        price: past(),
-    };
-    assert_eq!(added("claude", vec![claude]).await, Some(100.0));
+            .unwrap();
+        let usage = store.session_usage("codex").await.unwrap();
+        assert_eq!((usage.cost_usd, usage.cost_estimated), (Some(cost), true));
+    }
 }
 
 /// The cost that the last launch reported before the upgrade is known, so a
