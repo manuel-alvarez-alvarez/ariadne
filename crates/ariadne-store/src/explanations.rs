@@ -34,6 +34,13 @@ pub struct NewExplanation {
     pub worktree_path: String,
 }
 
+/// The next place in the order the user asks in.
+const NEXT_ASKED: &str = "(SELECT COALESCE(MAX(asked), 0) + 1 FROM explanations)";
+
+fn running_already() -> StoreError {
+    StoreError::Conflict("an explanation of this change is running already".into())
+}
+
 impl Store {
     /// Create an explanation and its explainer session, in one write. A
     /// conflict where one already runs for the subject.
@@ -54,31 +61,31 @@ impl Store {
                 task_id: task_id.clone(),
                 seat: Some(Seat::Explainer),
                 task_agent_id: None,
-                model: new.pin.model,
-                effort: new.pin.effort,
+                model: new.pin.model.clone(),
+                effort: new.pin.effort.clone(),
                 worktree_path: Some(new.worktree_path),
                 pull_request_id: pull_request_id.clone(),
             },
             None,
         )
         .await?;
-        sqlx::query(
-            "INSERT INTO explanations (id, task_id, pull_request_id, session_id, base_sha, head_sha, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO explanations (id, task_id, pull_request_id, session_id, model, effort, base_sha, head_sha, created_at, asked)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, {NEXT_ASKED})",
+        )))
         .bind(&id)
         .bind(&task_id)
         .bind(&pull_request_id)
         .bind(&session.id)
+        .bind(&new.pin.model)
+        .bind(&new.pin.effort)
         .bind(&new.base_sha)
         .bind(&new.head_sha)
         .bind(now())
         .execute(&mut *tx)
         .await
         .map_err(|e| match e {
-            sqlx::Error::Database(ref db) if db.is_unique_violation() => {
-                StoreError::Conflict("an explanation of this change is running already".into())
-            }
+            sqlx::Error::Database(ref db) if db.is_unique_violation() => running_already(),
             other => other.into(),
         })?;
         let explanation: Explanation =
@@ -89,18 +96,61 @@ impl Store {
         Ok((explanation, session))
     }
 
+    /// The kept explanation of a key: the subject, the pin and the two
+    /// commits. It becomes the one the user asked for last. None where no
+    /// `done` one has the key, and a conflict where one runs for the subject.
+    pub async fn ask_kept_explanation(
+        &self,
+        subject: &ExplanationSubject,
+        pin: &AgentPin,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<Option<Explanation>> {
+        let (column, id) = subject.key();
+        let mut tx = self.w().begin().await?;
+        let running: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT 1 FROM explanations WHERE {column} = ? AND status = 'running'"
+        )))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if running.is_some() {
+            return Err(running_already());
+        }
+        let kept: Option<Explanation> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "UPDATE explanations SET asked = {NEXT_ASKED}
+              WHERE id = (SELECT id FROM explanations
+                           WHERE {column} = ? AND status = 'done' AND model = ? AND effort IS ?
+                             AND base_sha = ? AND head_sha = ?
+                           ORDER BY asked DESC LIMIT 1)
+              RETURNING *"
+        )))
+        .bind(id)
+        .bind(&pin.model)
+        .bind(&pin.effort)
+        .bind(base_sha)
+        .bind(head_sha)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if let Some(explanation) = &kept {
+            self.publish(Change::ExplanationUpdated(explanation.clone()));
+        }
+        Ok(kept)
+    }
+
     pub async fn get_explanation(&self, id: &str) -> Result<Explanation> {
         self.fetch_by("explanation", "explanations", "id", id).await
     }
 
-    /// The newest explanation of a subject.
+    /// The explanation of a subject that the user asked for last.
     pub async fn latest_explanation(
         &self,
         subject: &ExplanationSubject,
     ) -> Result<Option<Explanation>> {
         let (column, id) = subject.key();
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT * FROM explanations WHERE {column} = ? ORDER BY id DESC LIMIT 1"
+            "SELECT * FROM explanations WHERE {column} = ? ORDER BY asked DESC LIMIT 1"
         )))
         .bind(id)
         .fetch_optional(self.r())

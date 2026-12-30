@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { ComponentProps } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it } from "vitest"
+import { userEvent } from "vitest/browser"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
@@ -39,6 +40,14 @@ const aStep = (title: string, line: number, side: "old" | "new" = "new") => ({
   anchors: [{ path: "src/big.ts", start_line: line, end_line: line, side }],
 })
 const STEPS = [1, 120, 121, 250].map((line, index) => aStep(`Card ${index + 1}`, line))
+const MODEL = {
+  id: "codex-acp:gpt-5.5",
+  agent_id: "codex-acp",
+  description: null,
+  efforts: [],
+  enabled: true,
+  rank: null,
+}
 const COMMENT = {
   id: "rc-1",
   pull_request_id: "pull-1",
@@ -62,6 +71,7 @@ function mount({
   open,
   width = 560,
   explained = false,
+  explanation = {},
   steps = STEPS,
   diff = DIFF,
   comments = async () => [COMMENT],
@@ -70,6 +80,8 @@ function mount({
   width?: number
   /** The change is of one long file, with an explanation and a review thread. */
   explained?: boolean
+  /** What of the explanation is not as it is by default: done, of the head on show. */
+  explanation?: Record<string, unknown>
   steps?: ReturnType<typeof aStep>[]
   diff?: string
   comments?: () => Promise<unknown[]>
@@ -95,11 +107,15 @@ function mount({
         subject_id: "task-1",
         head_sha: "a".repeat(40),
         session_id: "session-1",
+        model: "codex-acp:gpt-5.5",
         status: "done",
         steps,
         created_at: "2026-12-28T10:00:00Z",
+        ...explanation,
       })
     }
+    if (url.pathname === "/v1/models") return json([MODEL])
+    if (url.pathname === "/v1/acp-agents") return json([])
     if (url.pathname === "/v1/pull-requests") {
       return json({ pull_requests: explained ? [{ id: "pull-1" }] : [], next_cursor: null })
     }
@@ -248,6 +264,93 @@ it("shows no walkthrough around the browser, in the panel and in the expanded vi
   expect(rect(files()).left - rect(dialog).left).toBeLessThanOrEqual(24)
   expect(rect(dialog).right - pane.right).toBeLessThanOrEqual(24)
   expect(pane.left - rect(files()).right).toBeLessThanOrEqual(16)
+})
+
+/** The narrowest inspector is 24rem; its border and its padding take 33 pixels. */
+const NARROWEST = 24 * 16 - 33
+/** The inspector as it opens the first time. */
+const DEFAULT = 576 - 33
+
+it.each([
+  { width: NARROWEST, expanded: false },
+  { width: DEFAULT, expanded: false },
+  { width: NARROWEST, expanded: true },
+])(
+  "gives the explanation no row and no pane, at $width px with expanded $expanded",
+  async ({ width, expanded }) => {
+    const many = Array.from({ length: 12 }, (_, index) => aStep(`Card ${index + 1}`, index + 1))
+    /** The heights around the browser once its control reads `text`. */
+    const layout = async (text: RegExp, change: Parameters<typeof mount>[0], next = 0) => {
+      mount({ explained: true, steps: many, comments: async () => [], width, ...change })
+      if (expanded) {
+        const lift = await screen.findByRole("button", { name: "Expand the diff" })
+        await expect.poll(() => (lift as HTMLButtonElement).disabled).toBe(false)
+        fireEvent.click(lift)
+        await screen.findByRole("dialog")
+      }
+      await screen.findByText(/^(Explain|Explaining…|12 steps)$/)
+      for (let at = 0; at < next; at += 1) {
+        fireEvent.click(screen.getByRole("button", { name: "Next step" }))
+      }
+      const control = await screen.findByText(text)
+      await expect.poll(() => screen.queryByLabelText("Loading review comments")).toBeNull()
+      await frames()
+      const toolbar = control.closest(".flex-wrap.gap-2") as HTMLElement
+      const files = screen.getByRole("navigation", { name: "Files of the change" })
+      const between = files.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom
+      const inside = toolbar.scrollWidth <= toolbar.clientWidth
+      const found = { height: toolbar.offsetHeight, between: Math.round(between), inside }
+      cleanup()
+      return found
+    }
+
+    const none = await layout(/^Explain$/, { explanation: { status: "failed", steps: [] } })
+    const running = { status: "running", steps: [] }
+    const bare = { height: none.height, inside: true }
+    expect(await layout(/^Explaining…$/, { explanation: running })).toEqual({
+      ...bare,
+      between: 12,
+    })
+    expect(await layout(/^12 steps$/, {})).toEqual({ ...bare, between: 12 })
+    expect(await layout(/^Step 12 of 12$/, {}, 12)).toEqual({ ...bare, between: 12 })
+    // An outdated one keeps its notice row, and its control is still one row.
+    const old = { head_sha: "c".repeat(40) }
+    expect(await layout(/^Step 12 of 12$/, { explanation: old }, 12)).toMatchObject(bare)
+  },
+)
+
+it("goes to the step picked in the list, with its card at the top of the box", async () => {
+  mount({ explained: true })
+  await screen.findByRole("article", { name: "Card 1" })
+  await userEvent.click(screen.getByRole("button", { name: "4 steps" }))
+  const list = await screen.findByRole("dialog", { name: "Steps of the explanation" })
+  await userEvent.click(within(list).getByRole("button", { name: /Card 3/ }))
+
+  const box = screen.getByTestId("box")
+  const top = () => {
+    const card = screen.queryByRole("article", { name: "Card 3" })
+    return card ? card.getBoundingClientRect().top - box.getBoundingClientRect().top : undefined
+  }
+  await expect.poll(() => screen.queryByRole("dialog")).toBeNull()
+  await frames()
+  expect(top()).toBeGreaterThanOrEqual(-1)
+  expect(top()).toBeLessThan(16)
+})
+
+it("keeps the picker open from Explain again until a model is picked in it", async () => {
+  mount({ explained: true, explanation: { status: "failed", steps: [], error: "it quit" } })
+  await userEvent.click(await screen.findByRole("button", { name: "Explain again" }))
+  const pane = await screen.findByRole("dialog", { name: "Explain the change" })
+  const start = () => within(pane).getByRole("button", { name: "Start explanation" })
+  expect((start() as HTMLButtonElement).disabled).toBe(true)
+
+  await userEvent.click(within(pane).getByRole("button", { name: "Model to explain with" }))
+  await userEvent.click(await screen.findByRole("option", { name: "codex-acp:gpt-5.5" }))
+  // Escape closes the inner popover alone.
+  await userEvent.keyboard("{Escape}")
+  await expect.poll(() => screen.queryByRole("listbox")).toBeNull()
+  expect(pane.isConnected).toBe(true)
+  await expect.poll(() => (start() as HTMLButtonElement).disabled).toBe(false)
 })
 
 /** Waits until the editor has measured and drawn: it does both in an animation frame. */

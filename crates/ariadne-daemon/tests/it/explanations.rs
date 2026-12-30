@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, request_harness, stub_forge_cli};
 use crate::common::{
-    Harness, TIMEOUT, acp, delete, eventually, get, harness, next_event, post, post_json, sh,
-    test_pin,
+    Harness, TIMEOUT, acp, delete, eventually, get, harness, next_event, post, post_json, put_json,
+    sh, test_pin,
 };
 use crate::pull_request_reviews::{
     PIN, Shown, ask_review, checkout, get_as, idle_session, push, repository, script, the_request,
@@ -19,9 +19,15 @@ use ariadne_api::SESSION_HEADER;
 use ariadne_api::explanations::{ExplanationDto, ExplanationStatus};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::{Actor, AttentionReason, Seat, SessionStatus, TaskStatus};
+use ariadne_store::defaults::{
+    EXPLAINER_SKILL, default_skill_document, skill_supplement, skill_text,
+};
 use ariadne_store::{
     AgentPin, AgentSession, NewPullRequest, NewTask, NewTaskAgent, PullRequestAsks, Task,
 };
+
+/// The model a test explains with, which no seat of the task is staffed on.
+const PICKED: &str = "stub:explain-model";
 
 const COMMIT: &str = "git -c user.email=t@t -c user.name=t commit -qm";
 
@@ -152,8 +158,13 @@ fn release(h: &Harness) {
     std::fs::write(h.at("release"), "").unwrap();
 }
 
+/// The start of an explanation on [`PICKED`].
+pub(crate) fn start(uri: &str) -> Request<Body> {
+    post_json(uri, json!({ "model": PICKED }))
+}
+
 async fn started(h: &Harness, uri: &str) -> (ExplanationDto, AgentSession) {
-    let explanation: ExplanationDto = h.json(post(uri), StatusCode::ACCEPTED).await;
+    let explanation: ExplanationDto = h.json(start(uri), StatusCode::ACCEPTED).await;
     let session = h.store.get_session(&explanation.session_id).await.unwrap();
     eventually(TIMEOUT, "the explainer to be briefed", async || {
         !h.prompts_to(&session).is_empty()
@@ -220,6 +231,8 @@ async fn a_start_answers_running_with_its_session_and_a_second_one_is_refused() 
             "subject_id": t.task.id,
             "head_sha": sh(&t.worktree, "git rev-parse HEAD"),
             "session_id": session.id,
+            "model": PICKED,
+            "effort": null,
             "status": "running",
             "steps": [],
             "error": null,
@@ -236,7 +249,7 @@ async fn a_start_answers_running_with_its_session_and_a_second_one_is_refused() 
     assert_eq!(event.task_id.as_ref(), Some(&t.task.id));
 
     let refusal =
-        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+        t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
             .await;
     assert!(refusal.error.message.contains("running already"));
     let explainers = t.h.sessions_of(&t.task.id).await;
@@ -266,14 +279,28 @@ async fn the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_br
         "no earlier conversation"
     );
     let seat_text = ariadne_store::defaults::default_system_prompt(Seat::Explainer);
-    assert_eq!(launch.system_prompt, seat_text, "no skill is loaded");
+    let supplement = skill_supplement(EXPLAINER_SKILL, Seat::Explainer).unwrap();
+    let (owed, index) = launch
+        .system_prompt
+        .split_once("\n\nYour skills.")
+        .expect("a skill index");
+    assert_eq!(
+        owed,
+        format!("{}\n\n{}", seat_text.trim(), supplement.trim())
+    );
+    assert!(index.contains("- explainer: "), "{index}");
+    assert_eq!(index.matches("SKILL.md").count(), 1, "{index}");
+    assert_eq!(
+        std::fs::read_to_string(skill_of(&t.h, &session)).unwrap(),
+        skill_text(default_skill_document(EXPLAINER_SKILL).unwrap())
+    );
     let briefing = t.h.prompted(&session);
     for told in [
         "Rename the list",
         "The list has a better name.",
         t.worktree.to_str().unwrap(),
         &explanation.head_sha,
-        "Read the diff with `get_diff`. Read the files in the worktree. Submit the walkthrough once with `submit_explanation`. Then stop.",
+        "Explain this change. Then end your turn.",
     ] {
         assert!(briefing.contains(told), "{told}: {briefing}");
     }
@@ -287,32 +314,241 @@ async fn the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_br
     );
 }
 
-/// The agents are listed as they were staffed, which is not the order of the
-/// columns: the first column's is still the one.
+/// Where the launch of `session` reads the `explainer` skill.
+fn skill_of(h: &Harness, session: &AgentSession) -> PathBuf {
+    h.launcher
+        .cfg
+        .run_dir
+        .join(&session.id)
+        .join("skills")
+        .join(EXPLAINER_SKILL)
+        .join("SKILL.md")
+}
+
+/// The `explainer` skill is edited and reset as any other: the next start
+/// loads what the skill says then (044, 017).
 #[tokio::test]
-async fn the_explainer_runs_on_the_pin_of_the_first_column() {
+async fn an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it() {
+    const EDITED: &str = "---\nname: explainer\ndescription: our way\n---\nExplain it twice.\n";
+    let t = Changed::on(harness().scheduler().await).await;
+    release(&t.h);
+    for (request, expected) in [
+        (
+            put_json("/v1/skills/explainer", json!({ "document": EDITED })),
+            EDITED,
+        ),
+        (
+            post("/v1/skills/explainer/document/reset"),
+            &skill_text(default_skill_document(EXPLAINER_SKILL).unwrap()),
+        ),
+    ] {
+        t.h.json::<Value>(request, StatusCode::OK).await;
+        let (_, session) = t.explained().await;
+        assert_eq!(
+            std::fs::read_to_string(skill_of(&t.h, &session)).unwrap(),
+            expected
+        );
+        failed(&t.h, &t.uri("explanation")).await;
+        ended(&t.h, &session).await;
+    }
+}
+
+/// The start names the model and the effort: the pins of the task's columns
+/// have no part in it.
+#[tokio::test]
+async fn the_explainer_runs_on_the_model_and_the_effort_of_the_start() {
     let t = Changed::new().await;
-    let listed = t.h.store.list_task_agents(&t.task.id).await.unwrap();
-    assert_ne!(listed[0].step, "develop", "the first column is not first");
+    let request = post_json(
+        &t.uri("explanations"),
+        json!({"model": PICKED, "effort": "high"}),
+    );
+    let explanation: ExplanationDto = t.h.json(request, StatusCode::ACCEPTED).await;
+    assert_eq!(explanation.model, PICKED);
+    assert_eq!(explanation.effort.as_deref(), Some("high"));
+    let session = t.h.store.get_session(&explanation.session_id).await;
+    let session = session.unwrap();
+    assert_eq!(session.model, PICKED);
+    assert_eq!(session.effort.as_deref(), Some("high"));
+    let read = t.newest().await;
+    assert_eq!(
+        (read.model, read.effort),
+        (PICKED.into(), Some("high".into()))
+    );
+}
+
+/// A task with nobody on its first column has no pin to read, and is
+/// explained on the picked model all the same.
+#[tokio::test]
+async fn a_task_with_nobody_on_its_first_column_is_explained() {
+    let t = Changed::new().await;
+    t.h.unstaff_column(&t.task, "develop").await;
     let (_, session) = t.explained().await;
-    assert_eq!(session.model, "stub:develop-model");
+    assert_eq!(session.model, PICKED);
+}
+
+/// A start with no model, or with one the host cannot run, says why and
+/// starts nothing, for a task and for a request.
+#[tokio::test]
+async fn a_start_refuses_a_missing_model_and_what_the_host_cannot_run() {
+    let stub = stub_forge_cli(json!([]));
+    let bin = tempfile::tempdir().unwrap();
+    let mut offer = acp::script();
+    offer["config_options"] = json!([
+        {
+            "id": "model-id", "name": "Model", "category": "model", "type": "select",
+            "currentValue": "one-model",
+            "options": [{"value": "one-model", "name": "One"}],
+        },
+        {
+            "id": "effort-id", "name": "Effort", "category": "thought_level", "type": "select",
+            "currentValue": "low",
+            "options": [{"value": "low", "name": "Low"}],
+        },
+    ]);
+    let agent = acp::stub_acp_agent(bin.path(), offer);
+    let h = harness()
+        .forge_cli(&stub)
+        .home(acp::registry_home(&agent))
+        .discover_agents()
+        .await;
+    acp::discovery_settled(&h, &agent).await;
+    let t = Changed::on(h).await;
+    let head = sh(&t.worktree, "git rev-parse HEAD");
+    let request = opened(&t, &stub, &head).await;
+    for uri in [
+        t.uri("explanations"),
+        format!("/v1/pull-requests/{request}/explanations"),
+    ] {
+        for (body, why) in [
+            (json!({}), "model"),
+            (json!({"effort": "low"}), "model"),
+            (json!({"model": ""}), "a model is required"),
+            (json!({"model": "one-model"}), "one-model"),
+            (json!({"model": "gone:model"}), "unknown agent `gone`"),
+            (
+                json!({"model": "stub:one-model", "effort": "ultra"}),
+                "ultra",
+            ),
+        ] {
+            let (status, answer) = t.h.send(post_json(&uri, body.clone())).await;
+            assert!(status.is_client_error(), "{body}: {status}");
+            let answer = String::from_utf8(answer).unwrap();
+            assert!(answer.contains(why), "{body}: {answer}");
+        }
+    }
+    let explainers = t.h.sessions_of(&t.task.id).await;
+    assert!(explainers.iter().all(|s| s.seat() != Some(Seat::Explainer)));
+    t.h.error(get(&t.uri("explanation")), StatusCode::NOT_FOUND)
+        .await;
+    assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+}
+
+/// End the running explanation `done`, and wait for its session to end.
+async fn submitted(t: &Changed, explanation: &ExplanationDto, session: &AgentSession) {
+    let steps = json!([step(json!([anchor("new.txt", 1, 4, "new")]))]);
+    t.h.json::<Value>(
+        submission(&explanation.id, &session.id, steps),
+        StatusCode::OK,
+    )
+    .await;
+    release(&t.h);
+    ended(&t.h, session).await;
+}
+
+/// The explainer sessions the task ever had.
+async fn explainers(t: &Changed) -> usize {
+    let sessions = t.h.sessions_of(&t.task.id).await;
+    let explainers = sessions
+        .iter()
+        .filter(|s| s.seat() == Some(Seat::Explainer));
+    explainers.count()
+}
+
+/// The same change on the same model and effort is answered from what is
+/// kept, which the read routes then answer: no session, no worktree cut, and
+/// one event. An effort of `default` is no effort.
+#[tokio::test]
+async fn a_start_on_a_kept_key_answers_the_kept_explanation_and_starts_nothing() {
+    let t = Changed::on(harness().scheduler().await).await;
+    t.remove_worktree();
+    let (kept, session) = t.explained().await;
+    submitted(&t, &kept, &session).await;
+    let other = post_json(&t.uri("explanations"), json!({"model": "stub:other-model"}));
+    let other: ExplanationDto = t.h.json(other, StatusCode::ACCEPTED).await;
+    let session = t.h.store.get_session(&other.session_id).await.unwrap();
+    submitted(&t, &other, &session).await;
+    assert_eq!(t.newest().await.id, other.id);
+    let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
+    removed(&t.h.at("repo"), &cut).await;
+    let before = explainers(&t).await;
+
+    for body in [
+        json!({"model": PICKED}),
+        json!({"model": PICKED, "effort": null}),
+        json!({"model": PICKED, "effort": "default"}),
+    ] {
+        let mut events = t.h.bus.subscribe();
+        let answer: ExplanationDto =
+            t.h.json(post_json(&t.uri("explanations"), body), StatusCode::OK)
+                .await;
+        assert_eq!(answer.id, kept.id);
+        assert_eq!(answer.status, ExplanationStatus::Done);
+        assert_eq!(answer.steps.len(), 1);
+        let event = next_event(&mut events, |e| {
+            matches!(e.event, DomainEvent::ExplanationUpdated(_))
+        })
+        .await;
+        assert_eq!(
+            event.event.payload(),
+            serde_json::to_value(&answer).unwrap()
+        );
+        assert_eq!(t.newest().await.id, kept.id, "the one asked for last");
+    }
+    assert_eq!(explainers(&t).await, before);
+    assert_eq!(t.cuts(), Vec::<PathBuf>::new());
+}
+
+/// Another effort and another head are other keys: each one runs. A start
+/// while one runs is refused, on a kept key too.
+#[tokio::test]
+async fn another_effort_or_another_head_is_another_explanation() {
+    let t = Changed::on(harness().scheduler().await).await;
+    let (kept, session) = t.explained().await;
+    submitted(&t, &kept, &session).await;
+
+    std::fs::remove_file(t.h.at("release")).unwrap();
+    let high = post_json(
+        &t.uri("explanations"),
+        json!({"model": PICKED, "effort": "high"}),
+    );
+    let high: ExplanationDto = t.h.json(high, StatusCode::ACCEPTED).await;
+    let refusal =
+        t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
+            .await;
+    assert!(refusal.error.message.contains("running already"));
+    assert_eq!(t.newest().await.id, high.id);
+    let session = t.h.store.get_session(&high.session_id).await.unwrap();
+    submitted(&t, &high, &session).await;
+
+    sh(
+        &t.worktree,
+        &format!("echo late > late.txt && git add . && {COMMIT} late"),
+    );
+    let (moved, _) = t.explained().await;
+    assert_ne!(moved.id, kept.id);
+    assert_eq!(moved.head_sha, sh(&t.worktree, "git rev-parse HEAD"));
 }
 
 #[tokio::test]
-async fn a_task_with_nobody_on_its_first_column_or_with_no_change_starts_nothing() {
+async fn a_task_with_no_change_starts_nothing() {
     let t = Changed::new().await;
-    t.h.unstaff_column(&t.task, "develop").await;
-    let refusal =
-        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
-            .await;
-    assert!(refusal.error.message.contains("no model"));
     t.remove_worktree();
     sh(
         &t.h.at("repo"),
         &format!("git branch -qD '{}'", t.task.branch),
     );
     let refusal =
-        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+        t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
             .await;
     assert!(refusal.error.message.contains("does not exist"));
     t.h.error(get(&t.uri("explanation")), StatusCode::NOT_FOUND)
@@ -415,7 +651,7 @@ async fn a_start_that_fails_leaves_no_cut_worktree() {
     t.remove_worktree();
     let (_, session) = t.explained().await;
     let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
-    t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+    t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
         .await;
     assert_eq!(t.cuts(), vec![cut.clone()]);
 
@@ -430,7 +666,7 @@ async fn a_start_that_fails_leaves_no_cut_worktree() {
          chmod +x .git/hooks/post-checkout",
     );
     let refusal =
-        t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+        t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
             .await;
     assert!(
         refusal.error.message.contains("refused-by-hook"),
@@ -476,18 +712,14 @@ async fn a_daemon_that_starts_again_removes_a_cut_whose_repository_is_gone() {
     assert!(!left.exists());
 }
 
-/// The agent of the pin left the registry, so no process can start.
+/// A run directory that cannot be made lets no process start.
 #[tokio::test]
 async fn a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why() {
     let t = Changed::new().await;
-    let agents = t.h.store.list_task_agents(&t.task.id).await.unwrap();
-    let first = agents.iter().find(|agent| agent.step == "develop").unwrap();
-    let gone = AgentPin {
-        model: "gone:model".into(),
-        effort: None,
-    };
-    t.h.store.set_agent_pin(&first.id, &gone).await.unwrap();
-    t.h.error(post(&t.uri("explanations")), StatusCode::CONFLICT)
+    let run_dir = &t.h.launcher.cfg.run_dir;
+    std::fs::rename(run_dir, run_dir.with_extension("aside")).unwrap();
+    std::fs::write(run_dir, "").unwrap();
+    t.h.error(start(&t.uri("explanations")), StatusCode::CONFLICT)
         .await;
     let why = failed(&t.h, &t.uri("explanation")).await;
     assert!(why.starts_with("the explainer did not start: "), "{why}");
@@ -503,7 +735,8 @@ async fn only_the_user_starts_an_explanation() {
         .method("POST")
         .uri(t.uri("explanations"))
         .header(SESSION_HEADER, &t.author.id)
-        .body(Body::empty())
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "model": PICKED }).to_string()))
         .unwrap();
     t.h.error(request, StatusCode::FORBIDDEN).await;
 }
@@ -564,7 +797,7 @@ async fn a_submission_is_refused_from_any_other_caller() {
         StatusCode::FORBIDDEN,
     )
     .await;
-    let user = crate::common::put_json(
+    let user = put_json(
         &format!("/v1/explanations/{}", explanation.id),
         json!({ "steps": steps }),
     );
@@ -687,7 +920,7 @@ async fn a_turn_that_ends_with_no_submission_fails_the_explanation_and_starts_no
     assert_eq!(explainers[0].launch_id, session.launch_id);
     assert_eq!(explainers[0].attention_reason(), None);
 
-    // A failed one makes room for the next, which is then the newest.
+    // A failed one is no kept answer: the same start runs again.
     let (second, _) = t.explained().await;
     assert_ne!(second.id, first.id);
     assert_eq!(t.newest().await.id, second.id);
@@ -819,11 +1052,9 @@ async fn a_request() -> (Harness, StubForgeCli, PathBuf, String, String) {
 }
 
 #[tokio::test]
-async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin() {
+async fn a_request_under_review_is_explained_in_its_worktree_on_the_picked_model() {
     let (h, _stub, _, repo, id) = a_request().await;
     let uri = format!("/v1/pull-requests/{id}/explanations");
-    let refusal = h.error(post(&uri), StatusCode::CONFLICT).await;
-    assert!(refusal.error.message.contains("no model"));
     let newest = format!("/v1/pull-requests/{id}/explanation");
     h.error(get(&newest), StatusCode::NOT_FOUND).await;
 
@@ -835,7 +1066,7 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
     assert_eq!(sent["subject_kind"], "pull_request");
     assert_eq!(sent["subject_id"], id);
     assert_eq!(session.seat(), Some(Seat::Explainer));
-    assert_eq!(session.model, PIN);
+    assert_eq!(session.model, PICKED);
     assert_eq!(session.worktree_path, reviewer.worktree_path);
     assert_eq!(session.task_id, None);
     let briefing = h.prompted(&session);
@@ -843,7 +1074,7 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
         briefing.contains("<<<untrusted>>>Add widgets<<<end untrusted>>>"),
         "{briefing}"
     );
-    h.error(post(&uri), StatusCode::CONFLICT).await;
+    h.error(start(&uri), StatusCode::CONFLICT).await;
 
     // The request still names its reviewer as the session that works on it.
     let row: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
@@ -868,6 +1099,10 @@ async fn a_request_under_review_is_explained_in_its_worktree_on_the_review_pin()
     release(&h);
     ended(&h, &session).await;
     assert_eq!(h.get::<Value>(&newest).await["status"], "done");
+
+    // The same start is answered from what is kept.
+    let kept: ExplanationDto = h.json(start(&uri), StatusCode::OK).await;
+    assert_eq!(kept.id, explanation.id);
 }
 
 /// A task whose request is open on the forge at `head`, and that request.
@@ -918,7 +1153,7 @@ async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
     assert_eq!(t.cuts(), vec![cut.clone()]);
     assert_eq!(explanation.head_sha, head);
-    assert_eq!(session.model, "stub:develop-model");
+    assert_eq!(session.model, PICKED);
     assert_eq!(sh(&cut, "git rev-parse HEAD"), head);
     assert_eq!(sh(&cut, "git rev-parse --abbrev-ref HEAD"), "HEAD");
     let briefing = t.h.prompted(&session);
@@ -926,7 +1161,7 @@ async fn a_request_with_no_worktree_is_explained_in_one_cut_at_its_head() {
     assert!(briefing.contains(&base), "{briefing}");
 
     // A second start is refused, and leaves the one cut that runs.
-    t.h.error(post(&uri), StatusCode::CONFLICT).await;
+    t.h.error(start(&uri), StatusCode::CONFLICT).await;
     assert_eq!(t.cuts(), vec![cut.clone()]);
     let listed = sh(&t.h.at("repo"), "git worktree list --porcelain");
     assert_eq!(listed.matches("explain-").count(), 1, "{listed}");
@@ -952,7 +1187,7 @@ async fn a_request_whose_worktree_cannot_be_cut_says_why_and_leaves_none() {
     t.remove_worktree();
     let uri = format!("/v1/pull-requests/{id}/explanations");
     let refused = async |why: &str| {
-        let refusal = t.h.error(post(&uri), StatusCode::CONFLICT).await;
+        let refusal = t.h.error(start(&uri), StatusCode::CONFLICT).await;
         let message = refusal.error.message;
         assert!(message.contains("cannot cut a worktree"), "{message}");
         assert!(message.contains(why), "{message}");
@@ -1023,7 +1258,7 @@ async fn a_request_whose_base_cannot_be_had_is_not_explained() {
     t.h.launcher.live.set(&id, live);
 
     let uri = format!("/v1/pull-requests/{id}/explanations");
-    let refusal = t.h.error(post(&uri), StatusCode::CONFLICT).await;
+    let refusal = t.h.error(start(&uri), StatusCode::CONFLICT).await;
     let why = refusal.error.message;
     assert!(why.contains("does not hold its base release"), "{why}");
     assert_eq!(t.cuts(), Vec::<PathBuf>::new());
@@ -1089,7 +1324,7 @@ async fn a_request_with_no_common_commit_is_not_explained() {
         }
         let refusal =
             t.h.error(
-                post(&format!("/v1/pull-requests/{id}/explanations")),
+                start(&format!("/v1/pull-requests/{id}/explanations")),
                 StatusCode::CONFLICT,
             )
             .await;
@@ -1139,11 +1374,8 @@ async fn the_cut_of_a_request_goes_when_its_explanation_fails() {
 /// Ask for the review of request 1 to stop, and wait until its worktree went.
 async fn stop_review(h: &Harness, repo: &str, reviewer: &AgentSession) {
     let route = format!("/v1/repositories/{repo}/pull-requests/1/ariadne-review");
-    h.json::<Value>(
-        crate::common::put_json(&route, json!({"asked": false})),
-        StatusCode::OK,
-    )
-    .await;
+    h.json::<Value>(put_json(&route, json!({"asked": false})), StatusCode::OK)
+        .await;
     let worktree = PathBuf::from(reviewer.worktree_path.as_deref().unwrap());
     eventually(TIMEOUT, "the review's worktree to go", async || {
         !worktree.exists()
@@ -1151,8 +1383,7 @@ async fn stop_review(h: &Harness, repo: &str, reviewer: &AgentSession) {
     .await;
 }
 
-/// A request of another author is explained after its review stopped, on the
-/// pin that review ran on. The cut outlives the cleanup of a review, and
+/// A request of another author is explained after its review stopped. The cut outlives the cleanup of a review, and
 /// goes with the row of the request.
 #[tokio::test]
 async fn a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its_row() {
@@ -1163,7 +1394,7 @@ async fn a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its
 
     h.agent.reprogram(held(&h));
     let (_, session) = started(&h, &format!("/v1/pull-requests/{id}/explanations")).await;
-    assert_eq!(session.model, PIN);
+    assert_eq!(session.model, PICKED);
     let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
     assert_eq!(
         sh(&cut, "git rev-parse HEAD"),
@@ -1241,10 +1472,10 @@ async fn removing_the_request_row_removes_its_explanations_and_ends_the_explaine
     ended(&h, &session).await;
 }
 
-/// A request that a task opened is explained on the task's first column, in
-/// the task's worktree where no reviewer has one.
+/// A request that a task opened is explained in the task's worktree where no
+/// reviewer has one.
 #[tokio::test]
-async fn a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_task() {
+async fn a_request_of_a_task_is_explained_in_the_worktree_of_the_task() {
     let stub = stub_forge_cli(json!([]));
     let t = Changed::on(harness().forge_cli(&stub).await).await;
     let head = sh(&t.worktree, "git rev-parse HEAD");
@@ -1267,7 +1498,7 @@ async fn a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_
             .unwrap();
     let (explanation, session) =
         started(&t.h, &format!("/v1/pull-requests/{}/explanations", row.id)).await;
-    assert_eq!(session.model, "stub:develop-model");
+    assert_eq!(session.model, PICKED);
     assert_eq!(session.worktree_path, t.task.worktree_path);
     assert_eq!(session.pull_request_id.as_ref(), Some(&row.id));
     assert_eq!(explanation.head_sha, head);

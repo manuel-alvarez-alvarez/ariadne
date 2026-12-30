@@ -570,7 +570,7 @@ They have no goal or task routing scope. See [042](042-ai-gateways.md) for the r
 | --- | --- |
 | `explanation_updated` | The complete `ExplanationDto`, with its `steps` once it is `done`. |
 
-The daemon publishes it on the start and on the end of an explanation. An event of a task has the scope of the task and its goal.
+The daemon publishes it on the start and on the end of an explanation, and where a start answers a kept one (044 rule 23). An event of a task has the scope of the task and its goal.
 An event of a pull request has no such scope. See [044](044-explanations.md) for the routes, the shapes and the tests.
 
 ## Issue events (028)
@@ -689,7 +689,9 @@ Each route reads a head commit against a base.
 - An explainer reads the change its explanation started on
   (`explanations.rs::a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`).
 - The start of an explanation emits `explanation_updated` with the DTO
-  (`explanations.rs::a_start_answers_running_with_its_session_and_a_second_one_is_refused`).
+  (`explanations.rs::a_start_answers_running_with_its_session_and_a_second_one_is_refused`),
+  and so does a start that answers a kept one
+  (`explanations.rs::a_start_on_a_kept_key_answers_the_kept_explanation_and_starts_nothing`).
 - The OpenAPI document names the routes and their types
   (`task_browse.rs::the_openapi_document_names_the_task_reads`).
 

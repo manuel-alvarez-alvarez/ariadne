@@ -28,7 +28,7 @@ test that proves it. Conventions for writing and changing one are in
 | 014 | [Command-line interface](014-command-line-interface.md) | the command tree, flags, failures, completions, `doctor` |
 | 015 | [Desktop app](015-desktop-app.md) | Ariadne Desktop, reusable workload views, its complete ordered message and tool transcript, and CLI parity, remote task inspection and host identity |
 | 016 | [Install, service and release](016-install-service-and-release.md) | the installer, the service, how the daemon starts and stops, release-please, Dependabot, CI build caches, the migration policy |
-| 017 | [Skills and staffed agents](017-skills-and-staffed-agents.md) | the one agent type, the skill catalog, and the agent of each column; eleven skills and one document template |
+| 017 | [Skills and staffed agents](017-skills-and-staffed-agents.md) | the one agent type, the skill catalog, and the agent of each column; twelve skills and one document template |
 | 018 | [Agent messages](018-agent-messages.md) | superseded by 039: agents post to each other's live sessions, and no message is stored |
 | 021 | [ACP runtime](021-acp-runtime.md) | ACP agents in direct children or relay panes: selection, protocol, events, kill |
 | 022 | [The `ai` permission mode](022-ai-permission-mode.md) | the fourth mode, the gateway and the decision model that answer it, the thresholds, and what the status says when the model cannot answer |
@@ -53,5 +53,5 @@ test that proves it. Conventions for writing and changing one are in
 | 041 | [Daemon link](041-daemon-link.md) | The filtered, resumable link stream from each host with its load, targeted dispatch, pushes of only the changed setting, compression, a digest that repairs drift, and the read-only fleet state of hosts, open goals and their tasks on each host |
 | 042 | [AI gateways](042-ai-gateways.md) | the OpenAI-compatible gateways the user names, their write-only key, their models, the default decision model, the coding models and the sessions of Claude Code on them, their push to each host, `ariadne ai-gateway` and the desktop page |
 | 043 | [Agent install](043-agent-install.md) | how Ariadne installs, upgrades and removes the agents of the ACP registry under its own home, on a user command alone, and how each host gets the installed set of the source |
-| 044 | [Explanations](044-explanations.md) | a guided walkthrough of a task's or a request's change: the fresh `explainer` session that reads it, the routes and shapes, the check of its anchors, and how it ends |
+| 044 | [Explanations](044-explanations.md) | a guided walkthrough of a task's or a request's change: the fresh `explainer` session that reads it on the shipped skill, the model the user picks, the kept explanations, the routes and shapes, the check of its anchors, and how it ends |
 | 045 | [Model prices](045-model-prices.md) | the token prices of the models of claude, codex and antigravity: the shipped snapshot of models.dev, the daily fetch, the price lookup by agent and model, and `GET /v1/prices` |

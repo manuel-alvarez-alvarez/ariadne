@@ -99,8 +99,14 @@ describe("the document", () => {
     expect(screen.getByText("orchestrator only")).toBeDefined()
   })
 
+  it("marks the skill of the explanations as not a task staffing choice", () => {
+    renderEditor(aSkill({ name: "explainer", seat: "explainer", summary: "Explain a change." }))
+    expect(screen.getByText("explanations only")).toBeDefined()
+  })
+
   it("says nothing extra beside a skill that staffs task agents", () => {
     renderEditor(SHIPPED)
+    expect(screen.queryByText("explanations only")).toBeNull()
     expect(screen.queryByText("orchestrator only")).toBeNull()
   })
 

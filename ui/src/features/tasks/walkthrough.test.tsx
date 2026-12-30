@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 
 /**
- * The Explain action of the worktree browser and the steps of an explanation:
- * a card for each, in the diff at its lines, and the bar that moves over them.
+ * The control of the worktree browser that explains a change, and the steps of
+ * an explanation: a card for each, in the diff at its lines, the control that
+ * moves over them, and the mark of each file they are about.
  */
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
-import { afterEach, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { ExplanationDto } from "@/api"
+import { useSettingsStore } from "@/stores/settings"
 import { daemonFetch, errorResponse, renderScreen } from "@/test/harness"
+import { CATALOG, option } from "@/test/pin-picker-kit"
 import { aWorktree, stubWorktree, type WorktreeStub } from "@/test/worktree"
 import { WorktreeBrowser } from "./worktree-browser"
 import type { WorktreeSubject } from "./worktree-queries"
@@ -17,6 +20,7 @@ import type { WorktreeSubject } from "./worktree-queries"
 const TASK_ID = "01JTASK0000000000000000001"
 const PREFIX = `/v1/tasks/${TASK_ID}`
 const HEAD = "a".repeat(40)
+const SONNET = "claude-agent-acp:claude-sonnet-5"
 
 const MODIFIED = `diff --git a/src/a.ts b/src/a.ts
 --- a/src/a.ts
@@ -48,6 +52,8 @@ function explanation(overrides: Partial<ExplanationDto> = {}): ExplanationDto {
     subject_id: TASK_ID,
     head_sha: HEAD,
     session_id: "session-explainer",
+    model: SONNET,
+    effort: "high",
     status: "done",
     steps: [
       {
@@ -75,6 +81,7 @@ function worktree(overrides: Partial<WorktreeStub> = {}): WorktreeStub {
     ],
     diffs: { "src/a.ts": MODIFIED, "src/after.ts": RENAMED },
     files: { "README.md": { text: "# Widgets\nline two\n" } },
+    models: CATALOG,
     ...overrides,
   })
 }
@@ -93,6 +100,8 @@ const explain = () => screen.findByRole("button", { name: "Explain" })
 const notice = () => screen.findByRole("region", { name: "Explanation" })
 const card = (name: string) => screen.findByRole("article", { name })
 const bar = () => screen.findByRole("group", { name: "Steps" })
+/** The control while it holds no steps. */
+const control = () => screen.findByRole("group", { name: "Explanation control" })
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement
 const marked = () =>
   [...document.querySelectorAll(".cm-focusLine")].map((line) => line.textContent?.trim())
@@ -107,47 +116,101 @@ function stubScroll(): Element[] {
     .contexts as Element[]
 }
 
+/** The popover of the control, open on the picker of the next explanation. */
+const picker = () => screen.findByRole("dialog", { name: "Explain the change" })
+const start = () => button("Start explanation")
+
+/** Pick a model of the open picker, and one of its efforts, as a user does. */
+async function pick(model: string, effort: string) {
+  fireEvent.click(within(await picker()).getByRole("button", { name: "Model to explain with" }))
+  await screen.findByRole("listbox", { name: "Agents" })
+  await waitFor(() => fireEvent.click(option("Agents", model.split(":")[0] as string)))
+  fireEvent.click(option("Models", model))
+  fireEvent.click(option("Efforts", effort))
+}
+
+beforeEach(() => useSettingsStore.setState({ explainModel: "", explainEffort: "" }))
 afterEach(() => void vi.restoreAllMocks())
 
-it("starts an explanation of a task, then holds the action and links the explainer", async () => {
+it("starts no explanation of a task until a model is picked, then shows it running", async () => {
   const stub = worktree({ start: explanation({ status: "running", steps: [] }) })
   const { location } = renderBrowser(stub)
 
   fireEvent.click(await explain())
+  await picker()
+  // The first use has no pick.
+  expect(screen.getByText("Choose a model")).toBeTruthy()
+  expect(start().disabled).toBe(true)
+  await pick(SONNET, "low")
+  expect(stub.posted).toEqual([])
+  fireEvent.click(start())
 
-  const pane = await notice()
-  expect(within(pane).getByRole("status").textContent).toContain("Explaining the change")
-  expect(stub.posted).toEqual([`${PREFIX}/explanations`])
-  expect(((await explain()) as HTMLButtonElement).disabled).toBe(true)
-  fireEvent.click(within(pane).getByRole("link", { name: "Explainer session" }))
+  expect((await screen.findByRole("status")).textContent).toContain("Explaining")
+  const running = await control()
+  expect(stub.posted).toEqual([
+    { path: `${PREFIX}/explanations`, body: { model: SONNET, effort: "low" } },
+  ])
+  // One control, with no notice row and no popover left open.
+  expect(screen.queryByRole("button", { name: "Explain" })).toBeNull()
+  expect(screen.queryByRole("region", { name: "Explanation" })).toBeNull()
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  fireEvent.click(within(running).getByRole("link", { name: "Explainer session" }))
   expect(location.url).toContain("session=session-explainer")
   expect(location.url).toContain("tab=sessions")
 })
 
-it("starts an explanation of a pull request under its own route", async () => {
-  const stub = worktree({
-    start: explanation({
-      subject_kind: "pull_request",
-      subject_id: "pull-42",
-      status: "running",
-      steps: [],
-    }),
-  })
-  stubWorktree("/v1/pull-requests/pull-42", stub)
-  renderScreen(<WorktreeBrowser subject={{ kind: "pull_request", id: "pull-42", host: "local" }} />)
-
+it("opens the picker on the model and the effort of the last start", async () => {
+  const stub = worktree({ start: explanation() })
+  renderBrowser(stub)
   fireEvent.click(await explain())
+  await pick(SONNET, "low")
+  fireEvent.click(start())
+  // The daemon kept one of this pick: its steps show at once.
+  expect(within(await bar()).getByText("2 steps")).toBeTruthy()
+  cleanup()
 
-  await notice()
-  expect(stub.posted).toEqual(["/v1/pull-requests/pull-42/explanations"])
+  renderBrowser(stub, REQUEST)
+  fireEvent.click(await explain())
+  const pane = await picker()
+  expect(within(pane).getByRole("button", { name: "Model to explain with" }).textContent).toContain(
+    "claude-sonnet-5 · low",
+  )
+  fireEvent.click(start())
+  await waitFor(() => expect(stub.posted).toHaveLength(2))
+  expect(stub.posted[1]).toEqual({
+    path: "/v1/pull-requests/pull-42/explanations",
+    body: { model: SONNET, effort: "low" },
+  })
 })
 
-it("shows the daemon's sentence when a start answers 409", async () => {
+it("offers the models of the host of the panel", async () => {
+  renderBrowser(worktree())
+  await explain()
+  const models = () =>
+    daemonFetch.mock.calls.filter(([input]) =>
+      new URL((input as Request).url).pathname.endsWith("/v1/models"),
+    )
+  expect(models()).toHaveLength(0)
+
+  fireEvent.click(await explain())
+  fireEvent.click(within(await picker()).getByRole("button", { name: "Model to explain with" }))
+
+  await waitFor(() => expect(option("Agents", "codex-acp")).toBeTruthy())
+  expect(models()).toHaveLength(1)
+})
+
+it("shows the daemon's sentence when a start answers 409, and keeps the pick", async () => {
   renderBrowser(worktree({ start: "an explanation of this change runs already" }))
 
   fireEvent.click(await explain())
+  await pick(SONNET, "low")
+  fireEvent.click(start())
 
-  expect(await screen.findByText("an explanation of this change runs already")).toBeTruthy()
+  const pane = await picker()
+  expect(await within(pane).findByText("an explanation of this change runs already")).toBeTruthy()
+  expect(within(pane).getByText("claude-sonnet-5")).toBeTruthy()
+  // A refused start is no last start.
+  expect(useSettingsStore.getState().explainModel).toBe("")
 })
 
 it("shows a skeleton in place of the action until the explanation is read", async () => {
@@ -328,33 +391,126 @@ it("opens a path:line reference of a body at that line, and leaves an unknown pa
   )
 })
 
-it("shows why an explanation failed, and explains again", async () => {
+it("shows why an explanation failed, and opens the picker to explain again", async () => {
   const stub = worktree({
     explanation: explanation({ status: "failed", steps: [], error: "the agent quit early" }),
     start: explanation({ id: "explanation-2", status: "running", steps: [] }),
   })
+  useSettingsStore.setState({ explainModel: SONNET, explainEffort: "" })
   renderBrowser(stub)
   const pane = await notice()
   expect(within(pane).getByText("the agent quit early")).toBeTruthy()
 
   fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
+  await picker()
+  expect(stub.posted).toEqual([])
+  fireEvent.click(start())
 
-  expect(await screen.findByText(/Explaining the change/)).toBeTruthy()
-  expect(stub.posted).toEqual([`${PREFIX}/explanations`])
+  expect(await screen.findByText(/Explaining/)).toBeTruthy()
+  expect(stub.posted.map((each) => each.body)).toEqual([{ model: SONNET }])
 })
 
-it("says the change moved where the head is not the one explained, and explains again", async () => {
+it("says the change moved where the head is not the one explained, and marks the control", async () => {
+  renderBrowser(worktree({ explanation: explanation({ head_sha: "c".repeat(40) }) }))
+  const pane = await notice()
+  expect(within(pane).getByText(/The change moved/)).toBeTruthy()
+  const open = within(await bar()).getByRole("button", { name: /2 steps$/ })
+  expect(within(open).getByRole("img", { name: "Outdated" })).toBeTruthy()
+  expect(open.className).not.toContain("bg-primary")
+
+  // The steps stay to read, and Explain again opens the picker in their place.
+  fireEvent.click(open)
+  await screen.findByRole("dialog", { name: "Steps of the explanation" })
+  fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
+  await picker()
+})
+
+it("fills the control of an explanation of the head on show with the accent", async () => {
+  renderBrowser(worktree({ explanation: explanation() }))
+  for (const each of within(await bar()).getAllByRole("button")) {
+    expect(each.className).toContain("bg-primary")
+  }
+  expect(screen.queryByRole("button", { name: "Explain" })).toBeNull()
+})
+
+it("lists what the explanation ran on and its steps, and goes to the one picked", async () => {
+  const scrolled = stubScroll()
+  renderBrowser(worktree({ explanation: explanation() }))
+  const steps = await bar()
+  fireEvent.click(button("Next step"))
+  fireEvent.click(within(steps).getByRole("button", { name: "Step 1 of 2" }))
+
+  const pane = await screen.findByRole("dialog", { name: "Steps of the explanation" })
+  for (const fact of [SONNET, "high", "aaaaaaaaaa"]) {
+    expect(within(pane).getByText(fact)).toBeTruthy()
+  }
+  const rows = within(within(pane).getByRole("list", { name: "Steps" })).getAllByRole("button")
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "1The new linessrc/a.ts",
+    "2The renamesrc/before.ts",
+  ])
+  expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual(["step", null])
+
+  fireEvent.click(rows[1] as HTMLElement)
+  expect(within(steps).getByText("Step 2 of 2")).toBeTruthy()
+  await waitFor(() => expect(marked()).toEqual(["second kept"]))
+  expect(picked("after.ts renamed from src/before.ts")).toBe(true)
+  const second = await card("The rename")
+  await waitFor(() => expect(scrolled.at(-1)?.contains(second)).toBe(true))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+})
+
+it("explains with another model from the list of the steps", async () => {
   const stub = worktree({
-    explanation: explanation({ head_sha: "c".repeat(40) }),
+    explanation: explanation(),
     start: explanation({ id: "explanation-2", status: "running", steps: [] }),
   })
   renderBrowser(stub)
-  const pane = await notice()
-  expect(within(pane).getByText(/The change moved/)).toBeTruthy()
+  fireEvent.click(within(await bar()).getByRole("button", { name: "2 steps" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Explain with another model" }))
 
-  fireEvent.click(within(pane).getByRole("button", { name: "Explain again" }))
+  await pick("codex-acp:gpt-5.5", "high")
+  fireEvent.click(start())
 
-  expect(await screen.findByText(/Explaining the change/)).toBeTruthy()
+  await screen.findByRole("status")
+  expect(stub.posted.map((each) => each.body)).toEqual([
+    { model: "codex-acp:gpt-5.5", effort: "high" },
+  ])
+})
+
+it("marks each file of the tree that a step is about", async () => {
+  const at = (path: string) => [{ path, start_line: 1, end_line: 1, side: "new" as const }]
+  const steps = [
+    { title: "All", body: "The whole.", anchors: [] },
+    { title: "One", body: "One.", anchors: at("src/a.ts") },
+    { title: "Two", body: "Two.", anchors: [...at("src/a.ts"), ...at("README.md")] },
+  ]
+  renderBrowser(worktree({ explanation: explanation({ steps }) }))
+  await bar()
+
+  const files = screen.getByRole("navigation", { name: "Files of the change" })
+  const lamps = () =>
+    within(files)
+      .getAllByRole("img")
+      .map((lamp) => lamp.getAttribute("aria-label"))
+  expect(lamps()).toEqual(["Explained in step 2, 3"])
+  const lamp = within(files).getByRole("img", { name: "Explained in step 2, 3" })
+  expect(button("a.ts modified").getAttribute("aria-describedby")).toBe(lamp.id)
+
+  fireEvent.click(button("All files"))
+  expect(lamps().sort()).toEqual(["Explained in step 2, 3", "Explained in step 3"])
+  expect(button("README.md").getAttribute("aria-describedby")).toBeTruthy()
+  expect(button("after.ts renamed from src/before.ts").hasAttribute("aria-describedby")).toBe(false)
+})
+
+it("numbers each card of a step, with a lamp and an accent edge", async () => {
+  renderBrowser(worktree({ explanation: explanation() }))
+  const step = await card("The new lines")
+  const title = within(step).getByRole("heading", { name: "The new lines" })
+  const row = title.parentElement as HTMLElement
+  expect(within(row).getByText("1/2")).toBeTruthy()
+  expect(row.querySelector(".lucide-lightbulb")).toBeTruthy()
+  expect(step.className).toContain("border-l-primary")
 })
 
 it("moves to a step on the one blank line that replaced the text of a file", async () => {

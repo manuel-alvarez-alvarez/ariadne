@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Where a skill is used: by the orchestrator, or to staff a task agent.
+/// Where a skill is used: by the orchestrator, to staff a task agent, or by a
+/// session the daemon starts itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillSeat {
@@ -11,6 +12,9 @@ pub enum SkillSeat {
     Task,
     /// Loaded by the daemon for a pull request session; staffs no task agent.
     PullRequest,
+    /// Loaded by the daemon for an explanation of a change; staffs no task
+    /// agent.
+    Explainer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -18,8 +22,8 @@ pub struct SkillDto {
     /// Kebab-case; how an agent loads the skill and how a task names it.
     #[schema(example = "code-review")]
     pub name: String,
-    /// The seat this skill serves. An `orchestrator` skill cannot staff a
-    /// task agent.
+    /// The seat this skill serves. Only a `task` skill can staff a task
+    /// agent.
     pub seat: SkillSeat,
     /// The one line the skill says about itself, read off the `description`
     /// of its frontmatter. It is what an agent sees before it opens the

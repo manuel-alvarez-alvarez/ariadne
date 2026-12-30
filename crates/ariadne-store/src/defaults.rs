@@ -72,15 +72,21 @@ pub const PR_BABYSIT_SKILL: &str = "pr-babysit";
 /// review. Its seat is a fact of the name, as `pr-babysit`'s is.
 pub const PR_REVIEWER_SKILL: &str = "pr-reviewer";
 
+/// The skill of an explainer session (044): the daemon loads it for every
+/// explanation of a change. Its seat is a fact of the name, and nothing is
+/// staffed on it.
+pub const EXPLAINER_SKILL: &str = "explainer";
+
 /// The skills a fresh database is seeded with, grouped by what they are for:
-/// orchestrating a goal, producing work, reviewing it, and operating what it
-/// produced.
+/// orchestrating a goal, producing work, reviewing it, explaining it, and
+/// operating what it produced.
 ///
 /// The catalog is the whole of what an agent can be, so adding a skill here is
-/// adding a kind of work Ariadne knows how to staff. One skill is nobody's to
-/// staff: [`ORCHESTRATION_SKILL`] belongs to the orchestrator's seat, and the
-/// store refuses a task agent staffed on it.
-pub const BUILTIN_SKILLS: [BuiltinSkill; 11] = [
+/// adding a kind of work Ariadne knows how to staff. Two skills are nobody's to
+/// staff: [`ORCHESTRATION_SKILL`] belongs to the orchestrator's seat and
+/// [`EXPLAINER_SKILL`] to the explainer's, and the store refuses a task agent
+/// staffed on either.
+pub const BUILTIN_SKILLS: [BuiltinSkill; 12] = [
     // Orchestrating.
     builtin(
         ORCHESTRATION_SKILL,
@@ -109,6 +115,11 @@ pub const BUILTIN_SKILLS: [BuiltinSkill; 11] = [
     builtin(
         PR_REVIEWER_SKILL,
         include_str!("../skills/pr-reviewer/SKILL.md"),
+    ),
+    // Explaining.
+    builtin(
+        EXPLAINER_SKILL,
+        include_str!("../skills/explainer/SKILL.md"),
     ),
     // Operating.
     builtin(
@@ -172,7 +183,7 @@ pub(crate) struct SkillSupplement {
 
 /// Every supplement Ariadne ships. A pair of skill and seat that is not here
 /// adds no text.
-pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 8] = [
+pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 9] = [
     SkillSupplement {
         skill: ORCHESTRATION_SKILL,
         seat: Seat::Orchestrator,
@@ -212,6 +223,11 @@ pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 8] = [
         skill: "conflict-resolution",
         seat: Seat::Agent,
         text: include_str!("../supplements/conflict-resolution/agent.md"),
+    },
+    SkillSupplement {
+        skill: EXPLAINER_SKILL,
+        seat: Seat::Explainer,
+        text: include_str!("../supplements/explainer/explainer.md"),
     },
 ];
 
@@ -372,7 +388,7 @@ pub fn skill_text(document: &str) -> String {
 /// and no row overrides it. A pull request reviewer (029) has a seat text of
 /// its own, [`pull_request_system_prompt`], and so does a request's keeper
 /// (032), [`pull_request_keeper_system_prompt`]. An explainer (044) has its
-/// own, and loads no skill.
+/// own.
 pub fn default_system_prompt(seat: Seat) -> &'static str {
     match seat {
         Seat::Orchestrator => ORCHESTRATOR_SYSTEM_PROMPT,
@@ -462,7 +478,7 @@ pub const PULL_REQUEST_KEEPER_PLACEHOLDERS: [&str; 7] = [
 ];
 
 /// The briefing an explainer session starts on (044): the change it
-/// explains, and the four things it does.
+/// explains, and the end of its turn.
 pub fn explainer_briefing_prompt() -> &'static str {
     EXPLAINER_BRIEFING
 }
@@ -580,8 +596,10 @@ const PULL_REQUEST_KEEPER_BRIEFING: &str = r#"# Keep pull request: {title}
 
 Keep this request. End your turn."#;
 
-/// Seat text of the session that explains one change (044).
-const EXPLAINER_SYSTEM_PROMPT: &str = r#"You explain one change to a reader who did not write it. Read only. Change no file, no commit and no branch. Say what the change does and why. Put the steps in the order that is easiest to follow. Anchor each step to the lines it explains. Ariadne ends this session after you submit."#;
+/// Seat text of the session that explains one change (044): what no skill
+/// says. How to read and explain is the [`EXPLAINER_SKILL`] document.
+const EXPLAINER_SYSTEM_PROMPT: &str =
+    r#"You explain one change that the user picked. Ariadne ends this session after you submit."#;
 
 /// Initial briefing of an explainer session (044).
 const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
@@ -593,7 +611,7 @@ const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
 - Base: {base_sha}
 - Head: {head_sha}
 
-Read the diff with `get_diff`. Read the files in the worktree. Submit the walkthrough once with `submit_explanation`. Then stop."#;
+Explain this change. Then end your turn."#;
 
 /// Initial briefing of an orchestrator session: the goal, its workflow with
 /// every column, and the repositories it works in.
@@ -930,8 +948,9 @@ pub(crate) mod tests {
         // rose from 3400 to 3600 with the agent seat text, for the line that
         // binds the plain words of a shipped skill (006 rule 21), and to 3800 with
         // the turn-end rule and the field names of the step calls (006 rule 3).
-        // It rose to 4450 with the two texts of the explainer (044).
-        const GRAND_TOTAL: usize = 4450;
+        // It rose to 4450 with the two texts of the explainer (044), and came
+        // down to 4150 when the `explainer` skill took their rules.
+        const GRAND_TOTAL: usize = 4150;
 
         // A cap per seat. The orchestrator's carried its playbook up to
         // 1750; the playbook is the `orchestration` skill now, and 200 holds
@@ -949,7 +968,7 @@ pub(crate) mod tests {
             Seat::Orchestrator => 200,
             Seat::Reviewer => 400,
             Seat::Keeper => 400,
-            Seat::Explainer => 400,
+            Seat::Explainer => 100,
         };
         let cap = |kind: PromptKind| match kind {
             PromptKind::OrchestratorResume | PromptKind::AgentResume => 200,
@@ -988,7 +1007,7 @@ pub(crate) mod tests {
             "the briefing templates total {kinds} characters, over {KIND_TOTAL}"
         );
 
-        assert!(explainer_briefing_prompt().len() <= 400);
+        assert!(explainer_briefing_prompt().len() <= 200);
 
         let mut pull_request = 0;
         for (name, text) in pull_request_texts() {
@@ -1046,14 +1065,16 @@ pub(crate) mod tests {
     /// column ranks, `local` and the ACP agents. The skill dropped all of it
     /// to name no Ariadne word, and the orchestrator seat text is 200, so the
     /// seat still pays less than the 1,750 its text once carried with the
-    /// playbook in it. The total is 5,900, the eight caps with a sentence of
-    /// room: it rose from 3,750 by those 1,850, 50 for the reviewer's retry rule and 100 for
-    /// the diff filters.
+    /// playbook in it. The explainer seat's `explainer` supplement is 180: the
+    /// call that reads the diff with its two filters, and the call that
+    /// submits. The total is 6,080, the nine caps with a sentence of
+    /// room: it rose from 3,750 by those 1,850, 50 for the reviewer's retry rule, 100 for
+    /// the diff filters and 180 for the explainer.
     /// A new pair needs a cap of its own here, argued the same way, and the
     /// total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 5_900;
+        const TOTAL: usize = 6_080;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_850,
             ("code-review", Seat::Agent) => 300,
@@ -1063,6 +1084,7 @@ pub(crate) mod tests {
             ("pr-babysit", Seat::Keeper) => 500,
             ("merge", Seat::Agent) => 330,
             ("conflict-resolution", Seat::Agent) => 140,
+            (EXPLAINER_SKILL, Seat::Explainer) => 180,
             _ => panic!(
                 "the {skill} supplement of the {} seat has no cap",
                 seat.as_str()
@@ -1169,6 +1191,14 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(skill_supplement("pr-babysit", Seat::Reviewer), None);
+        let explainer = skill_supplement(EXPLAINER_SKILL, Seat::Explainer).unwrap();
+        for call in ["`get_diff`", "`submit_explanation`"] {
+            assert!(
+                explainer.contains(call),
+                "the explainer supplement and {call}"
+            );
+        }
+        assert_eq!(skill_supplement(EXPLAINER_SKILL, Seat::Agent), None);
     }
 
     /// How the two rules are read off a text: a line at a time, the stop
@@ -1362,11 +1392,11 @@ pub(crate) mod tests {
         );
         assert_eq!(
             default_system_prompt(Seat::Explainer),
-            "You explain one change to a reader who did not write it. Read only. Change no file, no commit and no branch. Say what the change does and why. Put the steps in the order that is easiest to follow. Anchor each step to the lines it explains. Ariadne ends this session after you submit."
+            "You explain one change that the user picked. Ariadne ends this session after you submit."
         );
         assert_eq!(
             explainer_briefing_prompt(),
-            "# Explain this change: {title}\n\n{about}\n\n## Context\n- Worktree (your cwd): {worktree_path}\n- Base: {base_sha}\n- Head: {head_sha}\n\nRead the diff with `get_diff`. Read the files in the worktree. Submit the walkthrough once with `submit_explanation`. Then stop."
+            "# Explain this change: {title}\n\n{about}\n\n## Context\n- Worktree (your cwd): {worktree_path}\n- Base: {base_sha}\n- Head: {head_sha}\n\nExplain this change. Then end your turn."
         );
         assert!(
             default_prompt_text(PromptKind::StepBriefing)

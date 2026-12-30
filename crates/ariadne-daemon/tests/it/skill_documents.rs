@@ -87,9 +87,17 @@ async fn a_skill_dto_names_the_seat_it_serves() {
         .json(get("/v1/skills/orchestration"), StatusCode::OK)
         .await;
     let coding: SkillDto = h.json(get("/v1/skills/coding"), StatusCode::OK).await;
+    // The Skills screen lists what the catalog route answers.
+    let listed: Vec<SkillDto> = h.json(get("/v1/skills"), StatusCode::OK).await;
+    let explainer = listed
+        .iter()
+        .find(|skill| skill.name == "explainer")
+        .unwrap();
 
     assert_eq!(orchestration.seat, SkillSeat::Orchestrator);
     assert_eq!(coding.seat, SkillSeat::Task);
+    assert_eq!(explainer.seat, SkillSeat::Explainer);
+    assert!(explainer.builtin && explainer.document_is_default);
 }
 
 /// A skill of the user's own carries its own text, because nothing Ariadne

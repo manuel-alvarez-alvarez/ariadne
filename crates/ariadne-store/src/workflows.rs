@@ -14,11 +14,9 @@
 
 use ariadne_core::workflow::{self, WorkflowParseError};
 
-use crate::defaults::{
-    BUILTIN_WORKFLOWS, ORCHESTRATION_SKILL, PR_REVIEWER_SKILL, is_pr_operation_workflow,
-};
+use crate::defaults::{BUILTIN_WORKFLOWS, is_pr_operation_workflow};
 use crate::query::Filtered;
-use crate::{Change, Result, Store, StoreError, Workflow, not_found, now};
+use crate::{Change, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
 
 #[derive(Debug, Clone)]
 pub struct NewWorkflow {
@@ -232,7 +230,7 @@ impl Store {
         }
         for step in &parsed.steps {
             for skill in &step.skills {
-                if skill == ORCHESTRATION_SKILL || skill == PR_REVIEWER_SKILL {
+                if SkillSeat::of(skill) != SkillSeat::Task {
                     return Err(StoreError::Conflict(format!(
                         "skill {skill} cannot staff a workflow column"
                     )));

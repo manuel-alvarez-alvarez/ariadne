@@ -168,7 +168,7 @@ Out: the daemon endpoints themselves (012).
    the column title as the detail, and never the column's own id, a later column, or a column with
    `session:`. After `skills:`, or after a comma in its list, it
    offers the skill catalog's names with each one's summary as the detail,
-   leaving out `orchestration`, `pr-reviewer` and a skill named anywhere else
+   leaving out `orchestration`, `pr-reviewer`, `explainer` and a skill named anywhere else
    on the same line, on either side of the cursor. Hovering a key, or a rank
    or gate value, shows one sentence on what it means, right up to the
    character before the value starts even with no space after the colon;
@@ -194,7 +194,7 @@ Out: the daemon endpoints themselves (012).
    sits inside, in a middle segment`, `::ends a rank completion at the end
    of the token the cursor sits inside, in the last segment`, `::offers the
    gate words after gate:`, `::offers skill names after skills:, with each
-   summary as the detail`, `::never offers orchestration or pr-reviewer`,
+   summary as the detail`, `::never offers orchestration, pr-reviewer or explainer`,
    `::offers skill names after a comma, excluding the one the line already
    names`, `::excludes a skill already named later on the line, inserting
    before it`, `::excludes skills named on both sides, inserting between
@@ -3581,7 +3581,7 @@ content blocks that are not text.
        editor. A deleted file opens its diff. An unchanged file opens its
        contents from `GET …/files?path=`, highlighted by its extension with
        `CodeBlock` and `languageForPath`. A binary or a truncated file says
-       so and shows no text. The toolbar has Wrap and Expand, and no Raw
+       so and shows no text. The toolbar has Wrap and Expand, each an icon with its name, and no Raw
        toggle: the browser never reads the whole diff. Expand lifts the
        browser into a dialog with the tree beside the file, keeping the file
        picked. The dialog has the size of the expanded console, whatever the
@@ -3636,14 +3636,27 @@ content blocks that are not text.
        `tasks.diff`, and the same under `pullRequests`, each under the
        detail key.
 133. Explanations (044). The worktree browser of rule 132 explains its change.
-     - The toolbar has an Explain action on both subjects. It posts to
+     - The toolbar has one control for the explanation, on both subjects. A
+       Skeleton stands in for it until the explanation is read.
+     - With no explanation, the control reads "Explain". A click opens a
+       popover with the model picker of rule 14 over the models of the panel's
+       host. **Start explanation** posts `{model, effort}` to
        `POST /v1/tasks/{id}/explanations` or
-       `POST /v1/pull-requests/{id}/explanations` on the panel's host. A
-       Skeleton stands in for it until the explanation is read. A refused start
-       shows the daemon's sentence.
-     - While an explanation runs, the action is disabled. A notice under the
-       toolbar says that the change is being explained, and links the panel of
-       the explainer's session.
+       `POST /v1/pull-requests/{id}/explanations` on that host. With no model
+       it is disabled. A refused start shows the daemon's sentence in the
+       popover and keeps the pick.
+     - The app keeps the model and the effort of the last start that the
+       daemon took, across restarts. The picker opens on them, for each
+       subject. The first use has no pick.
+     - While an explanation runs, the control says so and links the panel of
+       the explainer's session. No notice shows, and no second start.
+     - With a `done` explanation of the head on show, the control has the
+       accent fill. It shows the count of the steps, then "Step 2 of 7", with
+       Previous and Next. A click on it opens a popover with the model, the
+       effort and the short head. The popover lists each step with its number,
+       its title and the file of its first anchor, and marks the current one. A
+       pick goes to that step as Next does, and closes the popover. **Explain
+       with another model** opens the picker in its place.
      - The browser reads `GET …/explanation` under `tasks.explanation` or
        `pullRequests.explanation`, under the subject's detail key. A `404`
        means no explanation, and no notice shows. `explanation_updated` writes
@@ -3651,22 +3664,29 @@ content blocks that are not text.
        is started again instead. A failed read shows its error with a retry.
      - No pane holds the steps. Each step of a `done` explanation is a card
        above the first line of each of its anchors, in the diff of that file.
-       The card has the title, and the body through `Markdown`. An anchor on a
+       The card has an accent edge. Its title row has a lamp, the title and the
+       number of the step, as "2/7". The body goes through `Markdown`. An anchor on a
        line that the diff does not show, or in a file with no diff, shows its
        card above the file, one for each step. A step with no anchor in the
-       tree shows above the file on show while the step bar is on it.
-     - A step bar in the toolbar shows the position, as "Step 2 of 7", or the
-       count of the steps before the first. Previous and Next open the file of
-       the first anchor of the step, mark its lines and scroll to its card.
-       They stop at each end.
+       tree shows above the file on show while the control is on it.
+     - Previous and Next open the file of the first anchor of the step, mark
+       its lines and scroll to its card. They stop at each end.
+     - Each file of the tree that holds an anchor of a step has a lamp, whose
+       accessible name gives the steps, as "Explained in step 2, 3".
      - An anchor or a reference that names the old path of a renamed file opens
        the renamed file.
      - An inline `path:line` or `path:first-last` in a body opens that file at
        those lines, where the path is in the tree. Other text stays text.
-     - A `failed` explanation shows its reason and offers Explain again.
+     - A `failed` explanation shows its reason in a notice under the toolbar,
+       with Explain again. That opens the picker of the control.
      - Where `head_sha` is not the head that the tree answers, the notice says
-       that the change moved, and offers Explain again. A running explanation
-       offers no second start.
+       that the change moved, and offers Explain again the same way. The
+       control then has a dashed edge, no fill, and an icon named "Outdated".
+       Its steps stay to read.
+     - The explanation adds no pane and no row to the browser. The toolbar has
+       the same height in each state of the control, in the panel down to its
+       narrowest width of 24rem and in the expanded view. A notice row shows
+       only for a failed, an outdated or an unreadable explanation.
 
 134. The AI Gateways models table reads the default decision model from
      `local` when the screen opens (042, rule 28). Each row opens its detail
@@ -3874,11 +3894,23 @@ content blocks that are not text.
   `::can clear a stored default when its model stops being a decision model`,
   and `::updates the matching gateway row when decision_model_updated arrives`.
 
-- Rule 133, the action and the running state:
-  `ui/src/features/tasks/walkthrough.test.tsx::starts an explanation of a task, then holds the action and links the explainer`,
-  `::starts an explanation of a pull request under its own route`,
-  `::shows the daemon's sentence when a start answers 409`,
-  `::shows a skeleton in place of the action until the explanation is read`.
+- Rule 133, the start and the running state:
+  `ui/src/features/tasks/walkthrough.test.tsx::starts no explanation of a task until a model is picked, then shows it running`,
+  `::opens the picker on the model and the effort of the last start`,
+  `::offers the models of the host of the panel`,
+  `::shows the daemon's sentence when a start answers 409, and keeps the pick`,
+  `::shows a skeleton in place of the action until the explanation is read`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the picker open from Explain again until a model is picked in it`.
+- Rule 133, the control of a `done` explanation:
+  `ui/src/features/tasks/walkthrough.test.tsx::fills the control of an explanation of the head on show with the accent`,
+  `::lists what the explanation ran on and its steps, and goes to the one picked`,
+  `::explains with another model from the list of the steps`,
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.
+- Rule 133, no row and no pane:
+  `ui/src/features/tasks/worktree-browser.browser.test.tsx::gives the explanation no row and no pane, at $width px with expanded $expanded`.
+- Rule 133, the lamps:
+  `ui/src/features/tasks/walkthrough.test.tsx::marks each file of the tree that a step is about`,
+  `::numbers each card of a step, with a lamp and an accent edge`.
 - Rule 133, the read and the event:
   `ui/src/features/tasks/walkthrough.test.tsx::offers a retry when the explanation cannot be read`,
   `::shows neither a notice nor a step bar for a change with no explanation`,
@@ -3899,8 +3931,8 @@ content blocks that are not text.
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::brings the card of each step to the top of the box that scrolls`,
   `ui/src/features/tasks/walkthrough.test.tsx::opens a path:line reference of a body at that line, and leaves an unknown path as text`.
 - Rule 133, the failed and the stale states:
-  `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and explains again`,
-  `::says the change moved where the head is not the one explained, and explains again`.
+  `ui/src/features/tasks/walkthrough.test.tsx::shows why an explanation failed, and opens the picker to explain again`,
+  `::says the change moved where the head is not the one explained, and marks the control`.
 
 - Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
   `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
@@ -4454,7 +4486,8 @@ content blocks that are not text.
   — the rule of 017 read from the client side.
 - The orchestrator's own playbook is marked beside the built-in mark
   (`ui/src/features/skills/skill-editor.test.tsx::marks the orchestrator's own
-  playbook as not a task staffing choice`).
+  playbook as not a task staffing choice`), and so is `explainer`
+  (`::marks the skill of the explanations as not a task staffing choice`).
 - The skill editor's draft is never overwritten out from under a typing user:
   it follows the selected skill's document only while the draft still reads
   exactly what it was last set from, and holds its ground once it does not —

@@ -9,8 +9,8 @@ use ariadne_core::{
 };
 
 use crate::defaults::{
-    ORCHESTRATION_SKILL, PR_REVIEWER_SKILL, default_dashboard_document, default_skill_document,
-    default_workflow_document, skill_summary,
+    EXPLAINER_SKILL, ORCHESTRATION_SKILL, PR_REVIEWER_SKILL, default_dashboard_document,
+    default_skill_document, default_workflow_document, skill_summary,
 };
 
 /// The typed reading of a TEXT column that holds a core enum. The accessor
@@ -107,15 +107,16 @@ impl Skill {
 
     /// The seat this skill serves, read off the name and stored nowhere:
     /// `orchestration` is the orchestrator's own playbook, `pr-reviewer` is
-    /// loaded by the daemon itself for a review session, and every other
-    /// skill is a task agent's to be staffed on, `pr-babysit` included.
+    /// loaded by the daemon itself for a review session, `explainer` for an
+    /// explanation, and every other skill is a task agent's to be staffed on,
+    /// `pr-babysit` included.
     pub fn seat(&self) -> SkillSeat {
         SkillSeat::of(&self.name)
     }
 }
 
-/// Where a skill's work sits: the orchestrator's seat, a task agent's, or a
-/// pull request's.
+/// Where a skill's work sits: the orchestrator's seat, a task agent's, a
+/// pull request's, or an explainer's.
 ///
 /// A skill's seat is a fact of its name, not of any row — which is what lets
 /// the shipped playbook stay a skill like the rest, resettable and editable,
@@ -130,6 +131,9 @@ pub enum SkillSeat {
     /// onto the session that reviews a request (029) and staffs no task
     /// agent but a review operation's.
     PullRequest,
+    /// Loaded by the daemon onto each explainer session (044), staffable on
+    /// nothing.
+    Explainer,
 }
 
 impl SkillSeat {
@@ -138,6 +142,7 @@ impl SkillSeat {
         match name {
             ORCHESTRATION_SKILL => Self::Orchestrator,
             PR_REVIEWER_SKILL => Self::PullRequest,
+            EXPLAINER_SKILL => Self::Explainer,
             _ => Self::Task,
         }
     }
@@ -650,6 +655,9 @@ pub struct Explanation {
     pub task_id: Option<String>,
     pub pull_request_id: Option<String>,
     pub session_id: String,
+    /// The model and the effort it ran on; no effort is the agent's own.
+    pub model: String,
+    pub effort: Option<String>,
     /// The two commits of the change at the start.
     pub base_sha: String,
     pub head_sha: String,
@@ -659,6 +667,8 @@ pub struct Explanation {
     pub steps: String,
     /// Why it failed.
     pub error: Option<String>,
+    /// Its place in the order the user asked in; the highest was asked last.
+    pub asked: i64,
     pub created_at: String,
     pub ended_at: Option<String>,
 }

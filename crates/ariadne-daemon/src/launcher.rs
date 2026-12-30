@@ -135,12 +135,13 @@ impl Launcher {
     /// launch the way any task agent's skill does. A review session is
     /// staffed by the daemon, so its skill is named in code too (029). A
     /// column's agent loads what it was staffed with, its column's skills
-    /// where it was staffed with none. An explainer loads none (044): its
-    /// work is its briefing's to say.
+    /// where it was staffed with none. An explainer is staffed by nobody, and
+    /// its skill is named in code as well (044).
     async fn skills_of(&self, session: &AgentSession) -> Result<Vec<ariadne_store::Skill>> {
         let seat = session.seat().context("a staffed session needs a seat")?;
         if seat == Seat::Explainer {
-            return Ok(Vec::new());
+            let skill = ariadne_store::defaults::EXPLAINER_SKILL;
+            return Ok(vec![self.store.get_skill(skill).await?]);
         }
         if let Some(pull_request_id) = &session.pull_request_id {
             // A review or a keeper staffed as an operation's agent loads

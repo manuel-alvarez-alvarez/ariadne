@@ -5019,6 +5019,34 @@ async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
     );
 }
 
+/// `explainer` is the daemon's own too, loaded onto the session that
+/// explains a change (044): no staffing names it, at creation or later.
+#[tokio::test]
+async fn a_task_agent_cannot_be_staffed_on_the_explainer_sessions_skill() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    let refused = store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id.clone(),
+            title: "Explain it".into(),
+            description: "do things".into(),
+            agents: vec![NewTaskAgent::new("develop", ["explainer"], default_pin())],
+            depends_on: vec![],
+        })
+        .await;
+    let message = format!("{:?}", refused.expect_err("the explainer session's skill"));
+    assert!(message.contains("loaded by Ariadne itself"), "{message}");
+    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let author = agent_of(&store, &task, "develop").await;
+    assert!(matches!(
+        store
+            .set_agent_skills(&author.id, &["explainer".to_string()])
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
+}
+
 /// An edit replaces the column staffing whole: every column is staffed
 /// with the skills and the pin the edit gave it. An agent already on its
 /// column keeps its row, and with it the sessions that name
@@ -6603,7 +6631,7 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
 async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
 
-    for forbidden in ["orchestration", "pr-reviewer"] {
+    for forbidden in ["orchestration", "pr-reviewer", "explainer"] {
         let refused = store
             .create_workflow(NewWorkflow {
                 name: "api-design".into(),
@@ -8304,6 +8332,74 @@ async fn one_explanation_runs_for_a_subject_and_ends_once() {
             .id,
         second.id
     );
+}
+
+/// The key of a kept explanation is the subject, the model, the effort and
+/// the two commits (044): each part of it on its own misses, a failed one is
+/// no entry, and a hit is the one asked for last.
+#[tokio::test]
+async fn a_kept_explanation_is_found_by_its_whole_key() {
+    let world = World::new().await;
+    let store = &world.store;
+    let subject = ExplanationSubject::Task(world.task.id.clone());
+    let pin = |model: &str, effort: Option<&str>| AgentPin {
+        model: model.into(),
+        effort: effort.map(str::to_string),
+    };
+    let plain = pin("stub:one", None);
+    let start = |pin: &AgentPin| NewExplanation {
+        pin: pin.clone(),
+        ..an_explanation(subject.clone())
+    };
+    let (failed, _) = store.start_explanation(start(&plain)).await.unwrap();
+    assert!(matches!(
+        store
+            .ask_kept_explanation(&subject, &plain, "base", "head")
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
+    store.fail_explanation(&failed.id, "it died").await.unwrap();
+    let ask = async |pin: &AgentPin, base: &str, head: &str| {
+        store
+            .ask_kept_explanation(&subject, pin, base, head)
+            .await
+            .unwrap()
+            .map(|kept| kept.id)
+    };
+    assert_eq!(ask(&plain, "base", "head").await, None, "a failed one");
+
+    let steps = serde_json::json!([{ "title": "t", "body": "b", "anchors": [] }]);
+    let high = pin("stub:one", Some("high"));
+    let mut done = Vec::new();
+    for pin in [&plain, &high] {
+        let (explanation, _) = store.start_explanation(start(pin)).await.unwrap();
+        store
+            .finish_explanation(&explanation.id, &steps)
+            .await
+            .unwrap();
+        done.push(explanation.id);
+    }
+    for (pin, base, head) in [
+        (pin("stub:two", None), "base", "head"),
+        (pin("stub:one", Some("low")), "base", "head"),
+        (plain.clone(), "other", "head"),
+        (plain.clone(), "base", "other"),
+    ] {
+        assert_eq!(ask(&pin, base, head).await, None, "{pin:?} {base} {head}");
+    }
+    let latest = async || {
+        store
+            .latest_explanation(&subject)
+            .await
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    assert_eq!(latest().await, done[1]);
+    assert_eq!(ask(&plain, "base", "head").await, Some(done[0].clone()));
+    assert_eq!(latest().await, done[0]);
+    assert_eq!(ask(&high, "base", "head").await, Some(done[1].clone()));
+    assert_eq!(latest().await, done[1]);
 }
 
 /// An explanation of a request goes with the row, and its session stays

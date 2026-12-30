@@ -1844,7 +1844,8 @@ mod tests {
     }
 
     /// The skill catalog staffs task agents, so the orchestrator's own
-    /// playbook stays out of this list even though the API lists it for edits.
+    /// playbook and the skills of the sessions the daemon starts itself stay
+    /// out of this list even though the API lists them for edits.
     ///
     /// And an entry is a name and the one line about the skill, and nothing
     /// else. The document is what the agent staffed on the skill reads; an
@@ -1857,6 +1858,7 @@ mod tests {
             r#"[
                 {"name":"orchestration","seat":"orchestrator","summary":"Plan a goal.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-reviewer","seat":"pull_request","summary":"Review.","document":"Review\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
+                {"name":"explainer","seat":"explainer","summary":"Explain.","document":"Explain\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-babysit","seat":"task","summary":"Keep a request.","document":"Babysit\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"coding","seat":"task","summary":"Write code.","document":"Coding\n\nThe whole document of the skill.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""}
             ]"#,

@@ -14,7 +14,8 @@
  * with the tree beside the file. It is lifted rather than duplicated: one
  * instance, mounted in whichever of the two frames is showing.
  *
- * Explain asks an agent for a walkthrough of the change (044). Its steps and
+ * Explain asks an agent for a walkthrough of the change (044), and one control
+ * of the toolbar moves over it (`explain-control.tsx`). Its steps and
  * the forge's review comments stand in the diff, at the lines they are about,
  * the same way for both subjects.
  */
@@ -34,7 +35,7 @@ import {
   Minimize2Icon,
   WrapTextIcon,
 } from "lucide-react"
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 
 import { ApiError, type TreeEntryDto } from "@/api"
 import { CodeBlock } from "@/components/code-block"
@@ -49,12 +50,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn, plural } from "@/lib/format"
 import { languageForPath } from "@/lib/highlight"
+import { useSettingsStore } from "@/stores/settings"
 import { DiffEditor, type DiffFocus, type InlineBlock, LARGE_FILE_LINES } from "./diff-editor"
 import { type DiffFile, parseUnifiedDiff, showsLine } from "./diff-parse"
 import { useDiffWrap } from "./diff-prefs"
+import { ExplainControl, type ExplainPane } from "./explain-control"
 import { KeepPlace } from "./keep-place"
 import { ThreadCard, threadsOf } from "./review-threads"
-import { ExplanationNotice, entryOf, StepBar, StepCard } from "./walkthrough"
+import { ExplanationNotice, entryOf, StepCard } from "./walkthrough"
 import {
   useExplain,
   useWorktreeComments,
@@ -130,6 +133,13 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     enabled: tree.data !== undefined,
   })
   const explain = useExplain(subject)
+  const setExplainPin = useSettingsStore((state) => state.setExplainPin)
+  const [explainPane, setExplainPane] = useState<ExplainPane>(null)
+  // A running explanation has no popover, and none waits for its end.
+  const explaining = explanation.data?.status === "running"
+  useEffect(() => {
+    if (explaining) setExplainPane(null)
+  }, [explaining])
   const review = useWorktreeComments(subject, tree.data !== undefined)
   // The step of one walkthrough the reader is on, kept across the expanded view.
   const [onStep, setOnStep] = useState<{ id: string; index: number }>()
@@ -183,7 +193,7 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
   const steps = explanation.data?.status === "done" ? explanation.data.steps : undefined
   const stepIndex = onStep && onStep.id === explanation.data?.id ? onStep.index : -1
   const explanationId = explanation.data?.id ?? ""
-  // A step that no file of the tree holds shows above the file on show while the bar is on it.
+  // A step that no file of the tree holds shows above the file on show while the control is on it.
   const currentPath = current?.path
   const stepBlocks = useMemo(
     () =>
@@ -194,6 +204,8 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
           content: (
             <StepCard
               step={each}
+              number={index + 1}
+              count={steps?.length ?? 0}
               current={index === stepIndex}
               entries={entries ?? []}
               onOpen={(target) => {
@@ -217,6 +229,19 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
       }),
     [steps, stepIndex, entries, explanationId, currentPath],
   )
+  // The numbers of the steps with an anchor in each file of the tree.
+  const explained = useMemo(() => {
+    const files = new Map<string, number[]>()
+    for (const [index, each] of (steps ?? []).entries()) {
+      for (const anchor of each.anchors) {
+        const path = entryOf(entries ?? [], anchor.path, anchor.side)?.path
+        const numbers = path === undefined ? undefined : (files.get(path) ?? [])
+        if (path === undefined || !numbers || numbers.includes(index + 1)) continue
+        files.set(path, [...numbers, index + 1])
+      }
+    }
+    return files
+  }, [steps, entries])
   const threadBlocks = useMemo(
     () =>
       threadsOf(review.comments ?? []).flatMap((thread): FileBlock[] => {
@@ -283,6 +308,12 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
     }
   }
 
+  function openExplain(pane: ExplainPane) {
+    // A refusal is of the pick it answered, not of the next one.
+    if (pane !== null && explain.isError) explain.reset()
+    setExplainPane(pane)
+  }
+
   const toolbar = (
     <Toolbar
       count={changed.length}
@@ -293,11 +324,6 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
         if (current) setSelected(current.path)
         setView(next)
       }}
-      steps={
-        steps && steps.length > 0 ? (
-          <StepBar count={steps.length} current={stepIndex} onGo={goToStep} />
-        ) : null
-      }
       reading={review.pending}
       wrap={wrap}
       onWrap={() => setWrap(!wrap)}
@@ -307,16 +333,27 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
         explanation.isPending ? (
           <Skeleton aria-label="Loading explanation" className="h-7 w-20" />
         ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            pending={explain.isPending}
-            disabled={explanation.data?.status === "running"}
-            onClick={() => explain.mutate()}
-          >
-            <LightbulbIcon />
-            Explain
-          </Button>
+          <ExplainControl
+            host={subject.host}
+            explanation={explanation.data}
+            head={tree.data.head_sha}
+            current={stepIndex}
+            onGo={goToStep}
+            pane={explainPane}
+            onPane={openExplain}
+            onStart={(body) =>
+              explain.mutate(body, {
+                onSuccess: () => {
+                  setExplainPin({ model: body.model, effort: body.effort ?? "" })
+                  setExplainPane(null)
+                },
+                // The reason shows by the pick, also where it was closed since.
+                onError: () => setExplainPane("picker"),
+              })
+            }
+            starting={explain.isPending}
+            error={explain.error}
+          />
         )
       }
     />
@@ -324,20 +361,12 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
 
   const notices = (
     <>
-      {explain.error ? (
-        <ErrorState
-          title="Could not explain the change"
-          error={explain.error}
-          description={explain.error.message}
-        />
-      ) : null}
       <ExplanationNotice
         explanation={explanation.data}
         error={explanation.error}
         onRetry={() => void explanation.refetch()}
         head={tree.data.head_sha}
-        onExplain={() => explain.mutate()}
-        explaining={explain.isPending}
+        onExplain={() => openExplain("picker")}
       />
       {review.error ? (
         <ErrorState
@@ -356,6 +385,7 @@ function Browser({ subject, open, unavailable }: WorktreeBrowserProps) {
       filter={filter}
       onFilter={setFilter}
       filtering={needle !== ""}
+      explained={explained}
       stats={stats}
       counting={stat.isPending && changed.length > 0}
       openDirs={openDirs}
@@ -450,7 +480,6 @@ function Toolbar({
   none,
   view,
   onView,
-  steps,
   reading,
   wrap,
   onWrap,
@@ -462,7 +491,6 @@ function Toolbar({
   none: boolean
   view: "changed" | "all"
   onView: (view: "changed" | "all") => void
-  steps: ReactNode
   /** The review comments are still being read. */
   reading: boolean
   wrap: boolean
@@ -498,22 +526,21 @@ function Toolbar({
         </Button>
       </ButtonGroup>
       <div className="ml-auto flex flex-wrap items-center gap-1">
-        {reading ? <Skeleton aria-label="Loading review comments" className="h-7 w-12" /> : null}
-        {steps}
+        {reading ? <Skeleton aria-label="Loading review comments" className="size-7" /> : null}
         {explain}
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
                 variant={wrap ? "secondary" : "ghost"}
-                size="sm"
+                size="icon-sm"
                 onClick={onWrap}
                 aria-pressed={wrap}
+                aria-label="Wrap"
               />
             }
           >
             <WrapTextIcon />
-            Wrap
           </TooltipTrigger>
           <TooltipContent>{wrap ? "Stop wrapping long lines" : "Wrap long lines"}</TooltipContent>
         </Tooltip>
@@ -545,6 +572,7 @@ function TreePane({
   filter,
   onFilter,
   filtering,
+  explained,
   stats,
   counting,
   openDirs,
@@ -558,6 +586,8 @@ function TreePane({
   filter: string
   onFilter: (filter: string) => void
   filtering: boolean
+  /** The numbers of the steps about each file. */
+  explained: Map<string, number[]>
   /** The counts of each changed file, once read. */
   stats: Map<string, FileStat> | undefined
   /** The counts are still being read. */
@@ -600,6 +630,7 @@ function TreePane({
           depth={0}
           current={current}
           forceOpen={filtering}
+          explained={explained}
           stats={stats}
           counting={counting}
           openDirs={openDirs}
@@ -616,6 +647,7 @@ function TreeList({
   depth,
   current,
   forceOpen,
+  explained,
   stats,
   counting,
   openDirs,
@@ -626,19 +658,23 @@ function TreeList({
   depth: number
   current: string | undefined
   forceOpen: boolean
+  explained: Map<string, number[]>
   stats: Map<string, FileStat> | undefined
   counting: boolean
   openDirs: Record<string, boolean>
   onToggleDir: (path: string, open: boolean) => void
   onSelect: (path: string) => void
 }) {
+  const listId = useId()
   return (
     <ul>
-      {nodes.map((node) => {
+      {nodes.map((node, at) => {
         const indent = { paddingLeft: `${depth * 0.75 + 0.25}rem` }
         if (node.type === "file") {
           const change = node.entry.change ? CHANGE_META[node.entry.change] : undefined
           const picked = node.entry.path === current
+          const steps = explained.get(node.entry.path)
+          const markId = `${listId}-${at}`
           return (
             <li key={node.entry.path}>
               <button
@@ -648,8 +684,9 @@ function TreeList({
                 aria-label={
                   change
                     ? `${node.name} ${change.label}${node.entry.from_path ? ` from ${node.entry.from_path}` : ""}`
-                    : undefined
+                    : node.name
                 }
+                aria-describedby={steps ? markId : undefined}
                 style={indent}
                 className={cn(
                   "flex w-full items-center gap-2 rounded py-0.5 pr-2 text-left hover:bg-muted focus-visible:outline-2",
@@ -657,6 +694,16 @@ function TreeList({
                 )}
               >
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{node.name}</span>
+                {steps ? (
+                  <span
+                    id={markId}
+                    role="img"
+                    aria-label={`Explained in step ${steps.join(", ")}`}
+                    className="shrink-0 text-primary"
+                  >
+                    <LightbulbIcon className="size-3.5" />
+                  </span>
+                ) : null}
                 {change && stats?.get(node.entry.path) ? (
                   <StatCounts stat={stats.get(node.entry.path) as FileStat} />
                 ) : change && counting ? (
@@ -698,6 +745,7 @@ function TreeList({
                 depth={depth + 1}
                 current={current}
                 forceOpen={forceOpen}
+                explained={explained}
                 stats={stats}
                 counting={counting}
                 openDirs={openDirs}
