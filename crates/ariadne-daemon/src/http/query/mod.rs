@@ -146,7 +146,8 @@ impl Params {
     }
 
     fn step(&self, start: i64, end: i64) -> Result<i64, QueryError> {
-        let span = end.saturating_sub(start);
+        // Two `i64` times can be further apart than an `i64` holds.
+        let span = i128::from(end) - i128::from(start);
         let step = match self.get("step") {
             Some(text) => duration_ms(text).ok_or_else(|| {
                 QueryError(format!(
@@ -154,7 +155,7 @@ impl Params {
                 ))
             })?,
             // Loki's default, and the CLI's: the span over 250, in seconds.
-            None => span.max(1).saturating_add(249_999) / 250_000 * 1000,
+            None => ((span.max(1) + 249_999) / 250_000 * 1000) as i64,
         };
         if step <= 0 {
             return Err(QueryError(
@@ -168,7 +169,7 @@ impl Params {
                 "end timestamp must not be before start time".into(),
             ));
         }
-        if span / step >= promql::MAX_POINTS {
+        if span / i128::from(step) >= i128::from(promql::MAX_POINTS) {
             return Err(QueryError(
                 "exceeded maximum resolution of 11,000 points per timeseries. \
                  Try decreasing the query resolution (?step=XX)"

@@ -219,7 +219,9 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
 - Times and durations take every spelling, Loki nanoseconds included
   (`mod.rs::tests::times_and_durations_take_every_spelling`); the default
   step is the span over 250 and a step past 11,000 points refuses
-  (`mod.rs::tests::the_default_step_is_the_span_over_250_in_whole_seconds`);
+  (`mod.rs::tests::the_default_step_is_the_span_over_250_in_whole_seconds`),
+  over the widest span too
+  (`telemetry_query.rs::a_query_that_reads_no_series_answers_at_any_time`);
   a query with a selector refuses a time the store cannot hold
   (`telemetry_query.rs::a_time_the_store_cannot_hold_answers_bad_data`), and
   a query with no selector answers there

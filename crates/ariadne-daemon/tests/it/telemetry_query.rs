@@ -713,5 +713,18 @@ async fn a_query_that_reads_no_series_answers_at_any_time() {
         let data = ok(&h, get(&uri(&range, &params))).await;
         let values = data["result"][0]["values"].as_array().unwrap();
         assert_eq!(values.len(), 3, "{prefix}: {data}");
+
+        // A span past `i64` milliseconds keeps the default step, the span
+        // over 250, and the limit of 11,000 points.
+        let params = [("query", "1"), ("start", "-8e15"), ("end", "8e15")];
+        let data = ok(&h, get(&uri(&range, &params))).await;
+        let values = data["result"][0]["values"].as_array().unwrap();
+        assert_eq!(values.len(), 251, "{prefix}");
+        assert_eq!(values[250][0], 8e15, "{prefix}");
+        let params = [&params[..], &[("step", "1e12")]].concat();
+        let (status, body) = h.send(get(&uri(&range, &params))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{prefix}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert!(body["error"].as_str().unwrap().contains("11,000"), "{body}");
     }
 }
