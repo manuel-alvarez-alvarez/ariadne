@@ -12,6 +12,11 @@ import { AiGatewaysPage } from "./ai-gateways-page"
 
 /** The overview beside a pinned pane at the narrowest window (015 rule 2). */
 const NARROWEST = 33.9 * 16
+/**
+ * The frame whose table is 60rem wide, inside the 1px border of its section:
+ * from here the columns lie side by side.
+ */
+const THRESHOLD = 60 * 16 + 2
 
 type Gateway = Pick<AiGatewayDto, "name" | "base_url" | "api_key_set" | "coding_models">
 
@@ -74,26 +79,192 @@ function expectNoSidewaysScroll() {
   expect(frame.scrollWidth).toBeLessThanOrEqual(frame.clientWidth)
 }
 
-it("pins the menu of a model while the models of its gateway scroll in their section", async () => {
-  mount(
-    [{ name: "office", base_url: "https://office.example", api_key_set: true, coding_models: [] }],
-    [{ id: "example", model_type: "decision", decision: true, details: {} }],
-    320,
-  )
-  const user = userEvent.setup({ delay: null })
-  const button = await screen.findByRole("button", { name: "Actions for example" })
-  const port = screen.getByRole("table", { name: "Models of office" }).parentElement as HTMLElement
-  expect(port.scrollWidth).toBeGreaterThan(port.clientWidth)
-  port.scrollLeft = 0
-  const right = button.getBoundingClientRect().right
-  port.scrollLeft = port.scrollWidth
-  expect(Math.abs(button.getBoundingClientRect().right - right)).toBeLessThan(1)
-  const { left, top, width, height } = button.getBoundingClientRect()
-  expect(button.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true)
+// No hyphen, slash or space, so only a wrap inside the word keeps it in.
+const LONG = "unbroken".repeat(25)
 
+/** A long ID with the hyphens and the slash that real ones have. */
+const LONG_ID = "mlx-community/Qwen3-Coder-480B-A35B-Instruct-MLX-DWQ-4bit-with-a-long-suffix"
+
+/** Every value at its longest, and the stored default on a chat model, so its row has two uses. */
+const LONGEST: AiGatewayModelDto[] = [
+  {
+    id: LONG_ID,
+    model_type: "llm",
+    decision: false,
+    details: { context_length: 262_144, owned_by: "omlx" },
+  },
+  { id: LONG, model_type: "decision", decision: true, details: { owned_by: LONG } },
+  { id: "bge", model_type: LONG, decision: false, details: {} },
+]
+
+/** The screen of one gateway over `LONGEST`, in a frame of `width`, once each row is whole. */
+async function mountLongest(width: number) {
+  await page.viewport(Math.max(width + 40, 640), 900)
+  mount(
+    [{ name: "omlx", base_url: "http://omlx", api_key_set: true, coding_models: [LONG_ID] }],
+    LONGEST,
+    width,
+    { "/v1/decision-model": Response.json({ gateway: "omlx", model: LONG_ID }) },
+  )
+  await screen.findByRole("group", { name: "Ariadne use: Default" })
+  await screen.findByRole("group", { name: "Models: 3" })
+}
+
+const box = (element: Element) => element.getBoundingClientRect()
+
+/** The cells of the row of `id`: Model, Type, Context, Owner, Ariadne use, Actions. */
+function cellsOf(id: string): DOMRect[] {
+  const cells = [...screen.getByRole("row", { name: id }).querySelectorAll("td")]
+  expect(cells).toHaveLength(6)
+  return cells.map(box)
+}
+
+/** Nothing scrolls sideways, and no part leaves its cell. */
+function expectNothingCut() {
+  const port = document.querySelector("[data-slot=table-container]") as HTMLElement
+  expect(port.scrollWidth).toBeLessThanOrEqual(port.clientWidth)
+  expectNoSidewaysScroll()
+  for (const row of document.querySelectorAll("tr[data-table-row]")) {
+    const outer = box(row)
+    for (const cell of row.querySelectorAll("td")) {
+      const edge = box(cell)
+      expect(edge.left).toBeGreaterThanOrEqual(outer.left - 1)
+      expect(edge.right).toBeLessThanOrEqual(outer.right + 1)
+      // A range measures a cell's bare text. A pill cuts its own, so its box counts.
+      const content = document.createRange()
+      content.selectNodeContents(cell)
+      const pills = [...cell.querySelectorAll("[role=group]")]
+      const parts = pills.length ? pills : [content, ...cell.querySelectorAll("button")]
+      for (const part of parts) {
+        const drawn = part.getBoundingClientRect()
+        expect(drawn.left, `"${cell.textContent}" starts in its cell`).toBeGreaterThanOrEqual(
+          edge.left - 1,
+        )
+        expect(drawn.right, `"${cell.textContent}" ends in its cell`).toBeLessThanOrEqual(
+          edge.right + 1,
+        )
+      }
+    }
+  }
+  // A raw type and a model ID can be too long for a pill, which its hint then holds.
+  for (const pill of document.querySelectorAll("[role=group][aria-label]")) {
+    const name = pill.getAttribute("aria-label") as string
+    if (name.includes(LONG) || name.startsWith("Default decision model: ")) continue
+    const word = pill.querySelector("span.truncate") as HTMLElement
+    expect(word.scrollWidth, `${pill.ariaLabel} is whole`).toBeLessThanOrEqual(word.clientWidth)
+  }
+}
+
+/** The word drawn on the line of `pill`, before it. */
+function wordBefore(pill: Element): string | null {
+  const around = pill.closest("td, header") as HTMLElement
+  const words = [...around.querySelectorAll("[data-pill-word]")].filter((word) => {
+    const [a, b] = [box(word), box(pill)]
+    return a.width > 0 && a.right <= b.left && a.top < b.bottom && a.bottom > b.top
+  })
+  return words.at(-1)?.textContent ?? null
+}
+
+/** Each pill of `element` with the word before it. */
+const wordsAndPills = (element: Element) =>
+  [...element.querySelectorAll("[role=group][aria-label]")].map((pill) => [
+    wordBefore(pill),
+    pill.textContent,
+  ])
+
+/** The words of the narrow layout that the row of `id` draws. */
+const drawnWords = (id: string) =>
+  [...screen.getByRole("row", { name: id }).querySelectorAll("[data-pill-word]")]
+    .filter((word) => box(word).width > 0)
+    .map((word) => word.textContent)
+
+it.each([
+  [NARROWEST, "light"],
+  [NARROWEST, "dark"],
+  [THRESHOLD - 1, "light"],
+] as const)(
+  "folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut",
+  async (width, theme) => {
+    document.documentElement.classList.toggle("dark", theme === "dark")
+    await mountLongest(width)
+    // No headings: they are for screen readers alone.
+    expect(box(document.querySelector("thead") as Element).height).toBeLessThanOrEqual(1)
+    for (const { id } of LONGEST) {
+      const [model, type, context, owner, use, actions] = cellsOf(id) as [
+        DOMRect,
+        DOMRect,
+        DOMRect,
+        DOMRect,
+        DOMRect,
+        DOMRect,
+      ]
+      for (const [above, below] of [
+        [model, type],
+        [type, context],
+        [context, owner],
+        [owner, use],
+      ] as const) {
+        expect(below.top).toBeGreaterThanOrEqual(above.bottom)
+        expect(below.left).toBe(above.left)
+      }
+      // The menu ends the last line.
+      expect(actions.left).toBeGreaterThanOrEqual(use.right)
+      expect(actions.top).toBeLessThan(use.bottom)
+      expect(drawnWords(id)).toEqual(["Type", "Context", "Owner", "Ariadne"])
+    }
+    expectNothingCut()
+    const row = screen.getByRole("row", { name: LONG_ID })
+    expect(wordsAndPills(row)).toEqual([
+      ["Type", "Chat"],
+      ["Ariadne", "Coding"],
+      ["Ariadne", "Default"],
+    ])
+    expect(wordsAndPills(document.querySelector("section header") as Element)).toEqual([
+      ["Key", "Set"],
+      ["Models", "3"],
+      ["Coding", "1"],
+      ["Default", LONG_ID],
+    ])
+  },
+)
+
+it.each([THRESHOLD, 1300])(
+  "fits the model columns side by side in %s pixels, with the longest values",
+  async (width) => {
+    await mountLongest(width)
+    const heads = [...document.querySelectorAll("th")]
+    expect(heads.map((head) => head.textContent)).toEqual([
+      "Model",
+      "Type",
+      "Context",
+      "Owner",
+      "Ariadne use",
+      "Actions",
+    ])
+    for (const head of heads.slice(0, 5)) expect(box(head).height).toBeGreaterThan(20)
+    for (const { id } of LONGEST) {
+      const cells = cellsOf(id)
+      for (const [index, cell] of cells.entries())
+        if (index > 0) {
+          expect(cell.left).toBeGreaterThanOrEqual((cells[index - 1] as DOMRect).right - 1)
+          expect(cell.top).toBe(cells[0]?.top)
+        }
+      // The headings name the columns, so no word is drawn before a value.
+      expect(drawnWords(id)).toEqual([])
+    }
+    expectNothingCut()
+  },
+)
+
+it("opens a model from the menu of its folded row, and gives the focus back to the menu", async () => {
+  await mountLongest(NARROWEST)
+  const user = userEvent.setup({ delay: null })
+  const button = screen.getByRole("button", { name: `Actions for ${LONG_ID}` })
+  // WebKit holds the frames back after a viewport change, and the menu opens in one.
+  await frames()
   await user.click(button)
   await user.click(await screen.findByRole("menuitem", { name: "Open" }))
-  expect(await screen.findByRole("dialog", { name: "example" })).toBeTruthy()
+  expect(await screen.findByRole("dialog", { name: LONG_ID })).toBeTruthy()
   await user.keyboard("{Escape}")
   await expect.poll(() => document.activeElement).toBe(button)
 })
@@ -109,7 +280,7 @@ it("keeps the coding controls of a gateway's models inside the narrowest screen"
 
   const trigger = await screen.findByRole("button", { name: `Actions for ${id}` })
   const right = screen.getByTestId("frame").getBoundingClientRect().right
-  for (const element of [trigger, screen.getByText("coding", { exact: true })]) {
+  for (const element of [trigger, screen.getByRole("group", { name: "Ariadne use: Coding" })]) {
     expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(right)
   }
   // WebKit holds the frames back after a viewport change, and the menu opens in
@@ -119,9 +290,6 @@ it("keeps the coding controls of a gateway's models inside the narrowest screen"
   const remove = await screen.findByRole("menuitem", { name: "Remove from coding" })
   await expect.poll(() => remove.getBoundingClientRect().right).toBeLessThanOrEqual(right)
 })
-
-// No hyphen, slash or space, so only a wrap inside the word keeps it in.
-const LONG = "unbroken".repeat(25)
 
 it("wraps a long name, base URL and model ID inside the narrowest screen", async () => {
   await page.viewport(800, 600)
@@ -135,9 +303,13 @@ it("wraps a long name, base URL and model ID inside the narrowest screen", async
       },
     ],
     [{ id: LONG, model_type: "llm", decision: false, details: { owned_by: "omlx" } }],
+    NARROWEST,
+    { "/v1/decision-model": Response.json({ gateway: LONG, model: LONG }) },
   )
   const section = await screen.findByRole("region", { name: LONG })
   await within(section).findByRole("row", { name: LONG })
+  // The default pill of the header holds a long model ID too.
+  await within(section).findByRole("group", { name: `Default decision model: ${LONG}` })
 
   expectInsideFrame(section)
   expectNoSidewaysScroll()
@@ -251,19 +423,26 @@ it.each(["light", "dark"])(
     )
     await expect.poll(() => screen.queryAllByRole("row", { name: "qwen" })).toHaveLength(2)
     const user = userEvent.setup({ delay: null })
-    const section = (name: string) => [
+    const section = (name: string, key: string) => [
       `Collapse ${name}`,
+      `Key: ${key}`,
+      "Models: 1",
+      "Coding models: 0",
       `Edit ${name}`,
       `Actions for ${name}`,
       "qwen",
       "Actions for qwen",
     ]
-    for (const name of ["Add gateway", ...section("office"), ...section("omlx")]) {
+    const order = ["Add gateway", ...section("office", "Set"), ...section("omlx", "None")]
+    for (const name of order) {
       await user.tab()
       const focused = document.activeElement as HTMLElement
       expect(focused.getAttribute("aria-label") ?? focused.textContent).toBe(name)
-      // The focus ring is a shadow, and it is drawn.
-      await expect.poll(() => getComputedStyle(focused).boxShadow).toMatch(/ [1-9][\d.]*px(,|$)/)
+      // A pill draws the browser's outline. A control draws its ring as a shadow.
+      if (focused.getAttribute("role") === "group")
+        expect(getComputedStyle(focused).outlineStyle).not.toBe("none")
+      else
+        await expect.poll(() => getComputedStyle(focused).boxShadow).toMatch(/ [1-9][\d.]*px(,|$)/)
     }
   },
 )
