@@ -414,7 +414,8 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))"
+                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))",
+                    "instant": true
                   }
                 }
               }
@@ -460,7 +461,8 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end())) / (sum(increase(ariadne_tasks_ended_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end())) > 0)"
+                    "query": "sum(increase(ariadne_tasks_ended_total{status=\"finished\", repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end())) / (sum(increase(ariadne_tasks_ended_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end())) > 0)",
+                    "instant": true
                   }
                 }
               }
@@ -492,7 +494,8 @@
                 "plugin": {
                   "kind": "PrometheusTimeSeriesQuery",
                   "spec": {
-                    "query": "sum(increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))"
+                    "query": "sum(increase(ariadne_cost_total{repo=~\"${repo:regexliteral}\", model=~\"${model:regexliteral}\"}[$__range] @ end()))",
+                    "instant": true
                   }
                 }
               }
