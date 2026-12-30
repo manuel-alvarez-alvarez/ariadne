@@ -14,7 +14,7 @@ import { expect, it } from "vitest"
 import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
-import { aModel, aSession, aSessionPage } from "@/test/fixtures"
+import { aGoal, aModel, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { pull } from "@/test/pull-request"
 import { asked, aWorktree, stubWorktree } from "@/test/worktree"
@@ -692,4 +692,66 @@ it("reads the change again when its tab opens again", async () => {
   await user.click(screen.getByRole("tab", { name: "Changes" }))
 
   await waitFor(() => expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 2, files: 0 }))
+})
+
+/** A request that a task of a goal keeps, with one session on each of its two columns. */
+function keptByTask(goal: () => Response | Promise<Response>) {
+  const step = (id: string, title: string) => ({
+    id,
+    title,
+    description: "",
+    skills: [],
+    ranks: [],
+  })
+  const task = aTask({
+    id: "task-1",
+    goal_id: "goal-1",
+    agents: ["develop", "review"].map((id) => ({
+      id: `agent-${id}`,
+      step: id,
+      skills: [],
+      model: "stub:model",
+    })),
+  })
+  const sessions = ["develop", "review"].map((id) =>
+    aSession({ id: `session-${id}`, task_id: "task-1", task_agent_id: `agent-${id}`, step: id }),
+  )
+  daemon(() => ({ ...pull, role: "author", origin_task_id: "task-1" }))
+  const answer = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL((input as Request).url)
+    if (url.pathname === "/v1/tasks/task-1") return jsonResponse(task)
+    if (url.pathname === "/v1/goals/goal-1") return goal()
+    if (url.pathname === "/v1/sessions" && url.searchParams.get("task") === "task-1") {
+      return jsonResponse(aSessionPage(sessions))
+    }
+    return answer?.(input)
+  })
+  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />, {
+    route: "/forge/pull-requests?pr=repo%3A42&tab=sessions",
+  })
+  return aGoal({
+    id: "goal-1",
+    steps: [step("develop", "Write the code"), step("review", "Check the code")],
+  })
+}
+
+it("names each task workflow session by the title of its agent's workflow step", async () => {
+  let answer: (response: Response) => void = () => {}
+  const goal = keptByTask(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+  )
+
+  // No step is named, not even by its id, before the goal answers.
+  expect(await screen.findAllByLabelText("Loading step")).toHaveLength(2)
+  expect(screen.queryByText("develop")).toBeNull()
+  answer(jsonResponse(goal))
+
+  const develop = (await screen.findByText("Write the code")).closest("tr") as HTMLElement
+  const review = screen.getByText("Check the code").closest("tr") as HTMLElement
+  expect(within(develop).getByTitle("session-develop")).toBeTruthy()
+  expect(within(review).getByTitle("session-review")).toBeTruthy()
 })

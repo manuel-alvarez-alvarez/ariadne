@@ -71,6 +71,23 @@ export function sessionColumn(
   )
 }
 
+/**
+ * The columns a whole task is drawn by: those it runs, else its own where it
+ * has no goal, else its goal's.
+ */
+export function taskSteps(task: TaskDto | undefined, goal: GoalDto | undefined): WorkflowStepDto[] {
+  return (
+    task?.execution_context?.workflow.steps ??
+    (task && !task.goal_id ? task.steps : goal?.steps) ??
+    []
+  )
+}
+
+/** Whether only the goal of the task has the columns {@link taskSteps} answers. */
+export function stepsNeedGoal(task: TaskDto | undefined): boolean {
+  return task !== undefined && !task.execution_context && !!task.goal_id
+}
+
 /** Whether a column shares the session of another column, and so has no agent of its own. */
 export function isShared(step: Pick<WorkflowStepDto, "session">): boolean {
   return !!step.session

@@ -47,6 +47,7 @@ import { useSourceHost } from "./source-host"
 import { StackedLinks } from "./stacked"
 import { StalledBadge } from "./stalled"
 import { TASK_STATUS_META } from "./status"
+import { stepsNeedGoal, taskSteps } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { TaskDiff } from "./task-diff"
 import { TaskFacts } from "./task-facts"
@@ -88,13 +89,9 @@ export function TaskPanel({
   // the same detail entry the header's breadcrumb reads.
   const goal = useQuery({
     ...goalQueryOptions(host, task.data?.goal_id ?? ""),
-    enabled: task.data !== undefined && !task.data.execution_context && !!task.data.goal_id,
+    enabled: stepsNeedGoal(task.data),
   })
-  // A task with no goal keeps its own columns.
-  const steps =
-    task.data?.execution_context?.workflow.steps ??
-    (task.data && !task.data.goal_id ? task.data.steps : goal.data?.steps) ??
-    []
+  const steps = taskSteps(task.data, goal.data)
 
   function setTab(next: Tab) {
     const params = new URLSearchParams(search)
