@@ -81,9 +81,10 @@ export function Starting({
     const ended = goal ? goalRow.data?.status : task.data?.status
     if (ended === "failed" || ended === "cancelled") return { session: null, reason }
     // The daemon starts an orchestrator again by itself. It flags the session
-    // or raises an item once it no longer does.
+    // or raises an item once it no longer does. The item has the reason, and its
+    // list is read again after the flag, so the flag alone waits for that read.
     const over = newest?.status === "exited" || newest?.status === "failed"
-    if (goal && over && (recorded || newest?.attention_reason))
+    if (goal && over && (recorded || (newest?.attention_reason && !attention.isFetching)))
       return {
         session: null,
         reason: reason ?? "The orchestrator does not start. Open its session to read why.",

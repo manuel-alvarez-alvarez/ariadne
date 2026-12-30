@@ -452,7 +452,9 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
             value={host ?? ""}
             invalid={form.hostDown !== null}
             onChange={(next) =>
-              next && next !== host && onEdit((edits) => withHost(edits, kind, next))
+              next &&
+              next !== host &&
+              onEdit((edits) => withHost(edits, kind, next, form.shownPicks))
             }
             options={offered.map((one) => ({
               value: one.name,

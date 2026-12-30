@@ -4000,7 +4000,9 @@ content blocks that are not text.
      - Each value is the user's own edit, else the saved choice, else the
        default. A saved choice counts only while the lists of its host have it
        and it is turned on. Else the setting is empty or on its default, and the
-       saved choice never reaches a create.
+       saved choice never reaches a create. After the user changes the host of a
+       goal, the saved repositories on screen count as picks, and the saved
+       workflow does not fill the field (rule 79).
      - The dialog opens on the host of the header's pick. Under All it opens on
        the saved host, else on `local`. An unreachable host gives way to
        `local`. A saved model of another host is not used.
@@ -4032,6 +4034,7 @@ content blocks that are not text.
   `::opens the console of a goal's orchestrator on the goal's host`,
   `::shows the task with its reason when the start of a session fails`,
   `::waits through an orchestrator the daemon starts again, and shows the goal once it gives up`,
+  `::waits for the recorded reason of an orchestrator that is flagged before its item is read`,
   `::ends the wait after one minute with %s, and shows the goal with its reason`,
   `::opens nothing by itself once the user leaves the wait`,
   `::opens the task at once where the user asks for it`.
@@ -5707,6 +5710,8 @@ content blocks that are not text.
   (`ui/src/features/new/new-dialog-hosts.test.tsx::clears the model and the effort when the host changes, in each agent row`,
   `::keeps the picked repository of a goal when the host changes, and creates on that host's checkout`,
   `::refuses a goal on a host with %s in place of the picked one, and keeps the pick`,
+  `::starts the workflow of a goal again when the host changes from the saved one`,
+  `::keeps and names a saved repository that the new host lacks, and creates nothing until it is removed`,
   `::matches a repository with no forge to none on another host, and names its path`,
   `::matches one checkout to one of two picks made on different hosts, and names the other`,
   `ui/src/features/repositories/pairing.test.ts::leaves a checkout to the repository of the pick's host that is on its branch, picked or not`,

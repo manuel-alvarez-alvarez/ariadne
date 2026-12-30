@@ -9,7 +9,8 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { type AttentionListDto, qk, type SessionDto } from "@/api"
+import { type AttentionListDto, type DomainEvent, qk, type SessionDto } from "@/api"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { aGoal, aModel, aRepository, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { jsonResponse } from "@/test/harness"
@@ -24,6 +25,19 @@ const REPO = aRepository({ id: "repo" })
 const TASK = aTask({ id: "t-new", goal_id: null, status: "ready", reason: null })
 const GOAL = aGoal({ id: "g-new" })
 const NO_ATTENTION: AttentionListDto = { complete: true, items: [] }
+
+/** The item the daemon raises once it no longer starts the orchestrator. */
+const GAVE_UP: AttentionListDto["items"][number] = {
+  id: "recovery:unknown:orchestrator:g-new",
+  occurrence: "",
+  producer: "recovery",
+  reason: "unknown",
+  summary: "The goal's orchestrator could not start: no such model",
+  required_action: "Read why it will not start, then resume it yourself.",
+  since: "2026-12-30T10:00:00Z",
+  affected: [{ kind: "goal", id: "g-new", label: "Goal" }],
+  target: { kind: "goal", goal_id: "g-new" },
+}
 
 /** Everything one daemon answers; each part is replaceable. */
 function answers(overrides: Record<string, unknown> = {}) {
@@ -156,19 +170,7 @@ it("waits through an orchestrator the daemon starts again, and shows the goal on
     () =>
       void queryClient.setQueryData(qk.attention.list("local"), {
         complete: true,
-        items: [
-          {
-            id: "recovery:unknown:orchestrator:g-new",
-            occurrence: "",
-            producer: "recovery",
-            reason: "unknown",
-            summary: "The goal's orchestrator could not start: no such model",
-            required_action: "Read why it will not start, then resume it yourself.",
-            since: "2026-12-30T10:00:00Z",
-            affected: [{ kind: "goal", id: "g-new", label: "Goal" }],
-            target: { kind: "goal", goal_id: "g-new" },
-          },
-        ],
+        items: [GAVE_UP],
       }),
   )
   await waitFor(() => expect(location.url).toBe("/goals?goal=g-new"))
@@ -177,6 +179,46 @@ it("waits through an orchestrator the daemon starts again, and shows the goal on
     expect.objectContaining({
       description: "The goal's orchestrator could not start: no such model",
     }),
+  )
+})
+
+it("waits for the recorded reason of an orchestrator that is flagged before its item is read", async () => {
+  const exited = orchestrator({ status: "exited", attention_reason: null })
+  let answer: (list: AttentionListDto) => void = () => {}
+  let reads = 0
+  stubHosts({
+    local: answers({
+      "/v1/sessions": aSessionPage([exited]),
+      "/v1/attention": () =>
+        reads++ === 0
+          ? jsonResponse(NO_ATTENTION)
+          : new Promise<Response>((resolve) => {
+              answer = (list) => resolve(jsonResponse(list))
+            }),
+    }),
+  })
+  const { queryClient, location } = await create("goal", { route: "/skills" })
+  await starting("goal")
+  await waitFor(() => {
+    expect(queryClient.getQueryData(qk.attention.list("local"))).toEqual(NO_ATTENTION)
+    expect(queryClient.getQueryData(qk.sessions.list("local", { goal: "g-new" }))).toHaveLength(1)
+  })
+
+  await act(async () =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "session_updated",
+      data: { ...exited, attention_reason: "disconnected" },
+    } satisfies DomainEvent),
+  )
+  await waitFor(() => expect(reads).toBe(2))
+  expect(await starting("goal")).toBeTruthy()
+  expect(warned).not.toHaveBeenCalled()
+
+  await act(async () => answer({ complete: true, items: [GAVE_UP] }))
+  await waitFor(() => expect(location.url).toBe("/goals?goal=g-new"))
+  expect(warned).toHaveBeenCalledWith(
+    "The goal did not start",
+    expect.objectContaining({ description: GAVE_UP.summary }),
   )
 })
 

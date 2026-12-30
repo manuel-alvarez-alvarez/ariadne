@@ -89,7 +89,8 @@ export function useNewForm({
     enabled: open && owner !== null,
   })
   const issued = issue && [{ host: issue.host, id: issue.repository_id }]
-  const firm = edits.repositories ?? issued
+  const moved = goal ? edits.moved : undefined
+  const firm = edits.repositories ?? moved ?? issued
   const every = firm ?? filled?.repositories ?? NO_PICKS
   // One repository holds a session or a task: the first of a goal's.
   const picks = goal ? every : every.slice(0, 1)
@@ -100,7 +101,8 @@ export function useNewForm({
     owner !== null && repositories.data && (otherHosts.length === 0 || others.isSettled)
   const resolved = settled ? resolveKnown(picks, owner, repositories.data, others.rows) : null
   const repositoryIds = resolved?.flatMap((one) => one.id ?? []) ?? []
-  // A saved pick that is gone is left out. One the user made is named.
+  // A saved pick that is gone is left out. One the user made, or saw before a
+  // change of host, is named.
   const missing = firm
     ? (resolved ?? [])
         .filter((one) => one.id === null)
@@ -109,6 +111,11 @@ export function useNewForm({
           row: others.rows.find((row) => row.host === pick.host && row.id === pick.id),
         }))
     : []
+
+  /** The picks on screen, with the hosts they were made on. */
+  const shownPicks = [...picks].filter(
+    (_, index) => firm || !resolved || resolved[index]?.id !== null,
+  )
 
   // ── Workflow of a goal ───────────────────────────────────────────────────
   const goalWorkflows = useQuery({
@@ -121,7 +128,7 @@ export function useNewForm({
         goalWorkflows,
         REPOSITORY_DEFAULT,
         edits.workflow === NO_WORKFLOW ? undefined : edits.workflow,
-        filled?.workflow,
+        moved ? undefined : filled?.workflow,
         first?.default_workflow ?? undefined,
       )
     : null
@@ -186,6 +193,7 @@ export function useNewForm({
     resolved,
     repositoryIds,
     missing,
+    shownPicks,
     workflows,
     workflow,
     steps,

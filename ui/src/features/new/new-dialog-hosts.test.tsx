@@ -282,6 +282,69 @@ it.each([
   },
 )
 
+it("starts the workflow of a goal again when the host changes from the saved one", async () => {
+  const both = [aWorkflow({ name: "wf-local" }), aWorkflow({ name: "wf-box" })]
+  stubHosts({
+    local: { ...LOCAL_ANSWERS, "/v1/workflows": both },
+    box: { ...BOX_ANSWERS, "/v1/workflows": both },
+  })
+  useSettingsStore.setState({
+    newChoices: {
+      goal: {
+        host: "local",
+        repositories: [{ host: "local", id: "r-local" }],
+        workflow: "wf-local",
+        agents: {},
+      },
+    },
+  })
+  openNewDialog({ kind: "goal" })
+  await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("wf-local"))
+  await choose("Host", "box")
+  expect(await screen.findByTitle("/box/widgets")).toBeTruthy()
+  await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("wf-box"))
+})
+
+it("keeps and names a saved repository that the new host lacks, and creates nothing until it is removed", async () => {
+  const plain = aRepository({ id: "r-plain", path: "/src/plain", forge: null })
+  const seen = stubHosts({
+    local: {
+      ...LOCAL_ANSWERS,
+      "/v1/repositories": [...LOCAL_ANSWERS["/v1/repositories"], plain],
+    },
+    box: BOX_ANSWERS,
+  })
+  useSettingsStore.setState({
+    newChoices: {
+      goal: {
+        host: "local",
+        repositories: ["r-local", "r-plain", "r-gone"].map((id) => ({ host: "local", id })),
+        workflow: "wf-local",
+        agents: {},
+      },
+    },
+  })
+  openNewDialog({ kind: "goal" })
+  expect(await screen.findByTitle("/src/plain")).toBeTruthy()
+  await choose("Host", "box")
+  await pickModel(BOX_MODEL.id)
+  describeWork("Go")
+
+  // The one that was gone before the change stays out.
+  const refusal = await screen.findByRole("alert")
+  expect(refusal.textContent).toContain("box has no checkout of /src/plain")
+  expect(refusal.textContent).not.toContain("r-gone")
+  submit("goal")
+  expect(posted(seen)).toEqual([])
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove /src/plain" }))
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  submit("goal")
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(body(seen).repository_ids).toEqual(["r-box"])
+})
+
 it("matches a repository with no forge to none on another host, and names its path", async () => {
   const plain = { path: "/src/plain", forge: null }
   stubHosts({

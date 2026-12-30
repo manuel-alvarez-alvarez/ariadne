@@ -45,6 +45,12 @@ export interface Edits {
   host?: Host
   repositories?: RepositoryPick[]
   workflow?: string
+  /**
+   * The repositories a goal showed when its host changed. They stay picked on
+   * the new host, and the saved workflow does not come back there. It is no
+   * edit of the repositories, so another kind does not read it.
+   */
+  moved?: RepositoryPick[]
   agents: Record<string, { pin?: HostPin; skills?: string }>
 }
 
@@ -174,13 +180,18 @@ export function agentRows({
   })
 }
 
-/** The edits after a pick of another host: a model is one host's own. */
-export function withHost(edits: Edits, kind: NewKind, host: Host): Edits {
+/**
+ * The edits after a pick of another host: a model is one host's own. `shown`
+ * holds the repositories on screen, which a goal keeps.
+ */
+export function withHost(edits: Edits, kind: NewKind, host: Host, shown: RepositoryPick[]): Edits {
   const agents = Object.fromEntries(
     Object.entries(edits.agents).map(([key, { pin: _, ...row }]) => [key, row]),
   )
   // A goal's workflows are its host's too. A task's are `local`'s.
-  return { ...edits, host, agents, workflow: kind === "goal" ? undefined : edits.workflow }
+  return kind === "goal"
+    ? { ...edits, host, agents, workflow: undefined, moved: edits.moved ?? shown }
+    : { ...edits, host, agents }
 }
 
 /** Whether the user changed a setting. */
