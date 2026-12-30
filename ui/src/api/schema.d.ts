@@ -3546,6 +3546,7 @@ export interface paths {
         /**
          * Diff of the task branch against its base (`git diff base...branch`), or,
          *     once the task is merged, the diff its merge commit brought into the base.
+         *     A task that reviews or babysits a pull request answers the request's diff.
          *     The task's explainer reads the change as its explanation started on it.
          */
         get: operations["tasks_diff"];
@@ -13503,6 +13504,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     explanations_of_task: {
@@ -13565,7 +13572,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description one runs already, there is no change or model, or no worktree can be cut */
+            /** @description one runs already, there is no change or model, its range is not known, or no worktree can be cut */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13610,6 +13617,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13952,6 +13965,12 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

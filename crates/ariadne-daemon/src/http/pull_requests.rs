@@ -3,6 +3,7 @@
 //! routes join them to what Ariadne keeps of a request it works on.
 use super::{
     AppState,
+    browse::Subject,
     caller::call_ctx,
     channel::unresolved,
     convert::{forge_pull_dto, pull_request_comment_dto, pull_request_dto_of},
@@ -28,7 +29,7 @@ use ariadne_core::workflow::PrOperation;
 use ariadne_store::{
     AgentSession, ExplanationSubject, ForgeIntegration, PrOperationEnd, PullRequest,
     PullRequestComment, PullRequestFilter, PullRequestRow, Repository, SessionFilter,
-    StartPrOperation,
+    StartPrOperation, TaskPullRequest,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -1131,13 +1132,15 @@ impl ReadAt {
 /// The commit range of a request cannot be told, though the request is there
 /// to read: no conflict, which says that no commit of it is held (029).
 fn range_unknown(row: &PullRequestRow, why: &str) -> ApiError {
+    range_unknown_of(&row.id, why)
+}
+
+/// [`range_unknown`] for a request named by `name`, its id or its URL.
+fn range_unknown_of(name: &str, why: &str) -> ApiError {
     ApiError::new(
         StatusCode::BAD_GATEWAY,
         "range_unknown",
-        format!(
-            "the commit range of pull request {} is not known: {why}",
-            row.id
-        ),
+        format!("the commit range of pull request {name} is not known: {why}"),
     )
 }
 
@@ -1150,14 +1153,25 @@ pub(super) async fn proven_base(
     base: &str,
     head: &str,
 ) -> ApiResult<String> {
+    common_commit(state, dir, &row.id, base, head).await
+}
+
+/// [`proven_base`] for a request named by `name`, its id or its URL.
+async fn common_commit(
+    state: &AppState,
+    dir: &std::path::Path,
+    name: &str,
+    base: &str,
+    head: &str,
+) -> ApiResult<String> {
     state
         .launcher
         .git
         .merge_base(dir, base, head)
         .await
         .ok_or_else(|| {
-            range_unknown(
-                row,
+            range_unknown_of(
+                name,
                 &format!(
                     "the repository holds no common commit of its head {head} and its base {base}"
                 ),
@@ -1314,6 +1328,57 @@ async fn held_commits(
     })
 }
 
+/// The change of a request Ariadne let go of, as its merge or a stop leaves
+/// it: only the operation's task still names the request, so the forge says
+/// what its head and base are. A head the repository no longer holds is
+/// fetched from the ref the forge keeps for it.
+pub(super) async fn let_go_change(
+    state: &AppState,
+    link: &TaskPullRequest,
+    with_base: bool,
+) -> ApiResult<Subject> {
+    let unknown = |error: ApiError| range_unknown_of(&link.url, &error.body.error.message);
+    let forge = integration(state, &link.repository_id)
+        .await
+        .map_err(unknown)?;
+    let wanted = state.launcher.live.reads.running();
+    let turn = read_details(state, &forge, link.number, None, wanted).await;
+    let pull = turn
+        .details
+        .clone()
+        .map_err(|why| range_unknown_of(&link.url, &why))?
+        .pull;
+    drop(turn);
+    let repo = state.store.get_repository(&link.repository_id).await?;
+    let dir = PathBuf::from(&repo.path);
+    let git = &state.launcher.git;
+    let head = &pull.head_sha;
+    if !git.has_commit(&dir, head).await.map_err(unresolved)? {
+        git.fetch_pull_head(&dir, &forge.remote, link.number)
+            .await
+            .map_err(|error| range_unknown_of(&link.url, &format!("{error:#}")))?;
+        if !git.has_commit(&dir, head).await.map_err(unresolved)? {
+            let why = format!("{} does not hold its head {head}", forge.remote);
+            return Err(range_unknown_of(&link.url, &why));
+        }
+    }
+    let base = match with_base {
+        true => {
+            let merge = pull.merge_sha.as_deref();
+            let base = current_base(state, &dir, &repo, &pull.base_branch, merge)
+                .await
+                .map_err(unknown)?;
+            common_commit(state, &dir, &link.url, &base, head).await?
+        }
+        false => String::new(),
+    };
+    Ok(Subject {
+        dir,
+        base,
+        head: pull.head_sha,
+    })
+}
+
 /// The `path` of a diff query, where it is a path inside the repository:
 /// not blank, not absolute, and with no `..` part.
 pub(super) fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
@@ -1402,17 +1467,30 @@ pub(super) async fn change_base(
     worktree: &std::path::Path,
     pull: &PullRequest,
 ) -> ApiResult<String> {
+    let repo = state.store.get_repository(&pull.repository_id).await?;
+    let merge = pull.merge_sha.as_deref();
+    current_base(state, worktree, &repo, &pull.base_branch, merge).await
+}
+
+/// [`change_base`] of a request onto `base_branch` that `merge` landed, where
+/// one did.
+async fn current_base(
+    state: &AppState,
+    worktree: &std::path::Path,
+    repo: &Repository,
+    base_branch: &str,
+    merge: Option<&str>,
+) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
-    let repo = state.store.get_repository(&pull.repository_id).await?;
     let remote = repo
         .forge
         .as_ref()
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     // The full ref: a local branch named `<remote>/<base>` would win the short name.
-    let tracking = format!("refs/remotes/{remote}/{}", pull.base_branch);
-    let fetched = shared_base_fetch(state, worktree, &repo.id, &remote, &pull.base_branch).await;
-    if let Some(merge) = &pull.merge_sha
+    let tracking = format!("refs/remotes/{remote}/{base_branch}");
+    let fetched = shared_base_fetch(state, worktree, &repo.id, &remote, base_branch).await;
+    if let Some(merge) = merge
         && let Some(base) = landed_on(state, worktree, merge).await?
     {
         return Ok(base);
@@ -1421,7 +1499,7 @@ pub(super) async fn change_base(
         Ok(Some(_)) => tracking,
         Ok(None) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
             true => tracking,
-            false => pull.base_branch.clone(),
+            false => base_branch.to_string(),
         },
         Err(e) => match git.has_commit(worktree, &tracking).await.map_err(failed)? {
             true => tracking,

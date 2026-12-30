@@ -7,6 +7,8 @@ commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
   - crates/ariadne-daemon/tests/it/task_browse.rs
+  - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
+  - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/docs.rs
   - crates/ariadne-daemon/tests/it/events.rs
@@ -628,6 +630,13 @@ Each route reads a head commit against a base.
    After the merge, the head is the merge commit. The base is its first parent.
    Where the head has no earlier commit, the base is Git's empty tree (002 rule 7).
    A task with no branch and no merge commit answers 409.
+   The task of a review or a babysit (029, 032) has no branch of its own. It reads the change of its request:
+   - While Ariadne has a row of the request, the reads are those of 029 rules 12 and 12a for a call with no session.
+     They refuse no session.
+   - After the row goes, the forge gives the head, the base branch and the merge commit.
+     The reads fetch the base. They fetch `refs/pull/<number>/head` only where the repository lacks the head.
+     The base of a merged request is the first parent of its merge commit.
+   - A range that is not known answers the range error of 029 rule 12.
 2. `GET /v1/tasks/{id}/diff` answers the unified diff as plain text.
    It takes `stat` and `path`, as `GET /v1/pull-requests/{id}/diff` does (029).
    An `explainer` session gets the diff of the two commits its explanation started on (044 rule 12).
@@ -668,6 +677,13 @@ Each route reads a head commit against a base.
 - The diff takes `stat` and `path` (`task_browse.rs::the_task_diff_takes_a_stat_and_a_path`).
   A bad path and an absent file are refused (`::a_path_that_is_no_file_at_the_head_is_refused`).
   A task with no branch answers 409 (`::a_task_with_no_branch_answers_a_conflict`).
+- The task of a review or a babysit reads the change of its request
+  (`pull_request_reviews.rs::the_reads_of_a_review_task_answer_the_change_of_its_request`,
+  `pull_request_babysit.rs::the_reads_of_a_babysit_task_answer_the_change_of_its_request`),
+  also after the request merged and its row went
+  (`pull_request_reviews.rs::the_reads_of_a_finished_review_task_outlive_the_row_of_its_request`).
+  With the row gone, a range that is not known answers the range error
+  (`::a_review_task_whose_range_is_not_known_answers_the_range_error`).
 - An explainer reads the change its explanation started on
   (`explanations.rs::a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`).
 - The start of an explanation emits `explanation_updated` with the DTO

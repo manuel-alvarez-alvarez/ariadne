@@ -31,7 +31,7 @@ use crate::gitwt::{EMPTY_TREE, path_bytes};
 #[utoipa::path(post, path = "/v1/tasks/{id}/explanations", tag = "explanations",
     params(("id" = String, Path, description = "task id")),
     responses((status = 202, body = ExplanationDto), (status = 403), (status = 404),
-        (status = 409, description = "one runs already, there is no change or model, or no worktree can be cut")))]
+        (status = 409, description = "one runs already, there is no change or model, its range is not known, or no worktree can be cut")))]
 pub(super) async fn start_of_task(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -39,18 +39,32 @@ pub(super) async fn start_of_task(
 ) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
     only_the_user(&state, &headers).await?;
     let task = state.store.get_task(&id).await?;
-    let change = task_subject(&state, &id).await?;
+    let change = task_subject(&state, &id, true)
+        .await
+        .map_err(|e| match e.status {
+            StatusCode::BAD_GATEWAY => refused(e),
+            _ => e,
+        })?;
     let pin = first_column_pin(&state, &task)
         .await?
         .ok_or_else(|| no_model("the task has no agent on its first column"))?;
+    // The task of an operation on a request takes its title and its
+    // description from the forge.
+    let (title, about) = match state.store.task_pull_request(&id).await? {
+        Some(_) => (
+            prompts::fence(&task.title),
+            prompts::fence(&task.description),
+        ),
+        None => (task.title.clone(), task.description.clone()),
+    };
     start(
         &state,
         ExplanationSubject::Task(task.id.clone()),
         change,
         task_worktree(&task),
         pin,
-        &task.title,
-        &task.description,
+        &title,
+        &about,
     )
     .await
 }
