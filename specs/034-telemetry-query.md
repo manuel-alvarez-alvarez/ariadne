@@ -117,7 +117,8 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
     start, and `rate` gives them for each second. With no value from before
     the window, one point gives no answer. Past the raw retention, all that a
     rolled-up hour charged counts at the end of that hour: the rise into its
-    first value, and its `rise` (033 rule 4), also over a reset. A row with
+    first value, and its `rise` (033 rule 4), also over a reset. This holds at
+    each minute the window starts at. A row with
     no `rise` gives the change from its first value to its last.
     Arithmetic and functions drop `__name__`; a comparison that filters
     keeps it, and `last_over_time`, `sort`, `sort_desc`, `label_replace`
@@ -237,7 +238,9 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
   counter in USD gives its exact charges, also after a reset
   (`promql.rs::tests::increase_of_a_counter_in_usd_is_the_charges_of_its_window`),
   also from a rolled-up hour
-  (`promql.rs::tests::increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour`); the
+  (`promql.rs::tests::increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour`),
+  at each minute the window starts at
+  (`dashboards.rs::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`); the
   `_over_time` functions reduce a window
   (`promql.rs::tests::over_time_functions_reduce_each_window`).
 - Rollups answer beyond the raw retention, and a raw hour ignores its

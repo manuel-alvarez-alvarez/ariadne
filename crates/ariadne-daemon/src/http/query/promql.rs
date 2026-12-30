@@ -585,8 +585,13 @@ pub(super) async fn load(
         since: rfc3339(from),
         until: rfc3339(to),
     };
+    // From the start of its hour: a rollup is stored under it.
+    let hours = TimeRange {
+        since: rfc3339(from.div_euclid(HOUR_MS) * HOUR_MS),
+        until: span.until.clone(),
+    };
     let read_error = |error: ariadne_store::StoreError| EvalError(error.to_string());
-    let mut samples = store.sample_reader(span.clone()).map_err(read_error)?;
+    let mut samples = store.sample_reader(span).map_err(read_error)?;
     let mut out = Vec::new();
     for entry in catalog(store).await? {
         if !wanted
@@ -603,7 +608,7 @@ pub(super) async fn load(
             .filter_map(|sample| Some((millis(&sample.ts)?, sample.value)))
             .collect();
         let rollups = store
-            .read_rollups(&entry.id, span.clone())
+            .read_rollups(&entry.id, hours.clone())
             .await
             .map_err(read_error)?
             .into_iter()

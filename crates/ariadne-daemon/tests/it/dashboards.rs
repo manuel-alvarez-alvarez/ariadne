@@ -349,7 +349,7 @@ async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_roll
     }
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
-    let charges = async || {
+    let charges = async |range: &str, times: &[i64]| {
         let mut charges = Vec::new();
         for name in ["cost-over-time", "cost-by-model"] {
             let promql =
@@ -359,23 +359,28 @@ async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_roll
                     .expect("a query string")
                     .replace("${repo:regexliteral}", ".*")
                     .replace("${model:regexliteral}", ".*")
-                    .replace("$__range", "1h")
-                    .replace("$bucket", "1h");
-            for hour in [1, 2] {
-                let data = instant_query(&h, &promql, &(Q + hour * 3600).to_string()).await;
+                    .replace("$__range", range)
+                    .replace("$bucket", range);
+            for time in times {
+                let data = instant_query(&h, &promql, &(Q + time).to_string()).await;
                 charges.push(data["result"][0]["value"][1].as_str().map(String::from));
             }
         }
         charges
     };
     let expected = ["5", "3", "5", "3"].map(|charge| Some(charge.to_string()));
-    assert_eq!(charges().await, expected, "from the raw samples");
+    let hours = [3600, 7200];
+    assert_eq!(charges("1h", &hours).await, expected, "from raw samples");
 
     h.telemetry_store
         .enforce_retention(&at(7200), &at(7200), &at(0), &at(-86_400))
         .await
         .unwrap();
-    assert_eq!(charges().await, expected, "from the rollups");
+    assert_eq!(charges("1h", &hours).await, expected, "from the rollups");
+    // A window that starts inside an hour counts from the end of the hour before.
+    let three = [Some("3".to_string()), Some("3".to_string())];
+    assert_eq!(charges("1h", &[7800]).await, three, "at ten past the hour");
+    assert_eq!(charges("30m", &[7200]).await, three, "over half an hour");
 }
 
 #[tokio::test]
