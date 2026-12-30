@@ -61,6 +61,9 @@ IGNORED = {
     "crates/ariadne-api/src/tasks.rs: TaskRowStepDto": (
         "the element type of the public field `TaskRowDto::steps`; utoipa names it (012)"
     ),
+    "crates/ariadne-api/src/tasks.rs: TaskRowAgentDto": (
+        "the type of the public field `TaskRowDto::agent`; utoipa names it (012)"
+    ),
     "crates/ariadne-api/src/tasks.rs: TaskRowContext": (
         "the type of the public field `TaskRowDto::execution_context`; utoipa names it (012)"
     ),
