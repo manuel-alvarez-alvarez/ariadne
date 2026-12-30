@@ -55,6 +55,8 @@ Out: the daemon endpoints themselves (012).
    It shows all controls inline if they fit. Otherwise it reserves room for one
    Filters button and puts the controls that do not fit, in order, in its popover.
    The button counts folded filters set to a value other than their default.
+   A control does not move while its own popup is open. Below 68rem, the fixed
+   controls (goals status tabs, attention and Host) show icons without labels.
    Primary buttons such as New and Add machine stay inline. The header stays
    one row high at every window width, including with a pinned inspector.
    Each control keeps its accessible name, behavior, URL state and loading
@@ -5207,6 +5209,12 @@ content blocks that are not text.
 - The header stays one row high down to the narrowest board, including when
   the inspector is pinned
   (`ui/src/components/app-shell.browser.test.tsx::keeps the header one row high as the window and pinned inspector change width`).
+- The Goals title and the fixed controls fit in the header at each width, also
+  with a long host name
+  (`ui/src/components/app-shell.browser.test.tsx::fits the Goals title and fixed controls at intermediate widths with %s picked`).
+- A control with an open popup keeps its place while its value settles, and
+  folds after the popup closes
+  (`ui/src/components/app-shell.browser.test.tsx::keeps the open Directory filter anchored as its value settles`).
 - The Sessions header has search, the filter triggers, Clear filters and the
   count with its loading Skeleton. Changing a folded filter still writes its
   URL parameter and preserves the search

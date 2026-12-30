@@ -49,8 +49,8 @@ export function AttentionPopover() {
             />
           }
         >
-          <BellIcon aria-hidden className="hidden size-4 @max-[46rem]/header:block" />
-          <span className="@max-[46rem]/header:sr-only">Needs attention</span>
+          <BellIcon aria-hidden className="hidden size-4 @max-[68rem]/header:block" />
+          <span className="@max-[68rem]/header:sr-only">Needs attention</span>
           <span>
             {attention.isPending ? (
               <Skeleton className="inline-block h-4 w-6" />

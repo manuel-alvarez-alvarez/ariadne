@@ -147,7 +147,7 @@ export function HostPicker() {
   const countId = useId()
   // With `local` alone there is nothing to pick.
   if (isPending) {
-    return <Skeleton aria-label="Loading hosts" className="h-8 w-32 @max-[46rem]/header:w-8" />
+    return <Skeleton aria-label="Loading hosts" className="h-8 w-32 @max-[68rem]/header:w-8" />
   }
   if (!named) return null
 
@@ -158,18 +158,18 @@ export function HostPicker() {
           <Button
             variant="outline"
             size="sm"
-            className="gap-2 font-normal @max-[46rem]/header:w-8 @max-[46rem]/header:px-0"
+            className="gap-2 font-normal @max-[68rem]/header:w-8 @max-[68rem]/header:px-0"
             aria-label="Host"
             aria-describedby={countId}
           />
         }
       >
         {shown === ALL ? <ServerIcon /> : <HostDot host={shown} />}
-        <span className="max-w-32 truncate @max-[46rem]/header:sr-only">
+        <span className="max-w-32 truncate @max-[68rem]/header:sr-only">
           {shown === ALL ? "All hosts" : shown}
         </span>
         {shownHost && shownHost.name !== LOCAL_HOST ? (
-          <span className="@max-[46rem]/header:hidden">
+          <span className="@max-[68rem]/header:hidden">
             <HostSyncIcon host={shownHost} />
           </span>
         ) : null}
@@ -244,11 +244,11 @@ function AttentionCount({ id, hosts }: { id: string; hosts: HostView[] }) {
       title={label}
       data-tone={tone}
       className={cn(
-        "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[0.6875rem] leading-4 font-medium tabular-nums @max-[46rem]/header:absolute @max-[46rem]/header:-top-1 @max-[46rem]/header:-right-1 @max-[46rem]/header:gap-0 @max-[46rem]/header:px-1 @max-[46rem]/header:leading-3",
+        "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[0.6875rem] leading-4 font-medium tabular-nums @max-[68rem]/header:absolute @max-[68rem]/header:-top-1 @max-[68rem]/header:-right-1 @max-[68rem]/header:gap-0 @max-[68rem]/header:px-1 @max-[68rem]/header:leading-3",
         COUNT_CLASS[tone],
       )}
     >
-      <Icon aria-hidden className="size-3 @max-[46rem]/header:hidden" />
+      <Icon aria-hidden className="size-3 @max-[68rem]/header:hidden" />
       {count}
     </span>
   )
