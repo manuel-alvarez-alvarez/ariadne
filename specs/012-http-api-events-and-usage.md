@@ -396,7 +396,10 @@ the ACP runtime that reports the agent events (021), and the price table (045).
       counter is below the lines, which hold the requests of a turn whose
       response reports no usage. A resumed launch counts the requests after
       its first prompt. The reader stays where no transcript is found by the
-      end of a turn. A launch that a daemon without this reader started keeps
+      end of a turn. A daemon that takes a relayed launch over takes what the
+      ended turns spent from the prompt responses that the relay kept. No line
+      tells the cache writes apart, so the ones of the responses are counted in
+      the input of one model each, and take no price twice. A launch that a daemon without this reader started keeps
       the figures of its prompt responses. A prompt that never gets a line
       delays the live figures (Known gap).
     A launch that resumes a conversation counts only what the file gains
@@ -1033,7 +1036,14 @@ Each route reads a head commit against a base.
   (`transcript.rs::an_antigravity_turn_with_no_reported_usage_keeps_its_requests`),
   and a launch saved without the Antigravity home reads no Antigravity
   transcript
-  (`transcript.rs::a_launch_saved_before_the_antigravity_home_reads_no_antigravity_transcript`).
+  (`transcript.rs::a_launch_saved_before_the_antigravity_home_reads_no_antigravity_transcript`),
+  and reads no file while idle
+  (`transcript.rs::a_launch_with_no_antigravity_home_owes_no_lines`).
+- A daemon that takes a relayed Antigravity launch over keeps the figures of
+  its ended turns
+  (`it/usage_cost.rs::a_reconnected_antigravity_launch_keeps_the_figures_of_its_ended_turns`),
+  and a cache write is a part of one model's input
+  (`transcript.rs::antigravity_cache_writes_are_a_part_of_one_models_input`).
 - A prompt with no line delays the tokens of the next turn until it ends
   (`it/usage_cost.rs::an_antigravity_prompt_with_no_line_delays_the_tokens_of_the_next_turn`),
   and a resumed launch after it keeps the figures of its responses

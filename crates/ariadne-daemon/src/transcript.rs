@@ -182,8 +182,18 @@ impl LaunchTranscript {
         match &self.found {
             Some(Found::Antigravity(transcript)) => !holds(&transcript.total(), &self.ended.usage),
             Some(_) => false,
-            None => self.ended.usage != TokenUsage::default(),
+            // A launch with no Antigravity home reads no line later.
+            None => {
+                !self.homes.antigravity.as_os_str().is_empty()
+                    && self.ended.usage != TokenUsage::default()
+            }
         }
+    }
+
+    /// A daemon took this launch over, whose ended turns reported
+    /// `responses`: what was saved at the launch's start holds none of them.
+    pub(crate) fn took_over(&mut self, responses: TokenUsage) {
+        self.ended.usage = responses;
     }
 
     /// What each model had spent when this launch had spent `past` in all: the
@@ -756,7 +766,6 @@ impl AntigravityTranscript {
                 running.cached_input_tokens,
                 lines.cached_input_tokens,
             ),
-            cache_write_input_tokens: ended.cache_write_input_tokens,
             output_tokens: beyond(
                 ended.output_tokens,
                 running.output_tokens,
@@ -764,7 +773,19 @@ impl AntigravityTranscript {
             ),
             ..TokenUsage::default()
         };
+        place_cache_writes(&mut models, ended.cache_write_input_tokens);
         models
+    }
+}
+
+/// Give the `writes` to models whose input holds them, the one that names no
+/// model first. A cache write is a part of the input, which no line tells
+/// apart: a model with more cache tokens than input would pay for them twice.
+fn place_cache_writes(models: &mut BTreeMap<String, TokenUsage>, mut writes: u64) {
+    for usage in models.values_mut() {
+        let room = usage.input_tokens.saturating_sub(usage.cached_input_tokens);
+        usage.cache_write_input_tokens = writes.min(room);
+        writes -= usage.cache_write_input_tokens;
     }
 }
 
@@ -1268,5 +1289,30 @@ mod tests {
             &[user_input(2), planner_response(3, 20)],
         );
         assert_eq!(spent(&mut transcript), Some(input(20)));
+    }
+
+    #[test]
+    fn antigravity_cache_writes_are_a_part_of_one_models_input() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&antigravity(dir.path()), &[planner_response(1, 1500)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let turn = TokenUsage {
+            cache_write_input_tokens: 500,
+            ..input(1500)
+        };
+        transcript.end_turn(turn, turn);
+        let models = transcript.usage().unwrap();
+        assert_eq!(models["gemini"], turn);
+        assert_eq!(models[""], TokenUsage::default());
+    }
+
+    #[test]
+    fn a_launch_with_no_antigravity_home_owes_no_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut homes = homes(dir.path());
+        homes.antigravity = std::path::PathBuf::new();
+        let mut transcript = LaunchTranscript::open(homes, "abc", dir.path(), false);
+        transcript.end_turn(input(100), input(100));
+        assert!(!transcript.owes_lines());
     }
 }

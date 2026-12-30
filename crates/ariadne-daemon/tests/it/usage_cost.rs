@@ -1253,6 +1253,46 @@ async fn an_antigravity_launch_that_outlives_the_upgrade_pays_for_its_new_turn_a
     }
 }
 
+/// A daemon takes over a relayed launch whose first line is still partly
+/// missing: the ended turn keeps the figures of its response.
+#[tokio::test]
+async fn a_reconnected_antigravity_launch_keeps_the_figures_of_its_ended_turns() {
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    let mut scripted = script();
+    scripted["relay_parent"] = json!(true);
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    let mut turn = held(&release, json!([]));
+    turn["usage"] = antigravity_usage(200, 0, 0);
+    scripted["prompts"] = json!([
+        {"updates": [], "usage": antigravity_usage(1000, 0, 0)},
+        turn,
+    ]);
+    let w = World::placed("tmux", "antigravity-acp", "gemini-4-neon", scripted).await;
+    let _cleanup = RelayCleanup(w.h.launcher.cfg.root.clone());
+    let path = antigravity_transcript(&w.h);
+    append(&path, &[user_input(0), planner_response(1, 500, 0, 0)]);
+    let session = w.started().await;
+    w.turns_ended(&session, 1).await;
+    eventually(TIMEOUT, "the response to be done with", || async {
+        responses(&w, "processed = 1").await == 1
+    })
+    .await;
+
+    w.h.launcher.acp.detach_relays().await;
+    let runtime = w.upgraded().await;
+    runtime.send_prompt(&session.id, "Go on.".into()).unwrap();
+    reached(&release).await;
+    append(&path, &[user_input(2), planner_response(3, 200, 0, 0)]);
+
+    spent_input(&w, &session, 1200).await;
+    assert_cost(&w.usage(&session).await, 1200.0);
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1200);
+    runtime.kill_and_wait(&session.id).await;
+}
+
 const PROMPT_RESPONSE: &str = "frame LIKE '%stopReason%'";
 
 /// How many of the prompt responses that the relay kept are `such`.

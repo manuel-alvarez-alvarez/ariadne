@@ -5722,7 +5722,11 @@ async fn run_protocol(
         })
         .await
         .context("reading relay transcript baseline")??;
-        let transcript = rpc.split_past_usage(transcript).await?;
+        let mut transcript = rpc.split_past_usage(transcript).await?;
+        // What the daemon before learned at each turn's end was not saved.
+        if rpc.sink.runs_antigravity().await {
+            transcript.took_over(rpc.launch_usage);
+        }
         rpc.sink.spend.read(transcript).await;
     } else if let Ok(transcript) =
         tokio::task::spawn_blocking(move || open(homes, internal, cwd_owned)).await
