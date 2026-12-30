@@ -202,7 +202,7 @@ export function AppShell() {
             </aside>
 
             <div className="@container/header flex min-w-0 flex-1 flex-col">
-              <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 whitespace-nowrap">
+              <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 whitespace-nowrap @max-[48rem]/header:gap-1 @max-[48rem]/header:px-2">
                 {/* Beside the edge it moves, and pressed while the rail is down —
                   a toggle, not a command, and the one control that says which
                   way the sidebar is. */}
@@ -235,11 +235,11 @@ export function AppShell() {
                   at least the Filters button's width when a screen has filters. */}
                 <div
                   ref={setFiltersSlot}
-                  className="h-full min-w-0 flex-1 [--filters-button-width:7rem] not-empty:min-w-(--filters-button-width) @max-[42rem]/header:[--filters-button-width:3.5rem]"
+                  className="h-full min-w-0 flex-1 [--filters-button-width:7rem] not-empty:min-w-(--filters-button-width) @max-[48rem]/header:[--filters-button-width:2rem]"
                 />
                 <div
                   ref={setActionsSlot}
-                  className="flex shrink-0 items-center gap-2 empty:hidden"
+                  className="flex shrink-0 items-center gap-2 empty:hidden @max-[48rem]/header:gap-1"
                 />
                 <AttentionPopover />
                 <div className="flex shrink-0 items-center gap-1">

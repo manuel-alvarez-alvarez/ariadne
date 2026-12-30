@@ -4,9 +4,10 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom"
 import { beforeEach, expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
-import { createQueryClient, type HostDto } from "@/api"
+import { type AttentionItemDto, createQueryClient, type HostDto } from "@/api"
 import { AppShell } from "@/components/app-shell"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { AgentsPage } from "@/features/agents/agents-page"
 import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { useSettingsStore } from "@/stores/settings"
@@ -27,6 +28,7 @@ beforeEach(() => {
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { complete: true, items: [] },
+      "/v1/models/ranking": { running: false, total: 0, ranked: 0, failed: [] },
     }
     return Response.json(answers[pathname] ?? [])
   })
@@ -40,6 +42,7 @@ function mountShell(entry = "/goals") {
         element: <AppShell />,
         children: [
           { path: "goals", element: <GoalsListPage />, handle: { title: "Goals" } },
+          { path: "agents", element: <AgentsPage />, handle: { title: "Agents" } },
           { path: "sessions", element: <SessionsPage />, handle: { title: "Sessions" } },
         ],
       },
@@ -82,7 +85,21 @@ it("folds the controls by available width and counts active folded filters", asy
   expect(header.getByRole("switch", { name: "Tree" })).toBeChecked()
 })
 
-function showNamedHost(showAttention = true, name = "office") {
+/** The blockers the attention button counts. */
+function blockers(count: number): AttentionItemDto[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `blocker-${index}`,
+    producer: "recovery",
+    reason: "access",
+    summary: "The agent has no access",
+    required_action: "Sign in again",
+    since: "2026-12-30T10:00:00Z",
+    affected: [{ kind: "goal", id: goal.id, label: goal.title }],
+    target: { kind: "goal", goal_id: goal.id },
+  }))
+}
+
+function showNamedHost(showAttention = true, name = "office", items: AttentionItemDto[] = []) {
   const host: HostDto = {
     name,
     kind: "direct",
@@ -102,7 +119,7 @@ function showNamedHost(showAttention = true, name = "office") {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input))
     if (pathname === "/v1/hosts") return Response.json([host])
     if (pathname === "/v1/attention" && showAttention) {
-      return Response.json({ complete: false, items: [] })
+      return Response.json({ complete: false, items })
     }
     return answer?.(input, init) ?? Response.json([])
   })
@@ -151,7 +168,7 @@ it("applies a nested Sessions filter from the fold and preserves the URL", async
 
 it("keeps the open Directory filter anchored as its value settles", async () => {
   showNamedHost(false)
-  await page.viewport(1300, 800)
+  await page.viewport(1210, 800)
   const { header, router } = mountShell("/sessions")
   const bar = within(header)
   await bar.findByRole("button", { name: "Host" })
@@ -214,3 +231,30 @@ it.each(["All hosts", "build-machine-in-the-office"])(
     }
   },
 )
+
+it.each(
+  ["Goals", "Agents"].flatMap((screenTitle) => [
+    [screenTitle, 0],
+    [screenTitle, 12],
+  ]) as [string, number][],
+)("shows the whole %s title from the narrowest header up with %i blockers", async (name, count) => {
+  const host = "build-machine-in-the-office"
+  showNamedHost(true, host, blockers(count))
+  useSettingsStore.setState({ hostFilter: host })
+  // The sidebar takes 192px: the narrowest header is 576px, beside a pinned inspector.
+  await page.viewport(576 + 192, 800)
+  const { header } = mountShell(`/${name.toLowerCase()}`)
+  const bar = within(header)
+  await bar.findByRole("button", { name: "Host" })
+  await bar.findByRole("button", { name: `Needs attention, ${count} items` })
+  const title = bar.getByRole("heading", { name })
+
+  for (const width of [576, 600, 672, 673, 767, 768, 800, 900, 1088, 1089, 1151, 1152, 1200]) {
+    await page.viewport(width + 192, 800)
+    await expect.poll(() => header.clientWidth).toBe(width)
+    await frames()
+    expect.soft(title.clientWidth, `title in a ${width}px header`).toBe(title.scrollWidth)
+    expect.soft(header.scrollWidth, `${width}px header`).toBe(header.clientWidth)
+    expect.soft(header.getBoundingClientRect().height).toBe(48)
+  }
+})

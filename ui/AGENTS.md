@@ -315,9 +315,11 @@ control widths, including when a pinned inspector reduces that space.
 When all controls fit, it shows them inline. Otherwise it reserves space
 for one Filters button, keeps the controls that fit in order, and puts
 the rest in that popover. The button counts only folded, active filters.
-A control does not move while its own popup is open. Below 68rem of header,
-the fixed controls hide their labels with `@max-[68rem]/header:`. Use the
-same width for a new fixed control.
+A control does not move while its own popup is open. Below 72rem of header,
+the fixed controls hide their labels with `@max-[72rem]/header:`. Use the
+same width for a new fixed control. Below 48rem, the header also tightens its
+gaps and shows counts as badges on the icon buttons. The title must fit at
+each width from 36rem up.
 A screen mounted without the shell renders its controls in place. Use
 `PageHeaderContext` in screen tests and real layout in browser tests.
 See rule 2 and its acceptance criteria in [spec 015](../specs/015-desktop-app.md).

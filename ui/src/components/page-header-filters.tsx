@@ -172,16 +172,19 @@ function FoldingFilters({ filters }: { filters: readonly PageHeaderFilter[] }) {
               aria-label={activeCount ? `Filters, ${activeCount} set` : "Filters"}
               title="Filters"
               className={cn(
-                "w-(--filters-button-width) shrink-0",
+                "w-(--filters-button-width) shrink-0 @max-[48rem]/header:px-0",
                 !hasFold && "invisible absolute right-0",
               )}
             />
           }
         >
           <SlidersHorizontalIcon />
-          <span className="@max-[42rem]/header:sr-only">Filters</span>
+          <span className="@max-[48rem]/header:sr-only">Filters</span>
           {activeCount > 0 && (
-            <Badge variant="secondary" className="px-1 tabular-nums">
+            <Badge
+              variant="secondary"
+              className="px-1 tabular-nums @max-[48rem]/header:absolute @max-[48rem]/header:-top-1 @max-[48rem]/header:-right-1 @max-[48rem]/header:h-4"
+            >
               {activeCount}
             </Badge>
           )}

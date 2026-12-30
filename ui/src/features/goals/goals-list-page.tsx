@@ -161,7 +161,7 @@ export function GoalsListPage() {
               >
                 <TabsList
                   aria-label="Goal status"
-                  className="@max-[68rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
+                  className="@max-[72rem]/header:[&_[data-slot=tabs-trigger]>span]:sr-only"
                 >
                   <TabsTrigger value="active" icon={<TAB_ICONS.active />} label="Active" />
                   <TabsTrigger value="all" icon={<TAB_ICONS.all />} label="All" />
