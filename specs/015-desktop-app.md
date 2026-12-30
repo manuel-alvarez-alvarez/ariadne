@@ -2048,8 +2048,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     iframe takes `host=` beside
     `daemon=`, and its Prometheus and Loki datasources use
     `/v1/hosts/{host}/` of the settings daemon, with `all` for the combined
-    view. The shipped dashboard's series names end in `{{host}}`, which the
-    combined view fills from the `host` label the daemon adds.
+    view. 036 rule 16 says which panels of the shipped dashboard name the
+    host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
 74. One rule says where a host label shows, and `HostLabel`
     (`components/host-label.tsx`) draws every one. `useRowsShowHost()` and
