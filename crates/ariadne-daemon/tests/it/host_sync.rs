@@ -5108,7 +5108,7 @@ async fn every_failed_push_is_a_problem_until_a_push_repairs_it() {
         "{error}"
     );
     chrono::DateTime::parse_from_rfc3339(sync.next_retry_at.as_deref().unwrap()).unwrap();
-    assert_eq!(sync.last_in_sync_at, last_in_sync);
+    assert_eq!(sync.last_in_sync_at, Some(last_in_sync.unwrap()));
 
     // The repaired push leaves the list; the other stays.
     let mut rx = local.bus.subscribe();
