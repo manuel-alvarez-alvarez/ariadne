@@ -3608,7 +3608,12 @@ content blocks that are not text.
      keeps the branch and worktree, and disables while the request is pending.
      Cancel task appears when the task can be cancelled and opens a confirmation.
      Each action uses the daemon that supplied the task. The panel groups these
-     actions in the menu. On the Active board, cancellation waits for the daemon
+     actions in the menu. Before the menu, the panel header has two icon
+     buttons, Open console and Copy diff command. Open console does what "Open
+     console" does in rule 64, on the host of the task. Copy diff command
+     copies `ariadne task diff <id>`, with `--host NAME` for a named host. The
+     panel heading copies the task id from one button, with no menu beside the
+     id. On the Active board, cancellation waits for the daemon
      response before the row can leave the list. The dialog stays open during
      the request and shows a refusal. Success reports the daemon's result.
      Attention block updates keep an open task dialog on a standalone row.
@@ -4156,6 +4161,9 @@ content blocks that are not text.
 
 ## Acceptance criteria
 
+- Rule 129, the task panel header:
+  `ui/src/features/tasks/task-panel.test.tsx::copies the task id from one button of the panel heading, with no menu`,
+  `::runs %s from an icon button before the task menu`.
 - Rule 149, the actions:
   `ui/src/components/header-actions.test.tsx::draws at most two primary actions as icons, then one overflow menu`,
   `::keeps a destructive action in the menu, also when it is marked primary`,
@@ -4465,7 +4473,7 @@ content blocks that are not text.
   `::posts %s to the move route`,
   `::shows the reason of a %i refusal and leaves the task as it was`,
   `::shows the new host from the event stream after a move`,
-  `::closes the panel on Escape from the focus tooltip of its menu button`,
+  `::closes the panel on Escape from the focus tooltip of its first button`,
   `::keeps the panel open on Escape in its open menu`,
   `::offers a task of a named host the ready hosts of that daemon, with their pressure dots`,
   `::posts a picked host of a named host's daemon to that daemon`,
