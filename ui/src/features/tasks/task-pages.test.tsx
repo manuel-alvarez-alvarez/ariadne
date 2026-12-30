@@ -149,13 +149,13 @@ it("takes the pages of a goal that ends off the Active board, and shows the olde
   const old = aGoal({ id: "g-old", title: "Old goal", status: "active" })
   const ending = aGoal({ id: "g-ending", title: "Ending goal", status: "active" })
   const ended: GoalDto[] = []
-  const tasks = [...tasksOf(old, 1), ...tasksOf(ending, 250, 1)]
+  const tasks = [...tasksOf(old, 1), ...tasksOf(ending, 5, 1)]
   stubHosts(
     {
       local: {
         ...EMPTY,
         "/v1/goals": () => Response.json([old, ending].filter((goal) => !ended.includes(goal))),
-        ...pagedTasks(tasks, 200, ended),
+        ...pagedTasks(tasks, 3, ended),
       },
     },
     [LOCAL],
@@ -164,7 +164,7 @@ it("takes the pages of a goal that ends off the Active board, and shows the olde
     route: "/goals?status=planning,active",
     seed: () => {},
   })
-  await screen.findByRole("heading", { name: "Tasks (200 loaded)" })
+  await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
 
   ended.push(ending)
   const data: GoalDto = { ...ending, status: "completed" }
