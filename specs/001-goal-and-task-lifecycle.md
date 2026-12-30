@@ -1,7 +1,7 @@
 ---
 id: goal-and-task-lifecycle
 status: current
-updated: 2026-12-05
+updated: 2026-12-30
 areas: [core, store, daemon]
 commits: [e4816cf6, c98b83da, ad268ee0, 7bcb30a0, 94486b02, a69b953f, 29e6d84e, 1b09ac10]
 tests:
@@ -157,6 +157,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 16. A new task branch for a linked goal starts at the fetched remote base.
     The daemon fetches from the repository's forge remote, with `origin` as the default.
     The commit gate and the task diff compare against that fetched base, not the local base branch.
+    Any other task compares against the tracking ref of the remote base only where that ref holds the local base branch.
+    So a remote base that the agent merged into the task branch is not part of the task's change.
+    A local base branch with a commit that the tracking ref lacks stands, and so does one with no tracking ref.
 17. `CreateTaskRequest` takes an optional string `host`. `local` creates a task on the goal's
     own daemon. Any other name creates a far task on that host (037, rules 95 to 100).
     An omitted host leaves the choice to the daemon: it places the task when the task can start
@@ -337,6 +340,10 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   (`linked_goals.rs::a_linked_task_starts_at_the_fetched_remote_base`).
 - A linked task's diff holds only its own commits after another host advances the base
   (`linked_goals.rs::a_linked_task_compares_its_work_against_the_fetched_remote_base`).
+- The diff of any other task leaves out the remote base that its branch merged, and
+  reads a local base that is ahead of the remote
+  (`linked_goals.rs::a_task_that_merged_the_remote_base_compares_against_it`,
+  `::a_task_compares_against_a_local_base_that_is_ahead_of_the_remote`).
 - Rule 17: a task with `local`, or with no host where no other host is configured, runs
   on the goal's own daemon (`far_tasks.rs::a_task_with_no_other_host_runs_on_the_goals_own_daemon`).
   A named host pins the task (`placement.rs::a_named_host_pins_the_task`), an omitted one

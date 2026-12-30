@@ -212,6 +212,89 @@ async fn a_linked_task_compares_its_work_against_the_fetched_remote_base() {
     assert_eq!(diff.matches("+++ b/").count(), 1, "{diff}");
 }
 
+/// A task of no goal: its base is never the base of a linked goal.
+async fn post_goal_less_task(h: &Harness, repo_id: &str) -> TaskDto {
+    let model = test_pin().model;
+    h.json(
+        post_json(
+            "/v1/tasks",
+            json!({
+                "title": "Implement it", "host": "local", "repo_id": repo_id,
+                "workflow": "develop-review-merge",
+                "agents": [{"step": "develop", "model": model}, {"step": "review", "model": model}],
+            }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+/// The diff of `task` names exactly `files`.
+async fn assert_diff_files(h: &Harness, task: &TaskDto, files: &[&str]) {
+    let (status, body) = h.send(get(&format!("/v1/tasks/{}/diff", task.id))).await;
+    assert_eq!(status, StatusCode::OK);
+    let diff = String::from_utf8(body).unwrap();
+    for file in files {
+        assert!(diff.contains(&format!("+++ b/{file}")), "{diff}");
+    }
+    assert_eq!(diff.matches("+++ b/").count(), files.len(), "{diff}");
+}
+
+#[tokio::test]
+async fn a_task_that_merged_the_remote_base_compares_against_it() {
+    let h = harness().scheduler().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    with_forge_enabled(&h, &repo, false).await;
+    let task = running_task(&h, &post_goal_less_task(&h, &repo.id).await).await;
+    let worktree = Path::new(task.worktree_path.as_deref().unwrap());
+
+    // Another change lands on the remote base, and the agent merges it. The
+    // local base branch stays where the task started.
+    let other_host = h.git_repo("other");
+    sh(
+        &other_host,
+        &format!("git push '{}' next:main", h.at("remote.git").display()),
+    );
+    let local_base = sh(&checkout, "git rev-parse main");
+    sh(
+        worktree,
+        "git fetch -q origin && git merge -q --ff-only origin/main",
+    );
+    assert_eq!(sh(&checkout, "git rev-parse main"), local_base);
+
+    // What the merge brought in is not the task's change.
+    assert_diff_files(&h, &task, &[]).await;
+    sh(
+        worktree,
+        "echo mine > mine.txt && git add . && git -c user.email=t@t -c user.name=t commit -qm mine",
+    );
+    assert_diff_files(&h, &task, &["mine.txt"]).await;
+}
+
+#[tokio::test]
+async fn a_task_compares_against_a_local_base_that_is_ahead_of_the_remote() {
+    let h = harness().scheduler().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    with_forge_enabled(&h, &repo, false).await;
+    // The tracking ref exists, and the local base holds a commit it lacks.
+    sh(
+        &checkout,
+        "git fetch -q origin && echo local > local.txt && git add . && \
+         git -c user.email=t@t -c user.name=t commit -qm local",
+    );
+    let task = running_task(&h, &post_goal_less_task(&h, &repo.id).await).await;
+    let worktree = Path::new(task.worktree_path.as_deref().unwrap());
+
+    assert_diff_files(&h, &task, &[]).await;
+    sh(
+        worktree,
+        "echo mine > mine.txt && git add . && git -c user.email=t@t -c user.name=t commit -qm mine",
+    );
+    assert_diff_files(&h, &task, &["mine.txt"]).await;
+}
+
 #[tokio::test]
 async fn the_openapi_schema_describes_linked_goals() {
     let h = harness().await;
