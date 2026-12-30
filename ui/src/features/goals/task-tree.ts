@@ -7,6 +7,11 @@
  * on where each dependency stands itself, so a task is placed after them. A
  * task placed later goes between others and never changes their order, so what
  * was the lowest stays the lowest.
+ *
+ * The indent stops at the fourth level. A deeper task stands at that level too,
+ * joined by a straight line to its dependency where that is the row directly
+ * above. Where other rows stand between, no line can show the join, so the
+ * task has no `parent` and its mark counts the dependency.
  */
 
 import type { TreePlace } from "@/features/tasks/tree-lines"
@@ -22,7 +27,7 @@ interface TreeTask {
 
 export interface Placed<T> {
   row: T
-  /** The dependency it stands under. */
+  /** The dependency it stands under, where a line joins the two. */
   parent?: T
   place: TreePlace
 }
@@ -53,10 +58,16 @@ export function taskTree<T extends TreeTask>(rows: readonly T[]): Placed<T>[] {
   const placed = rows
     .map((row, index) => ({ row, way: wayTo(index) }))
     .sort((a, b) => compareWays(a.way, b.way))
-  const places = treePlaces(placed.map(({ way }) => Math.min(way.length - 1, DEEPEST)))
+  const nodes = placed.map(({ way }, at): TreeNode => {
+    const depth = way.length - 1
+    if (depth <= DEEPEST) return { level: depth, join: depth > 0 ? "turn" : undefined }
+    const above = placed[at - 1]?.way.at(-1) === way.at(-2)
+    return { level: DEEPEST, join: above ? "straight" : undefined }
+  })
+  const places = treePlaces(nodes)
   return placed.map(({ row, way }, index) => ({
     row,
-    parent: rows[way.at(-2) ?? -1],
+    parent: nodes[index]?.join && rows[way.at(-2) ?? -1],
     place: places[index] as TreePlace,
   }))
 }
@@ -68,20 +79,25 @@ function compareWays(a: readonly number[], b: readonly number[]): number {
   return (a[fork] as number) - (b[fork] ?? -1)
 }
 
-/** The lines of each row, from the levels of the rows down the list. */
-function treePlaces(levels: readonly number[]): TreePlace[] {
-  // Read from the last row up: whether a row below this one, and still under
-  // the same task, stands at each level.
+type TreeNode = Pick<TreePlace, "level" | "join">
+
+/** The lines of each row, from the levels and the joins of the rows down the list. */
+function treePlaces(nodes: readonly TreeNode[]): TreePlace[] {
+  // Read from the last row up: for each level, whether a line of that level
+  // reaches a row below this one, with no row of a lower level between them.
   let below: boolean[] = []
-  return levels
-    .map((_, index) => levels[levels.length - 1 - index] as number)
-    .map((level): TreePlace => {
+  return [...nodes]
+    .reverse()
+    .map(({ level, join }): TreePlace => {
       const place = {
         level,
+        join,
         through: Array.from({ length: level }, (_, at) => below[at + 1] ?? false),
         stem: below[level + 1] ?? false,
       }
-      below = [...Array.from({ length: level }, (_, at) => below[at] ?? false), true]
+      below = below.slice(0, level + 1)
+      if (join === "turn") below[level] = true
+      if (join === "straight") below[level + 1] = true
       return place
     })
     .reverse()

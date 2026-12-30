@@ -39,7 +39,7 @@ import { Pipeline } from "./pipeline"
 import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
-import { findStep, stepTitle, type TrackStep } from "./steps"
+import { findStep, soloAgent, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 import { LEVEL_REM, TreeLines, type TreePlace } from "./tree-lines"
@@ -54,9 +54,9 @@ export function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): 
     : task.updated_at
 }
 
-/** Whether a row names its host: where the screen shows hosts (rule 74), and for far work. */
+/** Whether a row names its host: where the screen shows hosts (rule 74), and for an unknown one. */
 export function rowNamesHost(task: TaskRowDto, showHost: boolean): boolean {
-  return !!task.execution_context || showHost || task.host === UNKNOWN_HOST
+  return showHost || task.host === UNKNOWN_HOST
 }
 
 /** One line for each step of the workflow, then what an agent off it spent. */
@@ -133,8 +133,8 @@ export function TaskRow({
     { ...task, host: displayedHost },
     { state, flagged, currentStep, activity, steps, wait, whole: looked.task },
   )
-  if (steps.length === 0 && task.agent)
-    hints.push(`Model ${task.agent.model}; reasoning effort ${task.agent.effort ?? "default"}`)
+  const solo = steps.length === 0 ? soloAgent(task, looked.task) : undefined
+  if (solo) hints.push(`Model ${solo.model}; reasoning effort ${solo.effort ?? "default"}`)
 
   if (goal) hints.push(`Goal ${goal.title}`)
   if (under) hints.push(`Under ${under}, which it depends on`)

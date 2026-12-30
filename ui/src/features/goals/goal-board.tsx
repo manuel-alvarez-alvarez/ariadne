@@ -55,6 +55,7 @@ import {
   BOARD_LINE,
   BoardHead,
   boardMarksWidth,
+  boardTitleWidth,
   COLUMN,
   rowStart,
 } from "@/features/tasks/board-columns"
@@ -231,6 +232,8 @@ export function GoalBoard({
       ]),
     [tasks.errors, tasks.pending, tasks.partial],
   )
+  // Some host gave no task at all: more than its older pages are missing.
+  const unreadHost = [...unread].some((host) => !tasks.partial.includes(host))
   const { isCollapsed, setCollapsed } = useCollapsedLanes()
   const { groupBy, setGroupBy } = useBoardGroup()
   const { tree, setTree } = useBoardTree()
@@ -285,7 +288,7 @@ export function GoalBoard({
   ]
   const total = shown.length
   // The Workflow column is as wide as the widest marks of any workflow it shows.
-  const marksFloor = boardMarksWidth([
+  const marksWidth = boardMarksWidth([
     ...goals.map((goal) => goal.steps.length),
     ...noGoal.map((row) => row.steps.length),
   ])
@@ -375,7 +378,12 @@ export function GoalBoard({
           </div>
           <div
             className={BOARD_LIST}
-            style={{ "--board-marks": `${marksFloor}rem` } as CSSProperties}
+            style={
+              {
+                "--board-title": `${boardTitleWidth(tree)}rem`,
+                "--board-marks": `${marksWidth}rem`,
+              } as CSSProperties
+            }
           >
             <BoardHead goal={groupBy !== "goal"} host={namesHost} />
             {groupBy === "goal" ? (
@@ -396,7 +404,6 @@ export function GoalBoard({
                     goal={goal}
                     rows={group.rows}
                     unread={unread.has(goal.host)}
-                    partial={tasks.partial.includes(goal.host)}
                     visible={visible}
                     collapsed={collapsed}
                     refocus={refocus}
@@ -409,7 +416,7 @@ export function GoalBoard({
               tasks.isSettled && !pending && !identitiesPending ? (
                 <Placeholder
                   text={
-                    tasks.rows.length === 0 && unread.size > 0
+                    unreadHost || (tasks.rows.length === 0 && tasks.hasNextPage)
                       ? UNREAD
                       : `No ${activeOnly ? "active " : ""}tasks${tasks.hasNextPage ? " loaded" : ""}`
                   }
@@ -589,7 +596,6 @@ function GoalGroup({
   goal,
   rows,
   unread,
-  partial,
   visible,
   collapsed,
   refocus,
@@ -598,10 +604,11 @@ function GoalGroup({
 }: RowProps & {
   goal: HostRow<GoalDto>
   rows: BoardRow[]
-  /** The goal's host has not given its tasks: an empty goal is not "No tasks". */
+  /**
+   * The goal's host has not given its tasks, or has pages of them left: the
+   * goal's counts are not known, and an empty goal is not "No tasks".
+   */
   unread: boolean
-  /** The goal's host has pages of tasks left, so the goal's counts are not known. */
-  partial: boolean
   visible: (task: TaskRowDto) => boolean
   collapsed: boolean
   refocus: RefObject<string | null>
@@ -623,7 +630,7 @@ function GoalGroup({
       <GoalLine
         goal={goal}
         tasks={tasks}
-        partial={partial}
+        unread={unread}
         orchestrator={orchestrator}
         collapsed={collapsed}
         refocus={refocus}
@@ -631,9 +638,9 @@ function GoalGroup({
       >
         {collapsed ? (
           <span className="min-w-0 truncate text-muted-foreground">
-            {partial ? loadedText(tasks) : goalSummary(tasks)}
+            {unread ? loadedText(tasks) : goalSummary(tasks)}
           </span>
-        ) : partial ? null : (
+        ) : unread ? null : (
           <span className="shrink-0 text-muted-foreground">
             {counts.finished}/{counts.pipeline}
           </span>
@@ -642,7 +649,7 @@ function GoalGroup({
       {/* A folded goal shows no block: its line keeps the badge. */}
       {collapsed ? null : <AttentionBlocks items={attention.blocksByGoal.get(goal.id)} />}
       {collapsed ? null : shown.length === 0 ? (
-        <Placeholder text={placeholderText(goal, tasks, unread, partial)} />
+        <Placeholder text={placeholderText(goal, tasks, unread)} />
       ) : (
         <BoardRows rows={shown} inset {...rowProps} />
       )}
@@ -732,11 +739,11 @@ function FoldToggle({
 function GoalTitle({
   goal,
   tasks,
-  partial,
+  unread,
 }: {
   goal: HostRow<GoalDto>
   tasks: TaskRowDto[]
-  partial: boolean
+  unread: boolean
 }) {
   const counts = goalCounts(tasks)
   const repos = goal.repos.map((repo) => `${repo.path} [${repo.base_branch}]`).join("\n")
@@ -760,7 +767,7 @@ function GoalTitle({
         <span className="whitespace-pre-line text-background/70">{repos || "Open the goal"}</span>
         <span className="text-background/70">created {formatAbsolute(goal.created_at)}</span>
         <span className="text-background/70">
-          {partial
+          {unread
             ? loadedText(tasks)
             : `${counts.finished}/${counts.pipeline} done · ${counts.failed} failed · ${counts.stalled} stalled`}
         </span>
@@ -778,7 +785,7 @@ function GoalTitle({
 function GoalLine({
   goal,
   tasks,
-  partial,
+  unread,
   orchestrator,
   collapsed,
   refocus,
@@ -787,7 +794,7 @@ function GoalLine({
 }: {
   goal: HostRow<GoalDto>
   tasks: TaskRowDto[]
-  partial: boolean
+  unread: boolean
   orchestrator?: SessionAttention
   collapsed: boolean
   refocus: RefObject<string | null>
@@ -811,7 +818,7 @@ function GoalLine({
           refocus={refocus}
           onToggle={onToggle}
         />
-        <GoalTitle goal={goal} tasks={tasks} partial={partial} />
+        <GoalTitle goal={goal} tasks={tasks} unread={unread} />
         <StatusIcon icon={status.icon} label={status.label} tone={status.text} />
         {children}
         {orchestrator ? <SessionAttentionBadge size="sm" attention={orchestrator} /> : null}
@@ -834,20 +841,15 @@ function GoalLine({
 
 const UNREAD = "Tasks are not loaded"
 
-/** What a goal says in place of its counts while pages of tasks are left. */
+/** What a goal says in place of its counts while they are not known. */
 function loadedText(tasks: TaskRowDto[]): string {
   return tasks.length === 0 ? UNREAD : `${plural(tasks.length, "task")} loaded`
 }
 
 /** What a goal with no shown task says in place of its rows. */
-function placeholderText(
-  goal: GoalDto,
-  tasks: TaskRowDto[],
-  unread: boolean,
-  partial: boolean,
-): string {
+function placeholderText(goal: GoalDto, tasks: TaskRowDto[], unread: boolean): string {
   if (tasks.length === 0 && unread) return UNREAD
-  if (tasks.length > 0) return partial ? "No active tasks loaded" : "No active tasks"
+  if (tasks.length > 0) return unread ? "No active tasks loaded" : "No active tasks"
   return goal.status === "planning"
     ? "No tasks yet — the orchestrator is still working"
     : "No tasks"
@@ -879,7 +881,7 @@ function groupHost(group: BoardGroup): Host {
 
 /**
  * Where a group sorts. A goal asks for a person when its orchestrator is
- * blocked, one of its agents is, or one of its tasks failed or stalled — the
+ * blocked, one of its agents is, or one of its tasks failed — the
  * same rule the attention strip lists a task by, so a row and the strip above
  * it never disagree about what is stuck. A task with no goal takes the same
  * rule by its own state.

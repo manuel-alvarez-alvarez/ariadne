@@ -1,7 +1,8 @@
 /**
  * The lines that join a task to the ones under it, on a goals board drawn as a
  * tree: each stands under the state icon of the task above, and turns to the
- * icon of the task below. They are decoration; the row's hidden hints name the
+ * icon of the task below. Where the indent grows no further, the two icons
+ * stand in one column and the line goes straight down. They are decoration; the row's hidden hints name the
  * task it stands under.
  */
 
@@ -12,11 +13,14 @@ export interface TreePlace {
   /** How many levels the row is indented. */
   level: number
   /**
-   * For each level up to the row's own, whether its line goes on below the
-   * row. The line of the row's own level always reaches the row.
+   * How a line reaches the row's icon from the task it stands under: with a
+   * turn from the level before, or straight from the row above at the deepest
+   * level. None at the top, and none where the two rows cannot be joined.
    */
+  join?: "turn" | "straight"
+  /** For each level up to the row's own, whether its line goes on below the row. */
   through: boolean[]
-  /** A task stands under this one, so a line starts at its icon. */
+  /** A line goes from the icon of this row to a task under it. */
   stem: boolean
 }
 
@@ -46,7 +50,7 @@ export function TreeLines({
     <span aria-hidden data-tree-lines className="pointer-events-none absolute inset-y-0 left-0">
       {place.through.map((through, index) => {
         const level = index + 1
-        const own = level === place.level && !passing
+        const own = level === place.level && place.join === "turn" && !passing
         if (!through && !own) return null
         return (
           <span
@@ -57,7 +61,14 @@ export function TreeLines({
           />
         )
       })}
-      {place.level > 0 && !passing && (
+      {place.join === "straight" && !passing && (
+        <span
+          data-tree-straight
+          style={{ left: x(place.level + 1) }}
+          className={cn(LINE, "top-0 bottom-[calc(50%+0.4375rem)] w-px")}
+        />
+      )}
+      {place.join === "turn" && !passing && (
         <span
           data-tree-turn
           style={{ left: x(place.level), width: `${LEVEL_REM - ICON_MIDDLE_REM}rem` }}

@@ -5,14 +5,15 @@
  * under their goals, in sections by state, or as one flat list.
  */
 
-import { cleanup, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
 import type { AttentionListDto, GoalDto, SessionDto, TaskDto } from "@/api"
 import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
-import { renderScreen } from "@/test/harness"
+import { errorResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { pagedTasks } from "@/test/paged-tasks"
 import { GoalBoard } from "./goal-board"
 
 beforeEach(() => localStorage.clear())
@@ -70,6 +71,13 @@ function daemon(tasks: TaskDto[], sessions: SessionDto[] = [], attention = ATTEN
 }
 
 type BoardProps = Partial<Parameters<typeof GoalBoard>[0]>
+type Form = "Goal" | "State" | "None"
+const FORMS: Form[] = ["Goal", "State", "None"]
+
+/** The board as a reader left it, in one form of `Group`. */
+function kept(form: Form) {
+  localStorage.setItem("ariadne.goals.board-group", form.toLowerCase())
+}
 
 async function board(props: BoardProps = {}) {
   renderScreen(
@@ -79,10 +87,10 @@ async function board(props: BoardProps = {}) {
       {...props}
     />,
   )
-  await screen.findByRole("heading", { name: /Tasks \(\d+\)/ })
+  await screen.findByRole("heading", { name: /Tasks \(\d+( loaded)?\)/ })
 }
 
-async function groupBy(name: "Goal" | "State" | "None") {
+async function groupBy(name: Form) {
   const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("combobox", { name: "Group" }))
   await user.click(await screen.findByRole("option", { name }))
@@ -129,8 +137,8 @@ it("shows the same tasks as one flat list under None, in three bands, each by ne
 it("sorts by the activity of a task's session where that is newer than the task", async () => {
   const session = aSession({ task_id: "runs", last_activity_at: at(11) })
   stubHosts({ local: daemon(TASKS, [session], { complete: true, items: [] }) })
+  kept("None")
   await board({ activeOnly: true })
-  await groupBy("None")
 
   await waitFor(() =>
     expect(titles()).toEqual(["broke", "idle", "runs", "runs later", "next", "queued", "asks"]),
@@ -162,10 +170,131 @@ it("shows four sections under State, each with its name, its count and its tasks
 
 it("shows no section that has no task", async () => {
   stubHosts({ local: daemon([task("runs", ALPHA, 1, { status: "in_progress" })]) })
+  kept("State")
   await board()
-  await groupBy("State")
 
-  expect(sections()).toEqual(["Working1"])
+  await waitFor(() => expect(sections()).toEqual(["Working1"]))
+})
+
+/** `local` answers its task list with `tasks`; `box` is a named host beside it. */
+function twoHosts(tasks: unknown, onBox: TaskDto[] = []) {
+  stubHosts(
+    {
+      local: { ...daemon([], [], { complete: true, items: [] }), "/v1/tasks": tasks },
+      box: {
+        ...daemon([], [], { complete: true, items: [] }),
+        "/v1/tasks": aTaskPage(onBox),
+        "/v1/remote-tasks/protocol": protocol("box-daemon"),
+      },
+    },
+    [LOCAL, BOX],
+  )
+}
+const failing = () => errorResponse(500, "internal", "tasks broke")
+const FAR: Partial<TaskDto> = {
+  host_daemon_id: "box-daemon",
+  execution_context: {
+    source_goal: null,
+    source_daemon_id: "local-daemon",
+    execution_owner: "box-daemon",
+    workflow: { name: "saved", steps: [] },
+    revision: 1,
+    authorized: true,
+    authorized_revision: 1,
+  },
+}
+
+it.each(FORMS)("says what is loaded and loads the next page under %s", async (form) => {
+  const tasks = Array.from({ length: 5 }, (_, index) => task(`t${index}`, ALPHA, index, {}))
+  stubHosts({ local: { ...daemon([]), ...pagedTasks(tasks, 3) } }, [LOCAL])
+  kept(form)
+  await board({ goals: [{ ...ALPHA, host: "local" }] })
+
+  expect(screen.getByRole("heading", { name: "Tasks (3 loaded)" })).toBeTruthy()
+  expect(titles().sort()).toEqual(["t2", "t3", "t4"])
+  if (form === "State") expect(sections()).toEqual(["Working3 loaded"])
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }))
+  expect(await screen.findByRole("heading", { name: "Tasks (5)" })).toBeTruthy()
+  expect(titles().sort()).toEqual(["t0", "t1", "t2", "t3", "t4"])
+  if (form === "State") expect(sections()).toEqual(["Working5"])
+})
+
+it.each(FORMS)("calls no partial page empty under %s", async (form) => {
+  const tasks = ["t0", "t1", "t2"].map((id) => task(id, ALPHA, 1, { status: "finished" }))
+  stubHosts({ local: { ...daemon([]), ...pagedTasks(tasks, 2) } }, [LOCAL])
+  kept(form)
+  await board({ goals: [{ ...ALPHA, host: "local" }], activeOnly: true })
+
+  expect(screen.getByRole("heading", { name: "Tasks (0 loaded)" })).toBeTruthy()
+  expect(screen.getByText("No active tasks loaded")).toBeTruthy()
+})
+
+it.each(FORMS)(
+  "says that tasks are not loaded, and not that there are none, while a host is unread under %s",
+  async (form) => {
+    // The one task that did load is finished, so Active hides it.
+    twoHosts(failing, [task("landed", BETA, 1, { status: "finished" })])
+    kept(form)
+    await board({
+      hosts: ["local", "box"],
+      goals: [
+        { ...ALPHA, host: "local" },
+        { ...BETA, host: "box" },
+      ],
+      activeOnly: true,
+    })
+
+    expect(await screen.findByText("Tasks are not loaded")).toBeTruthy()
+    expect(screen.queryByText(/No (active )?tasks/)).toBeNull()
+  },
+)
+
+it("says on the line of a folded goal that its tasks are not loaded, with no count", async () => {
+  twoHosts(failing)
+  await board({ hosts: ["local", "box"], goals: [{ ...BETA, host: "local" }] })
+
+  const line = document.querySelector("[data-goal-folded]") as HTMLElement
+  expect(await within(line).findByText("Tasks are not loaded")).toBeTruthy()
+  // Unfolded, it has no "0/0" either.
+  fireEvent.click(within(line).getByRole("button", { name: "Expand Beta" }))
+  expect(await screen.findByText("Tasks are not loaded")).toBeTruthy()
+  expect(screen.queryByText("0/0")).toBeNull()
+})
+
+it.each(FORMS)(
+  "shows a far task with no goal once, and not its worker's copy, under %s",
+  async (form) => {
+    const far = task("far", null, 1, { ...FAR, steps: [] })
+    twoHosts(aTaskPage([far]), [far])
+    kept(form)
+    await board({ hosts: ["local", "box"], showHost: true })
+
+    await waitFor(() => expect(titles()).toEqual(["far"]))
+    expect(screen.getByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
+    // The row is the source's, and names the host the task runs on.
+    const row = screen.getByText("far").closest("[data-task-row]") as HTMLElement
+    expect(within(row).getByRole("link", { name: /far/ }).getAttribute("href")).not.toContain(
+      "host=",
+    )
+    expect(row.querySelector("[data-column=host]")?.textContent).toBe("box")
+  },
+)
+
+it.each(FORMS)("names no host on a far task under a picked host, under %s", async (form) => {
+  twoHosts(
+    aTaskPage([
+      task("far", ALPHA, 1, FAR),
+      task("near", ALPHA, 2, { host_daemon_id: "local-daemon" }),
+    ]),
+  )
+  kept(form)
+  await board({ hosts: ["local", "box"], selected: new Set(["box"]) })
+
+  await waitFor(() => expect(titles()).toEqual(["far"]))
+  expect(document.querySelector("[data-column=host]")?.textContent).toBe("")
+  const heads = [...document.querySelectorAll("[data-board-head] > *")]
+  expect(heads.map((name) => name.textContent)).not.toContain("Host")
 })
 
 it("links each task to its goal in a Goal column under State and None, outside the row's link", async () => {
@@ -177,7 +306,10 @@ it("links each task to its goal in a Goal column under State and None, outside t
   expect(heads()).not.toContain("Goal")
 
   for (const form of ["State", "None"] as const) {
-    await groupBy(form)
+    cleanup()
+    kept(form)
+    await board()
+    await screen.findByText("runs")
     expect(heads().slice(0, 2)).toEqual(["Task", "Goal"])
     const row = screen.getByText("runs").closest("[data-task-row]") as HTMLElement
     const link = within(row).getByRole("link", { name: "Alpha" })
@@ -207,11 +339,12 @@ it.each<[string, BoardProps, string[]]>([
     "ariadne.goals.collapsed-lanes",
     JSON.stringify({ collapsed: [], expanded: [BETA.id, "state:done"] }),
   )
-  await board(props)
 
-  for (const form of ["Goal", "State", "None"] as const) {
-    await groupBy(form)
+  for (const form of FORMS) {
+    kept(form)
+    await board(props)
     expect(titles().sort()).toEqual([...expected].sort())
+    cleanup()
   }
 })
 
@@ -229,20 +362,22 @@ it("gives the same tasks in each form of Group under a picked host", async () =>
     },
     [LOCAL, BOX],
   )
-  await board({ hosts: ["local", "box"], selected: new Set(["box"]) })
 
-  for (const form of ["Goal", "State", "None"] as const) {
-    await groupBy(form)
+  for (const form of FORMS) {
+    cleanup()
+    kept(form)
+    await board({ hosts: ["local", "box"], selected: new Set(["box"]) })
     await waitFor(() => expect(titles().sort()).toEqual(["alone there", "there"]))
   }
 })
 
 it("shows the attention blocks of a task below its row in each form of Group", async () => {
   stubHosts({ local: daemon(TASKS, [ASKING]) })
-  await board()
 
-  for (const form of ["Goal", "State", "None"] as const) {
-    await groupBy(form)
+  for (const form of FORMS) {
+    cleanup()
+    kept(form)
+    await board()
     const block = (await screen.findByText("Permission approval needed")).closest(
       "[data-attention-blocks]",
     )
@@ -266,11 +401,26 @@ it("keeps the form of Group and the fold of a section after a restart", async ()
   expect(titles(section("Waiting"))).toEqual([])
 })
 
+it("keeps the fold of a goal after a restart", async () => {
+  stubHosts({ local: daemon(TASKS) })
+  await board()
+  const user = userEvent.setup({ delay: null })
+  await user.click(screen.getByRole("button", { name: "Collapse Alpha" }))
+  await user.click(screen.getByRole("button", { name: "Expand Beta" }))
+  cleanup()
+
+  await board()
+  expect(screen.getByRole("button", { name: "Expand Alpha" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Collapse Beta" })).toBeTruthy()
+  expect(titles().sort()).toEqual(["dropped", "idle", "landed", "runs later"])
+})
+
 it("says that there is no task under State and None on a board of goals alone", async () => {
   stubHosts({ local: daemon([]) })
-  await board()
   for (const form of ["State", "None"] as const) {
-    await groupBy(form)
+    cleanup()
+    kept(form)
+    await board()
     expect(screen.getByText("No tasks")).toBeTruthy()
   }
 })

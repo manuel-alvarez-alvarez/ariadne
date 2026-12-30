@@ -16,7 +16,7 @@ import { plural } from "@/lib/format"
 
 /** What the board orders a group by: one goal with its tasks, or one task with no goal. */
 export interface GroupOrder {
-  /** It asks for a person: a flagged agent, a failed or a stalled task. */
+  /** It asks for a person: a flagged agent or a failed task. */
   needsAttention: boolean
   /** A finished or cancelled goal, or a task with no goal in one of those states. */
   terminal: boolean

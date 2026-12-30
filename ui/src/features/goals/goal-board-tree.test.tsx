@@ -32,6 +32,9 @@ const TASKS = [
   task("t1", "Design", [], { status: "finished" }),
 ]
 
+/** The switch as a reader left it. */
+const keptOn = () => localStorage.setItem("ariadne.goals.board-tree", "on")
+
 async function board(
   tasks = TASKS,
   props: Partial<Parameters<typeof GoalBoard>[0]> = {},
@@ -126,8 +129,8 @@ it("reads the title of a dependency that is not loaded when the tooltip opens", 
 })
 
 it("counts a dependency that the board hides, and draws no line to it", async () => {
+  keptOn()
   await board(TASKS, { activeOnly: true })
-  await click(toggle())
 
   // Design is finished, so Active hides it: Paint stands at the top and counts it.
   expect(titles()).toEqual(["Paint", "Wire", "Ship"])
@@ -137,11 +140,9 @@ it("counts a dependency that the board hides, and draws no line to it", async ()
 })
 
 it("joins only tasks of the same group", async () => {
+  keptOn()
+  localStorage.setItem("ariadne.goals.board-group", "state")
   await board()
-  await click(toggle())
-  const user = userEvent.setup({ delay: null })
-  await user.click(screen.getByRole("combobox", { name: "Group" }))
-  await user.click(await screen.findByRole("option", { name: "State" }))
 
   // Wire works and Design is done: under State, Ship has only Paint beside it.
   const waiting = screen.getByRole("group", { name: "Waiting: Tasks" })
@@ -150,6 +151,21 @@ it("joins only tasks of the same group", async () => {
   expect([mark("Paint"), mark("Ship")]).toEqual(["1", "1"])
   expect(hints("Ship")).toContain("Under Paint")
   expect(hints("Paint")).not.toContain("Under")
+})
+
+it("counts the dependency of a task that no line can join to it at the deepest level", async () => {
+  const chain = ["a", "b", "c", "d", "e"].map((id, index, all) =>
+    task(id, `Deep ${id}`, index > 0 ? [all[index - 1] as string] : []),
+  )
+  keptOn()
+  // Two tasks depend on the one at the fourth level: only one can stand under it.
+  await board([...chain, task("f", "Older", ["e"]), task("g", "Newer", ["e"])])
+
+  expect(titles().slice(-3)).toEqual(["Deep e", "Newer", "Older"])
+  expect([mark("Deep e"), mark("Newer"), mark("Older")]).toEqual([null, null, "1"])
+  expect(hints("Newer")).toContain("Under Deep e")
+  expect(hints("Older")).not.toContain("Under")
+  expect(within(await markTooltip("Older")).getByText("Deep e")).toBeTruthy()
 })
 
 it("keeps the switch on after a restart", async () => {

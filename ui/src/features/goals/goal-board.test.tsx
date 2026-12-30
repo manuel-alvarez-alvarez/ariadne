@@ -19,6 +19,7 @@ import {
   aSessionPage,
   aTask,
   aTaskPage,
+  aTaskRow,
   aTokenUsage,
   aWorkflow,
 } from "@/test/fixtures"
@@ -134,7 +135,7 @@ it("draws each task as one row of one list, the rows of a goal in its group, and
   expect(document.querySelectorAll("[data-goal-line]")).toHaveLength(1)
 })
 
-it("makes a row one link to the task panel with one tab stop, its pull request outside the link", async () => {
+it("makes a row one link to the task panel with one tab stop, its pull request and its menu outside the link", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
   stubDaemon([
     aTask({
@@ -158,6 +159,8 @@ it("makes a row one link to the task panel with one tab stop, its pull request o
   expect(within(own as HTMLElement).getByRole("img", { name: "Failed" })).toBeTruthy()
   const pr = within(row).getByRole("link", { name: /Pull request #412/ })
   expect(own?.contains(pr)).toBe(false)
+  const menu = within(row).getByRole("button", { name: "More task actions" })
+  expect(own?.contains(menu)).toBe(false)
   const stops = [...row.querySelectorAll<HTMLElement>("a, button, [tabindex]")].filter(
     (node) => node.tabIndex >= 0,
   )
@@ -349,6 +352,27 @@ it("names the model of a task with no workflow in the Workflow cell", async () =
   expect(marks(row)).toEqual([])
   const tooltip = await tooltipOf(row.querySelector("[data-model]") as Element)
   expect(await within(tooltip).findByText("codex-acp:o3 @ high")).toBeTruthy()
+})
+
+it("names the model from the whole task, once read, where the row of an older daemon has none", async () => {
+  const agent = { id: "a1", step: "", skills: [], model: "codex-acp:o3", effort: "high" }
+  const whole = aTask({ id: "n1", goal_id: null, title: "Bump", steps: [], agents: [agent] })
+  const { agent: _, ...older } = aTaskRow(whole)
+  stubHosts({
+    local: {
+      ...EMPTY_DAEMON,
+      "/v1/tasks": { ...aTaskPage([]), tasks: [older] },
+      "/v1/tasks/n1": whole,
+      "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
+    },
+  })
+  board([])
+
+  const row = await rowOf("Bump")
+  expect(cell(row, "steps")).toBe("")
+  fireEvent.pointerEnter(row)
+  await waitFor(() => expect(cell(row, "steps")).toBe("codex-acp:o3"))
+  expect(row.querySelector("p.sr-only")?.textContent).toContain("Model codex-acp:o3")
 })
 
 it("shows the input plus the output as one token figure, the cost beside it, and a dash for no cost", async () => {
@@ -675,6 +699,21 @@ it("sorts the groups: what needs the user, then live, then finished, newest chan
   ])
 })
 
+it("lifts a goal with a failed task, and leaves one with a stalled task in its place", async () => {
+  const goals = ["plain", "stalled", "failed"].map((id, index) =>
+    aGoal({ id, title: id, updated_at: `2026-01-0${3 - index}T00:00:00Z` }),
+  )
+  stubDaemon([
+    aTask({ id: "s1", goal_id: "stalled", status: "in_progress", stalled: true }),
+    aTask({ id: "f1", goal_id: "failed", status: "failed" }),
+  ])
+  board(goals)
+
+  await screen.findByRole("heading", { name: "Tasks (2)" })
+  const lines = [...document.querySelectorAll("[data-goal-line] a")].map((link) => link.textContent)
+  expect(lines).toEqual(["failed", "plain", "stalled"])
+})
+
 it("shows a far goal-less task once, though its source and its worker both list it", async () => {
   const task = aTask({
     id: "far-task",
@@ -896,7 +935,7 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
     },
     box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
   })
-  renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} />)
+  renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
 
   const row = (await screen.findByText("Remote")).closest("[data-task-row]") as HTMLElement
   await waitFor(() => expect(row.querySelector("[data-column=host]")?.textContent).toBe("box"))

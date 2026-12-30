@@ -166,12 +166,12 @@ async function mountBoard({
 }
 
 /** A goal on five steps, and its one task: every column full, each at its widest. */
-function fullBoard(cost = WIDEST.cost_usd) {
+function fullBoard(cost = WIDEST.cost_usd, steps = 5) {
   const usage = { ...WIDEST, cost_usd: cost }
   const goal = aGoal({
     title: "A goal with a title too long for the narrowest board of them all",
     status: "active",
-    steps: stepsOf(5),
+    steps: stepsOf(steps),
     usage: { total: usage, orchestrator: usage, agents: [] },
   })
   const task = aTask({
@@ -180,13 +180,20 @@ function fullBoard(cost = WIDEST.cost_usd) {
     title: "A task with a title too long for the narrowest board",
     status: "in_progress",
     stalled: true,
-    step: "s2",
+    step: `s${Math.min(2, steps - 1)}`,
     pr_url: "https://github.com/acme/app/pull/71234",
     usage: { total: usage, agents: [] },
   })
   return { goals: [goal], tasks: [task], waiting: "t1", showHost: true }
 }
 
+/** The names of the columns that are drawn, each with nothing of it cut. */
+function headNames(): string[] {
+  const heads = [...document.querySelectorAll<HTMLElement>("[data-board-head] > *")]
+  const named = heads.filter((head) => head.getClientRects().length > 0)
+  for (const head of named) expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth)
+  return named.map((head) => head.textContent ?? "")
+}
 const rowsOf = () => [...document.querySelectorAll<HTMLElement>("[data-task-row]")]
 const boxOf = (node: Element | null | undefined) => (node as Element).getBoundingClientRect()
 const cellOf = (line: Element, column: string) => line.querySelector(`[data-column=${column}]`)
@@ -216,9 +223,7 @@ it.each([
       columns.filter((column) => ALWAYS.includes(column) || more.includes(column)),
     )
     // The name of the column goes with its cells.
-    const heads = [...document.querySelectorAll("[data-board-head] > *")]
-    const named = heads.filter((head) => head.getClientRects().length > 0)
-    expect(named.map((head) => head.textContent)).toEqual(
+    expect(headNames()).toEqual(
       [
         ["Task", "title"],
         ["Host", "host"],
@@ -281,6 +286,60 @@ it.each([
   expect(link.contains(document.elementFromPoint(left + 4, top + height / 2))).toBe(true)
 })
 
+it.each([
+  [1, 33.9],
+  [1, 75],
+  [12, 33.9],
+  [40, 33.9],
+  [40, 50],
+  [40, 60],
+  [40, 75],
+])(
+  "keeps the title, every mark and the figures of a workflow of %s steps at %srem",
+  async (count, rem) => {
+    // The tree takes the most room from the title.
+    localStorage.setItem("ariadne.goals.board-tree", "on")
+    const board = await mountBoard({ rem, ...fullBoard(WIDEST.cost_usd, count) })
+    const [row] = rowsOf() as [HTMLElement]
+
+    expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+    expect(boxOf(row).height).toBe(28)
+    expect(headNames()).toContain("Workflow")
+    expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(80)
+    const steps = boxOf(cellOf(row, "steps"))
+    const marks = [...row.querySelectorAll("[data-step-state]")].map((mark) =>
+      boxOf(mark.firstElementChild),
+    )
+    expect(marks).toHaveLength(count)
+    marks.reduce((before, mark) => {
+      expect(mark.width).toBeGreaterThan(2)
+      expect(mark.height).toBeCloseTo(mark.width, 0)
+      // No mark covers the one before it.
+      expect(mark.left).toBeGreaterThanOrEqual(before)
+      return mark.right - 0.1
+    }, steps.left)
+    expect(marks.at(-1)?.right).toBeLessThanOrEqual(steps.right + 0.5)
+    // The mark of the current step keeps its full size among small ones.
+    expect(boxOf(row.querySelector("[data-step-state=current]")).width).toBe(12)
+    for (const column of ["tokens", "cost"]) {
+      const cell = cellOf(row, column) as HTMLElement
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
+    }
+  },
+)
+
+it.each([
+  [59.9, false],
+  [60, true],
+])("shows the name of the current step from 60rem wide up: %srem, %s", async (rem, shown) => {
+  await mountBoard({ rem, ...fullBoard() })
+
+  const name = document.querySelector("[data-step-name]") as HTMLElement
+  expect(name.textContent).toBe("Step 2")
+  expect(name.getClientRects().length > 0).toBe(shown)
+  if (shown) expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth)
+})
+
 it("keeps the longest spelling of a cost whole on the narrowest board", async () => {
   const board = await mountBoard({ rem: 33.9, ...fullBoard(1e100) })
 
@@ -336,21 +395,27 @@ it("joins the marks of a pipeline with a line, and keeps all nine of a long work
   expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
 })
 
-it("keeps the names of the columns at the top while the rows scroll under them", async () => {
+it("keeps the heading and the names of the columns at the top while the rows scroll under them", async () => {
   const goal = aGoal({ status: "active", steps: stepsOf(3) })
   const tasks = Array.from({ length: 40 }, (_, index) =>
     aTask({ id: `task-${String(index).padStart(2, "0")}`, goal_id: goal.id }),
   )
   const board = await mountBoard({ rem: 60, goals: [goal], tasks })
   const head = document.querySelector("[data-board-head]") as HTMLElement
+  const heading = screen.getByRole("heading", { name: /^Tasks/ }).parentElement as HTMLElement
   const at = boxOf(head).top
+  expect(boxOf(heading).top).toBeCloseTo(boxOf(board).top, 0)
+  expect(boxOf(heading).bottom).toBeCloseTo(at, 0)
 
   await userEvent.wheel(board, { delta: { y: 500 } })
   await expect.poll(() => board.scrollTop).toBeGreaterThan(400)
+  expect(boxOf(heading).top).toBeCloseTo(boxOf(board).top, 0)
   expect(boxOf(head).top).toBeCloseTo(at, 0)
-  // It is drawn over the row that is under it.
-  const { left, top, height } = boxOf(head)
-  expect(head.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
+  // Each is drawn over the row that is under it.
+  for (const line of [heading, head]) {
+    const { left, top, height } = boxOf(line)
+    expect(line.contains(document.elementFromPoint(left + 8, top + height / 2))).toBe(true)
+  }
 })
 
 /** A chain of six tasks, each on the one before, and a second task on the first. */
@@ -426,6 +491,17 @@ it("indents four levels at most, and keeps each row whole on the narrowest board
   )
   const levels = lefts.map((left) => Math.round((left - (lefts[0] as number)) / 16))
   expect(levels).toEqual([0, 1, 2, 3, 4, 4])
+  // The deepest task stands under the icon of the one it depends on, and a
+  // straight line joins the two; it has no turn to the line of the level before.
+  const [fifth, sixth] = [rowNamed("Task c5"), rowNamed("Task c6")]
+  const stem = boxOf(fifth.querySelector("[data-tree-stem]"))
+  const straight = boxOf(sixth.querySelector("[data-tree-straight]"))
+  expect(stem.left).toBeCloseTo(middle(iconOf(fifth)).x, 0)
+  expect(stem.top).toBeCloseTo(iconOf(fifth).bottom, 0)
+  expect(straight.left).toBeCloseTo(stem.left, 0)
+  expect(straight.top).toBeCloseTo(stem.bottom, 0)
+  expect(straight.bottom).toBeCloseTo(iconOf(sixth).top, 0)
+  expect(sixth.querySelector("[data-tree-turn]")).toBeNull()
   expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
   for (const row of rowsOf()) expect(boxOf(row).height).toBe(28)
   const row = rowNamed("Task c6")
