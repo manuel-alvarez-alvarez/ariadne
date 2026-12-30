@@ -14,16 +14,16 @@
  * ({@link boardMarksWidth}, as `--board-marks`), and from 60rem up room for a
  * step name too, up to 30% of the board. The task's title gives up its width
  * for it, down to `--board-title` ({@link boardTitleWidth}); then the marks
- * shrink, down to the width of the column's own name. So any number of steps
- * fits on the narrowest board the app draws (33.9rem, a pinned inspector
- * beside it).
+ * shrink to the width of the cell, which is a container of its own. So any
+ * number of steps fits on the narrowest board the app draws (33.9rem, a pinned
+ * inspector beside it).
  */
 
 import { cn } from "@/lib/format"
 import { pipelineWidth } from "./pipeline"
 
 export const BOARD_COLUMNS =
-  "grid grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(4.5rem,min(max(12rem,var(--board-marks,0rem)_+_4.5rem),30cqw))_max-content_max-content_auto_auto_auto] @max-[60rem]/board:grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(4.5rem,min(var(--board-marks,0rem),30cqw))_max-content_max-content_auto_auto_auto] gap-x-0"
+  "grid grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(max(4.5rem,min(11rem,var(--board-marks,0rem)_+_4rem)),min(max(12rem,var(--board-marks,0rem)_+_4rem),30cqw))_max-content_max-content_auto_auto_auto] @max-[60rem]/board:grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(4.5rem,min(var(--board-marks,0rem),30cqw))_max-content_max-content_auto_auto_auto] gap-x-0"
 
 /** The container whose width the columns follow: the board, not the window. */
 export const BOARD_CONTAINER = "@container/board"

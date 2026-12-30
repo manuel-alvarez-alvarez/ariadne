@@ -1779,8 +1779,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks", on
     the line of a folded goal too, and shows no finished count. Under `State`
-    and `None` (rule 143), a board with no task to show says the same while a
-    host is unread. The board also follows rule 80. A goal's panel
+    and `None` (rule 143), a board with no task to show says the same while the
+    read of a host failed or is pending. The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
     goal lives on one host. The goal dialog has no host select: its model
     picker (rule 14) has the host column while a named host is listed, and
@@ -3827,9 +3827,11 @@ content blocks that are not text.
        figures and the names of the shown columns are never cut. The title
        gives up its width first, and ends in an ellipsis. Its column keeps
        11rem, or 15rem with the `Tree` of rule 144 on.
-     - A workflow has no limit of steps. The Workflow column takes at most 30%
-       of the board for its marks. Marks that do not fit there at their full
-       size shrink together, but the mark of the current step keeps its size.
+     - A workflow has no limit of steps. Its marks keep their full size where
+       they fit. The marks of a long one are smaller, and stand on two or more
+       lines in the row's 28px, read like text. The marks of one workflow have
+       one size. None touches another, and each is whole in its cell and takes
+       the pointer.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
@@ -3928,6 +3930,7 @@ content blocks that are not text.
   `says what is loaded and loads the next page under %s` (rule 57b),
   `calls no partial page empty under %s` (rule 57b),
   `says that tasks are not loaded, and not that there are none, while a host is unread under %s` (rule 58),
+  `says that tasks are not loaded while their first read is pending, under %s` (rule 58),
   `says on the line of a folded goal that its tasks are not loaded, with no count` (rule 58),
   `shows a far task with no goal once, and not its worker's copy, under %s` (rule 84),
   `names no host on a far task under a picked host, under %s` (rule 74) and
@@ -3951,7 +3954,7 @@ content blocks that are not text.
 - Rules 141 and 142 in a browser, in
   `ui/src/features/goals/goal-board.browser.test.tsx`:
   `keeps a row on one line of 28 px, with nothing cut or scrolled, at %srem`,
-  `keeps the title, every mark and the figures of a workflow of %s steps at %srem`,
+  `keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s`,
   `shows the name of the current step from 60rem wide up: %srem, %s`,
   `keeps the longest spelling of a cost whole on the narrowest board`,
   `scrolls sideways below 33.9rem, and cuts no column more`,

@@ -208,7 +208,7 @@ export function TaskRow({
             />
           ) : null}
         </span>
-        <span data-column="steps" className={cn(COLUMN.steps, "flex items-center")}>
+        <span data-column="steps" className={cn(COLUMN.steps, "@container flex items-center")}>
           <Pipeline task={task} looked={looked} steps={steps} host={host} />
         </span>
         <span data-column="tokens" className={COLUMN.tokens}>

@@ -3,8 +3,7 @@
  * small mark for each step, joined by a line, then the name of the step the
  * task is in. A check is a step the task has been through, a filled mark the
  * one it is in, a ring one still ahead. Every step has its mark, however long
- * the workflow is: marks that do not fit at their full size shrink together, but for the
- * current one.
+ * the workflow is: a long one has smaller marks, on several lines of the row.
  *
  * A task with no workflow has no step to mark: the cell names the model of its
  * one agent instead.
@@ -15,7 +14,7 @@
  */
 
 import { CheckIcon } from "lucide-react"
-import { Fragment } from "react"
+import { type CSSProperties, Fragment } from "react"
 
 import type { Host, TaskRowDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -27,19 +26,67 @@ import { type StepState, stepState } from "./workflow-steps"
 const NOT_A_STOP = -1
 
 const MARK: Record<StepState, string> = {
-  done: "border-status-done bg-status-done text-background",
-  current: "border-status-active bg-status-active",
-  ahead: "border-muted-foreground/50 bg-background",
+  // A ring inside the mark, not a border, which would keep a small mark at 2 px.
+  done: "bg-status-done text-background",
+  current: "bg-status-active",
+  ahead: "bg-background inset-ring inset-ring-muted-foreground/50",
 }
 
-/** One mark (`size-3`), in rem. */
+/** One mark at its full size, in rem. */
 const MARK_REM = 0.75
 /** The line between two marks, in rem; a long workflow has short ones. */
 const linkRem = (count: number) => (count > 8 ? 0.125 : 0.375)
 
+/** What the marks take of the height of a row, in rem. */
+const HEIGHT_REM = 1.5
+/** The width that the narrowest board has for the marks, in rem. */
+const NARROWEST_REM = 8.5
+/** A mark with its line that is this wide is easy to see, so no more lines are made. */
+const CLEAR_REM = 0.5
+
+/**
+ * How the marks of a workflow of `count` steps stand: on one line, or for a
+ * long one on several, so that no mark is too small to see or to point at.
+ * `rem` is the most that one mark takes with its line.
+ */
+function marksLayout(count: number) {
+  const full = MARK_REM + linkRem(count)
+  const at = (lines: number) => {
+    const perLine = Math.ceil(count / lines)
+    const rem = lines === 1 ? full : Math.min(full, HEIGHT_REM / lines)
+    return { lines, perLine, rem, narrowest: Math.min(rem, NARROWEST_REM / perLine) }
+  }
+  let best = at(1)
+  while (best.narrowest < CLEAR_REM) {
+    const next = at(best.lines + 1)
+    if (next.narrowest <= best.narrowest) break
+    best = next
+  }
+  return { ...best, mark: MARK_REM / full }
+}
+
 /** The width, in rem, that the marks of a workflow of `count` steps take at their full size. */
 export function pipelineWidth(count: number): number {
-  return count === 0 ? 0 : count * MARK_REM + (count - 1) * linkRem(count)
+  if (count === 0) return 0
+  const { perLine, rem } = marksLayout(count)
+  return perLine * rem
+}
+
+/** The grid of the marks, each after its line; `--room` is the width they may take. */
+function marksStyle(count: number): CSSProperties {
+  const { lines, perLine, rem, mark } = marksLayout(count)
+  const link = `calc(var(--unit) * ${1 - mark})`
+  const dot = `calc(var(--unit) * ${mark})`
+  return {
+    "--unit": `min(var(--room) / ${perLine}, ${rem}rem)`,
+    gridAutoRows: "var(--unit)",
+    // The first mark has no line before it. On several lines it keeps the
+    // place of one, so that the marks stand in columns.
+    gridTemplateColumns:
+      lines > 1
+        ? `repeat(${perLine}, ${link} ${dot})`
+        : `${dot}${count > 1 ? ` repeat(${count - 1}, ${link} ${dot})` : ""}`,
+  } as CSSProperties
 }
 
 /** The one agent of a task with no workflow works no column: its step is empty. */
@@ -76,10 +123,18 @@ export function Pipeline({
   }
   const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
-  const link = { width: `${linkRem(steps.length)}rem` }
+  const marksOnLines = marksLayout(steps.length).lines > 1
   return (
     <>
-      <ol aria-label="Workflow steps" className="flex min-w-0 items-center">
+      <ol
+        aria-label="Workflow steps"
+        style={marksStyle(steps.length)}
+        className={cn(
+          "grid shrink-0 items-center [--room:100cqw]",
+          // From this width on the name of the step stands beside the marks.
+          current >= 0 && "@min-[60rem]/board:[--room:calc(100cqw-4rem)]",
+        )}
+      >
         {steps.map((step, index) => {
           const state = stepState(task, index, current)
           return (
@@ -88,7 +143,6 @@ export function Pipeline({
                 <li
                   role="presentation"
                   data-step-link
-                  style={link}
                   className={cn(
                     "h-px min-w-0",
                     state === "ahead" ? "bg-muted-foreground/40" : "bg-status-done",
@@ -98,7 +152,7 @@ export function Pipeline({
               <li
                 aria-current={state === "current" ? "step" : undefined}
                 data-step-state={state}
-                className={cn("flex w-3 min-w-0", state === "current" && "shrink-0")}
+                className={cn("flex min-w-0", index === 0 && marksOnLines && "col-start-2")}
               >
                 <Tooltip>
                   <TooltipTrigger
@@ -107,7 +161,7 @@ export function Pipeline({
                     render={
                       <span
                         className={cn(
-                          "flex aspect-square min-h-0 w-full items-center justify-center rounded-full border",
+                          "flex aspect-square min-h-0 w-full items-center justify-center rounded-full",
                           MARK[state],
                         )}
                       />
@@ -129,8 +183,7 @@ export function Pipeline({
       {current >= 0 && (
         <span
           data-step-name
-          // The name gives up its width before the marks do, down to a few letters.
-          className="ml-2 min-w-14 shrink-999 truncate text-foreground @max-[60rem]/board:hidden"
+          className="ml-2 min-w-0 truncate text-foreground @max-[60rem]/board:hidden"
         >
           {steps[current]?.title}
         </span>

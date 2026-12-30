@@ -413,7 +413,7 @@ export function GoalBoard({
                 )
               })
             ) : total === 0 ? (
-              tasks.isSettled && !pending && !identitiesPending ? (
+              unreadHost || (tasks.isSettled && !pending && !identitiesPending) ? (
                 <Placeholder
                   text={
                     unreadHost || (tasks.rows.length === 0 && tasks.hasNextPage)

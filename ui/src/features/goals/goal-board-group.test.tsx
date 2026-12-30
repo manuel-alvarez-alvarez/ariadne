@@ -5,13 +5,13 @@
  * under their goals, in sections by state, or as one flat list.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
 import type { AttentionListDto, GoalDto, SessionDto, TaskDto } from "@/api"
 import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
-import { errorResponse, renderScreen } from "@/test/harness"
+import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { pagedTasks } from "@/test/paged-tasks"
 import { GoalBoard } from "./goal-board"
@@ -247,6 +247,26 @@ it.each(FORMS)(
 
     expect(await screen.findByText("Tasks are not loaded")).toBeTruthy()
     expect(screen.queryByText(/No (active )?tasks/)).toBeNull()
+  },
+)
+
+it.each(FORMS)(
+  "says that tasks are not loaded while their first read is pending, under %s",
+  async (form) => {
+    let answer: (response: Response) => void = () => {}
+    const held = new Promise<Response>((resolve) => {
+      answer = resolve
+    })
+    twoHosts(() => held)
+    kept(form)
+    renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...ALPHA, host: "local" }]} />)
+
+    expect(await screen.findByText("Tasks are not loaded")).toBeTruthy()
+    expect(screen.queryByText("No tasks")).toBeNull()
+    // The text leaves with the answer.
+    await act(async () => answer(jsonResponse(aTaskPage([]))))
+    expect(await screen.findByText("No tasks")).toBeTruthy()
+    expect(screen.queryByText("Tasks are not loaded")).toBeNull()
   },
 )
 

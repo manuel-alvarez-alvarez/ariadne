@@ -287,16 +287,22 @@ it.each([
 })
 
 it.each([
-  [1, 33.9],
-  [1, 75],
-  [12, 33.9],
-  [40, 33.9],
-  [40, 50],
-  [40, 60],
-  [40, 75],
+  [1, 33.9, "goal"],
+  [1, 75, "goal"],
+  [12, 33.9, "goal"],
+  [40, 33.9, "goal"],
+  [40, 50, "goal"],
+  [40, 60, "state"],
+  [80, 33.9, "goal"],
+  [80, 54, "state"],
+  [80, 60, "state"],
+  [80, 75, "none"],
+  [200, 33.9, "goal"],
+  [200, 60, "state"],
 ])(
-  "keeps the title, every mark and the figures of a workflow of %s steps at %srem",
-  async (count, rem) => {
+  "keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s",
+  async (count, rem, group) => {
+    localStorage.setItem("ariadne.goals.board-group", group)
     // The tree takes the most room from the title.
     localStorage.setItem("ariadne.goals.board-tree", "on")
     const board = await mountBoard({ rem, ...fullBoard(WIDEST.cost_usd, count) })
@@ -307,20 +313,40 @@ it.each([
     expect(headNames()).toContain("Workflow")
     expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(80)
     const steps = boxOf(cellOf(row, "steps"))
-    const marks = [...row.querySelectorAll("[data-step-state]")].map((mark) =>
-      boxOf(mark.firstElementChild),
-    )
+    const nodes = [...row.querySelectorAll("[data-step-state] > span")]
+    const marks = nodes.map(boxOf)
     expect(marks).toHaveLength(count)
-    marks.reduce((before, mark) => {
-      expect(mark.width).toBeGreaterThan(2)
-      expect(mark.height).toBeCloseTo(mark.width, 0)
-      // No mark covers the one before it.
-      expect(mark.left).toBeGreaterThanOrEqual(before)
-      return mark.right - 0.1
-    }, steps.left)
-    expect(marks.at(-1)?.right).toBeLessThanOrEqual(steps.right + 0.5)
-    // The mark of the current step keeps its full size among small ones.
-    expect(boxOf(row.querySelector("[data-step-state=current]")).width).toBe(12)
+    // Each mark is round, whole in its cell, and big enough to see.
+    for (const mark of marks) {
+      expect(mark.width).toBeGreaterThan(count > 100 ? 2 : 4)
+      expect(Math.abs(mark.height - mark.width)).toBeLessThan(0.1)
+      expect(mark.left).toBeGreaterThanOrEqual(steps.left)
+      expect(mark.right).toBeLessThanOrEqual(steps.right + 0.1)
+      expect(mark.top).toBeGreaterThanOrEqual(boxOf(row).top)
+      expect(mark.bottom).toBeLessThanOrEqual(boxOf(row).bottom)
+    }
+    // A line leads to each mark but the first, over none of the marks.
+    const links = [...row.querySelectorAll("[data-step-link]")].map(boxOf)
+    expect(links).toHaveLength(count - 1)
+    links.forEach((link, index) => {
+      expect(link.width).toBeGreaterThan(0.3)
+      expect(link.right).toBeCloseTo((marks[index + 1] as DOMRect).left, 0)
+    })
+    // No mark touches another one, and a pointer on its middle reaches it.
+    const apart = (a: DOMRect, b: DOMRect) =>
+      a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top
+    const touching = marks.filter((mark, at) =>
+      marks.slice(at + 1).some((other) => !apart(mark, other)),
+    )
+    expect(touching).toEqual([])
+    const missed = nodes.filter((node) => {
+      const { x, y } = middle(boxOf(node))
+      return !node.contains(document.elementFromPoint(x, y))
+    })
+    expect(missed).toEqual([])
+    const name = row.querySelector("[data-step-name]") as HTMLElement
+    expect(name.getClientRects().length > 0).toBe(rem >= 60)
+    if (rem >= 60) expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth)
     for (const column of ["tokens", "cost"]) {
       const cell = cellOf(row, column) as HTMLElement
       expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
