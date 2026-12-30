@@ -205,6 +205,16 @@ it("shows a refusal at the field it names, and any other in the dialog", async (
   )
   expect(within(dialog).getByText(/host name exists/)).toBeTruthy()
 
+  type("Name", "icon!")
+  answer = errorResponse(
+    400,
+    "bad_request",
+    "hosts.icon!: a host name has only letters, digits, - and _",
+  )
+  await user.click(within(dialog).getByRole("button", { name: "Add machine" }))
+  expect(await within(dialog).findByText(/a host name has only letters/)).toBeTruthy()
+  expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true")
+
   answer = errorResponse(409, "conflict", "the hosts file changed")
   await user.click(within(dialog).getByRole("button", { name: "Add machine" }))
   expect(await within(dialog).findByText(/the hosts file changed/)).toBeTruthy()

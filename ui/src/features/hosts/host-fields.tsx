@@ -20,8 +20,8 @@ export function fieldOf(error: unknown): HostField | null {
   if (error.status !== 400 && error.status !== 409) return null
   if (/remote/i.test(error.message)) return "remote"
   if (/endpoint/i.test(error.message)) return "endpoint"
-  if (/icon/i.test(error.message)) return "icon"
   if (/name/i.test(error.message)) return "name"
+  if (/icon/i.test(error.message)) return "icon"
   if (/colou?r/i.test(error.message)) return "color"
   return null
 }

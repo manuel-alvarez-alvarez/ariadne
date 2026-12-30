@@ -164,7 +164,7 @@ function ReleaseUpdateControls() {
           >
             Install {result.available} on{" "}
             {host ? (
-              <HostLabel host={host.name} />
+              <HostLabel host={host.name} className="text-current" />
             ) : target.endpoint ? (
               result.target
             ) : (

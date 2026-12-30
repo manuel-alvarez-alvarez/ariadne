@@ -1944,9 +1944,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 67. The repositories table has a Hosts column. For each named host it shows one
     host icon, in a row that wraps, with one of three marks: checkout, no
     checkout or not known. A host whose `sync.last_in_sync_at` is null never
-    synced. Each of its pills has the neutral mark: full colour, with a muted
-    dash icon. Its tooltip is `Not known yet`, and its accessible name is the
-    host and `Not known yet`. For each other host the mark comes from
+    synced. Each of its icons has the neutral mark: full colour, with a muted
+    dash icon. The tooltip and accessible name both show `<host>: Not known yet`.
+    For each other host the mark comes from
     `sync.missing_repositories` alone. A host with a checkout shows at full
     colour with a check icon. A host without one is dimmed with a muted cross
     icon. A repository with no forge is always in the host's
@@ -2115,7 +2115,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     The goal panel's menu "Open console" passes the host NAME to `open_console`
     for a goal of a named host.
     (`ui/src/features/goals/goal-board.test.tsx::names the host in each task row of a goal, and none on the goal line`,
-    `ui/src/features/forge/forge-hosts.test.tsx::names the host of each session icon by its dot, its hint and its name`).
+    `ui/src/features/forge/forge-hosts.test.tsx::names the host of each session link by its dot, its hint and its name`).
 75. An error of a named host names the host and gives its reason; the hint
     "Check the URL in settings" shows only for `local`. A list over many hosts
     (the goals board, the sessions screen and the agents screen) shows one
@@ -2213,13 +2213,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Use default icon clears the override. Opening the picker or drawing the
     first custom icon loads the shared index of names and loaders. Each icon
     loads on demand. The desktop console's status row also uses the host
-    icon, with the name in the fact's accessible label.
+    icon, with the name in the fact's accessible label. The primary install button
+    uses its foreground colour for the host icon.
     (`ui/src/components/host-color.test.tsx::draws the configured icon and falls back to laptop or server`,
     `::repaints every place a host name is drawn when host_updated changes its colour`,
     `::draws the host name of each error, warning and message in its colour, and repaints it live`,
     `ui/src/components/host-icon.browser.test.tsx::fits an icon-only host label and aligns the icon beside a visible host name`,
     `::shows a searchable icon picker within the viewport and focuses its search`,
     `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the host icon inside the session details row`,
+    `ui/src/components/settings-dialog.browser.test.tsx::uses the install button foreground for the target icon on its dark primary background`,
     `ui/src/features/hosts/host-edit.test.tsx::adds a host with name, address, colour and an Advanced remote socket, and shows its row through host_updated`,
     `::edits the colour and clears the icon of local`).
 
