@@ -296,7 +296,28 @@ fn no_cut(e: anyhow::Error) -> ApiError {
 ///
 /// Starts of one subject take turns, so where the first of two starts an
 /// explainer, the second finds it running and cuts nothing.
+///
+/// The start runs to its end in a task of its own: a caller that hangs up
+/// cannot stop the wait for the agent, nor what ends an agent that is not
+/// ready and removes its cut.
 async fn start(
+    state: &AppState,
+    subject: ExplanationSubject,
+    change: Subject,
+    worktree: Option<PathBuf>,
+    pin: AgentPin,
+    title: &str,
+    about: &str,
+) -> ApiResult<(StatusCode, Json<ExplanationDto>)> {
+    let (state, title, about) = (state.clone(), title.to_string(), about.to_string());
+    let run =
+        async move { start_or_keep(&state, subject, change, worktree, pin, &title, &about).await };
+    tokio::spawn(run)
+        .await
+        .map_err(|error| StoreError::Invalid(error.to_string()))?
+}
+
+async fn start_or_keep(
     state: &AppState,
     subject: ExplanationSubject,
     change: Subject,

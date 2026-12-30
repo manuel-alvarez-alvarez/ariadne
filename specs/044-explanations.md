@@ -82,6 +82,7 @@ comments, which an explanation never writes.
 7. A start whose agent does not start answers `409`. Its explanation is `failed`, with the reason.
    The same holds for an agent that does not confirm the pick: it ends before it is ready, asks the user to sign
    in, or needs more than 60 seconds. The daemon ends that agent and removes a worktree cut for it.
+   A client that closes its request stops none of this: the start runs to its end.
    For a task on another host, the source waits for this answer 30 seconds longer than the host does.
 
 ### The explainer
@@ -211,7 +212,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rules 6 and 12: `a_commit_made_since_the_start_moves_neither_the_diff_nor_the_check`.
 - Rule 7: `a_start_whose_agent_does_not_start_fails_the_explanation_and_says_why`,
   `a_start_whose_agent_dies_before_it_is_ready_is_refused_and_says_why`,
-  `a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent`.
+  `a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent`,
+  `a_start_whose_client_hangs_up_still_ends_an_agent_that_is_not_ready`.
   Rule 7, the longer wait for a task on another host:
   `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_host`.
 - Rule 9, the skill: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`,

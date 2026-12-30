@@ -566,6 +566,44 @@ async fn a_start_whose_pick_is_not_confirmed_is_refused_and_ends_the_agent() {
     }
 }
 
+/// A client that hangs up during the setup leaves the start to its end: the
+/// agent that does not confirm the pick ends, and its cut goes.
+#[tokio::test]
+async fn a_start_whose_client_hangs_up_still_ends_an_agent_that_is_not_ready() {
+    let h = harness().timeouts(Timeouts {
+        explainer_setup: RUNS_OUT,
+        cancel_grace: RUNS_OUT,
+        ..Timeouts::default()
+    });
+    let t = Changed::on(h.scheduler().await).await;
+    t.remove_worktree();
+    let socket = t.h.at("gate");
+    let gate = tokio::net::UnixListener::bind(&socket).unwrap();
+    let mut script = held(&t.h);
+    script["new_wait_for"] = json!(socket);
+    t.h.agent.reprogram(script);
+
+    let _held = {
+        let uri = t.uri("explanations");
+        let call = t.h.send(start(&uri));
+        tokio::pin!(call);
+        // The agent is up and answers nothing. The call is dropped here.
+        tokio::select! {
+            answer = &mut call => panic!("the start answered first: {answer:?}"),
+            held = tokio::time::timeout(TIMEOUT, gate.accept()) => held.unwrap().unwrap(),
+        }
+    };
+    let running = t.newest().await;
+    let session = t.h.store.get_session(&running.session_id).await.unwrap();
+    let why = failed(&t.h, &t.uri("explanation")).await;
+    assert!(
+        why.contains("did not take the model and the effort"),
+        "{why}"
+    );
+    ended(&t.h, &session).await;
+    eventually(TIMEOUT, "the cut to go", async || t.cuts().is_empty()).await;
+}
+
 /// End the running explanation `done`, and wait for its session to end.
 async fn submitted(t: &Changed, explanation: &ExplanationDto, session: &AgentSession) {
     let steps = json!([step(json!([anchor("new.txt", 1, 4, "new")]))]);
