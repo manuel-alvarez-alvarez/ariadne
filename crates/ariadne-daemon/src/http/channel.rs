@@ -229,26 +229,32 @@ pub(super) async fn request(
 /// The ref a task's work is compared against. A linked task starts at the
 /// fetched remote base, which can be ahead of the local base branch: compare
 /// against that tracking ref, so work that merged on other hosts is neither a
-/// task commit nor part of the task's diff. Any other task, and a linked task
-/// whose tracking ref is missing, uses the local base branch.
+/// task commit nor part of the task's diff. Any other task compares against
+/// the tracking ref only where it holds the local base branch: an agent that
+/// merges the remote base into its branch fetches that ref and leaves the
+/// local base behind, and against the local base all that merged work would
+/// read as the task's own. A local base with commits the tracking ref lacks
+/// stands, and so does one with no tracking ref.
 pub(super) async fn task_base(
     state: &AppState,
     repo: &ariadne_store::Repository,
     task: &Task,
 ) -> ApiResult<String> {
     let goal = state.store.task_goal(task).await?;
-    if goal.origin_goal_id.is_some() {
-        let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
-        let tracking = format!("refs/remotes/{remote}/{}", repo.base_branch);
-        if state
-            .launcher
-            .git
-            .has_commit(std::path::Path::new(&repo.path), &tracking)
-            .await
-            .unwrap_or(false)
-        {
-            return Ok(tracking);
-        }
+    let git = &state.launcher.git;
+    let dir = std::path::Path::new(&repo.path);
+    let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
+    let tracking = format!("refs/remotes/{remote}/{}", repo.base_branch);
+    if !git.has_commit(dir, &tracking).await.unwrap_or(false) {
+        return Ok(repo.base_branch.clone());
     }
-    Ok(repo.base_branch.clone())
+    let ahead = goal.origin_goal_id.is_some()
+        || git
+            .is_ancestor(dir, &repo.base_branch, &tracking)
+            .await
+            .unwrap_or(false);
+    Ok(match ahead {
+        true => tracking,
+        false => repo.base_branch.clone(),
+    })
 }
