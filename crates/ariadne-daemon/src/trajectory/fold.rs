@@ -3280,7 +3280,7 @@ fn question_step(event: &AgentEventDto, turn_id: &str, key: &str) -> QuestionSte
 /// each field of an accepted form as `field: value`.
 fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
     if let Some(text) = string_at(payload, "/answer/text") {
-        return Some(text);
+        return Some(join_others_in_text(&text, form));
     }
     let content = payload.get("content")?.as_object()?;
     let line = |value: &Value| match value {
@@ -3323,25 +3323,70 @@ fn answer_of(payload: &Value, form: Option<&Value>) -> Option<String> {
     )
 }
 
-/// The choice field that `key` is the `_other` field of: a plain string
-/// field directly after it in the form.
+/// A stored answer text with each `key_other: text` line under its choice:
+/// after the picks in the choice's line, else as that line.
+fn join_others_in_text(text: &str, form: Option<&Value>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        let other = line
+            .split_once(": ")
+            .and_then(|(key, typed)| Some((choice_of_other(form, key)?, typed)));
+        let Some((choice, typed)) = other else {
+            lines.push(line.to_string());
+            continue;
+        };
+        let head = format!("{choice}: ");
+        match lines.iter_mut().find(|line| line.starts_with(&head)) {
+            Some(picks) => {
+                picks.push_str(", ");
+                picks.push_str(typed);
+            }
+            None => lines.push(format!("{head}{typed}")),
+        }
+    }
+    lines.join("\n")
+}
+
+/// The choice field that `key` is the `_other` field of: a text field
+/// directly after it in the form.
 fn choice_of_other<'a>(form: Option<&Value>, key: &'a str) -> Option<&'a str> {
     let choice = key.strip_suffix("_other")?;
     let mut fields = form?.get("properties")?.as_object()?.iter();
     let (_, before) = fields.find(|(name, _)| *name == choice)?;
     let (_, after) = fields.next().filter(|(name, _)| *name == key)?;
-    let has_choices = |field: &Value| {
-        ["oneOf", "anyOf", "enum"]
-            .iter()
-            .any(|list| field.get(*list).is_some())
-    };
-    let is_choice = has_choices(before)
-        || matches!(
-            string_at(before, "/type").as_deref(),
-            Some("array" | "boolean")
-        );
-    let is_text = string_at(after, "/type").as_deref() == Some("string") && !has_choices(after);
-    (is_choice && is_text).then_some(choice)
+    (field_shape(before) == FieldShape::Choice && field_shape(after) == FieldShape::Text)
+        .then_some(choice)
+}
+
+#[derive(PartialEq)]
+enum FieldShape {
+    Choice,
+    Text,
+    Number,
+}
+
+/// What a form field takes, as the consoles read it off its schema.
+fn field_shape(field: &Value) -> FieldShape {
+    match field.get("type").and_then(Value::as_str) {
+        Some("array" | "boolean") => FieldShape::Choice,
+        Some("number" | "integer") => FieldShape::Number,
+        _ => {
+            let titled = ["oneOf", "anyOf"]
+                .iter()
+                .find_map(|list| field.get(*list).and_then(Value::as_array));
+            let has_choices = match titled {
+                Some(choices) => choices.iter().any(|choice| choice.get("const").is_some()),
+                None => field
+                    .get("enum")
+                    .and_then(Value::as_array)
+                    .is_some_and(|values| !values.is_empty()),
+            };
+            match has_choices {
+                true => FieldShape::Choice,
+                false => FieldShape::Text,
+            }
+        }
+    }
 }
 
 /// The ops one event makes, and the turns whose header it changed.
@@ -3687,6 +3732,68 @@ mod tests {
             };
             assert_eq!(step.answer.as_deref(), Some(expected));
             assert_eq!(step.answers.as_ref(), Some(&content));
+        }
+    }
+
+    /// The resolved question step of `schema`, closed with `resolution`.
+    fn closed_question(
+        schema: Value,
+        resolution: Value,
+    ) -> ariadne_api::trajectory::QuestionStepDto {
+        let mut s = Session::new();
+        s.prompt("Ask");
+        s.event(
+            "question",
+            json!({"question":{"id":"q","message":"Choose","schema":schema}}),
+        );
+        s.event("question.resolved", resolution);
+        let snapshot = s.fold.snapshot(0, 20, None);
+        let steps = s.fold.held_steps(&snapshot.turns[0].id, MAIN_LANE);
+        let StepDto::Question(step) = &steps[0] else {
+            panic!("question")
+        };
+        step.clone()
+    }
+
+    #[test]
+    fn a_stored_answer_text_names_the_question_of_an_other_field_not_the_field() {
+        let schema = json!({"properties":{
+            "q1":{"type":"string","enum":["Main"]},
+            "q1_other":{"type":"string"}}});
+        for (text, expected) in [
+            ("q1_other: Redis", "q1: Redis"),
+            ("q1: Main\nq1_other: Redis", "q1: Main, Redis"),
+            ("Use q1_other: Redis", "Use q1_other: Redis"),
+        ] {
+            let step = closed_question(
+                schema.clone(),
+                json!({"question_id":"q","action":"accept","answer":{"text":text}}),
+            );
+
+            assert_eq!(step.answer.as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    /// The readers draw no choices for a number, or for an empty list.
+    #[test]
+    fn a_closed_answer_keeps_an_other_field_apart_from_a_field_with_no_choices_to_pick() {
+        for field in [
+            json!({"type":"number","enum":[1, 2]}),
+            json!({"type":"integer","oneOf":[{"const":1}]}),
+            json!({"type":"string","enum":[]}),
+            json!({"type":"string","oneOf":[{"title":"No value"}]}),
+        ] {
+            let step = closed_question(
+                json!({"properties":{"q1":field.clone(),"q1_other":{"type":"string"}}}),
+                json!({"question_id":"q","action":"accept",
+                    "content":{"q1":1,"q1_other":"more"}}),
+            );
+
+            assert_eq!(
+                step.answer.as_deref(),
+                Some("q1: 1\nq1_other: more"),
+                "{field}"
+            );
         }
     }
 

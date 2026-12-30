@@ -251,7 +251,8 @@ Out:
     the content as `field: value` in `answer`; `decline` is `declined`; and
     `cancel` is `cancelled`. A `<choice key>_other` field (008, rule 38) has no
     line: its text follows the picks in the line of its choice. `answers` keeps
-    both keys. A legacy `agent_request` with a question folds
+    both keys. A stored `answer.text` takes the same line for its
+    `<choice key>_other: text`. A legacy `agent_request` with a question folds
     the same way, and one with no question is a `note`.
 25. `session.error` is an `error` step, and `session.diagnosis` sets the
     `diagnosis` of the error it names (024), both from their payloads. The
@@ -651,7 +652,9 @@ Out:
   `ariadne_daemon::trajectory::fold::tests::declined_and_cancelled_forms_keep_their_schema_without_answers`;
   `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole` closes and reopens the store before reconstruction.
   `crates/ariadne-daemon/tests/it/trajectory.rs::a_closed_form_survives_a_daemon_trajectory_restart` checks fresh daemon HTTP state.
-- The `_other` field in `answer`: `ariadne_daemon::trajectory::fold::tests::a_closed_answer_names_the_question_of_an_other_field_not_the_field`.
+- The `_other` field in `answer`: `ariadne_daemon::trajectory::fold::tests::a_closed_answer_names_the_question_of_an_other_field_not_the_field`;
+  `::a_stored_answer_text_names_the_question_of_an_other_field_not_the_field`;
+  `::a_closed_answer_keeps_an_other_field_apart_from_a_field_with_no_choices_to_pick`.
 - Terminal forms: `ariadne_console::app::tests::a_single_form_field_does_not_repeat_the_question_message`;
   `::reopened_forms_keep_multi_select_custom_fields_and_closed_states`;
   `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`.

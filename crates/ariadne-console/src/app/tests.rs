@@ -8470,6 +8470,19 @@ fn reopened_forms_keep_multi_select_custom_fields_and_closed_states() {
 }
 
 #[test]
+fn an_opened_question_draws_an_underscore_other_field_in_its_choice_question() {
+    let value = a_question_then_a_message(json!({"state": "declined", "question": "Pick a base",
+        "form": {"properties": {
+            "q1": {"type": "string", "enum": ["Main"]},
+            "q1_other": {"type": "string"}}}}));
+
+    let screen = draw(&questions_opened(app_with(vec![value])), 90, 40).join("\n");
+
+    assert!(screen.contains("1. Main"), "{screen}");
+    assert!(!screen.contains("q1"), "{screen}");
+}
+
+#[test]
 fn messages_select_by_click_and_keys_and_copy_their_text() {
     let value = turn(
         "t1",

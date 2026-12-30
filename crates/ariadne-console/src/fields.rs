@@ -62,6 +62,21 @@ pub(crate) fn questions(fields: &[FormField]) -> Vec<FormField> {
         .collect()
 }
 
+/// The fields an opened question draws. An `_other` companion draws as part
+/// of its choice question; a `_custom` one keeps its own title and text.
+pub(crate) fn drawn(fields: &[FormField]) -> Vec<FormField> {
+    fields
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| {
+            *at == 0
+                || companion(fields, &fields[*at - 1])
+                    .is_none_or(|other| !other.key.ends_with("_other"))
+        })
+        .map(|(_, field)| field.clone())
+        .collect()
+}
+
 /// The fields of a form, in the order the schema lists them.
 pub(crate) fn form_fields(schema: &Value, message: &str) -> Vec<FormField> {
     let required: Vec<&str> = schema

@@ -5652,6 +5652,7 @@ Stepper acceptance for rule 22f:
 - Antigravity `qN` and `qN_other` fields:
   `ui/src/features/sessions/console/form-stepper.test.tsx::shows a choice and its _other field as one step and sends the typed text under its key`,
   `::shows the _other text of a closed form in the line of its question`,
+  `ui/src/features/sessions/trajectory/question-message.test.tsx::draws an untitled _other field of an expanded form in its choice question`,
   `ui/src/features/goals/attention-forms.test.tsx::answers one question with an _other companion with one click`.
 
 The desktop follows spec 040 rule 59 for step placement.

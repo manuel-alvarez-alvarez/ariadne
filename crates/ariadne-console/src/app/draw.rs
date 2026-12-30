@@ -2558,7 +2558,10 @@ impl App {
                         .get(&question.request_id)
                         .map(|form| &form.schema)
                 }) {
-                    let fields = crate::fields::form_fields(schema, &question.question);
+                    let fields = crate::fields::drawn(&crate::fields::form_fields(
+                        schema,
+                        &question.question,
+                    ));
                     for field in &fields {
                         // An untitled field carries the question as its title. With
                         // several fields its key tells them apart; a lone field is

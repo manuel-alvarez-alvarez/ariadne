@@ -770,6 +770,8 @@ Number selection and question navigation use
 Antigravity fields, in the picker and the closed row, use
 `ariadne-console::app::tests::a_choice_and_its_underscore_other_field_are_one_step` and
 `::an_answered_row_shows_the_underscore_other_text_in_the_line_of_its_question`.
+An opened question draws the `_other` field as part of its choice question
+(`ariadne-console::app::tests::an_opened_question_draws_an_underscore_other_field_in_its_choice_question`).
 
 24. Required multi-select custom answers contain no unchecked choices
 (`ariadne-console::app::tests::a_required_multi_select_answered_with_text_alone_sends_no_unchecked_choice`).
