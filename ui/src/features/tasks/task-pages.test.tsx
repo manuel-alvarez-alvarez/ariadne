@@ -20,6 +20,7 @@ import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { aGoal, aSession, aSessionPage, aTask, aTaskRow } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, LOCAL, type SeenRequest, stubHosts } from "@/test/hosts"
 import { stubObserver } from "@/test/near-end"
 import { pagedTasks } from "@/test/paged-tasks"
@@ -203,7 +204,7 @@ it("reads the Active board again when the reader completes a goal, before its ev
   )
   await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
 
-  fireEvent.click(screen.getByRole("button", { name: "Complete goal" }))
+  fireEvent.click(await headerMenuItem("More goal actions", "Complete goal"))
   const dialog = within(await screen.findByRole("dialog"))
   fireEvent.click(dialog.getByRole("button", { name: "Complete goal" }))
 

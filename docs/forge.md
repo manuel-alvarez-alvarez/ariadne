@@ -140,7 +140,8 @@ Comments reach the keeping agent immediately. A new head from another person als
 A head that matches the agent's worktree is its own push and sends no prompt.
 A review on the same request still receives its new-head round.
 Failures and final states arrive immediately.
-Use `ariadne pr babysit <repo> <number> --again` or **New turn** in the **Babysit** group to wake a keeper now.
+Use `ariadne pr babysit <repo> <number> --again` to wake a keeper now.
+In the app, select **New babysit turn** in the panel's three-dot menu.
 This also works on a request a task keeps.
 Once you merge the request, the agent brings the base
 branch up to date and completes the column, which finishes the task when
@@ -164,7 +165,7 @@ A new head starts another round immediately, on your requests and another author
 A reply from the other side in a thread with an Ariadne review comment also starts a round.
 Each reply starts only one round.
 A new forge review request starts one when your assignment changes from absent to present.
-Press **New turn** in the **Review** group of the panel to request a round now.
+Select **New review turn** in the panel's three-dot menu to request a round now.
 You can also run `ariadne pr review <repo-id> <number> --again`.
 Each round waits for the session to become idle, then moves its worktree to the current head.
 Comments in other threads, conversation comments, checks and review decisions start no round.

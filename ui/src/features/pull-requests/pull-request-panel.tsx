@@ -391,7 +391,7 @@ function liveOn(sessions: SessionDto[] | undefined, seat: Seat): string[] {
     .map((session) => session.id)
 }
 
-/** An action of the header, with the icon of its row menu item where that differs. */
+/** An action of the header, with the icon of its row menu item where that differs: null is none. */
 type RequestAction = HeaderAction & { rowIcon?: ReactNode }
 
 /**
@@ -473,10 +473,9 @@ export function PullRequestHeader({
           onSelect: () => ask.mutate({ ...target(reviewer), asked: false }),
         },
         {
-          label: "New turn",
-          tooltip: "New review turn",
+          label: "New review turn",
           icon: <ScanSearchIcon />,
-          primary: true,
+          rowIcon: null,
           pending: round.isPending,
           onSelect: () => round.mutate(target(reviewer)),
         },
@@ -486,7 +485,6 @@ export function PullRequestHeader({
           label: "Start review",
           icon: <ScanSearchIcon />,
           rowIcon: <BotIcon />,
-          primary: true,
           onSelect: () => setStarting(true),
         },
       ]
@@ -502,10 +500,9 @@ export function PullRequestHeader({
   babysitActions.push(
     keeper
       ? {
-          label: "New turn",
-          tooltip: "New babysit turn",
+          label: "New babysit turn",
           icon: <BabyIcon />,
-          primary: true,
+          rowIcon: null,
           pending: keeperTurn.isPending,
           onSelect: () => keeperTurn.mutate(target(keeper)),
         }
@@ -513,26 +510,21 @@ export function PullRequestHeader({
           label: "Start babysit",
           icon: <BabyIcon />,
           rowIcon: <BotIcon />,
-          primary: true,
           onSelect: () => setBabysitting(true),
         },
   )
+  const requestActions = [...reviewActions, ...babysitActions]
+  const busy = ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending
   const controls =
     pull.state !== "open" ? null : settled ? (
       <HeaderActions
         menuLabel="More pull request actions"
         controlRef={trigger}
-        menu={{ mark: ask.isPending || babysit.isPending ? "Action in progress" : undefined }}
-        actions={[
-          ...reviewActions.map((action) => ({ ...action, group: "Review" })),
-          ...babysitActions.map((action) => ({ ...action, group: "Babysit" })),
-        ]}
+        menu={{ mark: busy ? "Action in progress" : undefined }}
+        actions={requestActions}
       />
     ) : (
-      <div className="flex items-center gap-1">
-        <Skeleton aria-label="Loading review actions" className="size-7" />
-        <Skeleton aria-label="Loading babysit actions" className="size-7" />
-      </div>
+      <Skeleton aria-label="Loading pull request actions" className="size-7" />
     )
   return (
     <>
@@ -540,7 +532,7 @@ export function PullRequestHeader({
         <RowMenu
           name={`#${pull.number} ${pull.title}`}
           triggerRef={trigger}
-          busy={ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending}
+          busy={busy}
           restoreFocus={!openingPanel && !starting && !babysitting}
           onOpenChange={(open) => {
             if (!open) return
@@ -564,12 +556,11 @@ export function PullRequestHeader({
             <>
               <DropdownMenuSeparator />
               {settled ? (
-                [...reviewActions, ...babysitActions].map((action) => (
+                requestActions.map((action) => (
                   <RowMenuItem
-                    // The tooltip tells the two New turn actions apart.
-                    key={action.tooltip ?? action.label}
-                    label={action.tooltip ?? action.label}
-                    icon={action.tooltip ? undefined : (action.rowIcon ?? action.icon)}
+                    key={action.label}
+                    label={action.label}
+                    icon={action.rowIcon === undefined ? action.icon : action.rowIcon}
                     pending={action.pending}
                     destructive={action.destructive}
                     onClick={action.onSelect}

@@ -453,7 +453,8 @@ Out: the daemon endpoints themselves (012).
     names that ancestor alone, with
     the focus ring every other control in the app wears; the title row, the
     title truncating to one line with the full text as its `title` attribute,
-    then the panel's own actions, Pin, Expand and Close; and the dense meta row,
+    then the menu of the panel's own actions, Pin, Expand and Close, and no
+    other icon (rule 149); and the dense meta row,
     the entity's status badge first, then its id, then when it was made and
     when it last moved. A goal opened straight from the board carries no
     breadcrumb, nor does a session opened on its own. A session drill-down's
@@ -982,12 +983,13 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
-    The session panel shows Open console as its first icon, for each status of
-    the session. The second icon is Switch on a live session. On an ended one
-    it is Resume session, and Switch is in the menu (rule 149). Open console does what "Open console" does in rule 64, on the host of the
+    The menu More session actions of the session panel holds Open console, Switch,
+    Resume session on an ended session, the fold of the session facts (rule 99e1)
+    and Kill session on a live one (rule 149). While a resume is on its way, the
+    menu trigger has the mark "Resuming session". Open console does what "Open console" does in rule 64, on the host of the
     session. The panel heading copies the session id from one button, with no menu beside the id
-    (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from an icon button beside %s`,
-    `::keeps Switch in the menu of a session that ended`,
+    (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from the menu`,
+    `::marks the menu while a resume is on its way`,
     `::copies the session id from one button of the panel heading, with no menu`).
 33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
     `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
@@ -1496,14 +1498,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 
 49. Goal title search stays in the URL as `q` beside status.
 
-50. The request panel shows a **Review** button group on an open request (029 rule 8).
-    It offers **Start review** when no review runs, and **Stop review** with **New turn** while one runs.
-    The **Babysit** group is the rule of 032 rules 16 and 17.
-    Each **New turn** is an icon in the header, and each **Stop** is in the menu More pull request actions (rule 149).
-    The group label and the tooltip tell the two **New turn** buttons apart.
-    The Review **New turn** button calls the round route and shows the daemon's refusal text.
+50. The request panel shows the menu More pull request actions on an open request (029 rule 8, rule 149).
+    It offers **Start review** when no review runs, and **Stop review** with **New review turn** while one runs.
+    The babysit actions are the rule of 032 rules 16 and 17.
+    One Skeleton stands for the menu until each host answers. While an action runs, the menu trigger has a mark.
+    **New review turn** calls the round route and shows the daemon's refusal text.
     Proof: `ui/src/features/pull-requests/pull-request-panel.test.tsx::asks for another review round and shows the daemon refusal`.
-    Proof: `pull-request-panel.test.tsx::draws one New turn icon for each group that runs, and puts each Stop in the menu`, `…::shows Start review and Start babysit in their groups when nothing runs`, `…::shows only New turn in the babysit group of a task-kept request` and `…::shows no group on a request that is not open`.
+    Proof: `pull-request-panel.test.tsx::puts each action in the menu, and none as an icon, when %s` and `…::offers neither start action on a %s PR`.
 
 51. The app reads every host of the settings daemon's `GET /v1/hosts` (037).
     `local` is the settings daemon, at the settings base URL. A named host is
@@ -2065,8 +2066,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     on the panel's host” proves the new session, all in
     `ui/src/features/forge/forge-hosts.test.tsx`;
     “starts and stops a review of a Dependabot request without a review assignment” in `pull-request-panel.test.tsx` proves that
-    one host shows no column; “sends New turn and Stop review to the host that
-    reviews, with its repository id”, “sends New turn and Stop babysit to
+    one host shows no column; “sends New review turn and Stop review to the host that
+    reviews, with its repository id”, “sends New babysit turn and Stop babysit to
     the host that keeps, with its repository id” and “links the task that
     keeps the request on the host of the task” in `hosts.test.tsx` for the
     hidden starts. `pull-request-panel.test.tsx` proves local starts.
@@ -2162,7 +2163,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       The Review task and Babysit task links open the task panel on the host
       of that task.
       `HostLabel` draws each host name, where rule 74 names the panel's host.
-    - Review New turn and Stop review go to the host that reviews. Babysit New turn and
+    - New review turn and Stop review go to the host that reviews. New babysit turn and
       Stop babysit go to the host that keeps. Each uses that host's repository
       id.
     - The Sessions tab lists the Ariadne sessions and the task workflow
@@ -2176,9 +2177,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/pull-requests/hosts.test.tsx`: “names the host
     that reviews and the task that keeps a request read on another host”,
     “links the task that keeps the request on the host of the task”, “links
-    the babysit task on the host that babysits”, “sends New turn and Stop
+    the babysit task on the host that babysits”, “sends New review turn and Stop
     review to the host that reviews, with its repository id”, “sends New
-    turn and Stop babysit to the host that keeps, with its repository id”,
+    babysit turn and Stop babysit to the host that keeps, with its repository id”,
     “lists the sessions of every host, each row named by its host, and opens
     one on its host”, and “warns of a host it cannot read, by name and reason,
     and keeps the other hosts' work”. `pull-request-panel.test.tsx` proves the
@@ -3293,12 +3294,10 @@ content blocks that are not text.
      tooltip of its own may add to the name, and a `mark` is a dot with text
      for a screen reader. It is a `Button`: it keeps `aria-pressed`, `pending`
      and `disabled`.
-     - The goal actions New task and Complete goal, the session actions Open
-       console, Switch (on a live session) and Resume session, and each overflow
-       menu trigger (More goal actions, More task actions, More session actions)
-       use it. Cancel goal,
-       Delete goal, Cancel task and Kill session are in those menus (rule 149)
-       and keep their confirmation.
+     - Each menu trigger of a panel (More goal actions, More task actions,
+       More session actions, More pull request actions) uses it. The actions of
+       the panel are in that menu (rule 149). Complete goal, Cancel goal,
+       Delete goal, Cancel task and Kill session keep their confirmation.
        The task menu explains what a retry keeps.
      - The attention block shows its open action (in the drawer) and Dismiss,
        and the attention strip shows View all and Retry, as icon buttons.
@@ -3320,13 +3319,13 @@ content blocks that are not text.
        `::shows a tooltip of its own without changing the accessible name`,
        `::shows a mark only when it has one`,
        `::keeps its pressed state and click`;
-       `ui/src/features/goals/goal-action-icons.test.tsx::draws Complete goal as an icon and Cancel goal in the menu of an active goal`,
+       `ui/src/features/goals/goal-action-icons.test.tsx::draws every action of an active goal in the menu, and none as an icon`,
        `::draws Delete goal in the menu of a stopped goal`,
-       `::draws New task as an icon-only button in the goal panel header`,
+       `::opens the new task form from the menu of the goal panel, and gives the focus back to it`,
        `::draws New task as an icon-only button in the empty task list`,
        `::draws More task actions as an icon-only button`,
-       `::draws Resume session as an icon-only button on a session that ended`;
-       `ui/src/features/sessions/session-actions.test.tsx::draws Switch as an icon and Kill session in the menu, and Kill session still asks first`;
+       `::draws every action of a session that is %s in the menu, and none as an icon`;
+       `ui/src/features/sessions/session-actions.test.tsx::asks before Kill session, and gives the focus back to the menu`;
        `ui/src/features/tasks/task-action-feedback.test.tsx::explains what Retry task keeps in the menu`;
        `ui/src/components/app-shell.test.tsx::shows Search as an icon whose tooltip names the palette chord`;
        `ui/src/components/settings-dialog.test.tsx::keeps the footer to Close alone`,
@@ -3624,8 +3623,8 @@ content blocks that are not text.
      keeps the branch and worktree, and disables while the request is pending.
      Cancel task appears when the task can be cancelled and opens a confirmation.
      Each action uses the daemon that supplied the task. The panel groups these
-     actions in the menu. Before the menu, the panel header has two icon
-     buttons, Open console and Copy diff command. Open console does what "Open
+     actions in the menu. In the panel, the menu starts with Open console and
+     Copy diff command. Open console does what "Open
      console" does in rule 64, on the host of the task. Copy diff command
      copies `ariadne task diff <id>`, with `--host NAME` for a named host. The
      panel heading copies the task id from one button, with no menu beside the
@@ -4138,11 +4137,13 @@ content blocks that are not text.
      - One component, `HeaderActions` (`ui/src/components/header-actions.tsx`),
        draws the actions of the goal, task, session and pull request panels,
        of a gateway section, of the AI card and of the flags row of an agent.
-       It shows at most two primary actions as icon buttons, then one overflow
-       menu. Cancel, Delete, Kill, Stop, Remove, Uninstall and each other
+       In a panel of the pane, each action is in one overflow menu, and none is
+       an icon button. The other headers show at most two primary actions as icon
+       buttons, then one overflow menu. Cancel, Delete, Kill, Stop, Remove, Uninstall and each other
        destructive action are in the menu.
      - A pane has no row for its frame controls. The title row ends with the
-       actions, then Pin, Expand and Close. This holds for each panel and for
+       menu, then Pin, Expand and Close, and has no other icon. A window too
+       narrow to pin has no Pin, and a panel with no action has no menu. This holds for each panel and for
        each session drill-down. Close is last in view and in tab order. The
        breadcrumb names the ancestor alone. A header that replaces the header
        of a loading panel keeps the focus on the same frame control.
@@ -4200,17 +4201,17 @@ content blocks that are not text.
 
 - Rule 129, the task panel header:
   `ui/src/features/tasks/task-panel.test.tsx::copies the task id from one button of the panel heading, with no menu`,
-  `::runs %s from an icon button before the task menu`.
+  `::runs %s from the task menu, with no icon of its own`.
 - Rule 149, the actions:
   `ui/src/components/header-actions.test.tsx::draws at most two primary actions as icons, then one overflow menu`,
   `::keeps a destructive action in the menu, also when it is marked primary`,
   `::draws the actions of each surface`,
   `::returns the focus to the control that opened a dialog`,
-  `ui/src/features/pull-requests/pull-request-panel.test.tsx::draws one New turn icon for each group that runs, and puts each Stop in the menu`,
+  `ui/src/features/pull-requests/pull-request-panel.test.tsx::puts each action in the menu, and none as an icon, when %s`,
   `ui/src/features/agents/agent-install.test.tsx::asks before an uninstall`,
   `ui/src/features/ai-gateways/ai-gateways-page.test.tsx::gives the focus back to the control that opened each dialog`.
 - Rule 149, the panes:
-  `ui/src/components/pane-header.browser.test.tsx::draws the actions, Pin, Expand and Close on the title row of the $name panel at $width px`,
+  `ui/src/components/pane-header.browser.test.tsx::draws the menu, Pin, Expand and Close, and no other icon, on the title row of the $name panel at $width px`,
   `::keeps the tabs of the $name panel in view as its body scrolls`,
   `ui/src/components/panel-sheet.test.tsx::ends the header with the actions, the id, Pin, Expand and Close, in tab order`,
   `::names the ancestor alone in the breadcrumb`,
@@ -6126,7 +6127,7 @@ Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves r
 
 ### Session panel facts and console name
 
-99e1. The control that folds the session facts of the session panel is in the line of the panel heading. It has no row of its own.
+99e1. The action that folds the session facts of the session panel is in the menu More session actions (rule 149): Collapse session facts, or Expand session facts while they are folded.
 The pane remembers the fold in the settings store (`sessionFactsOpen`), across sessions and across a restart of the app. The facts are open until the user folds them.
 The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its icon (rule 82), and only where rule 74 says the panel names its host.
 The model, the context and the cost show in the status row of the console alone, and the panel shows them nowhere.
@@ -6134,7 +6135,7 @@ With the facts folded, the panel shows no fact of its own beyond its heading, ex
 The subtitle of the console is the title the agent gives, and never the heading of the panel (rule 99e).
 
 Acceptance:
-`ui/src/features/sessions/session-detail-view.test.tsx::folds the session facts from a control in the line of the panel heading` proves the place of the control.
+`ui/src/features/sessions/session-detail-view.test.tsx::folds and opens the session facts from the menu of the panel` proves the place of the action.
 `::keeps the fold across a restart of the app` proves the remembered fold, and `::opens the facts when the user has not folded them` proves the default.
 `::holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed` proves the facts that left the row, `::names the host of the panel in the open facts, whatever the snapshot says` proves the host, `::shows no live fact of the session the panel left` proves the session scope, and `::follows the tokens of the trajectory in the open facts` proves the live tokens.
 `::shows no fact two times: the model, the context and the cost stay in the console row` proves that no fact shows two times, open or folded.

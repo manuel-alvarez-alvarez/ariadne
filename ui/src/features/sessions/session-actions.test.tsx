@@ -8,6 +8,7 @@ import type { ModelDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { aModel, anEffort, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 
 import { openRowMenu } from "@/test/row-menu"
 import { SessionActions } from "./session-actions"
@@ -46,7 +47,7 @@ function stubDaemon(reply: () => Response) {
 }
 
 async function switchToSuccessor(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Switch" }))
+  await user.click(await headerMenuItem("More session actions", "Switch"))
   await pickSuccessor(user)
 }
 
@@ -123,13 +124,11 @@ it("keeps the selected session when the daemon returns its id", async () => {
   expect(onSwitched).not.toHaveBeenCalled()
 })
 
-it("draws Switch as an icon and Kill session in the menu, and Kill session still asks first", async () => {
+it("asks before Kill session, and gives the focus back to the menu", async () => {
   stubDaemon(() => jsonResponse(SESSION))
   const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={aSession({ status: "running" })} />)
 
-  expect(screen.getByRole("button", { name: "Switch" }).textContent).toBe("")
-  expect(screen.queryByRole("button", { name: "Kill session" })).toBeNull()
   await user.click(screen.getByRole("button", { name: "More session actions" }))
   await user.click(await screen.findByRole("menuitem", { name: "Kill session" }))
   expect(await screen.findByRole("dialog", { name: "Kill this session?" })).not.toBeNull()
@@ -152,34 +151,26 @@ it("copies the session id from one button of the panel heading, with no menu", a
   expect(await navigator.clipboard.readText()).toBe(SESSION.id)
 })
 
-it.each([
-  ["running", "Switch"],
-  ["exited", "Resume session"],
-] as const)(
-  "opens the console of a session that is %s, on its host, from an icon button beside %s",
-  async (status, neighbour) => {
+it.each(["running", "exited"] as const)(
+  "opens the console of a session that is %s, on its host, from the menu",
+  async (status) => {
     stubDaemon(() => jsonResponse(SESSION))
     const user = userEvent.setup({ delay: null })
     renderScreen(<SessionActions host="box" session={aSession({ id: SESSION.id, status })} />)
 
-    const open = screen.getByRole("button", { name: "Open console" })
-    expect(open.textContent).toBe("")
-    expect(open.nextElementSibling).toBe(screen.getByRole("button", { name: neighbour }))
-    await user.click(open)
+    await user.click(await headerMenuItem("More session actions", "Open console"))
 
     // A browser tab has no terminal: it copies the command the desktop app runs.
     expect(await navigator.clipboard.readText()).toBe(`ariadne attach ${SESSION.id} --host box`)
   },
 )
 
-it("keeps Switch in the menu of a session that ended", async () => {
-  stubDaemon(() => jsonResponse(SESSION))
+it("marks the menu while a resume is on its way", async () => {
+  daemonFetch.mockImplementation(() => new Promise(() => {}))
   const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={aSession({ status: "exited" })} />)
 
-  expect(screen.queryByRole("button", { name: "Switch" })).toBeNull()
-  await user.click(screen.getByRole("button", { name: "More session actions" }))
-  await user.click(await screen.findByRole("menuitem", { name: "Switch" }))
+  await user.click(await headerMenuItem("More session actions", "Resume session"))
 
-  expect(await screen.findByRole("dialog", { name: "Switch session" })).not.toBeNull()
+  expect(await screen.findByText("Resuming session")).toBeTruthy()
 })

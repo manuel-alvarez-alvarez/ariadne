@@ -238,13 +238,11 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
             {
               label: "Open console",
               icon: <TerminalIcon />,
-              primary: true,
               onSelect: () => void openConsole(task.id, host),
             },
             {
               label: "Copy diff command",
               icon: <FileDiffIcon />,
-              primary: true,
               onSelect: () => void copyDiffCommand(task.id, host),
             },
           ]}
