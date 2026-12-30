@@ -379,10 +379,12 @@ the ACP runtime that reports the agent events (021), and the price table (045).
       `output_tokens`, the reasoning included. Each request takes the price of
       its own `model` (045, rule 17).
       A line can reach the disk after the response of its turn. Its place is
-      its `step_index`, and each prompt is a `USER_INPUT` line. A new prompt
-      is one whose `created_at` is not before the start of its turn or of its
-      resumed launch, so an earlier prompt that is written late is not taken
-      for it, also in a transcript that was not there before. When a turn
+      its `step_index`, and each prompt is a `USER_INPUT` line. The file has
+      one for each recorded prompt of the conversation, a message that went
+      into a turn included. A new prompt is thus one that follows as many
+      prompts as were recorded before it. So an earlier prompt that is written
+      late is not taken for it, also in a transcript that was not there
+      before. The line times are not used: they are whole seconds. When a turn
       ends, no counter is below what the prompt responses add up to. A running
       turn adds the requests after its prompt to that figure. What the launch
       spent beyond the lines names no model, and moves to a line's model when
@@ -1001,14 +1003,14 @@ Each route reads a head commit against a base.
   (`::an_antigravity_launch_reads_its_late_line_when_it_ends`). It leaves the
   running turn its own requests
   (`::an_antigravity_line_of_an_earlier_turn_leaves_the_running_turn_its_requests`).
-  A transcript that appears after a turn moves the next one
-  (`::an_antigravity_transcript_that_appears_after_a_turn_still_moves_the_next_one`),
+  A transcript that appears after a turn keeps two prompts of one second apart
+  (`::an_antigravity_transcript_that_appears_after_a_turn_keeps_prompts_of_one_second_apart`),
   a resumed launch counts only the requests it adds, also where a line of the
   earlier launch arrives late
   (`::a_resumed_antigravity_session_counts_only_the_requests_it_adds`). An
   earlier launch's transcript that appears after a resume adds nothing
-  (`::a_resumed_antigravity_session_skips_an_earlier_transcript_written_late`,
-  `transcript.rs::a_resumed_antigravity_launch_takes_no_earlier_prompt_for_its_own`).
+  (`::a_resumed_antigravity_session_skips_a_late_earlier_prompt_of_the_same_second`,
+  `transcript.rs::a_resumed_antigravity_launch_takes_no_earlier_prompt_of_the_same_second`).
   A transcript that appears between turns counts once
   (`::an_antigravity_transcript_that_appears_between_turns_counts_once`), and
   one that appears just before the agent ends is read then

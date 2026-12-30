@@ -18,7 +18,7 @@
 //! launch spent: a resumed conversation's file already holds what earlier
 //! launches spent, and each of them reports under a source of its own.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -75,12 +75,13 @@ pub(crate) struct LaunchTranscript {
     /// `resumed`, kept after the first lookup took the baseline.
     #[serde(default)]
     continues: bool,
-    /// When the launch began to read, in seconds since 1970.
+    /// The prompts that the conversation had before a resumed launch, for
+    /// Antigravity alone.
     #[serde(default)]
-    opened: i64,
-    /// When the running turn began, where one runs.
+    earlier_prompts: u64,
+    /// The prompts sent before the running turn, where one runs.
     #[serde(default)]
-    running: Option<i64>,
+    running: Option<u64>,
     found: Option<Found>,
     /// What the ended turns of the launch spent, for Antigravity alone. Kept
     /// apart from `found`: a turn can end before its transcript exists.
@@ -119,7 +120,7 @@ impl LaunchTranscript {
             cwd: cwd.to_path_buf(),
             resumed,
             continues: resumed,
-            opened: now(),
+            earlier_prompts: 0,
             running: None,
             found: None,
             ended: EndedTurns::default(),
@@ -142,9 +143,17 @@ impl LaunchTranscript {
         }
     }
 
-    /// A prompt goes out now.
-    pub(crate) fn begin_turn(&mut self) {
-        self.running = Some(now());
+    /// The conversation had `prompts` before this resumed launch.
+    pub(crate) fn follows(&mut self, prompts: u64) {
+        self.earlier_prompts = prompts;
+        if let Some(Found::Antigravity(transcript)) = &mut self.found {
+            transcript.earlier_prompts = prompts;
+        }
+    }
+
+    /// A turn runs whose prompt follows `prompts` of the conversation.
+    pub(crate) fn begin_turn(&mut self, prompts: u64) {
+        self.running = Some(prompts);
     }
 
     /// A turn ended whose prompt response reports `turn`, and the launch's
@@ -244,7 +253,7 @@ impl LaunchTranscript {
             Found::Antigravity(AntigravityTranscript::new(
                 path,
                 self.continues,
-                self.opened,
+                self.earlier_prompts,
             ))
         } else if let Some(path) = codex_rollout(&self.homes.codex.join("sessions"), id) {
             Found::Codex(CodexRollout::new(path))
@@ -260,12 +269,6 @@ impl LaunchTranscript {
             }
         }
     }
-}
-
-/// The time now, in seconds since 1970: what a transcript's line times are
-/// compared with.
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 /// Whether `usage` holds at least the tokens of `past`, whose cache writes
@@ -619,35 +622,37 @@ impl ClaudeTranscript {
 ///
 /// A line can be written late. Its `step_index` still says where it belongs:
 /// each prompt is a `USER_INPUT` line, and the requests of its turn have the
-/// steps after it. The line's `created_at` tells a new prompt from an earlier
-/// one that is written late, also in a file that was not there before.
+/// steps after it. The file has one for each prompt of the conversation, so
+/// the count of the prompts before it tells a new prompt from an earlier one
+/// that is written late, also in a file that was not there before. The line
+/// times are whole seconds, which two prompts can share.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct AntigravityTranscript {
     tail: Tail,
     /// Whether the launch resumed the conversation.
     resumed: bool,
-    /// When the launch began to read.
-    opened: i64,
+    /// The prompts that the conversation had before a resumed launch.
+    earlier_prompts: u64,
     /// The last step that a resumed launch found: an earlier launch's.
     baseline: Option<u64>,
     /// The step of a resumed launch's first prompt. Its requests follow it.
     start: Option<u64>,
-    /// When each prompt read was written, by its `step_index`.
-    inputs: BTreeMap<u64, i64>,
+    /// The steps of the prompts read.
+    inputs: BTreeSet<u64>,
     /// The model and the usage of each request read, by its `step_index`,
     /// an earlier launch's included.
     requests: BTreeMap<u64, (String, TokenUsage)>,
 }
 
 impl AntigravityTranscript {
-    fn new(path: PathBuf, resumed: bool, opened: i64) -> Self {
+    fn new(path: PathBuf, resumed: bool, earlier_prompts: u64) -> Self {
         Self {
             tail: Tail::new(path),
             resumed,
-            opened,
+            earlier_prompts,
             baseline: None,
             start: None,
-            inputs: BTreeMap::new(),
+            inputs: BTreeSet::new(),
             requests: BTreeMap::new(),
         }
     }
@@ -660,16 +665,17 @@ impl AntigravityTranscript {
 
     fn last_step(&self) -> Option<u64> {
         let request = self.requests.keys().next_back();
-        request.max(self.inputs.keys().next_back()).copied()
+        request.max(self.inputs.last()).copied()
     }
 
-    /// The first prompt after `step`, where one is known, that was written at
-    /// `since` or later.
-    fn input_after(&self, step: Option<u64>, since: i64) -> Option<u64> {
+    /// The first prompt that follows `prompts` others and is after `step`,
+    /// where one is known.
+    fn input_after(&self, step: Option<u64>, prompts: u64) -> Option<u64> {
         self.inputs
             .iter()
-            .find(|(input, at)| step.is_none_or(|step| **input > step) && **at >= since)
-            .map(|(input, _)| *input)
+            .skip(usize::try_from(prompts).unwrap_or(usize::MAX))
+            .find(|input| step.is_none_or(|step| **input > step))
+            .copied()
     }
 
     fn take_new_lines(&mut self) {
@@ -680,9 +686,7 @@ impl AntigravityTranscript {
             };
             match line.get("type").and_then(Value::as_str) {
                 Some("USER_INPUT") => {
-                    let at = line.get("created_at").and_then(Value::as_str);
-                    let at = at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
-                    self.inputs.insert(step, at.map_or(0, |at| at.timestamp()));
+                    self.inputs.insert(step);
                 }
                 Some("PLANNER_RESPONSE") => {
                     let (Some(input), Some(output)) =
@@ -705,7 +709,7 @@ impl AntigravityTranscript {
             }
         }
         if self.resumed && self.start.is_none() {
-            self.start = self.input_after(self.baseline, self.opened);
+            self.start = self.input_after(self.baseline, self.earlier_prompts);
         }
     }
 
@@ -727,14 +731,14 @@ impl AntigravityTranscript {
     /// one, are the least it spent. That entry is there also when it is zero,
     /// so that a line that arrives late moves its tokens from it to the
     /// line's model.
-    fn read(&mut self, ended: &EndedTurns, running: Option<i64>) -> BTreeMap<String, TokenUsage> {
+    fn read(&mut self, ended: &EndedTurns, running: Option<u64>) -> BTreeMap<String, TokenUsage> {
         self.take_new_lines();
         let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
         for (_, (model, usage)) in self.own() {
             *models.entry(model.clone()).or_default() += *usage;
         }
         let lines = self.total();
-        let input = running.and_then(|since| self.input_after(ended.step, since));
+        let input = running.and_then(|prompts| self.input_after(ended.step, prompts));
         let running: TokenUsage = match input {
             Some(input) => self
                 .own()
@@ -1206,8 +1210,11 @@ mod tests {
         .to_string()
     }
 
-    fn user_input(step: u64, at: &str) -> String {
-        json!({"step_index": step, "type": "USER_INPUT", "created_at": at}).to_string()
+    /// A prompt line. All of them have one time.
+    fn user_input(step: u64) -> String {
+        json!({"step_index": step, "type": "USER_INPUT",
+            "created_at": "2026-12-30T10:00:00Z"})
+        .to_string()
     }
 
     fn input(input_tokens: u64) -> TokenUsage {
@@ -1246,24 +1253,19 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_antigravity_launch_takes_no_earlier_prompt_for_its_own() {
+    fn a_resumed_antigravity_launch_takes_no_earlier_prompt_of_the_same_second() {
         let dir = tempfile::tempdir().unwrap();
         let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        transcript.follows(1);
         // Found only now, before the launch's own prompt is written.
         append(
             &antigravity(dir.path()),
-            &[
-                user_input(0, "2026-01-01T00:00:00Z"),
-                planner_response(1, 100),
-            ],
+            &[user_input(0), planner_response(1, 100)],
         );
         assert_eq!(spent(&mut transcript), Some(input(0)));
         append(
             &antigravity(dir.path()),
-            &[
-                user_input(2, "2999-01-01T00:00:00Z"),
-                planner_response(3, 20),
-            ],
+            &[user_input(2), planner_response(3, 20)],
         );
         assert_eq!(spent(&mut transcript), Some(input(20)));
     }
