@@ -42,11 +42,11 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
 import { ErrorState } from "@/components/error-state"
+import { FactPill, type Mark } from "@/components/fact-pill"
 import { HostDot } from "@/components/host-dot"
 import { NearEnd } from "@/components/near-end"
 import { PageHeader } from "@/components/page-header"
 import { pullRequestName } from "@/components/pr-link"
-import { StatusBadge } from "@/components/status-badge"
 import { StatusIcon } from "@/components/status-icon"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -83,7 +83,7 @@ import { paths, sessionPanelFrom } from "@/routes/paths"
 import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
-import { ariadneMark, checksMark, type Mark, reviewMark, stateMark } from "./status"
+import { ariadneMark, checksMark, reviewMark, stateMark } from "./status"
 
 /**
  * Whose requests the list holds: every open one of the repositories, the
@@ -415,24 +415,6 @@ function StateIcon({ mark }: { mark: Mark }) {
   )
 }
 
-/** One fact as a pill: the icon and the word of its value. Its name and its hint say the fact too. */
-function FactPill({ fact, mark }: { fact: string; mark: Mark }) {
-  const { icon: Icon, label, tone } = mark
-  const name = `${fact}: ${label}`
-  return (
-    <StatusBadge
-      label={label}
-      icon={<Icon aria-hidden="true" className="size-3 shrink-0" />}
-      tone={tone}
-      ariaLabel={name}
-      hint={name}
-      // The row is the tab stop: its panel says each fact in words.
-      hintTabIndex={-1}
-      className="gap-1"
-    />
-  )
-}
-
 /** The CI cell. In the narrow layout, which has no headings, "CI" stands before the pill. */
 function ChecksCell({ mark }: { mark: Mark }) {
   return (
@@ -442,7 +424,8 @@ function ChecksCell({ mark }: { mark: Mark }) {
         <span aria-hidden="true" className={cn("text-muted-foreground", FOLDED_ONLY)}>
           CI
         </span>
-        <FactPill fact="CI checks" mark={mark} />
+        {/* The row is the tab stop: its panel says each fact in words. */}
+        <FactPill fact="CI checks" mark={mark} hintTabIndex={-1} />
       </span>
     </TableCell>
   )
@@ -465,7 +448,7 @@ function ApprovalCell({ forge, ariadne }: { forge: Mark; ariadne: Mark }) {
             <span aria-hidden="true" className="text-muted-foreground">
               {word}
             </span>
-            <FactPill fact={fact} mark={mark} />
+            <FactPill fact={fact} mark={mark} hintTabIndex={-1} />
           </span>
         ))}
       </span>

@@ -2,12 +2,13 @@
  * The repositories screen: the checkouts Ariadne knows about, as one table.
  *
  * The table is five data columns wide and the row actions: Repository (the path
- * and, muted below, its base branch), Forge (the kind, `owner/name` and the
- * webhook pill), Setup (the workflow and, below, the permission mode), Hosts (a
- * pill per named host) and Description. The rows do not expand — everything a
- * repository is is already in the row, and the edit dialog is where the rest of
- * it happens. That is the one deliberate difference from the profiles screen
- * this otherwise follows.
+ * and, muted below, its base branch), Forge (`owner/name` over a pill for the
+ * kind and the webhook pill), Setup (a labelled row each for the workflow and
+ * the permission mode), Hosts (a pill per named host) and Description. The facts
+ * are the pills of the Forge tables (`fact-pill.tsx`), and a narrow window folds
+ * the table as it folds those (`forge-table.tsx`). The rows do not expand:
+ * everything a repository is is already in the row, and the edit dialog is where
+ * the rest of it happens.
  *
  * Goals reference these live: a goal is created against registered
  * repositories, and an edit here shows up in every goal that works in one.
@@ -21,29 +22,42 @@ import {
   GitBranchIcon,
   MinusIcon,
   PencilIcon,
+  PlugIcon,
   PlusIcon,
+  PowerOffIcon,
   Trash2Icon,
+  UnlinkIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react"
-import { useRef, useState } from "react"
-import { Link } from "react-router-dom"
-import { type ForgeTunnelDto, type HostView, LOCAL_HOST, type RepositoryDto, useHosts } from "@/api"
+import { type ReactNode, useRef, useState } from "react"
+
+import {
+  type ForgeDto,
+  type ForgeTunnelDto,
+  type HostView,
+  LOCAL_HOST,
+  type RepositoryDto,
+  useHosts,
+} from "@/api"
 import { CopyableId, MiddleTruncated } from "@/components/copyable-id"
 import { DataTable } from "@/components/data-table"
-import { HostLabel } from "@/components/host-label"
+import { FactPill, type Mark } from "@/components/fact-pill"
+import { HostDot } from "@/components/host-dot"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
+import { FOLDED_ONLY, LINE } from "@/features/forge/forge-table"
 import { cn } from "@/lib/format"
 import { paths } from "@/routes/paths"
 
 import { DeleteRepositoryDialog } from "./delete-repository-dialog"
 import { forgeKindLabel, forgeRepositoryLabel } from "./forge"
 import { NoRepositories as SharedNoRepositories } from "./no-repositories"
-import { permissionModeLabel } from "./permission-modes"
+import { permissionModeMark } from "./permission-modes"
 import { repositoriesQueryOptions, tunnelQueryOptions } from "./queries"
 import { RepositoryFormDialog } from "./repository-form-dialog"
 import { WebhookPill } from "./webhook-pill"
@@ -54,9 +68,7 @@ const COLUMNS = [
   { header: "Forge" },
   { header: "Setup" },
   HOSTS_COLUMN,
-  // Wide enough to be a sentence rather than a word per line: what made the
-  // rows of this table 130px tall was a description with nothing to wrap in.
-  { header: "Description", className: "min-w-48" },
+  { header: "Description" },
   {},
 ]
 
@@ -107,7 +119,7 @@ export function RepositoriesPage() {
       <LocalNote />
 
       <DataTable
-        pinnedEnd
+        fold
         query={repositories}
         errorTitle="Could not load repositories"
         columns={
@@ -172,10 +184,8 @@ function RepositoryRow({
           own name is the last segment, which cutting the end would take.
           `max-w-*` on the cell is what makes the ellipsis possible at all: the
           cell's own `whitespace-nowrap` would otherwise widen the column to
-          the longest path there is. It is a hard cap below `lg`, where the
-          full width the path would take is the width the description needs to
-          be prose. */}
-      <TableCell className="max-w-36 lg:max-w-96">
+          the longest path there is. The folded cell has the whole row. */}
+      <TableCell className={cn(LINE, "@min-[60rem]/table:max-w-44 @min-[75rem]/table:max-w-80")}>
         <span className="flex flex-col gap-0.5">
           <span className="font-medium">
             <CopyableId value={repository.path} label="repository path" truncate="middle" />
@@ -189,54 +199,68 @@ function RepositoryRow({
           </span>
         </span>
       </TableCell>
-      <TableCell>
+      <TableCell className={cn(LINE, "@min-[60rem]/table:max-w-48")}>
         {repository.forge ? (
-          <span className="flex flex-col gap-0.5" title={forgeRepositoryLabel(repository.forge)}>
-            <span>
-              {forgeKindLabel(repository.forge.kind)}
-              {repository.forge.enabled ? null : (
-                <span className="text-muted-foreground"> · off</span>
-              )}
+          <span className="flex flex-col gap-1">
+            <MiddleTruncated
+              value={`${repository.forge.owner}/${repository.forge.name}`}
+              title={forgeRepositoryLabel(repository.forge)}
+            />
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+              <PillWord folded>Forge</PillWord>
+              <FactPill fact="Forge" mark={forgeMark(repository.forge)} />
+              <PillWord folded>Webhook</PillWord>
+              <WebhookPill forge={repository.forge} tunnel={tunnel} failed={tunnelFailed} />
             </span>
-            <span className="font-mono text-muted-foreground">
-              {repository.forge.owner}/{repository.forge.name}
-            </span>
-            <WebhookPill forge={repository.forge} tunnel={tunnel} failed={tunnelFailed} />
           </span>
         ) : (
-          <span className="text-muted-foreground">none</span>
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <PillWord folded>Forge</PillWord>
+            none
+          </span>
         )}
       </TableCell>
-      <TableCell className="max-w-24 lg:max-w-56">
-        <span className="flex flex-col gap-0.5">
-          <Link
+      {/* The least width keeps the pills more than their icons in WebKit, which
+          would shrink a cell whose content can be cut to nothing. */}
+      <TableCell className={cn(LINE, "@min-[60rem]/table:max-w-56 @min-[60rem]/table:min-w-46")}>
+        {/* The words share a column, so the pills align. */}
+        <span className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 text-xs">
+          <PillWord>Workflow</PillWord>
+          <FactPill
+            fact="Workflow"
+            mark={{
+              label: repository.default_workflow,
+              icon: WorkflowIcon,
+              // The colour of a pill that is a link, as in the Forge tables.
+              tone: "bg-status-review-soft text-status-review-fg",
+            }}
             to={paths.workflow(repository.default_workflow)}
-            className="flex min-w-0 rounded-xs underline-offset-3 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <MiddleTruncated
-              value={repository.default_workflow}
-              title={repository.default_workflow}
-            />
-          </Link>
-          <span className="text-muted-foreground">
-            {permissionModeLabel(repository.permission_mode)}
-          </span>
+          />
+          <PillWord>Permissions</PillWord>
+          <FactPill fact="Permission mode" mark={permissionModeMark(repository.permission_mode)} />
         </span>
       </TableCell>
       {hostsPending ? (
-        <TableCell>
+        <TableCell className={LINE}>
           <Skeleton aria-label="Loading hosts" className="h-5 w-24" />
         </TableCell>
       ) : hosts.length === 0 ? null : (
-        <TableCell>
-          <ul aria-label="Checkouts" className="flex flex-wrap gap-1">
-            {hosts.map((host) => (
-              <HostCheckout key={host.name} host={host} repository={repository} />
-            ))}
-          </ul>
+        <TableCell className={LINE}>
+          <span className="flex items-start gap-1.5 text-xs">
+            <PillWord folded className="leading-5">
+              Hosts
+            </PillWord>
+            <ul aria-label="Checkouts" className="flex min-w-0 flex-wrap gap-1">
+              {hosts.map((host) => (
+                <HostCheckout key={host.name} host={host} repository={repository} />
+              ))}
+            </ul>
+          </span>
         </TableCell>
       )}
-      <TableCell className="min-w-48 whitespace-normal text-muted-foreground">
+      {/* Wide enough to be a sentence rather than a word per line. The folded
+          one shares its line with the menu, which the keyboard meets last. */}
+      <TableCell className="whitespace-normal text-muted-foreground [overflow-wrap:anywhere] @max-[60rem]/table:col-span-2 @min-[60rem]/table:min-w-40">
         {repository.description ?? <span className="italic">no description</span>}
       </TableCell>
       <TableCell className="text-right">
@@ -254,39 +278,77 @@ function RepositoryRow({
   )
 }
 
+/** The word before a pill. The pill's own name says the fact, so a screen reader skips the word. */
+function PillWord({
+  folded = false,
+  className,
+  children,
+}: {
+  /** Only the narrow layout, which has no headings, draws it. */
+  folded?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      data-pill-word
+      className={cn("text-muted-foreground", folded && FOLDED_ONLY, className)}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** The forge's kind, and whether Ariadne works with it. */
+function forgeMark(forge: ForgeDto): Mark {
+  const kind = forgeKindLabel(forge.kind)
+  return forge.enabled
+    ? { label: kind, icon: PlugIcon, tone: "bg-status-ready-soft text-status-ready-fg" }
+    : { label: `${kind} · off`, icon: PowerOffIcon, tone: "bg-muted text-foreground/75" }
+}
+
+/** What a host holds of a repository. Each state has its own icon. */
+const CHECKOUT_MARKS = {
+  held: {
+    label: "Checkout",
+    icon: CheckIcon,
+    tone: "bg-status-done-soft text-status-done-fg",
+  },
+  missing: {
+    label: "No checkout",
+    icon: XIcon,
+    tone: "bg-status-warn-soft text-status-warn-fg",
+  },
+  unmatched: {
+    label: "No forge to match by",
+    icon: UnlinkIcon,
+    tone: "bg-muted text-foreground/75",
+  },
+  unknown: { label: "Not known yet", icon: MinusIcon, tone: "bg-muted text-foreground/75" },
+} satisfies Record<string, Mark>
+
 /**
- * One host's pill for a repository: a check for a checkout, dimmed with a muted
- * cross without one, and a dash for a host that never synced, whose empty
- * `missing_repositories` proves nothing. The reason is the tooltip and the
- * accessible name, since the pill itself is only the host's name.
+ * One host's pill for a repository: its state, then the host's icon. A host that
+ * never synced is not known yet, since its empty `missing_repositories` proves
+ * nothing. The host's name is in the hint and the accessible name.
  */
 function HostCheckout({ host, repository }: { host: HostView; repository: RepositoryDto }) {
-  const known = Boolean(host.sync.last_in_sync_at)
-  const missing =
-    known && host.sync.missing_repositories.some((entry) => entry.id === repository.id)
-  const reason = !known
-    ? "Not known yet"
+  const missing = host.sync.missing_repositories.some((entry) => entry.id === repository.id)
+  const state = !host.sync.last_in_sync_at
+    ? "unknown"
     : !missing
-      ? "checkout"
+      ? "held"
       : repository.forge
-        ? "no checkout"
-        : "no forge to match by"
-  const title = `${host.name}: ${reason}`
-  const Icon = !known ? MinusIcon : missing ? XIcon : CheckIcon
+        ? "missing"
+        : "unmatched"
   return (
-    <li>
-      <span
-        role="img"
-        aria-label={`${host.name}: ${reason}`}
-        title={title}
-        className={cn("inline-flex items-center gap-1", missing ? "opacity-60" : undefined)}
-      >
-        <HostLabel host={host.name} title={title} />
-        <Icon
-          aria-hidden
-          className={cn("size-3.5", known && !missing ? undefined : "text-muted-foreground")}
-        />
-      </span>
+    <li className="flex min-w-0">
+      <FactPill
+        fact={host.name}
+        mark={CHECKOUT_MARKS[state]}
+        trailing={<HostDot host={host.name} title="" className="size-3" decorative />}
+      />
     </li>
   )
 }

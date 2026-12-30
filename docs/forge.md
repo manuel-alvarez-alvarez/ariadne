@@ -434,7 +434,8 @@ with the error, or "Tunnel off". The repositories table's Forge column
 shows a webhook pill for each enabled repository: `smee` while the tunnel is
 switched on, `polling` while it is off. It is green while that works and red
 when it does not; hover it for the hook URL, the error, or how to turn the
-tunnel on. `ariadne repo inspect` prints the same, with the last fetch
+tunnel on. The pill beside it names the forge, and reads `GitHub · off` while
+the integration is disabled. `ariadne repo inspect` prints the same, with the last fetch
 failure as `fetch error`.
 
 Where nothing gives the forge a fixed URL, the tunnel's own state decides

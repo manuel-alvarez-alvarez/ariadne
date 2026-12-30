@@ -1,7 +1,7 @@
 ---
 id: forge-integration
 status: current
-updated: 2026-12-28
+updated: 2026-12-31
 areas: [core, api, store, daemon, cli, ui]
 commits: []
 tests:
@@ -144,13 +144,16 @@ the desktop app as a whole (015).
 15. The repositories table has the columns Repository, Forge, Setup, Hosts,
     Description and the row actions. Repository is the path with its copy
     control, over the base branch as muted text with a branch icon and no copy
-    control. Forge is the kind, with `· off` where the integration is disabled,
-    then `owner/name`, then the webhook pill (027); a repository with no forge
-    shows `none`. Setup is the workflow as a link to its page with no copy
-    control, over the permission mode (015 rule 67 holds Hosts)
+    control. Forge is `owner/name` as text, over one pill for the kind, with
+    `· off` where the integration is disabled, and the webhook pill (027); a
+    repository with no forge shows `none`. Setup has two labelled rows: Workflow,
+    a pill that links to the page of the workflow with no copy control, over
+    Permissions, a pill for the permission mode. 015 holds Hosts (rule 67), and
+    the look of the pills and the fold (rule 67a)
     (`ui/src/features/repositories/repositories-page.test.tsx::lists what the daemon holds, and says so where a description is missing`,
     `::shows the forge each remote is on, whether it is enabled, and its webhook in one cell`,
-    `::shows the base branch muted under the path, and the permission mode under the workflow`,
+    `::shows the base branch as text under the path, and the workflow and the permission mode as two labelled pills`,
+    `::shows the permission mode %s as a pill`,
     `::shows each repository workflow and opens its workflow`).
 16. The repository dialog shows one switch, "GitHub integration": while
     editing, for a repository with a forge row, described
@@ -224,8 +227,7 @@ the desktop app as a whole (015).
   `repo inspect` prints the forge block with the login
   (`::repo_inspect_prints_the_forge_block_with_the_login`).
 - The repositories table shows the Forge column
-  (`ui/src/features/repositories/repositories-page.test.tsx::shows the forge
-  each remote is on over two lines, and whether it is enabled`).
+  (`ui/src/features/repositories/repositories-page.test.tsx::shows the forge each remote is on, whether it is enabled, and its webhook in one cell`).
 - `POST /v1/forge/detect` answers a detected forge without registering
   anything, null for a checkout with no usable remote, and 400 for a
   relative path or one that is not a git work tree

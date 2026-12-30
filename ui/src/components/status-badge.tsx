@@ -18,6 +18,7 @@
 
 import { cva, type VariantProps } from "class-variance-authority"
 import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
@@ -59,6 +60,9 @@ export function StatusBadge({
   hintTabIndex,
   compact = false,
   ariaLabel,
+  to,
+  truncate = false,
+  trailing,
   className,
 }: VariantProps<typeof statusBadgeVariants> & {
   /** What the status is called, already capitalized. */
@@ -75,7 +79,7 @@ export function StatusBadge({
   /** Pulses the dot, for a status that is still moving. */
   pulse?: boolean
   /** What the status means; shown on hover and on focus. */
-  hint?: string
+  hint?: ReactNode
   /**
    * The hint's tab stop. `-1` for a pill inside something that is already
    * focusable — a board card's link — where the hint reaches a keyboard
@@ -90,6 +94,12 @@ export function StatusBadge({
   compact?: boolean
   /** The pill's accessible name, where the label is a short form of it. */
   ariaLabel?: string
+  /** Where the pill leads, which makes it a link. It needs a `hint`. */
+  to?: string
+  /** Cuts a long label short where the pill is wider than its place; the hint holds it whole. */
+  truncate?: boolean
+  /** What follows the label, such as a host's icon. */
+  trailing?: ReactNode
   className?: string
 }) {
   const content = (
@@ -105,12 +115,16 @@ export function StatusBadge({
             aria-hidden
           />
         ) : null)}
-      {compact ? <span className="sr-only @[17rem]:not-sr-only">{label}</span> : label}
+      {compact ? <span className="sr-only @[17rem]:not-sr-only">{label}</span> : null}
+      {compact ? null : truncate ? <span className="min-w-0 truncate">{label}</span> : label}
+      {trailing}
     </>
   )
   const classes = cn(
     statusBadgeVariants({ size, box }),
     compact && "gap-0 @[17rem]:gap-1.5",
+    truncate && "max-w-full min-w-0 shrink",
+    to && "outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring",
     tone,
     className,
   )
@@ -125,10 +139,20 @@ export function StatusBadge({
 
   return (
     <Tooltip>
-      <TooltipTrigger tabIndex={hintTabIndex} render={<span className={classes} {...named} />}>
+      <TooltipTrigger
+        tabIndex={hintTabIndex}
+        render={
+          to ? (
+            <Link to={to} className={classes} aria-label={ariaLabel} />
+          ) : (
+            <span className={classes} {...named} />
+          )
+        }
+      >
         {content}
       </TooltipTrigger>
-      <TooltipContent>{hint}</TooltipContent>
+      {/* A hint can hold a name with no break in it, such as a host's. */}
+      <TooltipContent className="[overflow-wrap:anywhere]">{hint}</TooltipContent>
     </Tooltip>
   )
 }
