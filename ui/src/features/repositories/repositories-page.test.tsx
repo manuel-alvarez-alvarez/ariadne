@@ -6,8 +6,8 @@
  * The table is five data columns, and the one thing about it
  * worth asserting is that the path leaves with the user: it is shown cut short
  * to fit its column, and it is the *whole* path that has to reach the
- * clipboard. How short is the other half of that, and it is a layout the rows
- * of this table were 130px tall without. The rest of what is asserted here is the two places the daemon
+ * clipboard. Its facts are pills, each with a name and a hint. The widths and the
+ * fold are `repositories-table.browser.test.tsx`. The rest is the two places the daemon
  * can say no and the screen has to keep the user somewhere useful: an empty
  * list, which is the normal state of a fresh install, and the 409 that says a
  * goal or a task still holds the repository being removed. That refusal has to
@@ -124,9 +124,11 @@ describe("RepositoriesPage", () => {
     const { location } = renderScreen(<RepositoriesPage />)
 
     expect(await screen.findByRole("columnheader", { name: "Setup" })).toBeDefined()
-    expect(await screen.findByRole("link", { name: ARIADNE.default_workflow })).toBeDefined()
+    expect(
+      await screen.findByRole("link", { name: `Workflow: ${ARIADNE.default_workflow}` }),
+    ).toBeDefined()
 
-    await user.click(screen.getByRole("link", { name: SANDBOX.default_workflow }))
+    await user.click(screen.getByRole("link", { name: `Workflow: ${SANDBOX.default_workflow}` }))
 
     expect(location.url).toBe("/workflows?workflow=release")
     expect(screen.queryByRole("dialog")).toBeNull()
@@ -165,7 +167,7 @@ describe("RepositoriesPage", () => {
     ])
     renderScreen(<RepositoriesPage />)
 
-    const working = await screen.findByRole("img", { name: "smee: working" })
+    const working = await screen.findByRole("group", { name: "Webhook: smee, working" })
     expect(working.textContent).toBe("smee")
     expect(working.className).toContain("bg-status-done-soft")
     expect(screen.queryByText("2026-10-07T10:00:00Z")).toBeNull()
@@ -174,7 +176,7 @@ describe("RepositoriesPage", () => {
       await screen.findByText("https://smee.io/Tl13s4JZbHs6Ww60eXq7Ab?route=/webhooks/github/repo"),
     ).toBeDefined()
 
-    const failing = screen.getByRole("img", { name: "smee: not working" })
+    const failing = screen.getByRole("group", { name: "Webhook: smee, not working" })
     expect(failing.className).toContain("bg-status-danger-soft")
     await user.hover(failing)
     expect(await screen.findByText("Webhook: HTTP 403: needs admin rights")).toBeDefined()
@@ -192,7 +194,9 @@ describe("RepositoriesPage", () => {
     })
     renderScreen(<RepositoriesPage />)
 
-    expect(await screen.findByTitle("The tunnel could not be read")).toBeDefined()
+    const pill = await screen.findByRole("group", { name: "Webhook: Unknown" })
+    await userEvent.setup({ delay: null }).hover(pill)
+    expect(await screen.findByText("The tunnel could not be read")).toBeDefined()
     expect(screen.queryByLabelText("Loading webhook mode")).toBeNull()
   })
 
@@ -208,8 +212,8 @@ describe("RepositoriesPage", () => {
     })
     renderScreen(<RepositoriesPage />)
 
-    expect(await screen.findByRole("img", { name: "polling: working" })).toBeDefined()
-    expect(screen.queryByTitle("The tunnel could not be read")).toBeNull()
+    expect(await screen.findByRole("group", { name: "Webhook: polling, working" })).toBeDefined()
+    expect(screen.queryByRole("group", { name: "Webhook: Unknown" })).toBeNull()
   })
 
   it("shows polling with the tunnel off: green with how to turn it on, red with the fetch error", async () => {
@@ -234,14 +238,14 @@ describe("RepositoriesPage", () => {
     tunnel = aTunnel({ enabled: false, state: "off", url: null })
     renderScreen(<RepositoriesPage />)
 
-    const working = await screen.findByRole("img", { name: "polling: working" })
+    const working = await screen.findByRole("group", { name: "Webhook: polling, working" })
     expect(working.textContent).toBe("polling")
     await user.hover(working)
     expect(await screen.findByText(/turn on the webhook tunnel in Settings/i)).toBeDefined()
 
-    await user.hover(screen.getByRole("img", { name: "polling: not working" }))
+    await user.hover(screen.getByRole("group", { name: "Webhook: polling, not working" }))
     expect(await screen.findByText("gh: HTTP 502")).toBeDefined()
-    expect(screen.queryByRole("img", { name: /smee/ })).toBeNull()
+    expect(screen.queryByRole("group", { name: /smee/ })).toBeNull()
   })
 
   it("shows green polling with the webhook off, and says so with the interval", async () => {
@@ -255,7 +259,7 @@ describe("RepositoriesPage", () => {
     // The tunnel is up, yet this repository registers no hook.
     renderScreen(<RepositoriesPage />)
 
-    const pill = await screen.findByRole("img", { name: "polling: working" })
+    const pill = await screen.findByRole("group", { name: "Webhook: polling, working" })
     expect(pill.className).toContain("bg-status-done-soft")
     await user.hover(pill)
     expect(await screen.findByText("The webhook is off for this repository.")).toBeDefined()
@@ -285,10 +289,10 @@ describe("RepositoriesPage", () => {
     // The tunnel is up, yet the forge refused the hook.
     renderScreen(<RepositoriesPage />)
 
-    const pill = await screen.findByRole("img", { name: "polling: no webhook rights" })
+    const pill = await screen.findByRole("group", { name: "Webhook: polling, no webhook rights" })
     expect(pill.textContent).toBe("polling")
     expect(pill.className).toContain("bg-status-warn-soft")
-    expect(screen.queryByRole("img", { name: /smee/ })).toBeNull()
+    expect(screen.queryByRole("group", { name: /smee/ })).toBeNull()
     await user.hover(pill)
     expect(await screen.findByText(/admin rights on the repository/)).toBeDefined()
     expect(await screen.findByText(/admin:repo_hook scope on the gh token/)).toBeDefined()
@@ -325,9 +329,9 @@ describe("RepositoriesPage", () => {
     })
     renderScreen(<RepositoriesPage />)
 
-    const pill = await screen.findByRole("img", { name: "polling: no webhook rights" })
+    const pill = await screen.findByRole("group", { name: "Webhook: polling, no webhook rights" })
     expect(pill.className).toContain("bg-status-warn-soft")
-    expect(screen.queryByTitle("The tunnel could not be read")).toBeNull()
+    expect(screen.queryByRole("group", { name: "Webhook: Unknown" })).toBeNull()
   })
 
   it("shows the forge each remote is on, whether it is enabled, and its webhook in one cell", async () => {
@@ -339,26 +343,75 @@ describe("RepositoriesPage", () => {
     renderScreen(<RepositoriesPage />)
 
     expect(await screen.findByRole("columnheader", { name: "Forge" })).toBeDefined()
-    const enabled = await screen.findByTitle("github.com/acme/widgets")
-    expect(enabled.textContent).toContain("GitHubacme/widgets")
-    expect(enabled.textContent).not.toContain("off")
-    expect(enabled.querySelector('[role="img"]')?.textContent).toBe("smee")
-    const off = screen.getByTitle("github.com/acme/sandbox")
-    expect(off.textContent).toContain("GitHub · offacme/sandbox")
+    const cellOf = async (title: string) =>
+      within((await screen.findByTitle(title)).closest("td") as HTMLElement)
+    const enabled = await cellOf("github.com/acme/widgets")
+    expect(enabled.getByTitle("github.com/acme/widgets").textContent).toBe("acme/widgets")
+    expect(enabled.getByRole("group", { name: "Forge: GitHub" }).textContent).toBe("GitHub")
+    const webhook = await enabled.findByRole("group", { name: "Webhook: smee, not working" })
+    expect(webhook.textContent).toBe("smee")
+    const off = await cellOf("github.com/acme/sandbox")
+    const kind = off.getByRole("group", { name: "Forge: GitHub · off" })
+    expect(kind.textContent).toBe("GitHub · off")
+    expect(off.queryByRole("group", { name: /^Webhook/ })).toBeNull()
     const none = (await screen.findByTitle("/home/me/dev/local")).closest("tr")
     expect(none?.textContent).toContain("none")
   })
 
-  it("shows the base branch muted under the path, and the permission mode under the workflow", async () => {
+  it("shows the base branch as text under the path, and the workflow and the permission mode as two labelled pills", async () => {
     renderScreen(<RepositoriesPage />)
 
     const row = (await screen.findByTitle(SANDBOX.path)).closest("tr") as HTMLElement
-    const [repository, , setup] = [...row.querySelectorAll("td")]
-    expect(repository?.textContent).toContain("trunk")
-    expect(repository?.querySelector("svg.lucide-git-branch")).not.toBeNull()
-    expect(repository?.querySelectorAll("button")).toHaveLength(1)
-    expect(setup?.textContent).toBe("releaseLearn")
-    expect(setup?.querySelector("button")).toBeNull()
+    const [repository, , setup] = [...row.querySelectorAll<HTMLElement>("td")] as HTMLElement[] as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ]
+    expect(repository.textContent).toContain("trunk")
+    expect(repository.querySelector("svg.lucide-git-branch")).not.toBeNull()
+    expect(repository.querySelectorAll("button")).toHaveLength(1)
+    expect(within(repository).queryByRole("group")).toBeNull()
+    expect(setup.textContent).toBe("WorkflowreleasePermissionsLearn")
+    const workflow = within(setup).getByRole("link", { name: "Workflow: release" })
+    expect(workflow.textContent).toBe("release")
+    const mode = within(setup).getByRole("group", { name: "Permission mode: Learn" })
+    expect(mode.textContent).toBe("Learn")
+    for (const pill of [workflow, mode]) expect(pill.querySelector("svg")).not.toBeNull()
+  })
+
+  it.each([
+    ["auto", "Auto"],
+    ["ask", "Ask"],
+    ["learn", "Learn"],
+    ["ai", "AI"],
+  ] as const)("shows the permission mode %s as a pill", async (permission_mode, label) => {
+    stubDaemon([{ ...ARIADNE, permission_mode }])
+    renderScreen(<RepositoriesPage />)
+
+    const pill = await screen.findByRole("group", { name: `Permission mode: ${label}` })
+    expect(pill.textContent).toBe(label)
+  })
+
+  it("says the fact and the value of each pill in its hint", async () => {
+    const user = userEvent.setup({ delay: null })
+    stubDaemon([{ ...ARIADNE, forge: aForge({ enabled: true, webhook_enabled: false }) }])
+    hosts = [LOCAL, { ...BOX, sync: { ...BOX.sync, last_in_sync_at: SYNCED_AT } }]
+    renderScreen(<RepositoriesPage />)
+
+    await screen.findByRole("group", { name: "box: Checkout" })
+    const pills = [
+      screen.getByRole("group", { name: "Forge: GitHub" }),
+      screen.getByRole("group", { name: "Webhook: polling, working" }),
+      screen.getByRole("link", { name: `Workflow: ${ARIADNE.default_workflow}` }),
+      screen.getByRole("group", { name: "Permission mode: Auto" }),
+      screen.getByRole("group", { name: "box: Checkout" }),
+    ]
+    for (const pill of pills) {
+      await user.hover(pill)
+      expect(await screen.findByText(pill.getAttribute("aria-label") as string)).toBeDefined()
+      await user.unhover(pill)
+    }
+    forgetHosts()
   })
 
   it("says nothing about how work ends, which is the task's own", async () => {
@@ -369,21 +422,6 @@ describe("RepositoriesPage", () => {
     expect(screen.queryByText("Merge strategy")).toBeNull()
     expect(screen.queryByText("Direct")).toBeNull()
     expect(screen.queryByText("Pull request")).toBeNull()
-  })
-
-  it("caps the path so the description has room to be a sentence", async () => {
-    renderScreen(<RepositoriesPage />)
-
-    // The path is the widest value in the row and the one that refuses to
-    // shrink on its own — its last segment is what the middle ellipsis keeps —
-    // so below `lg` it is capped outright. Uncapped, it took the width the
-    // description needed and left it wrapping a word to a line.
-    const path = (await screen.findByTitle(ARIADNE.path)).closest("td")
-    expect(path?.className).toContain("max-w-36")
-    expect(path?.className).toContain("lg:max-w-96")
-
-    const description = screen.getByText("The orchestrator itself.").closest("td")
-    expect(description?.className).toContain("min-w-48")
   })
 
   it("copies the whole path, which is longer than what the column shows", async () => {
@@ -464,7 +502,7 @@ const SYNCED_AT = "2026-12-05T08:00:00Z"
 
 /** The accessible name of a host's pill in a Checkouts list: the host and why. */
 function hostPill(list: HTMLElement | undefined): string | null {
-  return list?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null
+  return list?.querySelector('[role="group"]')?.getAttribute("aria-label") ?? null
 }
 
 describe("hosts", () => {
@@ -490,14 +528,11 @@ describe("hosts", () => {
     const lists = await screen.findAllByRole("list", { name: "Checkouts" })
     expect(lists).toHaveLength(2)
     for (const list of lists) {
-      const mark = within(list).getByRole("img", { name: "box: Not known yet" })
-      expect(mark.getAttribute("title")).toBe("box: Not known yet")
-      expect(within(mark).getByRole("img", { name: "box" }).getAttribute("title")).toBe(
-        "box: Not known yet",
-      )
+      const mark = within(list).getByRole("group", { name: "box: Not known yet" })
+      expect(mark.textContent).toBe("Not known yet")
+      expect(mark.querySelector("[data-slot=host-icon]")).not.toBeNull()
       expect(mark.querySelector("svg.lucide-minus")).not.toBeNull()
       expect(mark.querySelector("svg.lucide-check, svg.lucide-x")).toBeNull()
-      expect(mark.className).not.toContain("opacity")
     }
     expect(document.body.textContent).not.toContain("connection reset")
   })
@@ -520,8 +555,8 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(hostPill(ariadne)).toBe("box: checkout")
-    expect(hostPill(sandbox)).toBe("box: no checkout")
+    expect(hostPill(ariadne)).toBe("box: Checkout")
+    expect(hostPill(sandbox)).toBe("box: No checkout")
     expect(document.body.textContent).not.toContain("connection reset")
   })
 
@@ -542,8 +577,8 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(hostPill(ariadne)).toBe("box: checkout")
-    expect(hostPill(sandbox)).toBe("box: no forge to match by")
+    expect(hostPill(ariadne)).toBe("box: Checkout")
+    expect(hostPill(sandbox)).toBe("box: No forge to match by")
   })
 
   it("marks a checkout of a host whose sync is pending with no pending style", async () => {
@@ -568,39 +603,45 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(hostPill(ariadne)).toBe("far: checkout")
-    const mark = ariadne?.querySelector('[role="img"]')
-    expect(mark?.className).not.toContain("opacity")
+    expect(hostPill(ariadne)).toBe("far: Checkout")
+    const mark = ariadne?.querySelector('[role="group"]')
     expect(mark?.querySelector("svg.lucide-check")).not.toBeNull()
   })
 
-  it("shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps", async () => {
-    stubDaemon([ARIADNE, { ...SANDBOX, forge: aForge({ name: "sandbox" }) }])
+  it("shows each host state as a tinted pill with its own icon and word", async () => {
+    stubDaemon([
+      ARIADNE,
+      { ...SANDBOX, forge: aForge({ name: "sandbox" }) },
+      aRepository({ id: "01JREPO00000000000000LOC", path: "/home/me/dev/local" }),
+    ])
     hosts = [
       LOCAL,
       {
         ...BOX,
         sync: {
-          state: "in_sync",
-          error: null,
-          missing_repositories: [{ id: SANDBOX.id, forge: null }],
-          skipped_permissions: 0,
+          ...BOX.sync,
+          missing_repositories: [
+            { id: SANDBOX.id, forge: null },
+            { id: "01JREPO00000000000000LOC", forge: null },
+          ],
           last_in_sync_at: SYNCED_AT,
         },
       },
+      { ...BOX, name: "far", sync: { ...BOX.sync, last_in_sync_at: null } },
     ]
     renderScreen(<RepositoriesPage />)
 
-    const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(ariadne?.className).toContain("flex-wrap")
-    const held = ariadne?.querySelector('[role="img"]')
-    expect(held?.className).not.toContain("opacity")
-    expect(held?.querySelector("svg.lucide-check")).not.toBeNull()
-    const missing = sandbox?.querySelector('[role="img"]')
-    expect(missing?.className).toContain("opacity-60")
-    expect(missing?.querySelector("svg.lucide-x")).not.toBeNull()
-    expect(missing?.querySelector("svg.lucide-check, svg.lucide-minus")).toBeNull()
-    expect(missing?.getAttribute("title")).toBe("box: no checkout")
+    const lists = await screen.findAllByRole("list", { name: "Checkouts" })
+    const pills = lists.map((list) => within(list).getAllByRole("group"))
+    expect(pills.map((each) => each.map((pill) => pill.textContent))).toEqual([
+      ["Checkout", "Not known yet"],
+      ["No checkout", "Not known yet"],
+      ["No forge to match by", "Not known yet"],
+    ])
+    const states = [...pills.map(([box]) => box), pills[0]?.[1]] as HTMLElement[]
+    const shapes = states.map((pill) => pill.querySelector("svg")?.getAttribute("class"))
+    expect(new Set(shapes).size).toBe(4)
+    expect(states.map((pill) => /\bbg-\S+/.test(pill.className))).toEqual([true, true, true, true])
   })
 
   it("has no Hosts column when only local is listed", async () => {

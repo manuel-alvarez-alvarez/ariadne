@@ -1083,9 +1083,11 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways, expanded gateway models, Repositories, Learned
-permissions, agent models and both sessions tables use horizontal scrolling
-with `pinnedEnd`.
+Hosts, AI Gateways, expanded gateway models, Learned permissions, agent
+models and both sessions tables use horizontal scrolling with `pinnedEnd`.
+The two Forge tables and Repositories use `fold`. Draw a fact of a row there
+with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its
+value for a screen reader and in its hint.
 A gateway expands through **Show models** in its menu. An interactive detail
 row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes

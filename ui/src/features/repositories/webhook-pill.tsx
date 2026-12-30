@@ -13,11 +13,11 @@
  * the rights, and how to stop the retries.
  */
 
+import { CheckIcon, CircleHelpIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+
 import type { ForgeDto, ForgeTunnelDto } from "@/api"
-import { Badge } from "@/components/ui/badge"
+import { FactPill } from "@/components/fact-pill"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { cn } from "@/lib/format"
 
 /** How the requests of an enabled integration arrive, and whether that works. */
 function delivery(forge: ForgeDto, tunnel: ForgeTunnelDto | undefined) {
@@ -63,41 +63,22 @@ export function WebhookPill({
   const waiting = forge.webhook_enabled && forge.webhook.rights_refused !== true && !tunnel
   if (waiting && failed)
     return (
-      <span className="text-muted-foreground" title="The tunnel could not be read">
-        unknown
-      </span>
+      <FactPill
+        fact="Webhook"
+        mark={{ label: "Unknown", icon: CircleHelpIcon, tone: "bg-muted text-foreground/75" }}
+        explanation={<span>The tunnel could not be read</span>}
+      />
     )
   if (waiting) return <Skeleton aria-label="Loading webhook mode" className="h-5 w-16" />
   const { mode, working, refused } = delivery(forge, tunnel)
-  const calm = working && refused
+  const health = !working ? "failing" : refused ? "refused" : "working"
+  const { detail, ...look } = HEALTH[health]
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge
-            role="img"
-            aria-label={`${mode}: ${calm ? "no webhook rights" : working ? "working" : "not working"}`}
-            className={cn(
-              "gap-1.5",
-              calm
-                ? "bg-status-warn-soft text-status-warn-fg"
-                : working
-                  ? "bg-status-done-soft text-status-done-fg"
-                  : "bg-status-danger-soft text-status-danger-fg",
-            )}
-          />
-        }
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-1.5 rounded-full",
-            calm ? "bg-status-warn" : working ? "bg-status-done" : "bg-status-danger",
-          )}
-        />
-        {mode}
-      </TooltipTrigger>
-      <TooltipContent>
+    <FactPill
+      fact="Webhook"
+      mark={{ label: mode, ...look }}
+      detail={detail}
+      explanation={
         <Explanation
           forge={forge}
           tunnel={tunnel}
@@ -105,9 +86,28 @@ export function WebhookPill({
           working={working}
           refused={refused}
         />
-      </TooltipContent>
-    </Tooltip>
+      }
+    />
   )
+}
+
+/** Whether the delivery works: the pill's icon and tint, and the words of its name. */
+const HEALTH = {
+  working: {
+    detail: "working",
+    icon: CheckIcon,
+    tone: "bg-status-done-soft text-status-done-fg",
+  },
+  refused: {
+    detail: "no webhook rights",
+    icon: TriangleAlertIcon,
+    tone: "bg-status-warn-soft text-status-warn-fg",
+  },
+  failing: {
+    detail: "not working",
+    icon: XIcon,
+    tone: "bg-status-danger-soft text-status-danger-fg",
+  },
 }
 
 /** The minutes between timer fetches of a repository: its own, else 5. */
