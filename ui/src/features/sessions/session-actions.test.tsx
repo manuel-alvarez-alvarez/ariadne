@@ -138,13 +138,12 @@ it("draws Switch and Kill session as icon-only buttons, and Kill session still a
 it("copies the session id from one button of the panel heading, with no menu", async () => {
   stubDaemon(() => jsonResponse(SESSION))
   const user = userEvent.setup({ delay: null })
-  const writeText = vi.spyOn(navigator.clipboard, "writeText")
   renderScreen(<SessionPanelHeader host="local" session={SESSION} />)
 
   expect(screen.queryByRole("button", { name: "Actions" })).toBeNull()
   await user.click(screen.getByRole("button", { name: "Copy session id" }))
 
-  expect(writeText.mock.calls).toEqual([[SESSION.id]])
+  expect(await navigator.clipboard.readText()).toBe(SESSION.id)
 })
 
 it.each(["running", "exited"] as const)(
@@ -152,7 +151,6 @@ it.each(["running", "exited"] as const)(
   async (status) => {
     stubDaemon(() => jsonResponse(SESSION))
     const user = userEvent.setup({ delay: null })
-    const writeText = vi.spyOn(navigator.clipboard, "writeText")
     renderScreen(<SessionActions host="box" session={aSession({ id: SESSION.id, status })} />)
 
     const open = screen.getByRole("button", { name: "Open console" })
@@ -161,6 +159,6 @@ it.each(["running", "exited"] as const)(
     await user.click(open)
 
     // A browser tab has no terminal: it copies the command the desktop app runs.
-    expect(writeText.mock.calls).toEqual([[`ariadne attach ${SESSION.id} --host box`]])
+    expect(await navigator.clipboard.readText()).toBe(`ariadne attach ${SESSION.id} --host box`)
   },
 )
