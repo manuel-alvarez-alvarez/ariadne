@@ -153,6 +153,15 @@ it("draws each work pill in the colour of the host of its session", async () => 
     expect(review.classList).toContain("bg-host-pink-soft")
     expect(review.classList).toContain("text-host-pink-fg")
   })
+  // The icon takes the colour of the word: the plain host colour is under 3:1 on the pill.
+  for (const [link, plain] of [
+    [babysit, "text-host-teal"],
+    [review, "text-host-pink"],
+  ] as const) {
+    const icon = link.querySelector('[data-slot="host-icon"]')
+    expect(icon?.classList).toContain("text-current")
+    expect(icon?.classList).not.toContain(plain)
+  }
 })
 
 it("keeps the babysit before the review when the newest host only babysits", async () => {
