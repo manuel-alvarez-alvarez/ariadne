@@ -35,7 +35,7 @@ interface TreeTask {
 /** The order of the rows under one original task. */
 const OPERATIONS: readonly PrOperation[] = ["review", "babysit"]
 
-export interface Placed<T> {
+interface Placed<T> {
   row: T
   /** The task it stands under, where a line joins the two. */
   parent?: T
