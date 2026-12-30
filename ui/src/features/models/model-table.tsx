@@ -34,7 +34,7 @@ import { type ReactNode, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank, useHosts } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
-import { HostLabel } from "@/components/host-label"
+import { HostLabel, HostName } from "@/components/host-label"
 import { HostSelect } from "@/components/host-select"
 import { PageHeaderFilters } from "@/components/page-header-filters"
 import { RowMenu, RowMenuItem, RowMenuSubmenu } from "@/components/row-menu"
@@ -359,7 +359,7 @@ export function ModelTable({
                 <span className="space-y-1">
                   {errors.map(({ host, error }) => (
                     <span key={host} className="block text-destructive">
-                      Could not load the models on <HostLabel host={host} />: {describeError(error)}
+                      Could not load the models on <HostName host={host} />: {describeError(error)}
                     </span>
                   ))}
                 </span>
@@ -549,7 +549,7 @@ function FilterSelect({
 /** What a host's copy of a model says that `local`'s does not. */
 function differenceLabel(difference: { rank: boolean; enabled: boolean }): string {
   const fields = [difference.rank ? "rank" : null, difference.enabled ? "available" : null]
-  return `${fields.filter(Boolean).join(" and ")} differs from local`
+  return `${fields.filter(Boolean).join(" and ")} differs from the settings daemon`
 }
 
 function ModelRow({

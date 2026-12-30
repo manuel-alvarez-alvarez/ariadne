@@ -114,6 +114,7 @@ impl Forward {
 fn same_forward(listed: &HostDto, host: &HostDto) -> bool {
     HostDto {
         color: None,
+        icon: None,
         sync: host.sync.clone(),
         ..listed.clone()
     } == *host

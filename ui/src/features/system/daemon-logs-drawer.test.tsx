@@ -252,7 +252,7 @@ it("keeps the host it opened on when that host goes down, and says why", async (
 
   const hueOfName = () =>
     within(screen.getByText(byContent("Host box is not reachable: ssh closed")))
-      .getByText("box")
+      .getByTitle("box")
       .getAttribute("data-host-color")
   hosts[1] = BOX_DOWN
   act(() => {

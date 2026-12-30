@@ -1,6 +1,5 @@
 /**
- * One colour of `HOST_COLORS` as a dot: the swatch of a colour picker, and
- * what `HostDot` draws once it knows a host's colour.
+ * One colour of `HOST_COLORS` as a swatch in the colour picker.
  */
 
 import { cn } from "@/lib/format"

@@ -29,7 +29,7 @@ import {
   submitOnChord,
 } from "@/components/form-dialog"
 import { ValueSelect } from "@/components/form-select"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { HostSelect } from "@/components/host-select"
 import { MarkdownField } from "@/components/markdown-field"
 import { Button } from "@/components/ui/button"
@@ -183,7 +183,19 @@ export function NewDialog({
   }, [kind])
 
   const written = description.trim() !== ""
-  const reason = [...(written ? [] : ["Write a description."]), ...form.problems].join(" ")
+  const unavailableHost = form.hostDown === null ? null : form.host
+  const reason =
+    !written || unavailableHost !== null || form.problems.length > 0 ? (
+      <>
+        {written ? null : "Write a description. "}
+        {unavailableHost !== null ? (
+          <>
+            <HostName host={unavailableHost} /> cannot be reached: {form.hostDown}.{" "}
+          </>
+        ) : null}
+        {form.problems.join(" ")}
+      </>
+    ) : null
 
   async function create() {
     // The chord submits past a disabled button.
@@ -214,14 +226,7 @@ export function NewDialog({
       },
     })
     toast.success("Goal created", {
-      description:
-        goal.host === LOCAL_HOST ? (
-          goal.title
-        ) : (
-          <>
-            {goal.title} on <HostLabel host={goal.host} />
-          </>
-        ),
+      description: goal.host === LOCAL_HOST ? goal.title : `${goal.title} on ${goal.host}`,
       // The board lists the picked hosts only: say how to see the new goal.
       ...(pickedHosts.includes(goal.host)
         ? {}
@@ -271,7 +276,7 @@ export function NewDialog({
         submitLabel={`Create ${word}`}
         pending={pending}
         submitDisabled={!form.ready}
-        disabledReason={reason || null}
+        disabledReason={reason}
         onKeyDown={submitOnChord}
       >
         <Tabs value={kind} onValueChange={(next) => pickKind(next as NewKind)} ref={switchRef}>
@@ -313,7 +318,7 @@ export function NewDialog({
               key={one.what}
               title={
                 <>
-                  Could not load {one.what} on <HostLabel host={one.host} />
+                  Could not load {one.what} on <HostName host={one.host} />
                 </>
               }
               error={one.error}
@@ -461,7 +466,7 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
 
       {missing.length > 0 && owner !== null ? (
         <FieldError>
-          <HostLabel host={owner} /> has no checkout of{" "}
+          <HostName host={owner} /> has no checkout of{" "}
           {missing
             .map(({ pick, row }) =>
               row?.forge ? `${row.forge.owner}/${row.forge.name}` : (row?.path ?? pick.id),

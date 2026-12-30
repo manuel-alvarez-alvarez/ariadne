@@ -238,7 +238,7 @@ it("shows the new host from the event stream after a move", async () => {
   await pick(dialog, /box/)
   await confirm(dialog)
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  expect(screen.queryByText("box")).toBeNull()
+  expect(screen.queryByRole("img", { name: "box" })).toBeNull()
 
   task = { ...PENDING, host: "box" }
   act(() =>
@@ -247,7 +247,7 @@ it("shows the new host from the event stream after a move", async () => {
       data: { task, transition: null },
     }),
   )
-  expect(await screen.findByText("box")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "box" })).toBeTruthy()
 })
 
 /** The hosts of the daemon on `box`: itself, one it names `gpu`, and one that is down. */

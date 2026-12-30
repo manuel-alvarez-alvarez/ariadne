@@ -48,6 +48,24 @@ function regions(): HTMLElement[] {
   ]
 }
 
+it("keeps the host icon inside the session details row", async () => {
+  stubDaemon()
+  const snapshot = aSnapshot([aTurn()])
+  snapshot.session.host = "build-1"
+  mountConsole(snapshot)
+  const details = screen.getByRole("region", { name: "Session details" })
+  const fact = within(details).getByRole("listitem", { name: "Host: build-1" })
+  const icon = within(fact).getByRole("img", { name: "build-1" })
+  await frames(2)
+
+  expect(fact.textContent).not.toContain("build-1")
+  const bounds = icon.getBoundingClientRect()
+  const row = fact.getBoundingClientRect()
+  expect(bounds.width).toBeGreaterThan(0)
+  expect(bounds.top).toBeGreaterThanOrEqual(row.top)
+  expect(bounds.bottom).toBeLessThanOrEqual(row.bottom)
+})
+
 it("draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width", async () => {
   stubDaemon()
   mountConsole(fullSession(40).snapshot)

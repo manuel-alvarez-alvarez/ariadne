@@ -502,7 +502,13 @@ impl HarnessBuilder {
             let fixture: ariadne_client::endpoint::FileConfig = toml::from_str(&raw).unwrap();
             for (name, host) in fixture.hosts.0 {
                 store
-                    .save_host(&name, Some(&host.endpoint), host.remote.as_deref(), None)
+                    .save_host(
+                        &name,
+                        Some(&host.endpoint),
+                        host.remote.as_deref(),
+                        None,
+                        None,
+                    )
                     .await
                     .unwrap();
             }

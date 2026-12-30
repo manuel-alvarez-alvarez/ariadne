@@ -3,6 +3,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
+import { HostLabel } from "@/components/host-label"
 import { HostSelect } from "@/components/host-select"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
@@ -161,14 +162,21 @@ function ReleaseUpdateControls() {
               install.mutate({ target, tag: result.available, key: targetKey })
             }}
           >
-            Install {result.available} on {target.endpoint ? result.target : "this machine"}
+            Install {result.available} on{" "}
+            {host ? (
+              <HostLabel host={host.name} className="text-current" />
+            ) : target.endpoint ? (
+              result.target
+            ) : (
+              "this machine"
+            )}
           </Button>
         )}
       </div>
       <div role="status" aria-live="polite">
         {result && (
           <p>
-            {result.target} · Current {result.current}
+            {host ? <HostLabel host={host.name} /> : result.target} · Current {result.current}
             {result.available && ` · Latest stable ${result.available}`}
             {result.repository && ` · ${result.repository}`}
           </p>

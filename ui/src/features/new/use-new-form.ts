@@ -166,7 +166,6 @@ export function useNewForm({
         })
 
   const problems: string[] = []
-  if (hostDown !== null) problems.push(`${host} cannot be reached: ${hostDown}.`)
   if (resolved && repositoryIds.length === 0 && missing.length === 0)
     problems.push(goal ? "Pick at least one repository." : "Pick a repository.")
   if (
@@ -205,6 +204,7 @@ export function useNewForm({
     /** Every value is known and none stops the create. */
     ready:
       host !== null &&
+      hostDown === null &&
       resolved !== null &&
       missing.length === 0 &&
       workflow !== null &&

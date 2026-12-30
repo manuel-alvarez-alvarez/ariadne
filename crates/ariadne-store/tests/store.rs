@@ -7846,11 +7846,12 @@ async fn host_rows_survive_reopening_and_keep_local_color() {
             Some("ssh://box"),
             Some("/tmp/worker.sock"),
             Some("teal"),
+            Some("server"),
         )
         .await
         .unwrap();
     store
-        .save_host("local", None, None, Some("pink"))
+        .save_host("local", None, None, Some("pink"), Some("laptop"))
         .await
         .unwrap();
     drop(store);
@@ -7861,6 +7862,8 @@ async fn host_rows_survive_reopening_and_keep_local_color() {
     assert_eq!(rows[0].remote.as_deref(), Some("/tmp/worker.sock"));
     assert_eq!(rows[0].color.as_deref(), Some("teal"));
     assert_eq!(rows[1].color.as_deref(), Some("pink"));
+    assert_eq!(rows[0].icon.as_deref(), Some("server"));
+    assert_eq!(rows[1].icon.as_deref(), Some("laptop"));
     reopened.delete_host("box").await.unwrap();
     assert_eq!(reopened.list_hosts().await.unwrap().len(), 1);
 }

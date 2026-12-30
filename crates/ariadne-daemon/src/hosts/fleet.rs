@@ -316,6 +316,7 @@ async fn read(
                 kind: host.kind,
                 status: host.status,
                 color: host.color,
+                icon: host.icon,
                 held: host.held,
                 pressure: host.pressure.map(|pressure| pressure.level),
                 sync_state: host.sync.state,
@@ -392,6 +393,7 @@ mod tests {
         HostDto {
             name: "far".into(),
             color: None,
+            icon: None,
             kind: HostKind::Direct,
             endpoint: None,
             status: HostStatus::Ready,

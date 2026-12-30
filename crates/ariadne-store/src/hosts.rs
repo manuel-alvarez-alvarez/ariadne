@@ -7,12 +7,13 @@ pub struct StoredHost {
     pub endpoint: Option<String>,
     pub remote: Option<String>,
     pub color: Option<String>,
+    pub icon: Option<String>,
 }
 
 impl Store {
     pub async fn list_hosts(&self) -> Result<Vec<StoredHost>> {
         Ok(
-            sqlx::query_as("SELECT name, endpoint, remote, color FROM hosts ORDER BY rowid")
+            sqlx::query_as("SELECT name, endpoint, remote, color, icon FROM hosts ORDER BY rowid")
                 .fetch_all(self.r())
                 .await?,
         )
@@ -24,9 +25,10 @@ impl Store {
         endpoint: Option<&str>,
         remote: Option<&str>,
         color: Option<&str>,
+        icon: Option<&str>,
     ) -> Result<()> {
-        sqlx::query("INSERT INTO hosts(name, endpoint, remote, color) VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET endpoint=excluded.endpoint, remote=excluded.remote, color=excluded.color")
-            .bind(name).bind(endpoint).bind(remote).bind(color).execute(self.w()).await?;
+        sqlx::query("INSERT INTO hosts(name, endpoint, remote, color, icon) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET endpoint=excluded.endpoint, remote=excluded.remote, color=excluded.color, icon=excluded.icon")
+            .bind(name).bind(endpoint).bind(remote).bind(color).bind(icon).execute(self.w()).await?;
         Ok(())
     }
 

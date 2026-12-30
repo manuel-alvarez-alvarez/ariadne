@@ -42,6 +42,7 @@ pub enum HostColor {
 pub struct HostDto {
     pub name: String,
     pub color: Option<HostColor>,
+    pub icon: Option<String>,
     pub kind: HostKind,
     /// The address a client on this machine uses. For an `ssh` host it is
     /// null until a forward is up.

@@ -501,7 +501,7 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
   )
 }
 
-/** A session at work, a link to its panel: its icon, its word and the dot of its host. */
+/** A session at work, a link to its panel: its icon, its word and its host's icon. */
 function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
   const { word, icon: Icon } = WORK[work.kind]
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
@@ -514,13 +514,13 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
             aria-label={name}
             data-work={work.kind}
             // The target is taller than the line and leaves the line its height.
-            className="-my-0.5 inline-flex h-6 items-center gap-1 rounded-sm text-xs whitespace-nowrap text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="-my-0.5 inline-flex h-6 items-center gap-1 rounded-sm text-xs whitespace-nowrap text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-[60rem]/table:gap-0.5"
           />
         }
       >
         <Icon aria-hidden="true" className="size-4 shrink-0" />
         {word}
-        {showHost ? <HostDot host={work.host} className="size-2" /> : null}
+        {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

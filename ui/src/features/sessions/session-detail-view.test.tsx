@@ -117,7 +117,9 @@ it("names the host of the panel in the open facts, whatever the snapshot says", 
   )
 
   const label = await screen.findByText("Host")
-  expect(label.nextElementSibling?.textContent).toBe("box")
+  expect(label.nextElementSibling?.querySelector("[aria-label]")?.getAttribute("aria-label")).toBe(
+    "box",
+  )
 })
 
 it("shows no live fact of the session the panel left", () => {

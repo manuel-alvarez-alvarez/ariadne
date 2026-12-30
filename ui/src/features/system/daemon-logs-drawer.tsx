@@ -21,7 +21,7 @@
 import { PlugZapIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { type Host, hostBaseUrl, LOCAL_HOST, type LogLineDto, useHosts } from "@/api"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { HostSelect } from "@/components/host-select"
 import { OverlayHeader } from "@/components/ui/overlay-header"
 import {
@@ -214,7 +214,7 @@ export function DaemonLogsDrawer({
               role="status"
               className="shrink-0 border-b bg-status-danger-soft px-4 py-1.5 text-xs text-status-danger-fg"
             >
-              Host <HostLabel host={host} /> is not reachable{unreachable ? `: ${unreachable}` : ""}
+              Host <HostName host={host} /> is not reachable{unreachable ? `: ${unreachable}` : ""}
             </div>
           ) : null}
 

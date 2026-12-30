@@ -224,7 +224,10 @@ async fn a_sample_publishes_the_local_host_with_its_color() {
     let h = harness().timeouts(timeouts()).host_load(CALM).await;
     let _: Value = h
         .json(
-            patch_json("/v1/hosts/local", json!({"color": "orange"})),
+            patch_json(
+                "/v1/hosts/local",
+                json!({"color": "orange", "icon": "laptop-minimal"}),
+            ),
             StatusCode::OK,
         )
         .await;
@@ -240,6 +243,7 @@ async fn a_sample_publishes_the_local_host_with_its_color() {
         unreachable!()
     };
     assert_eq!(published.color, Some(HostColor::Orange));
+    assert_eq!(published.icon.as_deref(), Some("laptop-minimal"));
 }
 
 /// A daemon that samples nothing yet has no stats in its health, and

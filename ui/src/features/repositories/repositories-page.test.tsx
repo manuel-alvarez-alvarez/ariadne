@@ -491,8 +491,10 @@ describe("hosts", () => {
     expect(lists).toHaveLength(2)
     for (const list of lists) {
       const mark = within(list).getByRole("img", { name: "box: Not known yet" })
-      expect(mark.getAttribute("title")).toBe("Not known yet")
-      expect(within(mark).getByText("box").getAttribute("title")).toBe("Not known yet")
+      expect(mark.getAttribute("title")).toBe("box: Not known yet")
+      expect(within(mark).getByRole("img", { name: "box" }).getAttribute("title")).toBe(
+        "box: Not known yet",
+      )
       expect(mark.querySelector("svg.lucide-minus")).not.toBeNull()
       expect(mark.querySelector("svg.lucide-check, svg.lucide-x")).toBeNull()
       expect(mark.className).not.toContain("opacity")

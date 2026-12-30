@@ -8,7 +8,7 @@
  */
 
 import type { Host, HostView } from "@/api"
-import { HostLabel } from "@/components/host-label"
+import { HostLabel, HostName } from "@/components/host-label"
 
 export function HostCoverage({
   absent,
@@ -31,7 +31,7 @@ export function HostCoverage({
           Not shown:
           {absent.map((host) => (
             <span key={host.name} className="inline-flex items-center gap-1">
-              <HostLabel host={host.name} />({host.unreachable ?? "not reachable"})
+              <HostName host={host.name} />({host.unreachable ?? "not reachable"})
             </span>
           ))}
         </p>

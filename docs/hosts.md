@@ -7,6 +7,12 @@ repositories, its own agents and its own models.
 Add and set up a host first. See [Using the CLI](cli.md) for `ariadne host`.
 The rules are in [the host specification](../specs/037-hosts.md).
 
+Choose an icon when you connect an existing daemon or edit a host on the
+desktop Hosts screen. Search the Lucide catalog by name. Select **Use default
+icon** to clear your choice. The desktop uses a laptop for `local` and a server
+for other hosts when the icon is unset or unavailable. The Hosts table, host
+pickers, host selects and error messages show the name beside the icon.
+
 When a host cannot be reached, the desktop marks its cached task progress as
 potentially stale. A worker task panel shows the saved source title and workflow.
 For a standalone task created without a title, a title set by its agent

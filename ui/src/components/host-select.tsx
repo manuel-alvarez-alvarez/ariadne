@@ -1,10 +1,10 @@
 /**
  * The one select over hosts, for a dialog, a drawer or a filter. Its list
  * draws each host as `HostOption` and is as wide as those rows need, however
- * narrow the trigger is. The trigger is one line: the colour dot and the name.
+ * narrow the trigger is. The trigger is one line: the icon and the name.
  */
 
-import { HostDot } from "@/components/host-dot"
+import { HostName } from "@/components/host-label"
 import { HostOption, type HostOptionRow } from "@/components/host-option"
 import {
   Select,
@@ -63,12 +63,7 @@ export function HostSelect<H extends HostOptionRow>({
         })),
         ...hosts.map(({ name }) => ({
           value: name,
-          label: (
-            <span className="flex min-w-0 items-center gap-1.5">
-              <HostDot host={name} />
-              <span className="truncate">{name}</span>
-            </span>
-          ),
+          label: <HostName host={name} />,
         })),
       ]}
     >

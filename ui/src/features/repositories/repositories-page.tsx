@@ -271,7 +271,7 @@ function HostCheckout({ host, repository }: { host: HostView; repository: Reposi
       : repository.forge
         ? "no checkout"
         : "no forge to match by"
-  const title = known ? `${host.name}: ${reason}` : reason
+  const title = `${host.name}: ${reason}`
   const Icon = !known ? MinusIcon : missing ? XIcon : CheckIcon
   return (
     <li>

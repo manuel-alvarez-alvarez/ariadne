@@ -136,7 +136,8 @@ it("discards a stopped setup after a confirmation that says the remote files sta
   await user.click(
     (await openRowMenu("builder setup")).getByRole("menuitem", { name: "Discard setup" }),
   )
-  const dialog = await screen.findByRole("dialog", { name: "Discard the setup of builder?" })
+  const dialog = await screen.findByRole("dialog", { name: /^Discard the setup of builder\s*\?$/ })
+  expect(within(dialog).getByRole("img", { name: "builder" }).textContent).toBe("")
   expect(within(dialog).getByText(/Files on the remote machine stay/)).toBeTruthy()
   await user.click(within(dialog).getByRole("button", { name: "Discard setup" }))
 
@@ -159,6 +160,7 @@ it("updates a machine with no name or SSH input, the programs of this machine an
   await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Update" }))
 
   const dialog = await screen.findByRole("dialog", { name: "Update box" })
+  expect(within(dialog).getByRole("img", { name: "box" }).textContent).toBe("")
   expect(within(dialog).queryByLabelText(/name|ssh/i)).toBeNull()
   expect(
     (

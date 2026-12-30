@@ -34,7 +34,7 @@ import { Link } from "react-router-dom"
 
 import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { PageHeaderLead } from "@/components/page-header"
 import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
 import { SectionTitle } from "@/components/section-title"
@@ -340,7 +340,7 @@ export function GoalBoard({
           key={host}
           what={
             <>
-              tasks on <HostLabel host={host} />
+              tasks on <HostName host={host} />
             </>
           }
           cached={cached}

@@ -84,11 +84,10 @@ it("merges the sessions of every host, each row naming its host, and opens one o
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   const title = await screen.findByRole("row", { name: "Task on box" })
-  expect(within(title).getByTitle("Host").textContent).toBe("box")
+  expect(within(title).getByRole("img", { name: "box" })).toBeTruthy()
   expect(
-    screen
-      .getAllByTitle("Host")
-      .map((badge) => badge.textContent)
+    [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')]
+      .map((badge) => badge.getAttribute("aria-label"))
       .sort(),
   ).toEqual(["box", "local"])
 })
@@ -106,7 +105,7 @@ it("applies the picked host to the list and names no host", async () => {
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   await screen.findByRole("row", { name: "Task on box" })
-  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(document.querySelectorAll('[data-slot="host-icon"][aria-label]')).toHaveLength(0)
   expect(screen.getByText("1 of 1 sessions")).toBeTruthy()
 })
 
@@ -187,9 +186,11 @@ it("shows a session of an unknown host only under All, with the label unknown ho
     renderScreen(<SessionsPage />, { route: "/sessions" })
     expect(await screen.findByText(count)).toBeTruthy()
     if (pick === "") {
-      expect(screen.getAllByTitle("Host").map((badge) => badge.textContent)).toContain(
-        "unknown host",
-      )
+      expect(
+        [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')].map((badge) =>
+          badge.getAttribute("aria-label"),
+        ),
+      ).toContain("unknown host")
     }
     cleanup()
     forgetHosts()
@@ -217,7 +218,11 @@ it("labels a session of an unknown host even with only local configured", async 
 
   expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
   // Only the stray names its host: the session of local names none.
-  expect(screen.getAllByTitle("Host").map((badge) => badge.textContent)).toEqual(["unknown host"])
+  expect(
+    [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')].map((badge) =>
+      badge.getAttribute("aria-label"),
+    ),
+  ).toEqual(["unknown host"])
 })
 
 it("names the host a far session runs on, and opens it on the goal's daemon", async () => {
@@ -233,9 +238,11 @@ it("names the host a far session runs on, and opens it on the goal's daemon", as
   })
   const { location } = renderScreen(<SessionsPage />, { route: "/sessions" })
 
-  const badge = await screen.findByTitle("Host")
-  expect(badge.textContent).toBe("box")
-  await user.click(badge.closest("tr") as HTMLElement)
+  const row = await screen.findByTitle(FAR.id)
+  const sessionRow = row.closest("tr")
+  if (!sessionRow) throw new Error("Missing session row")
+  expect(within(sessionRow).getByRole("img", { name: "box" })).toBeTruthy()
+  await user.click(sessionRow)
   const opened = () => new URLSearchParams(location.url.split("?")[1])
   await waitFor(() => expect(opened().get("session")).toBe(FAR.id))
   expect(opened().has("host")).toBe(false)
@@ -254,7 +261,7 @@ it("names each row's host under a saved pick the daemon no longer lists", async 
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   const title = await screen.findByRole("row", { name: "Task on box" })
-  expect(within(title).getByTitle("Host").textContent).toBe("box")
+  expect(within(title).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
 const BOTH = {
@@ -271,14 +278,13 @@ it("says which listed host is not shown and why, with host badges on the rows", 
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   const line = (await screen.findByText(/^Not shown:/)) as HTMLElement
-  expect(within(line).getByTitle("Host").textContent).toBe("box")
+  expect(within(line).getByTitle("box").querySelector("svg")).toBeTruthy()
   expect(line.textContent).toBe("Not shown:box(connection refused)")
   await waitFor(() =>
     expect(
-      screen
-        .getAllByTitle("Host")
+      [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')]
         .filter((badge) => !badge.closest("p"))
-        .map((badge) => badge.textContent),
+        .map((badge) => badge.getAttribute("aria-label")),
     ).toEqual(["local"]),
   )
 })
@@ -288,7 +294,7 @@ it("names the host that still loads while another has answered", async () => {
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   const loading = (await screen.findByText(/^Still loading:/)) as HTMLElement
-  expect(within(loading).getByTitle("Host").textContent).toBe("box")
+  expect(within(loading).getByRole("img", { name: "box" })).toBeTruthy()
   expect(await screen.findByRole("row", { name: /local/ })).toBeTruthy()
 })
 
@@ -342,7 +348,11 @@ it("names the host of the session panel while a named host is listed", async () 
 
   await screen.findByRole("heading", { name: /./ })
   await waitFor(() =>
-    expect(screen.getAllByTitle("Host").map((label) => label.textContent)).toEqual(["box"]),
+    expect(
+      [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')].map((label) =>
+        label.getAttribute("aria-label"),
+      ),
+    ).toEqual(["box"]),
   )
 })
 

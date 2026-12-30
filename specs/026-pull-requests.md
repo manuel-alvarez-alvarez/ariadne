@@ -391,7 +391,7 @@ The Ariadne work cell shows one link while its session exists, and nothing witho
 - Task, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Task link.
 - Review, while `review_session_id` names a review session.
 - Babysit, while `babysit_session_id` names a keeper session.
-When rows name their host (015 rule 74), each session link has the dot of its host, and its hint and accessible name give the host. A place then has one link for each host with a session. The Ariadne line shows the worst result among the hosts, in this order: findings, in progress, unknown, approved, none. A host that holds another commit gives no result.
+When rows name their host (015 rule 74), each session link has its host's icon, and its hint and accessible name give the host. A place then has one link for each host with a session. The Ariadne line shows the worst result among the hosts, in this order: findings, in progress, unknown, approved, none. A host that holds another commit gives no result.
 Updated shows the update age, right-aligned.
 The actions are in the shared row menu (015 rule 138), named "Actions for #N" followed by the title. It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title over a line of facts, no pill, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
@@ -668,7 +668,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - A click on the space of a work cell or beside the Actions button opens the request's panel; a session link opens its session, and the Actions button opens only its menu:
   `pull-requests-page.test.tsx::opens the request's panel from a click on the space of a work cell, and its session from the link`,
   `::opens the request's panel from a click beside the Actions button, and only the menu from the button`.
-- In Chromium and WebKit, an author login with no break in it stays inside its cell, and the host dots inside theirs, at the narrowest Forge width and from the 60rem threshold up:
+- In Chromium and WebKit, an author login with no break in it stays inside its cell, and the host icons inside theirs, at the narrowest Forge width and from the 60rem threshold up:
   `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
   `::fits the wide request columns in 1024 pixels, with a long login and a long host name`,
@@ -681,7 +681,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull-requests-page.test.tsx::links in the first place only the session of the task that opened the request`.
 - The babysit comes before the review when another host holds each:
   `hosts.test.tsx::keeps the babysit before the review when the newest host only babysits`.
-- With many hosts, each session link has the dot of its host, and its hint and name give the host:
+- With many hosts, each session link has its host's icon, and its hint and name give the host:
   `forge-hosts.test.tsx::names the host of each session link by its dot, its hint and its name`.
 - With many hosts, the Ariadne line shows the worst result among them, and none of another commit:
   `forge-hosts.test.tsx::shows the worst Ariadne result among the hosts: %s`.

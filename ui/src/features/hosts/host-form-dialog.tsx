@@ -1,7 +1,7 @@
 /**
  * Edit dialog for a host. It keeps the name read-only and sends only the
  * fields that changed; an emptied remote is `null`. `local` can change its
- * colour alone. A new host comes from the "Add machine" dialog
+ * colour and icon. A new host comes from the "Add machine" dialog
  * (`add-machine-dialog.tsx`).
  *
  * A 400 or a 409 that names a field lands on it; any other refusal shows in
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input"
 import { describeError } from "@/lib/format"
 import type { HostColor } from "@/lib/host-colors"
 import { fieldOf, HostColorField } from "./host-fields"
+import { HostIconField } from "./host-icon-field"
 import { useUpdateHost } from "./queries"
 
 interface HostFormValues {
@@ -28,9 +29,10 @@ interface HostFormValues {
   remote: string
   /** "" is the default colour. */
   color: HostColor | ""
+  icon: string
 }
 
-const EMPTY_VALUES: HostFormValues = { name: "", endpoint: "", remote: "", color: "" }
+const EMPTY_VALUES: HostFormValues = { name: "", endpoint: "", remote: "", color: "", icon: "" }
 
 export function HostFormDialog({
   open,
@@ -62,6 +64,7 @@ export function HostFormDialog({
             endpoint: host.endpoint ?? "",
             remote: host.remote ?? "",
             color: host.color ?? "",
+            icon: host.icon ?? "",
           }
         : EMPTY_VALUES,
     )
@@ -76,6 +79,7 @@ export function HostFormDialog({
       if (!isLocal && endpoint !== (host.endpoint ?? "")) body.endpoint = endpoint
       if (!isLocal && remote !== (host.remote ?? "")) body.remote = remote || null
       if (values.color !== (host.color ?? "")) body.color = values.color || null
+      if (values.icon !== (host.icon ?? "")) body.icon = values.icon || null
       if (Object.keys(body).length === 0) {
         onOpenChange(false)
         return
@@ -97,7 +101,7 @@ export function HostFormDialog({
         title="Edit host"
         description={
           isLocal
-            ? "local is this daemon itself: only its colour can change."
+            ? "Change the colour and icon of this daemon."
             : "A daemon the app reads, reached at its endpoint."
         }
         onSubmit={handleSubmit(submit)}
@@ -182,6 +186,20 @@ export function HostFormDialog({
                   clearErrors()
                 }}
                 error={errors.color}
+              />
+            )}
+          />
+          <Controller
+            control={control}
+            name="icon"
+            render={({ field }) => (
+              <HostIconField
+                value={field.value}
+                onChange={(value) => {
+                  field.onChange(value)
+                  clearErrors()
+                }}
+                error={errors.icon}
               />
             )}
           />

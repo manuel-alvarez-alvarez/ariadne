@@ -1,6 +1,6 @@
 /**
  * A host as every dialog and popover offers it (spec 015, "Host load"): its
- * colour dot, its name, the pressure dot, the "Held" badge, the lines of its
+ * icon, its name, the pressure dot, the "Held" badge, the lines of its
  * load and the reason it cannot be reached. No line is cut: each one wraps to
  * the width of the list. `HostSelect` draws it, and so does the host column of
  * the model picker.
@@ -26,7 +26,7 @@ export function HostOption({
 }) {
   return (
     <span className="flex min-w-0 flex-1 items-start gap-2 whitespace-normal">
-      <HostDot host={name} className="mt-1" />
+      <HostDot host={name} className="mt-1" decorative />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span data-slot="option-label" className="min-w-0 wrap-anywhere">

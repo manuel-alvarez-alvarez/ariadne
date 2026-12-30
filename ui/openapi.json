@@ -9984,6 +9984,12 @@
           "endpoint": {
             "type": "string"
           },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -11646,6 +11652,12 @@
               "null"
             ]
           },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/HostKind"
           },
@@ -12241,6 +12253,12 @@
               "null"
             ],
             "description": "The metrics that hold the host, with their values, for example\n\"memory 92 %\". Null while the host is not held."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/HostKind"
@@ -13583,6 +13601,12 @@
           },
           "endpoint": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "remote": {
             "type": [

@@ -91,6 +91,9 @@ it("adds a host with name, address, colour and an Advanced remote socket, and sh
   await user.click(within(dialog).getByText("Advanced"))
   type("Remote socket", "/run/new.sock")
   await user.click(within(dialog).getByRole("radio", { name: "Pink" }))
+  fireEvent.click(within(dialog).getByRole("button", { name: "Icon Default" }))
+  type("Search icons", "cloud")
+  await user.click(await screen.findByRole("button", { name: "cloud" }))
   await user.click(within(dialog).getByRole("button", { name: "Add machine" }))
 
   await waitFor(() => expect(bodies(seen, "POST")).toHaveLength(1))
@@ -99,6 +102,7 @@ it("adds a host with name, address, colour and an Advanced remote socket, and sh
     endpoint: "ssh://me@new-box",
     remote: "/run/new.sock",
     color: "pink",
+    icon: "cloud",
   })
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   act(() => {
@@ -150,7 +154,7 @@ it("sends only the changed fields of a named host, an emptied remote as null and
   expect(bodies(seen, "PATCH")[1]).toEqual({ endpoint: "ssh://me@elsewhere", remote: null })
 })
 
-it("edits the colour of local alone", async () => {
+it("edits the colour and clears the icon of local", async () => {
   const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
@@ -159,7 +163,7 @@ it("edits the colour of local alone", async () => {
         "/v1/hosts/local": () => jsonResponse({ ...LOCAL, color: "blue" }),
       },
     },
-    [LOCAL, BOX],
+    [{ ...LOCAL, icon: "cloud" }, BOX],
   )
   mount()
   await user.click((await openRowMenu("local")).getByRole("menuitem", { name: "Edit" }))
@@ -168,8 +172,10 @@ it("edits the colour of local alone", async () => {
   expect(screen.queryByLabelText("Endpoint")).toBeNull()
   expect(screen.queryByLabelText("Remote")).toBeNull()
   await user.click(within(dialog).getByRole("radio", { name: "Blue" }))
+  fireEvent.click(within(dialog).getByRole("button", { name: "Icon cloud" }))
+  await user.click(screen.getByRole("button", { name: "Use default icon" }))
   await user.click(within(dialog).getByRole("button", { name: "Save changes" }))
-  await waitFor(() => expect(bodies(seen, "PATCH")).toEqual([{ color: "blue" }]))
+  await waitFor(() => expect(bodies(seen, "PATCH")).toEqual([{ color: "blue", icon: null }]))
   expect(seen.find((one) => one.method === "PATCH")?.url.pathname).toBe("/v1/hosts/local")
 })
 
@@ -198,6 +204,16 @@ it("shows a refusal at the field it names, and any other in the dialog", async (
     expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true"),
   )
   expect(within(dialog).getByText(/host name exists/)).toBeTruthy()
+
+  type("Name", "icon!")
+  answer = errorResponse(
+    400,
+    "bad_request",
+    "hosts.icon!: a host name has only letters, digits, - and _",
+  )
+  await user.click(within(dialog).getByRole("button", { name: "Add machine" }))
+  expect(await within(dialog).findByText(/a host name has only letters/)).toBeTruthy()
+  expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true")
 
   answer = errorResponse(409, "conflict", "the hosts file changed")
   await user.click(within(dialog).getByRole("button", { name: "Add machine" }))
@@ -247,6 +263,8 @@ it("removes a named host after a confirmation that says the far daemon keeps run
 
   await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Remove" }))
   const dialog = await screen.findByRole("dialog")
+  const title = within(dialog).getByRole("heading", { name: /^Remove box\s*\?$/ })
+  expect(within(title).getByRole("img", { name: "box" }).textContent).toBe("")
   expect(within(dialog).getByText(/daemon on it keeps running/)).toBeTruthy()
   expect(seen.some((one) => one.method === "DELETE")).toBe(false)
   await user.click(within(dialog).getByRole("button", { name: "Remove host" }))
@@ -299,5 +317,6 @@ it("sends color null when a new host keeps the Default colour", async () => {
     name: "new-box",
     endpoint: "ssh://me@new-box",
     color: null,
+    icon: null,
   })
 })

@@ -511,7 +511,7 @@ function TriggerLabel({
   const where =
     host === null ? null : (
       <>
-        <HostDot host={host} />
+        <HostDot host={host} decorative />
         <span className="shrink-0">{host}</span>
       </>
     )

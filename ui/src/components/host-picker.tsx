@@ -32,7 +32,7 @@ import { toast } from "sonner"
 
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostDot } from "@/components/host-dot"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { HostLoadLines, HostLoadMarks } from "@/components/host-load"
 import {
   ago,
@@ -170,7 +170,7 @@ export function HostPicker() {
             />
           }
         >
-          {shown === ALL ? <ServerIcon /> : <HostDot host={shown} />}
+          {shown === ALL ? <ServerIcon /> : <HostDot host={shown} decorative />}
           <span className="max-w-32 truncate @max-[72rem]/header:sr-only">
             {shown === ALL ? "All hosts" : shown}
           </span>
@@ -181,7 +181,7 @@ export function HostPicker() {
           ) : null}
           <AttentionCount id={countId} hosts={shownHosts} />
         </DropdownMenuTrigger>
-        <TooltipContent>Host</TooltipContent>
+        <TooltipContent>{shown === ALL ? "All hosts" : shown}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         align="end"
@@ -324,10 +324,7 @@ function HostRow({
         <DropdownMenuRadioItem value={host.name} className="min-w-0 flex-1 items-start py-1.5">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <HostLabel
-                host={host.name}
-                className="h-auto max-w-full shrink wrap-anywhere whitespace-normal"
-              />
+              <HostName host={host.name} className="max-w-full" wrap />
               <HostLoadMarks load={host} />
             </span>
             <HostSyncState host={host} />

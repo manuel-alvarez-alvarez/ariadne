@@ -83,6 +83,7 @@ it("checks a named SSH host through the connected daemon, from a list with its l
   )
   await user.click(screen.getByRole("combobox", { name: "Update target" }))
   const lab = await screen.findByRole("option", { name: /lab/ })
+  expect(within(lab).getByTitle("lab").querySelector("svg")).toBeTruthy()
   expect(within(lab).getByText("Held")).toBeTruthy()
   expect(within(lab).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
   await user.click(lab)

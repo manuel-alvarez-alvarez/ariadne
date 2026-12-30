@@ -33,6 +33,7 @@ export default defineConfig({
       "@codemirror/state",
       "@codemirror/theme-one-dark",
       "@codemirror/view",
+      "lucide-react/dynamicIconImports",
     ],
   },
   test: {
