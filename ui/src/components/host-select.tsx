@@ -57,7 +57,10 @@ export function HostSelect<H extends HostOptionRow>({
         onChange(next)
       }}
       items={[
-        ...first,
+        ...first.map(({ value, label }) => ({
+          value,
+          label: <span className="truncate">{label}</span>,
+        })),
         ...hosts.map(({ name }) => ({
           value: name,
           label: (
@@ -85,7 +88,7 @@ export function HostSelect<H extends HostOptionRow>({
       >
         {first.map((one) => (
           <SelectItem key={one.value} value={one.value}>
-            {one.label}
+            <span className="min-w-0 wrap-anywhere whitespace-normal">{one.label}</span>
           </SelectItem>
         ))}
         {hosts.map((host) => (

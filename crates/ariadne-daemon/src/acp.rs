@@ -360,6 +360,9 @@ struct Inner {
     /// Wakes the scheduler after an event lands, the way the HTTP ingestion
     /// does — present once a scheduler is running.
     scheduler: OnceLock<mpsc::UnboundedSender<SchedEvent>>,
+    /// The seats of each request, task and goal, by its id: held by a switch
+    /// of one, and by a scheduler pass that can start an agent on one.
+    seats: crate::keyed_lock::KeyedLocks<String>,
     /// The live-only events — message and thought chunks, tool call
     /// progress — on their way to the trajectory and nowhere else: none
     /// of them is stored, and none reaches the domain bus. One channel per
@@ -1161,6 +1164,7 @@ impl AcpRuntime {
                 failure_diagnosis: None,
                 goal_attention: Arc::new(tokio::sync::Mutex::new(())),
                 goal_done_open: Mutex::new(HashMap::new()),
+                seats: Default::default(),
             }),
         }
     }
@@ -1416,6 +1420,37 @@ impl AcpRuntime {
     /// scheduler's own start.
     pub(crate) fn connect_scheduler(&self, tx: mpsc::UnboundedSender<SchedEvent>) {
         let _ = self.inner.scheduler.set(tx);
+    }
+
+    /// Hold the seats of the owner of `session` for a switch: its request,
+    /// its task, or its goal. Dropping the hold wakes the scheduler about it.
+    pub(crate) async fn hold_seats(
+        &self,
+        session: &ariadne_store::AgentSession,
+    ) -> Option<SeatHold> {
+        let (owner, wake) = if let Some(id) = &session.pull_request_id {
+            (id, SchedEvent::PullRequestChanged(id.clone()))
+        } else if let Some(id) = &session.task_id {
+            (id, SchedEvent::TaskChanged(id.clone()))
+        } else {
+            let id = session.goal_id.as_ref()?;
+            (id, SchedEvent::GoalChanged(id.clone()))
+        };
+        Some(SeatHold {
+            held: Some(self.inner.seats.lock(owner.clone()).await),
+            wake: self
+                .inner
+                .scheduler
+                .get()
+                .map(|scheduler| (scheduler.clone(), wake)),
+        })
+    }
+
+    /// Take the seats of `owner`, a request, a task or a goal, for a pass
+    /// that can start an agent on one. `None` while a switch holds them: the
+    /// seat it moves has no agent for a moment, and is not empty.
+    pub(crate) fn try_seats(&self, owner: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        self.inner.seats.try_lock(owner.to_string())
     }
 
     /// Whether this session's agent process is still owned and driven here.
@@ -6235,6 +6270,24 @@ async fn claim_message(rpc: &Rpc, prompt: &mut Prompt) -> bool {
         Err(error) => {
             tracing::warn!(session = %sink.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "claiming the delivery failed");
             false
+        }
+    }
+}
+
+/// The seats of one owner, held by a switch ([`AcpRuntime::hold_seats`]).
+/// Every pass that ran in the meantime left the seats alone, so letting go
+/// wakes one, also where the switch failed or its caller went away.
+pub(crate) struct SeatHold {
+    held: Option<tokio::sync::OwnedMutexGuard<()>>,
+    wake: Option<(mpsc::UnboundedSender<SchedEvent>, SchedEvent)>,
+}
+
+impl Drop for SeatHold {
+    fn drop(&mut self) {
+        // Let go first: the pass this wakes takes the seats itself.
+        self.held.take();
+        if let Some((scheduler, event)) = self.wake.take() {
+            let _ = scheduler.send(event);
         }
     }
 }

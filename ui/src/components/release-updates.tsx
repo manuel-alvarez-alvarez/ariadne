@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
 import { HostSelect } from "@/components/host-select"
-import { SectionTitle } from "@/components/section-title"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -117,10 +116,9 @@ function ReleaseUpdateControls() {
   const pending = installing || current.isFetching
 
   return (
-    <section aria-label="Release updates" className="space-y-2 rounded-md border p-3 text-sm">
-      <SectionTitle>Release updates</SectionTitle>
+    <section aria-label="Release updates" className="space-y-3 text-sm">
       <div className="flex items-center gap-2">
-        <label htmlFor={targetId} className="shrink-0">
+        <label htmlFor={targetId} className="shrink-0 whitespace-nowrap">
           Update target
         </label>
         <HostSelect
@@ -154,6 +152,8 @@ function ReleaseUpdateControls() {
         {result?.can_install && result.available && (
           <Button
             type="button"
+            // The name of the target can be longer than the row.
+            className="h-auto min-h-8 max-w-full whitespace-normal"
             disabled={pending || current.isError}
             onClick={() => {
               if (!result.available) return

@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import type { Host, TaskRowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { HeaderActions } from "@/components/header-actions"
+import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { describeError } from "@/lib/format"
 import { MoveTaskDialog } from "./move-task"
 import { useCancelTask, useRetryTask } from "./queries"
@@ -21,6 +21,7 @@ export function TaskMenu({
   variant = "ghost",
   className,
   waitForCancel = false,
+  leading = [],
 }: {
   /** The daemon the task was read from, which receives the actions. */
   host: Host
@@ -32,6 +33,8 @@ export function TaskMenu({
   className?: string
   /** Keep cancellation from hiding its own dialog in lists that filter cancelled tasks. */
   waitForCancel?: boolean
+  /** Actions of the surface itself, ahead of the task's own: the panel's icons. */
+  leading?: HeaderAction[]
 }) {
   const cancel = useCancelTask(host, task.id, !waitForCancel && !task.execution_context)
   const retry = useRetryTask(host, task.id)
@@ -87,6 +90,7 @@ export function TaskMenu({
         variant={variant}
         menu={{ tabIndex, className, mark: retry.isPending ? "Retrying task" : undefined }}
         actions={[
+          ...leading,
           ...(canEdit(task.status)
             ? [{ label: "Edit task", icon: <PencilIcon />, onSelect: () => setOpen("edit") }]
             : []),
