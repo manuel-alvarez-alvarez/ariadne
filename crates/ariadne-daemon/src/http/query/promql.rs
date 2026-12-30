@@ -404,6 +404,8 @@ pub(super) struct Rollup {
     pub(super) count: f64,
     pub(super) first: f64,
     pub(super) last: f64,
+    /// What a counter rose from `first` to `last`, over its resets.
+    pub(super) rise: Option<f64>,
 }
 
 /// One series' points over the loaded span: raw samples, oldest first, and
@@ -510,6 +512,20 @@ impl Window {
         all
     }
 
+    /// [`Self::expanded`], with the rise of a rolled hour on its last value.
+    fn steps(&self) -> Vec<(i64, f64, Option<f64>)> {
+        let raw = self.points.iter().map(|(t, v)| (*t, *v, None));
+        let mut all: Vec<_> = raw.collect();
+        for rollup in &self.rollups {
+            all.push((rollup.start, rollup.first, None));
+            if rollup.count > 1.0 {
+                all.push((rollup.start + HOUR_MS - 1, rollup.last, rollup.rise));
+            }
+        }
+        all.sort_by_key(|(time, _, _)| *time);
+        all
+    }
+
     fn is_empty(&self) -> bool {
         self.points.is_empty() && self.rollups.is_empty()
     }
@@ -590,6 +606,7 @@ pub(super) async fn load(
                     count: rollup.count as f64,
                     first: rollup.first,
                     last: rollup.last,
+                    rise: rollup.rise,
                 })
             })
             .collect();
@@ -1172,23 +1189,23 @@ fn range_function(name: &str, window: &WindowAt) -> Option<f64> {
 /// extrapolated, so a single charge reads as itself. With no value from before
 /// the window, one point says no change.
 fn charged(window: &WindowAt) -> Option<f64> {
-    let mut points = window.expanded();
-    points.retain(|(time, _)| *time > window.start && *time <= window.end);
+    let mut steps = window.steps();
+    steps.retain(|(time, _, _)| *time > window.start && *time <= window.end);
     let mut previous = match window.before {
         Some(value) => value,
-        None if points.len() > 1 => points[0].1,
+        None if steps.len() > 1 => steps[0].1,
         None => return None,
     };
-    if points.is_empty() {
+    if steps.is_empty() {
         return None;
     }
     let mut total = 0.0;
-    for (_, value) in points {
-        total += if value < previous {
+    for (_, value, rise) in steps {
+        total += rise.unwrap_or(if value < previous {
             value
         } else {
             value - previous
-        };
+        });
         previous = value;
     }
     Some(total)
@@ -1835,6 +1852,34 @@ mod tests {
     }
 
     #[test]
+    fn increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour() {
+        let hour = (T - 10 * HOUR_MS).div_euclid(HOUR_MS) * HOUR_MS;
+        // $5, a restart, then $3 in one hour.
+        let rollup = Rollup {
+            start: hour,
+            min: 0.0,
+            max: 5.0,
+            sum: 8.0,
+            count: 4.0,
+            first: 0.0,
+            last: 3.0,
+            rise: Some(8.0),
+        };
+        let mut cost = Series::new(labels(&[(NAME, "usd")]), Vec::new(), vec![rollup]);
+        cost.money = true;
+        let data = [cost];
+        let at = |query: &str, t: i64| match Evaluator::new(&data, t, t)
+            .eval(&parse(query).unwrap(), t)
+        {
+            Ok(Value::Vector(samples)) => samples.first().map(|s| s.value),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(at("increase(usd[2h])", hour + HOUR_MS), Some(8.0));
+        // A window that starts inside the hour counts it at the hour's end.
+        assert_eq!(at("increase(usd[30m])", hour + HOUR_MS), Some(8.0));
+    }
+
+    #[test]
     fn over_time_functions_reduce_each_window() {
         let data = [series(
             &[(NAME, "g")],
@@ -1861,6 +1906,7 @@ mod tests {
             count: 6.0,
             first: 3.0,
             last: 8.0,
+            rise: None,
         };
         let data = [Series::new(
             labels(&[(NAME, "g")]),

@@ -66,7 +66,7 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    per bucket, labelled `le` with that bucket's upper bound or `+Inf`),
    `<name>_sum` and `<name>_count` — each with cumulative bucket counts.
    `metric_rollups_1h` holds one row per series per UTC hour: min, max, sum,
-   count, first and last. `log_records` holds one row per log record: id,
+   count, first, last and rise (rule 4). `log_records` holds one row per log record: id,
    event timestamp, observed timestamp, severity number, severity text,
    body, service, scope, target, attributes as JSON, trace id, span id;
    indexed by time and by service and time. `service` is always the
@@ -141,12 +141,14 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
 4. A daemon job, `ariadne_daemon::telemetry::retention`, runs once an hour
    (`Timeouts::telemetry_retention`). Each run rolls every raw metric
    sample older than an hour into its `metric_rollups_1h` row and marks that
-   raw sample as represented. Each export counts once in the row, also where
+   raw sample as represented. Beside min, max, sum, count, first and last,
+   the row keeps `rise`: what a counter rose within the hour, each value
+   after a reset included. Each export counts once in the row, also where
    it stored no sample (rule 3d). The pass reads the new samples by the
    partial index of rule 2. It marks them with one statement, and writes
    many hourly rows in one statement. A repeated rollup ignores represented samples,
    while a late sample merges with the preserved hourly summary. Raw samples
-   remain until it deletes samples older than
+   remain until it deletes, by whole hours, samples older than
    `telemetry_samples_days` (default 7), log records older than
    `telemetry_logs_days` (default 14), and rollups older than
    `telemetry_rollups_days` (default 365). It removes series metadata only
@@ -292,6 +294,11 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `::a_writer_waiting_after_rollup_selection_keeps_its_raw_sample`,
   `::delete_old_samples_removes_a_raw_sample_that_was_never_rolled_up`,
   `::delete_old_rollups_keeps_only_the_rollup_within_its_cutoff`.
+- A rollup keeps the rise of a counter within its hour, over a reset, also
+  where two passes roll the hour (rule 4)
+  (`ariadne-store::telemetry::metrics::tests::a_rollup_keeps_the_rise_of_its_hour`).
+- Raw samples go by whole hours (rule 4)
+  (`ariadne-store::telemetry::retention::tests::retention_deletes_raw_samples_by_whole_hours`).
 - One retention pass rolls up before raw retention deletes, so a sample stays
   queryable as raw data until its configured cutoff:
   `ariadne-store::telemetry::retention::tests::one_pass_rolls_up_and_then_deletes_raw_samples_past_retention`,

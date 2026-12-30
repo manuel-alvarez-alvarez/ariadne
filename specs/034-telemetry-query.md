@@ -115,7 +115,9 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
     A counter in USD is money, and they do not extrapolate it: `increase`
     gives its charges in the window, from the value it held at the window's
     start, and `rate` gives them for each second. With no value from before
-    the window, one point gives no answer.
+    the window, one point gives no answer. Past the raw retention, the hour's
+    `rise` (033 rule 4) keeps the charges within it, also over a reset, and
+    they count at the end of the hour.
     Arithmetic and functions drop `__name__`; a comparison that filters
     keeps it, and `last_over_time`, `sort`, `sort_desc`, `label_replace`
     and `label_join` keep it. One-to-one matching keeps only the `on`
@@ -232,7 +234,9 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
 - `rate`, `increase`, `irate`, `idelta` and `changes` follow Prometheus
   (`promql.rs::tests::rate_and_increase_extrapolate_like_prometheus`); a
   counter in USD gives its exact charges, also after a reset
-  (`promql.rs::tests::increase_of_a_counter_in_usd_is_the_charges_of_its_window`); the
+  (`promql.rs::tests::increase_of_a_counter_in_usd_is_the_charges_of_its_window`),
+  also from a rolled-up hour
+  (`promql.rs::tests::increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour`); the
   `_over_time` functions reduce a window
   (`promql.rs::tests::over_time_functions_reduce_each_window`).
 - Rollups answer beyond the raw retention, and a raw hour ignores its

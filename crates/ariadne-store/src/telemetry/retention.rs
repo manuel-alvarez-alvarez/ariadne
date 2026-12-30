@@ -5,7 +5,7 @@
 //! way `crate::Store`'s
 //! checkpoint runs off a daemon clock rather than off the commit path.
 
-use super::metrics::{delete_samples_before, rollup_old_samples_in_transaction};
+use super::metrics::{delete_samples_before, hour_bucket, rollup_old_samples_in_transaction};
 use super::{TelemetryStore, normalize_timestamp};
 use crate::Result;
 
@@ -38,7 +38,8 @@ impl TelemetryStore {
         rollups_before: &str,
     ) -> Result<RetentionReport> {
         let rollup_before = normalize_timestamp(rollup_before)?;
-        let samples_before = normalize_timestamp(samples_before)?;
+        // Whole hours: a raw hour is read without its rollup.
+        let samples_before = hour_bucket(&normalize_timestamp(samples_before)?);
         let logs_before = normalize_timestamp(logs_before)?;
         let rollups_before = normalize_timestamp(rollups_before)?;
         let mut connection = self.w().acquire().await?;
@@ -99,7 +100,7 @@ impl TelemetryStore {
 #[cfg(test)]
 mod tests {
     use super::super::logs::NewLogRecord;
-    use super::super::metrics::{MetricKind, MetricPoint};
+    use super::super::metrics::{MetricKind, MetricPoint, TimeRange};
     use super::*;
     use serde_json::json;
 
@@ -162,6 +163,48 @@ mod tests {
             report.deleted_rollups, 1,
             "and the rollup it just wrote is itself past the cutoff"
         );
+    }
+
+    /// Raw samples go by whole hours, so that an hour reads its raw samples
+    /// or its rollup, and never a part of one of them.
+    #[tokio::test]
+    async fn retention_deletes_raw_samples_by_whole_hours() {
+        let (_dir, store) = store().await;
+        let export = |ts: &str, value: f64| MetricPoint {
+            name: "x".to_string(),
+            kind: MetricKind::Counter,
+            unit: None,
+            description: None,
+            labels: json!({}),
+            timestamp: ts.to_string(),
+            value,
+        };
+        for point in [
+            export("2026-01-01T00:10:00.000Z", 1.0),
+            export("2026-01-01T00:50:00.000Z", 2.0),
+            export("2026-01-01T05:00:00.000Z", 3.0),
+        ] {
+            store.write_metrics(&[point]).await.unwrap();
+        }
+
+        store
+            .enforce_retention(
+                "2026-01-01T04:00:00.000Z",
+                "2026-01-01T00:30:00.000Z",
+                "2026-01-01T00:00:00.000Z",
+                "2025-01-01T00:00:00.000Z",
+            )
+            .await
+            .unwrap();
+
+        let id = store.list_series(&[]).await.unwrap().remove(0).id;
+        let range = TimeRange {
+            since: "2026-01-01T00:00:00Z".into(),
+            until: "2026-01-01T01:00:00Z".into(),
+        };
+        let samples = store.read_samples(&id, range).await.unwrap();
+        let values: Vec<f64> = samples.iter().map(|sample| sample.value).collect();
+        assert_eq!(values, [1.0, 2.0]);
     }
 
     #[tokio::test]

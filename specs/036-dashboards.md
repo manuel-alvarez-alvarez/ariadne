@@ -145,7 +145,8 @@ message protocol are spec 015's.
     `dashboards.rs::the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter`
     proves that their queries read the exported counter and give a single
     spend as it is, just after its export and at the last instant of the
-    window.
+    window. `dashboards.rs::the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart`
+    proves that both keep the charges of an hour past the raw retention.
 
 ## Sources
 

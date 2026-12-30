@@ -99,6 +99,9 @@ pub struct RollupPoint {
     pub count: i64,
     pub first: f64,
     pub last: f64,
+    /// What a counter rose within the hour, each value after a reset
+    /// included. `None` in a row from before the store kept it.
+    pub rise: Option<f64>,
 }
 
 /// An inclusive time range, both ends RFC 3339.
@@ -125,7 +128,7 @@ fn canonical_labels(labels: &Value) -> (String, String) {
 
 /// The hour of a canonical timestamp: the bucket `metric_rollups_1h` groups
 /// raw samples into.
-fn hour_bucket(ts: &str) -> String {
+pub(super) fn hour_bucket(ts: &str) -> String {
     format!("{}:00:00.000Z", &ts[..13])
 }
 
@@ -285,7 +288,7 @@ impl TelemetryStore {
         let since = normalize_timestamp(&range.since)?;
         let until = normalize_timestamp(&range.until)?;
         Ok(sqlx::query_as::<_, RollupPoint>(
-            "SELECT hour, min, max, sum, count, first, last FROM metric_rollups_1h
+            "SELECT hour, min, max, sum, count, first, last, rise FROM metric_rollups_1h
              WHERE series_id = ? AND hour >= ? AND hour <= ? ORDER BY hour",
         )
         .bind(series_id)
@@ -609,6 +612,7 @@ struct Group {
     count: i64,
     first: f64,
     last: f64,
+    rise: f64,
     first_ts: String,
     last_ts: String,
 }
@@ -622,6 +626,7 @@ impl Group {
             count: 0,
             first: value,
             last: value,
+            rise: 0.0,
             first_ts: ts.to_string(),
             last_ts: ts.to_string(),
         }
@@ -637,6 +642,12 @@ impl Group {
             self.first_ts = ts.to_string();
         }
         if ts >= self.last_ts.as_str() {
+            // A lower value is a counter that started again from zero.
+            self.rise += if value < self.last {
+                value
+            } else {
+                value - self.last
+            };
             self.last = value;
             self.last_ts = ts.to_string();
         }
@@ -814,7 +825,7 @@ async fn write_rollups(
 ) -> Result<()> {
     let mut query = QueryBuilder::new(
         "INSERT INTO metric_rollups_1h
-                (series_id, hour, min, max, sum, count, first, last, first_ts, last_ts) ",
+                (series_id, hour, min, max, sum, count, first, last, rise, first_ts, last_ts) ",
     );
     query.push_values(groups, |mut row, (series_id, hour, group)| {
         row.push_bind(*series_id)
@@ -825,6 +836,7 @@ async fn write_rollups(
             .push_bind(group.count)
             .push_bind(group.first)
             .push_bind(group.last)
+            .push_bind(group.rise)
             .push_bind(&group.first_ts)
             .push_bind(&group.last_ts);
     });
@@ -839,7 +851,16 @@ async fn write_rollups(
             last = CASE WHEN excluded.last_ts > metric_rollups_1h.last_ts
                 THEN excluded.last ELSE metric_rollups_1h.last END,
             first_ts = MIN(metric_rollups_1h.first_ts, excluded.first_ts),
-            last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts)",
+            last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts),
+            -- The two rises, and the step between the two groups of samples.
+            rise = metric_rollups_1h.rise + excluded.rise + CASE
+                WHEN excluded.first_ts >= metric_rollups_1h.last_ts THEN
+                    CASE WHEN excluded.first < metric_rollups_1h.last THEN excluded.first
+                    ELSE excluded.first - metric_rollups_1h.last END
+                WHEN excluded.last_ts <= metric_rollups_1h.first_ts THEN
+                    CASE WHEN metric_rollups_1h.first < excluded.last THEN metric_rollups_1h.first
+                    ELSE metric_rollups_1h.first - excluded.last END
+                ELSE 0 END",
     );
     query.build().execute(connection).await?;
     Ok(())
@@ -917,6 +938,37 @@ mod tests {
     use super::*;
     use crate::telemetry::labels::MatchOp;
     use serde_json::json;
+
+    /// A rollup keeps the rise within its hour, over a reset of the counter,
+    /// whether one pass or two roll the hour.
+    #[tokio::test]
+    async fn a_rollup_keeps_the_rise_of_its_hour() {
+        let end = "2026-01-01T02:00:00.000Z";
+        for passes in [vec![end], vec!["2026-01-01T00:02:30.000Z", end]] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            for (minute, value) in [(1, 1.0), (2, 5.0), (3, 0.0), (4, 3.0)] {
+                let ts = format!("2026-01-01T00:{minute:02}:00.000Z");
+                store
+                    .write_metrics(&[point("spend", json!({}), &ts, value)])
+                    .await
+                    .unwrap();
+            }
+            for cutoff in &passes {
+                store.rollup_old_samples(cutoff).await.unwrap();
+            }
+
+            let id = store.list_series(&[]).await.unwrap().remove(0).id;
+            let range = TimeRange {
+                since: "2026-01-01T00:00:00Z".into(),
+                until: end.into(),
+            };
+            let rollups = store.read_rollups(&id, range).await.unwrap();
+            assert_eq!(rollups[0].rise, Some(7.0), "{passes:?}");
+        }
+    }
 
     /// The zero and the value are one export: a write that stops between
     /// them leaves the store as it was.

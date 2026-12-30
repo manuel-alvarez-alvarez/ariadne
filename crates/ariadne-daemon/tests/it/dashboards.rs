@@ -275,6 +275,54 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
     }
 }
 
+/// Past the raw retention an hour reads its rollup, which keeps what the
+/// hour charged across a restart of the daemon.
+#[tokio::test]
+async fn the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart() {
+    let h = harness().await;
+    let spend = |offset: i64, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(offset),
+        value,
+    };
+    // $5, then a new process of the daemon spends $3, in one hour.
+    for point in [spend(60, 5.0), spend(120, 3.0)] {
+        let point = std::slice::from_ref(&point);
+        h.telemetry_store
+            .write_metrics_from_zero(point, point)
+            .await
+            .unwrap();
+    }
+    // That process still holds its total when the raw samples expire.
+    h.telemetry_store
+        .write_metrics(&[spend(7200, 3.0)])
+        .await
+        .unwrap();
+    h.telemetry_store
+        .enforce_retention(&at(7200), &at(3600), &at(0), &at(-86_400))
+        .await
+        .unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    for name in ["cost-over-time", "cost-by-model"] {
+        let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
+            ["plugin"]["spec"]["query"]
+            .as_str()
+            .expect("a query string")
+            .replace("${repo:regexliteral}", ".*")
+            .replace("${model:regexliteral}", ".*")
+            .replace("$__range", "4h")
+            .replace("$bucket", "4h");
+        let data = instant_query(&h, &promql, &(Q + 3 * 3600).to_string()).await;
+        let cost = data["result"][0]["value"][1].as_str();
+        assert_eq!(cost, Some("8"), "{name}: {data}");
+    }
+}
+
 #[tokio::test]
 async fn every_named_series_of_the_shipped_dashboard_carries_the_host() {
     let h = harness().await;

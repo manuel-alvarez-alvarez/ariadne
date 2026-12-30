@@ -41,12 +41,13 @@ with no daemon work waiting on either.
 `telemetry_db_path` in `config.toml` sets where the database lives (default
 `<home>/telemetry.db`); see [Configuration](configuration.md). An hourly job
 rolls the metric values older than an hour into an hourly summary
-(min, max, sum, count, first, last). It keeps the raw samples too, and only
-deletes each kind of record once its own cutoff has passed:
+(min, max, sum, count, first, last, and how much a counter rose). It keeps the
+raw samples too, and only deletes each kind of record once its own cutoff has
+passed:
 
 - `telemetry_samples_days` (default 7) — raw metric samples, including
-  samples already represented in an hourly rollup. A series that still holds
-  its value keeps it past this cutoff.
+  samples already represented in an hourly rollup. They go by whole hours. A
+  series that still holds its value keeps it past this cutoff.
 - `telemetry_logs_days` (default 14) — log records.
 - `telemetry_rollups_days` (default 365) — hourly metric rollups.
 
@@ -172,7 +173,9 @@ Raw samples are kept for `telemetry_samples_days`. Past that, a series has
 only its hourly rollups. An hour with no raw sample reads its rollup: an
 instant selector sees the rollup's last value, and `min_over_time`,
 `max_over_time`, `avg_over_time`, `sum_over_time` and `count_over_time`
-read the rollup's columns.
+read the rollup's columns. For a counter in USD, the rollup keeps what the hour
+charged, also over a restart of the daemon. `increase` counts that charge at
+the end of the hour.
 
 ### The supported LogQL
 
