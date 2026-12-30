@@ -285,7 +285,7 @@
         "spec": {
           "display": {
             "name": "Active tasks",
-            "description": "Unfinished tasks right now, with their trend over the range."
+            "description": "Unfinished tasks right now."
           },
           "plugin": {
             "kind": "StatChart",
@@ -363,7 +363,7 @@
         "spec": {
           "display": {
             "name": "Live sessions",
-            "description": "Agent sessions that are live right now, with their trend over the range."
+            "description": "Agent sessions that are live right now."
           },
           "plugin": {
             "kind": "StatChart",
