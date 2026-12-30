@@ -6,9 +6,9 @@ import { Skeleton } from "@/components/ui/skeleton"
  *
  * What it is comes first and stays there — a compact block of facts, the same
  * shape as the task panel's — because it is what identifies the session, and
- * it is short. What it is *doing* is the long half, and the two halves of that
- * (the console and the reported events) are two answers to the same question:
- * they share the space as tabs rather than stacking into a page nobody reaches
+ * it is short. What it is *doing* is the long half, and the parts of that (the
+ * console, the reported events and, for a goal's orchestrator, the plan
+ * document) share the space as tabs rather than stacking into a page nobody reaches
  * the bottom of. The console is the tab that is open by default, since it is
  * why one opens a session at all.
  *
@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton"
  * at one agent's reported activity rather than at its console. It is the same
  * param those panels use — while one of them is drilled into a session it is
  * showing this view and nothing else, and coming back out sets `?tab=sessions`
- * again — so a value that is not one of these two simply reads as the default.
+ * again — so a value that is no tab of this session simply reads as the default.
  *
  * The metadata comes from the query cache, which the event dispatcher keeps
  * current — a session going idle or being killed elsewhere updates this view
@@ -65,6 +65,7 @@ import { When } from "@/components/when"
 // barrel: `@/features/tasks` re-exports the task panel, whose sessions tab
 // leads back here, and the round trip is an import cycle.
 import { goalQueryOptions } from "@/features/goals/queries"
+import { PlanDocumentTab } from "@/features/plan-document/plan-document-tab"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
@@ -173,11 +174,11 @@ function SessionFactsToggle() {
 }
 
 /**
- * The two halves of what a session is doing; the console is what is opened
- * for. Its tab is still `terminal` on the wire, so links made before the
+ * What a session is doing; the console is what is opened for. Only the
+ * orchestrator of a goal has the plan document of that goal. The console's tab is still `terminal` on the wire, so links made before the
  * console keep working — see `paths.ts`'s `sessionTerminalFrom`.
  */
-const TABS = ["terminal", "activity"] as const
+const TABS = ["terminal", "activity", "plan"] as const
 type Tab = (typeof TABS)[number]
 
 export function SessionDetailView({
@@ -217,7 +218,12 @@ export function SessionDetailView({
   const taskTo = useTaskPanelTo(session.task_id ?? "", host)
   const switchedFromTo = usePanelSessionTo(session.switched_from ?? "")
   const [search, setSearch] = useSearchParams()
-  const tab = TABS.find((value) => value === search.get("tab")) ?? "terminal"
+  const planGoal = session.seat === "orchestrator" ? session.goal_id : null
+  const tab =
+    TABS.find((value) => value === search.get("tab") && (value !== "plan" || planGoal)) ??
+    "terminal"
+  // The console and the plan document scroll inside themselves; the activity is as tall as its rows.
+  const fills = tab !== "activity"
   // Set when the panel was opened by a row that said this agent is blocked on
   // a prompt: what it is waiting for is an answer, so the console takes the
   // keyboard rather than waiting to be clicked. Read once, on arrival.
@@ -273,13 +279,10 @@ export function SessionDetailView({
   }
 
   return (
-    // While the Console tab shows, only the transcript scrolls: the pane body does not.
+    // While a tab that fills the pane shows, only its own content scrolls: the pane body does not.
     <div
       data-session-detail
-      className={cn(
-        "flex flex-col gap-4",
-        tab === "terminal" ? "h-full min-h-0 overflow-hidden" : "min-h-full",
-      )}
+      className={cn("flex flex-col gap-4", fills ? "h-full min-h-0 overflow-hidden" : "min-h-full")}
     >
       {/* Under the header rather than beside the badge: what to do about a
           blocked agent is a sentence, and the console it is about is below. */}
@@ -387,11 +390,12 @@ export function SessionDetailView({
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value as Tab)}
-        className={cn("flex flex-1 flex-col", tab === "terminal" && "min-h-0")}
+        className={cn("flex flex-1 flex-col", fills && "min-h-0")}
       >
         <PaneTabsList>
           <TabsTrigger value="terminal" icon={<TAB_ICONS.console />} label="Console" />
           <TabsTrigger value="activity" icon={<TAB_ICONS.activity />} label="Agent activity" />
+          {planGoal ? <TabsTrigger value="plan" icon={<TAB_ICONS.plan />} label="Plan" /> : null}
         </PaneTabsList>
         <TabsContent value="terminal" className="min-h-0 flex flex-1 flex-col pt-3">
           <TrajectoryConsole
@@ -410,6 +414,11 @@ export function SessionDetailView({
         <TabsContent value="activity" className="pt-3">
           <SessionActivity host={host} sessionId={session.id} />
         </TabsContent>
+        {planGoal ? (
+          <TabsContent value="plan" className="flex min-h-0 flex-1 flex-col pt-3">
+            <PlanDocumentTab host={host} goalId={planGoal} />
+          </TabsContent>
+        ) : null}
       </Tabs>
     </div>
   )

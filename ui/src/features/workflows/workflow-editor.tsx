@@ -4,6 +4,7 @@ import { toast } from "sonner"
 
 import type { WorkflowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { DocumentEditor } from "@/components/document-editor"
 import { EditorActions } from "@/components/editor-actions"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -13,7 +14,7 @@ import { describeError } from "@/lib/format"
 
 import { useDeleteWorkflow, useResetWorkflow, useUpdateWorkflow } from "./queries"
 import { useWorkflowEditing } from "./use-workflow-editing"
-import { WorkflowCodeEditor } from "./workflow-code-editor"
+import { workflowLanguage } from "./workflow-language"
 import { WorkflowPreview } from "./workflow-preview"
 
 export function WorkflowEditor({
@@ -38,7 +39,7 @@ export function WorkflowEditor({
   const update = useUpdateWorkflow()
   const reset = useResetWorkflow()
   const remove = useDeleteWorkflow()
-  const { parsed, error, extensions } = useWorkflowEditing(document)
+  const { parsed, problems, extensions } = useWorkflowEditing(document)
 
   useEffect(() => {
     if (workflow.name !== name.current) {
@@ -135,12 +136,13 @@ export function WorkflowEditor({
               {workflow.builtin ? "shipped" : "yours"}
             </Badge>
           </div>
-          <WorkflowCodeEditor
+          <DocumentEditor
             id="workflow-document"
             labelId="workflow-document-label"
             value={document}
             onChange={setDocument}
-            error={error}
+            language={workflowLanguage}
+            problems={problems}
             extensions={extensions}
           />
         </Field>

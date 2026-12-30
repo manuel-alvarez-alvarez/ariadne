@@ -6,9 +6,13 @@ import { EditorView, lineNumbers } from "@codemirror/view"
 import { useTheme } from "next-themes"
 import { useEffect, useRef } from "react"
 
-import { workflowLanguage } from "./workflow-language"
+/** One thing the daemon found wrong, on the one-based `line` that holds it. */
+export interface LineProblem {
+  line: number
+  message: string
+}
 
-const workflowEditorTheme = EditorView.theme({
+const editorTheme = EditorView.theme({
   "&": {
     height: "100%",
     border: "1px solid var(--input)",
@@ -38,17 +42,25 @@ function colorTheme(dark: boolean): Extension {
   ]
 }
 
-export function WorkflowCodeEditor({
+/**
+ * A document in a code editor, with a mark on the line of each problem. The
+ * marks move with the text as it is edited, until `problems` changes: keep
+ * that array the same one while what it says is the same.
+ */
+export function DocumentEditor({
   value,
   onChange,
-  error,
+  language,
+  problems,
   id,
   labelId,
   extensions = noExtensions,
 }: {
   value: string
   onChange: (value: string) => void
-  error: { line: number; message: string } | null
+  /** Read when the editor mounts. */
+  language: Extension
+  problems: readonly LineProblem[]
   id: string
   labelId: string
   extensions?: Extension
@@ -61,10 +73,10 @@ export function WorkflowCodeEditor({
   const onDocumentChange = useRef(onChange)
   const theme = useRef(new Compartment())
   const extraExtensions = useRef(new Compartment())
-  const editorConfig = useRef({ dark, extensions, id, labelId })
+  const editorConfig = useRef({ dark, language, extensions, id, labelId })
   document.current = value
   onDocumentChange.current = onChange
-  editorConfig.current = { dark, extensions, id, labelId }
+  editorConfig.current = { dark, language, extensions, id, labelId }
 
   useEffect(() => {
     const parent = host.current
@@ -75,8 +87,8 @@ export function WorkflowCodeEditor({
         doc: document.current,
         extensions: [
           lineNumbers(),
-          workflowLanguage,
-          workflowEditorTheme,
+          editorConfig.current.language,
+          editorTheme,
           theme.current.of(colorTheme(editorConfig.current.dark)),
           lintGutter(),
           EditorView.contentAttributes.of({
@@ -115,19 +127,13 @@ export function WorkflowCodeEditor({
   useEffect(() => {
     const editor = view.current
     if (!editor) return
-    const diagnostics: Diagnostic[] = error
-      ? [
-          {
-            from: editor.state.doc.line(Math.min(Math.max(error.line, 1), editor.state.doc.lines))
-              .from,
-            to: editor.state.doc.line(Math.min(Math.max(error.line, 1), editor.state.doc.lines)).to,
-            severity: "error",
-            message: error.message,
-          },
-        ]
-      : []
+    const { doc } = editor.state
+    const diagnostics = problems.map(({ line, message }): Diagnostic => {
+      const { from, to } = doc.line(Math.min(Math.max(line, 1), doc.lines))
+      return { from, to, severity: "error", message }
+    })
     editor.dispatch(setDiagnostics(editor.state, diagnostics))
-  }, [error])
+  }, [problems])
 
   return <div ref={host} className="min-h-48 flex-1" />
 }

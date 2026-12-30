@@ -1702,6 +1702,96 @@
         }
       }
     },
+    "/v1/goals/{id}/plan": {
+      "get": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Read the plan document of a goal: its last revision, or the one the query\nnames.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "Read this revision. Omitted = the last one.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDocumentDto"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Save the next revision of the plan document of a goal in planning, with\nthe problems its check finds. A text that has problems is saved too.",
+        "operationId": "save",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavePlanDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDocumentDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the goal is not in planning, or the base is not the last revision"
+          }
+        }
+      }
+    },
     "/v1/goals/{id}/title": {
       "put": {
         "tags": [
@@ -10567,6 +10657,26 @@
           },
           {
             "type": "object",
+            "description": "A new revision of a goal's plan document was saved (046).",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PlanDocumentDto",
+                "description": "A new revision of a goal's plan document was saved (046)."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "plan_document_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "data",
               "event"
@@ -13942,6 +14052,56 @@
           }
         }
       },
+      "PlanDocumentAuthor": {
+        "type": "string",
+        "description": "Who saved a revision of a plan document.",
+        "enum": [
+          "user",
+          "orchestrator"
+        ]
+      },
+      "PlanDocumentDto": {
+        "type": "object",
+        "description": "One revision of the plan document of a goal.",
+        "required": [
+          "goal_id",
+          "revision",
+          "text",
+          "problems"
+        ],
+        "properties": {
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanDocumentAuthor",
+                "description": "Who saved the revision."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal_id": {
+            "type": "string"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanProblem"
+            },
+            "description": "What the check of the save found, in the order of the lines."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts from 1. It is 0, with an empty text and no author, before the\nfirst save."
+          },
+          "text": {
+            "type": "string",
+            "description": "The whole document, in Markdown."
+          }
+        }
+      },
       "PlanDto": {
         "type": "object",
         "description": "A plan of the agent or of a subagent.",
@@ -14048,6 +14208,24 @@
             ]
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PlanProblem": {
+        "type": "object",
+        "description": "One thing that is wrong in a plan document, and where.",
+        "required": [
+          "line",
+          "message"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "description": "One-based line number.",
+            "minimum": 0
+          },
+          "message": {
             "type": "string"
           }
         }
@@ -15395,6 +15573,26 @@
             "minimum": 0
           }
         }
+      },
+      "SavePlanDocumentRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/goals/{id}/plan`.",
+        "required": [
+          "text",
+          "base_revision"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision that the edit started from, 0 for the first save. A save\non a revision that is not the last one is refused."
+          },
+          "text": {
+            "type": "string",
+            "description": "The whole document. It replaces the text of the last revision."
+          }
+        },
+        "additionalProperties": false
       },
       "SearchDetailDto": {
         "type": "object",

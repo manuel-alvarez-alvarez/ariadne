@@ -223,3 +223,23 @@ it("says on the activity tab that a session waits for a login", async () => {
 
   expect(await screen.findByText(/login methods in the console below/)).toBeTruthy()
 })
+
+it("has a Plan tab for the orchestrator of a goal alone", () => {
+  const goalId = "01JGOAL0000000000000000001"
+  const view = renderScreen(
+    <SessionDetailView
+      host="local"
+      session={{ ...session, seat: "orchestrator", goal_id: goalId, task_id: null }}
+    />,
+  )
+  fireEvent.click(screen.getByRole("tab", { name: "Plan" }))
+  expect(view.location.url).toBe("/?tab=plan")
+  expect(screen.getByLabelText("Loading the plan document")).toBeTruthy()
+
+  // The same URL on another seat reads as the console.
+  view.rerender(
+    <SessionDetailView host="local" session={{ ...session, seat: "agent", goal_id: goalId }} />,
+  )
+  expect(screen.queryByRole("tab", { name: "Plan" })).toBeNull()
+  expect(screen.getByRole("tab", { name: "Console" }).getAttribute("aria-selected")).toBe("true")
+})

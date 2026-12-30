@@ -119,6 +119,8 @@ export const qk = {
     list: (host: Host, filters?: PageFilters) => [host, "goals", "list", filters ?? {}] as const,
     details: (host: Host) => [host, "goals", "detail"] as const,
     detail: (host: Host, id: string) => [host, "goals", "detail", id] as const,
+    /** The last revision of the plan document (`GET /v1/goals/{id}/plan`). */
+    plan: (host: Host, id: string) => [host, "goals", "detail", id, "plan"] as const,
   },
   tasks: {
     all: (host: Host) => [host, "tasks"] as const,
