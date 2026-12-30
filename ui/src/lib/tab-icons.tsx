@@ -11,6 +11,7 @@ import {
   CircleCheckIcon,
   CircleDotIcon,
   CirclePlayIcon,
+  DownloadIcon,
   EyeIcon,
   FileTextIcon,
   GitCompareIcon,
@@ -20,9 +21,13 @@ import {
   ListChecksIcon,
   ListIcon,
   PencilIcon,
+  PlugIcon,
   RadioTowerIcon,
   SparklesIcon,
+  SquareTerminalIcon,
+  StethoscopeIcon,
   TerminalIcon,
+  WebhookIcon,
 } from "lucide-react"
 
 export const TAB_ICONS = {
@@ -42,4 +47,9 @@ export const TAB_ICONS = {
   active: CirclePlayIcon,
   all: ListIcon,
   finished: CircleCheckIcon,
+  connection: PlugIcon,
+  updates: DownloadIcon,
+  terminal: SquareTerminalIcon,
+  webhookTunnel: WebhookIcon,
+  diagnostics: StethoscopeIcon,
 } as const

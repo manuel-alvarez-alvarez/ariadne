@@ -2234,13 +2234,61 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
 
-81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics, the terminal (rule 7a) and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
-81a. In the packaged app, Settings offers release checks for this machine, the
-    connected daemon, and named hosts. Settings identifies the target and
+81. The settings dialog shows its settings in named sections, one at a time.
+    - A list at the left names the sections in this order: Connection,
+      Updates, Terminal, Webhook tunnel, Diagnostics. The list omits a section
+      with no content in the current runtime: a browser tab has no Updates and
+      no Terminal. There is no Hosts section
+      (`ui/src/components/settings-dialog.test.tsx::lists the five sections in order in the desktop app, and opens on Connection`,
+      `::lists no Updates and no Terminal section in a browser tab`,
+      `::has no Hosts section`).
+    - The dialog shows the pane of the current section alone, and opens on
+      Connection each time. A hidden pane stays mounted, so a draft or a check
+      under way survives a change of section. Each pane has one title, one short
+      description, and a line that says if its settings apply immediately or
+      on save
+      (`::shows the settings of one section at a time`,
+      `::opens on Connection again after another section was shown`,
+      `::keeps a typed daemon URL while another section shows`,
+      `::says in each section when its settings apply`).
+    - The list is a vertical tab list. Up and Down move to a section and show
+      it, and `aria-selected` marks the current one
+      (`::moves through the sections with the arrow keys and marks the current one`).
+    - The dialog keeps one size when the section changes, and a long pane
+      scrolls. No pane is wider than its space, in a desktop window of 900
+      pixels or a browser tab of 400. Where the dialog is narrower than 26rem,
+      the list shows icons alone, as rule 110 states for a narrow pane
+      (`ui/src/components/settings-dialog.browser.test.tsx::keeps one size and overflows in no section at $width px`).
+    - Connection shows the configured daemon address and the event stream
+      connection state together, `Retry connection`, the daemon URL field,
+      `Save address` and the daemon setup help. Saving the address starts a
+      connection attempt and does not confirm success. Retry requests a stream
+      reconnection. The help gives daemon startup and TCP listener guidance,
+      and expands with the keyboard. The live status announces changes without
+      moving focus
+      (`ui/src/components/settings-dialog.test.tsx::shows the saved address and live connection state with recovery guidance`,
+      `::saves the daemon URL from the button beside the field, and closes`,
+      `::shows the field error and saves nothing for an invalid URL`,
+      `::announces stream changes without moving focus and gives neutral failure guidance`).
+    - `Reset to default` is next to the daemon URL field and resets only its
+      draft. The footer holds only `Close`
+      (`::resets only the daemon URL draft from the button beside the field`,
+      `::keeps the footer to Close alone`).
+    - Updates holds the release checks (rule 81a), Terminal the terminal choice
+      (rule 7a), Webhook tunnel the tunnel switch and state (027, rule 20), and
+      Diagnostics the app diagnostics switch
+      (`::sends app diagnostics by default and lets the user disable them`).
+    - The sidebar connection status keeps daemon logs reachable. Host errors
+      remain in Hosts.
+81a. In the packaged app, the Updates section of Settings offers release checks
+    for this machine, the connected daemon, and named hosts. It identifies the target and
     version before install and shows progress, failures, and relaunch guidance.
     The app checks this machine at startup and every 24 hours while open.
     It notifies the user when a release is available and requires a click to
     install. Release selection and installation follow spec 016, rules 22–24.
+    (`ui/src/components/release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`,
+    `::checks a named SSH host through the connected daemon`,
+    `::checks again after 24 hours without requesting an installation`)
 
 
 83. Each goal task card shows its host in that host's colour when `host` is
@@ -3222,7 +3270,8 @@ content blocks that are not text.
     icon in the whole app, kept in `ui/src/lib/tab-icons.tsx`: Description,
     History, Diff, Tasks, Sessions, Console, Agent activity, Pull requests,
     Issues, Learned, AI, Write, Preview, and the goals board's Active, All and
-    Finished. Sessions is the same icon in the task, goal and pull request
+    Finished, and the settings dialog's Connection, Updates, Terminal, Webhook
+    tunnel and Diagnostics. Sessions is the same icon in the task, goal and pull request
     panes. A tab the sidebar also names has the sidebar's icon: Sessions and
     Forge's Pull requests. The agents screen's tabs show the agent's own icon.
     The goals board's status filter is the same `Tabs` component as the panes.
@@ -3266,7 +3315,8 @@ content blocks that are not text.
      - The header shows Search, whose tooltip names the palette chord, and
        Settings and the sidebar toggle. The composer's plus and Send use it.
      - The settings dialog shows `Retry connection` and `Reset to default` as
-       icon buttons. `Save address` and `Close` keep their words.
+       icon buttons in its Connection section. `Save address` and `Close`, the
+       one button of the footer, keep their words.
      - A tooltip opened by focus never keeps the pane open: Escape on an icon
        button of the pane still closes the pane
        (`ui/src/components/pane-focus.test.tsx::returns focus to the board opener after closing the replacement goal breadcrumb`).
@@ -3286,7 +3336,8 @@ content blocks that are not text.
        `ui/src/features/sessions/session-actions.test.tsx::draws Switch as an icon and Kill session in the menu, and Kill session still asks first`;
        `ui/src/features/tasks/task-action-feedback.test.tsx::explains what Retry task keeps in the menu`;
        `ui/src/components/app-shell.test.tsx::shows Search as an icon whose tooltip names the palette chord`;
-       `ui/src/components/settings-dialog.test.tsx::keeps the footer to Reset to default and Close, with no Save button there`;
+       `ui/src/components/settings-dialog.test.tsx::keeps the footer to Close alone`,
+       `::resets only the daemon URL draft from the button beside the field`;
        `ui/src/features/goals/attention-blocks.test.tsx::draws the content of a drawer row: summary, action, age, links, target and Dismiss`;
        `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`;
        `ui/src/features/sessions/trajectory/step-detail.test.tsx::shows the raw input and the raw output only behind Raw`).

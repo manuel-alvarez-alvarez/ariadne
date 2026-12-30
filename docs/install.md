@@ -248,7 +248,7 @@ the machine that checks for releases. For a named SSH install, the controller
 daemon also needs signed-in GitHub CLI. Asset verification requires version
 2.102.0 or later.
 
-In Ariadne Desktop, open **Settings → Release updates**. Select **This machine**,
+In Ariadne Desktop, open **Settings → Updates**. Select **This machine**,
 the connected daemon, or a named host. Check the target and version on the
 install button before selecting it. Desktop checks this machine on startup and
 every 24 hours while open. It notifies you when a release is available and waits
