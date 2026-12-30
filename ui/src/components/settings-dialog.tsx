@@ -132,12 +132,13 @@ export function SettingsDialog({
             </TabsList>
             {sections.map(({ id, title, description, applies, content }) => (
               // Mounted while hidden, so that a draft, a check under way and its
-              // progress survive a look at another section.
+              // progress survive a look at another section. The pane that goes is
+              // `inert` at once and `hidden` a frame later, so `inert` hides it.
               <TabsContent
                 key={id}
                 value={id}
                 keepMounted
-                className="flex min-w-0 flex-col gap-5 overflow-y-auto p-4 wrap-anywhere focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                className="flex min-w-0 flex-col inert:hidden gap-5 overflow-y-auto p-4 wrap-anywhere focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
               >
                 <header className="flex flex-col gap-1">
                   <SectionTitle className="text-base">{title}</SectionTitle>

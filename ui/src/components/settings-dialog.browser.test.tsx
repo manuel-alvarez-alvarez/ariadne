@@ -83,6 +83,11 @@ it.each([
   for (const tab of tabs) {
     fireEvent.click(tab)
     const name = tab.getAttribute("aria-label") as string
+    // At once, not a frame later: two panes would share the width between them.
+    const shown = [...popup.querySelectorAll('[role="tabpanel"]')].filter((each) =>
+      each.checkVisibility(),
+    )
+    expect(shown, name).toHaveLength(1)
     const pane = await screen.findByRole("tabpanel", { name })
     expect(popup.getBoundingClientRect(), name).toEqual(size)
     expect(popup.scrollWidth, name).toBeLessThanOrEqual(popup.clientWidth)
