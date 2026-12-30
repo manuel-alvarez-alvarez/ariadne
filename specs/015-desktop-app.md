@@ -1996,10 +1996,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts, and the worst Ariadne result among them. Its Task, Review
-      and Babysit columns have one icon per host for each session on the
-      request (026), each a link to the session panel on that host. Under rule
-      74 each icon has the dot of its host, and a request with no session
+      those hosts, and the worst Ariadne result among them. Its Ariadne work
+      cell has one link per host for each session on the request (026, rule
+      150), each to the session panel on that host. Under rule
+      74 each link has the dot of its host, and a request with no session
       names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
@@ -2011,7 +2011,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each session icon by its dot, its hint and its name”
+    “names the host of each session link by its dot, its hint and its name”
     proves the host dots;
     “shows the worst Ariadne result among the hosts: %s” proves the result;
     “links the task session of each host that has one, each on its host” proves
@@ -4102,6 +4102,26 @@ content blocks that are not text.
        Rename and Delete are in one overflow menu.
      - A dialog that an action opens returns the focus to the icon button, or
        to the menu trigger, that opened it.
+150. The columns of the Pull requests table. The header has one row:
+    Request, CI, Approval, Ariadne work and Updated. The actions column has no
+    visible heading. No heading groups other headings. A row has one cell
+    under each heading (026 says what each value means).
+    - CI shows the icon of its value, then its word: Passing, Failing,
+      Running, No checks or Unknown.
+    - Approval has two lines. The first shows “Forge” and the icon of the
+      forge approval. The second shows “Ariadne” and the icon of the Ariadne
+      review. Each icon keeps its value in its tooltip and accessible name.
+    - Ariadne work has two places of one width, side by side. The first holds
+      the Task link or the Babysit link, and the second the Review link. Each
+      link shows its icon, its word and, under rule 74, the dot of its host.
+      A place has one link for each host, one under another. A place with no
+      session is empty, so the Review links align down the table.
+    - The words and the icons align in each cell and down each column. No
+      content leaves its cell.
+    - Below 60rem of table, the facts and the links stand in one line under
+      the title, which wraps where it needs more room. “CI” stands before the
+      CI value. No word is written twice.
+    - A click on the space around a link opens the panel of the request.
 
 ## Acceptance criteria
 
@@ -5948,6 +5968,23 @@ Acceptance for rule 137:
   `::says on the activity tab that a session waits for a login`.
 - The attention list:
   `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
+
+- Rule 150: `ui/src/features/pull-requests/pull-requests-page.test.tsx::heads the table with one row of headings, none over another`,
+  `::shows the checks %s as an icon and its word in the CI column`,
+  `::shows the forge approval over the Ariadne review, each after its word`,
+  `::shows the forge decision %s as one icon on the Forge line`,
+  `::shows the review result %s, asked %s, as one icon on the Ariadne line`,
+  `::shows the words of an icon in its hint`,
+  `::links the review session in the second place while Ariadne reviews`,
+  `::links the keeper session in the first place while Ariadne babysits`,
+  `::links in the first place only the session of the task that opened the request`,
+  `::opens the request's panel from a click on the space of a work cell, and its session from the link`,
+  `ui/src/features/forge/forge-hosts.test.tsx::links the task session of each host that has one, each on its host`,
+  `::names the host of each session link by its dot, its hint and its name`,
+  `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the icons down each column`,
+  `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
+  `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`.
 
 ## Known gap
 

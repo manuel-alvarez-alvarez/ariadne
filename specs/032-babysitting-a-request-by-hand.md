@@ -1,7 +1,7 @@
 ---
 id: babysitting-a-request-by-hand
 status: current
-updated: 2026-11-30
+updated: 2026-12-30
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -200,7 +200,7 @@ reads behind them ([026](026-pull-requests.md)).
     its console in the panel, the same way starting a review does (029); an
     "Ariadne babysitting" pill marks the panel header while one is asked,
     beside "Ariadne reviewing". The table row links the keeper
-    session in its Babysit column instead (026). The panel links the babysit's task as
+    session with its Babysit link instead (026). The panel links the babysit's task as
     **Babysit task**. The panel's Sessions tab lists the
     keeper session beside a review's, since both carry the request's id.
 
@@ -318,9 +318,9 @@ reads behind them ([026](026-pull-requests.md)).
   `::offers no Start babysit on a request of mine a task already keeps`.
 - The panel links the babysit's task:
   `pull-request-panel.test.tsx::links the task of a babysit`.
-- A row links the keeper session in its Babysit column, while Ariadne
+- A row links the keeper session with its Babysit link, while Ariadne
   babysits the request by hand:
-  `pull-requests-page.test.tsx::links the keeper session in the Babysit column while Ariadne babysits`.
+  `pull-requests-page.test.tsx::links the keeper session in the first place while Ariadne babysits`.
 
 - A draft kept by hand is marked ready:
   `pull_request_babysit.rs::a_draft_kept_by_hand_is_marked_ready`.

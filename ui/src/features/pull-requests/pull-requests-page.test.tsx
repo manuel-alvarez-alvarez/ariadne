@@ -77,8 +77,8 @@ async function cellOf(number: number, column: string) {
 }
 
 /** The one icon of `column` in the row of request `number`: its words, its shape and its colour. */
-async function iconOf(number: number, column: string) {
-  const icon = within(await cellOf(number, column)).getByRole("img")
+async function iconOf(number: number, column: string, name?: RegExp) {
+  const icon = within(await cellOf(number, column)).getByRole("img", { name })
   const shape = [...(icon.querySelector("svg")?.classList ?? [])].find((name) =>
     name.startsWith("lucide-"),
   )
@@ -94,39 +94,52 @@ const BAD = "text-status-danger"
 const RUNNING = "text-status-active"
 const QUIET = "text-muted-foreground"
 
-/** The session links of request `number`, by the column each is in. */
-async function workOf(number: number) {
-  const work: Record<string, string[]> = {}
-  for (const column of ["Task", "Review", "Babysit"]) {
-    const links = within(await cellOf(number, column)).queryAllByRole("link")
-    if (links.length > 0) work[column] = links.map((link) => link.getAttribute("aria-label") ?? "")
-  }
-  return work
+/** The two places of the Ariadne work cell of request `number`. */
+async function placesOf(number: number) {
+  const cell = await cellOf(number, "Ariadne work")
+  return [...cell.querySelectorAll<HTMLElement>("[data-work-place]")]
 }
 
-it("heads one column for each fact, and groups the approvals and Ariadne's work", async () => {
+/** The words and the names of the links in each of the two places. */
+async function workOf(number: number) {
+  return (await placesOf(number)).map((place) =>
+    within(place)
+      .queryAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("aria-label")]),
+  )
+}
+
+it("heads the table with one row of headings, none over another", async () => {
   renderRows([pull])
   await cellOf(42, "CI")
-  const [names, groups] = [...document.querySelectorAll("thead tr")].map((row) =>
-    [...row.querySelectorAll("th")].map((head) => head.textContent),
-  )
-  expect(names).toEqual([
+  expect(document.querySelectorAll("thead tr")).toHaveLength(1)
+  expect(screen.getAllByRole("columnheader").map((head) => head.textContent)).toEqual([
     "Request",
     "CI",
-    "Forge",
-    "Ariadne",
-    "Task",
-    "Review",
-    "Babysit",
+    "Approval",
+    "Ariadne work",
     "Updated",
     "Actions",
   ])
-  expect(groups).toEqual(["Approval", "Ariadne work"])
-  // The cells each group stands over: Forge and Ariadne, then the three of the work.
-  const spans = [...document.querySelectorAll<HTMLTableCellElement>("thead th[scope=colgroup]")]
-  expect(spans.map((head) => head.colSpan)).toEqual([2, 3])
+  expect(document.querySelector("thead th[scope=colgroup]")).toBeNull()
   // The actions column is named for a screen reader alone.
-  expect(screen.getAllByRole("columnheader")[8]?.querySelector(".sr-only")).toBeTruthy()
+  expect(screen.getAllByRole("columnheader")[5]?.querySelector(".sr-only")).toBeTruthy()
+})
+
+it("shows the forge approval over the Ariadne review, each after its word", async () => {
+  renderRows([{ ...pull, review_decision: "approved", ariadne_review_result: "findings" }])
+  const lines = [...(await cellOf(42, "Approval")).querySelectorAll("[data-approval]")]
+  expect(
+    lines.map((line) => [line.textContent, within(line as HTMLElement).getByRole("img").ariaLabel]),
+  ).toEqual([
+    ["Forge", "Forge approval: Approved"],
+    ["Ariadne", "Ariadne review: Findings"],
+  ])
+  for (const line of lines) {
+    const word = line.firstElementChild as Element
+    expect(word.textContent).toBe(line.textContent)
+    expect(line.lastElementChild?.getAttribute("role")).toBe("img")
+  }
 })
 
 it("shows the state of a request as one icon before its title", async () => {
@@ -187,10 +200,15 @@ it.each([
   ["pending", "Running", "lucide-loader-circle", RUNNING],
   ["none", "No checks", "lucide-minus", QUIET],
   ["stale", "Unknown", "lucide-circle-question-mark", QUIET],
-])("shows the checks %s as one icon in the CI column", async (checks, value, shape, tone) => {
-  renderRows([{ ...pull, checks }])
-  expect(await iconOf(42, "CI")).toEqual({ name: `CI checks: ${value}`, shape, tone })
-})
+])(
+  "shows the checks %s as an icon and its word in the CI column",
+  async (checks, value, shape, tone) => {
+    renderRows([{ ...pull, checks }])
+    expect(await iconOf(42, "CI")).toEqual({ name: `CI checks: ${value}`, shape, tone })
+    // The narrow layout's "CI" label stands before them.
+    expect((await cellOf(42, "CI")).textContent).toBe(`CI${value}`)
+  },
+)
 
 it.each([
   ["approved", "Approved", "lucide-check", GOOD],
@@ -199,10 +217,14 @@ it.each([
   ["none", "No decision", "lucide-minus", QUIET],
   ["dismissed", "Unknown", "lucide-circle-question-mark", QUIET],
 ])(
-  "shows the forge decision %s as one icon in the Forge column",
+  "shows the forge decision %s as one icon on the Forge line",
   async (review_decision, value, shape, tone) => {
     renderRows([{ ...pull, review_decision }])
-    expect(await iconOf(42, "Forge")).toEqual({ name: `Forge approval: ${value}`, shape, tone })
+    expect(await iconOf(42, "Approval", /^Forge approval/)).toEqual({
+      name: `Forge approval: ${value}`,
+      shape,
+      tone,
+    })
   },
 )
 
@@ -214,10 +236,14 @@ it.each([
   [null, false, "No review", "lucide-minus", QUIET],
   ["postponed", false, "Unknown", "lucide-circle-question-mark", QUIET],
 ])(
-  "shows the review result %s, asked %s, as one icon in the Ariadne column",
+  "shows the review result %s, asked %s, as one icon on the Ariadne line",
   async (ariadne_review_result, review_asked, value, shape, tone) => {
     renderRows([{ ...pull, ariadne_review_result, review_asked }])
-    expect(await iconOf(42, "Ariadne")).toEqual({ name: `Ariadne review: ${value}`, shape, tone })
+    expect(await iconOf(42, "Approval", /^Ariadne review/)).toEqual({
+      name: `Ariadne review: ${value}`,
+      shape,
+      tone,
+    })
   },
 )
 
@@ -227,7 +253,7 @@ it("shows the words of an icon in its hint", async () => {
   const hint = () => document.querySelector("[data-slot=tooltip-content]")?.textContent
   await user.hover(within(await cellOf(42, "CI")).getByRole("img"))
   await waitFor(() => expect(hint()).toBe("CI checks: Failing"))
-  await user.hover(within(await cellOf(42, "Review")).getByRole("link"))
+  await user.hover(within(await cellOf(42, "Ariadne work")).getByRole("link"))
   await waitFor(() => expect(hint()).toBe("Open the review session of #42"))
 })
 
@@ -254,7 +280,7 @@ it("names the request's repository in its group heading and not in its row", asy
   ).toBeTruthy()
 })
 
-it("links the review session in the Review column while Ariadne reviews", async () => {
+it("links the review session in the second place while Ariadne reviews", async () => {
   renderRows([
     {
       ...pull,
@@ -267,13 +293,14 @@ it("links the review session in the Review column while Ariadne reviews", async 
   ])
   const link = await screen.findByRole("link", { name: "Open the review session of #1" })
   expect(link.getAttribute("href")).toContain("session=review-1")
-  // The newest session is the review session, so the Task column has no link.
-  expect(await workOf(1)).toEqual({ Review: ["Open the review session of #1"] })
-  for (const column of ["Task", "Review", "Babysit"])
-    expect((await cellOf(2, column)).childElementCount).toBe(0)
+  expect(link.querySelector("svg.lucide-eye")).toBeTruthy()
+  // The newest session is the review session, so no Task link stands first.
+  expect(await workOf(1)).toEqual([[], [["Review", "Open the review session of #1"]]])
+  expect(await workOf(2)).toEqual([[], []])
+  expect((await cellOf(2, "Ariadne work")).textContent).toBe("")
 })
 
-it("links the keeper session in the Babysit column while Ariadne babysits", async () => {
+it("links the keeper session in the first place while Ariadne babysits", async () => {
   renderRows([
     {
       ...pull,
@@ -286,10 +313,11 @@ it("links the keeper session in the Babysit column while Ariadne babysits", asyn
   ])
   const link = await screen.findByRole("link", { name: "Open the babysit session of #42" })
   expect(link.getAttribute("href")).toContain("session=keeper-1")
-  expect(await workOf(42)).toEqual({ Babysit: ["Open the babysit session of #42"] })
+  expect(link.querySelector("svg.lucide-baby")).toBeTruthy()
+  expect(await workOf(42)).toEqual([[["Babysit", "Open the babysit session of #42"]], []])
 })
 
-it("links in the Task column only the session of the task that opened the request", async () => {
+it("links in the first place only the session of the task that opened the request", async () => {
   renderRows([
     { ...pull, number: 1, role: "author", origin_task_id: "task-1", session_id: "author-1" },
     // A review that stopped leaves its session the newest on the request.
@@ -297,8 +325,9 @@ it("links in the Task column only the session of the task that opened the reques
   ])
   const open = await screen.findByRole("link", { name: "Open the task session of #1" })
   expect(open.getAttribute("href")).toContain("session=author-1")
-  expect(await workOf(1)).toEqual({ Task: ["Open the task session of #1"] })
-  expect(await workOf(2)).toEqual({})
+  expect(open.querySelector("svg.lucide-play")).toBeTruthy()
+  expect(await workOf(1)).toEqual([[["Task", "Open the task session of #1"]], []])
+  expect(await workOf(2)).toEqual([[], []])
 })
 
 it("shows no pill around a status or a session", async () => {
@@ -316,25 +345,31 @@ it("shows no pill around a status or a session", async () => {
     },
   ])
   const row = (await cellOf(42, "CI")).closest("tr") as HTMLElement
-  expect(await workOf(42)).toEqual({
-    Task: ["Open the task session of #42"],
-    Review: ["Open the review session of #42"],
-    Babysit: ["Open the babysit session of #42"],
-  })
+  expect(await workOf(42)).toEqual([
+    [
+      ["Task", "Open the task session of #42"],
+      ["Babysit", "Open the babysit session of #42"],
+    ],
+    [["Review", "Open the review session of #42"]],
+  ])
   expect(row.querySelector("[data-slot=badge]")).toBeNull()
   for (const part of row.querySelectorAll("td :is(span, a, div)"))
     expect(part.className).not.toMatch(/(^|\s)(border|bg-|rounded-full)/)
 })
 
-it("opens the request's panel from a click on the space of a work cell, and its session from the icon", async () => {
+it("opens the request's panel from a click on the space of a work cell, and its session from the link", async () => {
   const { location } = renderRows([
     { ...pull, number: 1, review_asked: true, review_session_id: "review-1" },
     { ...pull, number: 2 },
   ])
-  // An empty cell, and the space beside an icon in a full one.
-  fireEvent.click(await cellOf(2, "Review"))
+  // An empty cell, an empty place, and the space beside a link.
+  fireEvent.click(await cellOf(2, "Ariadne work"))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A2")
-  fireEvent.click(await cellOf(1, "Review"))
+  fireEvent.click((await placesOf(1))[0] as HTMLElement)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
+  fireEvent.click((await placesOf(2))[1] as HTMLElement)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A2")
+  fireEvent.click((await placesOf(1))[1] as HTMLElement)
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
   fireEvent.click(screen.getByRole("link", { name: "Open the review session of #1" }))
   expect(location.url).toBe("/forge/pull-requests?session=review-1")
