@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  copyDiffCommand,
   copyText,
   goalMenuEntries,
   openConsole,
   sessionMenuEntries,
-  taskMenuEntries,
 } from "./clipboard"
 
 const native = vi.hoisted(() => ({ tauri: false, invoke: vi.fn() }))
@@ -95,15 +95,6 @@ describe("the id menus", () => {
     ])
   })
 
-  it("offers the task's id, both consoles and the diff command, and no logs command", () => {
-    expect(taskMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
-      "Copy task ID",
-      "Open console",
-      "Open web console",
-      "Copy diff command",
-    ])
-  })
-
   it("offers the session's id and both consoles", () => {
     expect(sessionMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
       "Copy session ID",
@@ -132,8 +123,7 @@ describe("the id menus", () => {
   it("copies the full diff command, aimed at the host", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stub({ writeText })
-    const entry = taskMenuEntries(ID, "box").find((e) => e.label === "Copy diff command")
-    await entry?.run()
+    await copyDiffCommand(ID, "box")
     expect(writeText).toHaveBeenCalledWith(`ariadne task diff ${ID} --host box`)
   })
 })

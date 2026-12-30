@@ -94,14 +94,14 @@ it.each(["card", "row", "panel"])(
   },
 )
 
-it("closes the panel on Escape from the focus tooltip of its menu button", async () => {
+it("closes the panel on Escape from the focus tooltip of its first button", async () => {
   stubHosts({}, HOSTS)
   const task = aTask({ status: "finished", goal_id: null })
   const onClose = vi.fn()
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={onClose} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  const button = screen.getByRole("button", { name: "More task actions" })
+  const button = screen.getByRole("button", { name: "Open console" })
   await waitFor(() => expect(document.activeElement).toBe(button))
   await waitFor(() =>
     expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull(),
