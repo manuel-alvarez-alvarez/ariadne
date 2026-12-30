@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::common::acp::pid_is_alive;
 use crate::common::ssh::{StubSsh, stub_ssh};
-use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, next_event};
+use crate::common::{
+    Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, eventually_some, harness, next_event,
+};
 use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
 use ariadne_api::stream::DomainEvent;
 use ariadne_daemon::bus::BusEvent;
@@ -283,12 +285,22 @@ async fn a_forward_whose_far_daemon_does_not_answer_is_down_and_starts_again() {
         error.starts_with("the far daemon does not answer through the forward"),
         "{error}"
     );
-    let first = stub.runs()[0].pid;
-    assert!(!pid_is_alive(first), "the forward that did not answer ends");
+    // A forward that ends before its stub is up leaves no run behind, so the
+    // first run on record can be that of a later forward.
+    let first = eventually_some(TIMEOUT, "the first ssh run", || async {
+        stub.runs().first().map(|run| run.pid)
+    })
+    .await;
+    eventually(
+        TIMEOUT,
+        "the forward that did not answer to end",
+        || async { !pid_is_alive(first) },
+    )
+    .await;
 
     assert_eq!(updates.next().await.status, HostStatus::Connecting);
     eventually(TIMEOUT, "a second ssh run", || async {
-        stub.runs().len() == 2
+        stub.runs().len() >= 2
     })
     .await;
 }

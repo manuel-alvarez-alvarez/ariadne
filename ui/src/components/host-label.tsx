@@ -20,15 +20,17 @@ export function HostName({
   host,
   className,
   title,
+  wrap = false,
 }: {
   host: Host
   className?: string
   title?: string
+  wrap?: boolean
 }) {
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)} title={title}>
       <HostDot host={host} decorative />
-      <span className="truncate">{host}</span>
+      <span className={wrap ? "min-w-0 wrap-anywhere whitespace-normal" : "truncate"}>{host}</span>
     </span>
   )
 }

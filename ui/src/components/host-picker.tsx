@@ -33,7 +33,7 @@ import { toast } from "sonner"
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostName } from "@/components/host-label"
-import { HostLoadLines, PressureDot } from "@/components/host-load"
+import { HostLoadLines, HostLoadMarks } from "@/components/host-load"
 import {
   ago,
   HostSyncIcon,
@@ -323,9 +323,9 @@ function HostRow({
       <div className="flex items-start gap-1">
         <DropdownMenuRadioItem value={host.name} className="min-w-0 flex-1 items-start py-1.5">
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <HostName host={host.name} />
-              <PressureDot load={host} />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <HostName host={host.name} className="max-w-full" wrap />
+              <HostLoadMarks load={host} />
             </span>
             <HostSyncState host={host} />
             {!local && host.unreachable ? (

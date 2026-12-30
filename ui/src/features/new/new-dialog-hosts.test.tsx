@@ -153,12 +153,14 @@ it("shows the load of each host in the list, and keeps a held host selectable", 
   await user.click(await screen.findByRole("combobox", { name: "Host" }))
   const box = await screen.findByRole("option", { name: /box/ })
   expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+  expect(within(box).getByText("Held")).toBeTruthy()
   expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
   expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
   // `local` has no sample: no dot and no summary line.
   const local = screen.getByRole("option", { name: /local/ })
   expect(within(local).queryByRole("img")).toBeNull()
   expect(within(local).queryByText(/CPU/)).toBeNull()
+  expect(within(local).queryByText("Held")).toBeNull()
 
   await user.click(box)
   // The trigger is one line: the name, and no load.

@@ -1171,7 +1171,11 @@ async fn an_explainer_whose_process_is_gone_fails_at_the_next_pass() {
     let (_, session) = t.explained().await;
     failed(&t.h, &t.uri("explanation")).await;
     ended(&t.h, &session).await;
-    assert_eq!(t.h.attention(&session).await, None);
+    // The pass fails the explanation first, and takes the flag down after.
+    eventually(TIMEOUT, "the flag of the dead agent to go", async || {
+        t.h.attention(&session).await.is_none()
+    })
+    .await;
 }
 
 /// The explainer's question to the user is its own: a pass over its task,

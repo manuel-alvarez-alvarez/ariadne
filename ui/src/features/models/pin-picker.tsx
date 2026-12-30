@@ -56,7 +56,7 @@ import {
 
 import type { EffortDto, Host, ModelDto } from "@/api"
 import { HostDot } from "@/components/host-dot"
-import { HostLoadLines, PressureDot } from "@/components/host-load"
+import { HostOption } from "@/components/host-option"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -85,7 +85,7 @@ interface HostChoice {
   host: Host
   /** Set when the host cannot be picked: shown on its row, which is disabled. */
   reason?: string | null
-  /** The host's load and hold: its dot, summary line and "New work waits" note. */
+  /** The host's load and hold: its dot, badge, summary line and "New work waits" note. */
   load?: HostLoad
 }
 
@@ -312,23 +312,7 @@ export function PinPicker({
     selected: choice.host === host,
     disabled: Boolean(choice.reason),
     onPick: () => pickHost(choice.host),
-    content: (
-      <>
-        <HostDot host={choice.host} className="mt-0.5" decorative />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex items-center gap-1.5">
-            <span data-slot="option-label" className="truncate">
-              {choice.host}
-            </span>
-            {choice.load ? <PressureDot load={choice.load} /> : null}
-          </span>
-          {choice.load ? <HostLoadLines load={choice.load} /> : null}
-          {choice.reason ? (
-            <span className="text-xs leading-snug text-muted-foreground">{choice.reason}</span>
-          ) : null}
-        </span>
-      </>
-    ),
+    content: <HostOption name={choice.host} load={choice.load} reason={choice.reason} />,
   }))
 
   const agentRows: OptionRow[] = agents.map((one) => ({
@@ -389,7 +373,7 @@ export function PinPicker({
             aria-label={label}
             className={cn(
               "flex max-w-[calc(100vw-2rem)] flex-col rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-              hostRows.length > 0 ? "w-[53rem]" : "w-[44rem]",
+              hostRows.length > 0 ? "w-[58rem]" : "w-[44rem]",
             )}
           >
             <div className="flex items-center gap-3 border-b p-2">
@@ -414,7 +398,7 @@ export function PinPicker({
               className={cn(
                 "grid divide-x",
                 hostRows.length > 0
-                  ? "grid-cols-[9rem_11rem_minmax(0,1fr)_11rem]"
+                  ? "grid-cols-[14rem_11rem_minmax(0,1fr)_11rem]"
                   : "grid-cols-[11rem_minmax(0,1fr)_11rem]",
               )}
             >

@@ -538,6 +538,12 @@ for the colour and the `--host-<name>` tokens in `index.css` to draw it.
 Load each Lucide icon on demand. The picker and the first custom icon share a
 lazy index of names and loaders.
 
+A list of hosts in a dialog, a drawer or a popover shows each host's load and
+hold in one format (spec 015, rule 119). Use `HostSelect`
+(`components/host-select.tsx`) for a select over hosts, and `HostOption`
+(`components/host-option.tsx`) for a list that is no select. Do not write a host
+row by hand.
+
 A row or a panel shows the icon only where `useRowsShowHost()` or
 `usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. Spec 015 rule 74
 defines when. The goals board and sessions screen also read
@@ -1075,7 +1081,6 @@ table and `RowMenu` in `src/components/row-menu.tsx` for its row actions.
 The table supplies the frame, typography, cell spacing, row hover and list
 states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
-Give adjacent columns the same `group` to put one heading under their names.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
 Hosts, AI Gateways, expanded gateway models, Repositories, Learned

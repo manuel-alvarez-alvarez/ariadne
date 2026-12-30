@@ -434,3 +434,38 @@ it("shows no stacked badge in the header when the task is stacked on nothing", a
   await screen.findByRole("heading", { name: task.title })
   expect(screen.queryByText(/Stacked on/)).toBeNull()
 })
+
+function renderPanel(task = aTask()) {
+  renderScreen(<TaskPanel host="box" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("box", task.id), task)
+      client.setQueryData(qk.goals.detail("box", GOAL_ID), aGoal({ id: GOAL_ID }))
+    },
+  })
+  return task
+}
+
+it("copies the task id from one button of the panel heading, with no menu", async () => {
+  const user = userEvent.setup({ delay: null })
+  const task = renderPanel()
+
+  await user.click(screen.getByRole("button", { name: "Copy task id" }))
+
+  expect(await navigator.clipboard.readText()).toBe(task.id)
+  expect(screen.queryByRole("button", { name: "Actions" })).toBeNull()
+})
+
+it.each([
+  ["Open console", "ariadne attach ID --host box"],
+  ["Copy diff command", "ariadne task diff ID --host box"],
+])("runs %s from an icon button before the task menu", async (name, command) => {
+  const user = userEvent.setup({ delay: null })
+  const task = renderPanel()
+
+  const button = screen.getByRole("button", { name })
+  const menu = screen.getByRole("button", { name: "More task actions" })
+  expect(button.compareDocumentPosition(menu)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  await user.click(button)
+
+  expect(await navigator.clipboard.readText()).toBe(command.replace("ID", task.id))
+})

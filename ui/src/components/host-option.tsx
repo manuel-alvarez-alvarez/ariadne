@@ -1,33 +1,44 @@
 /**
- * A host as a host select offers it: its icon, its name, the pressure
- * dot and the lines of its load. What `FormSelect`'s `renderOption` and a
- * plain select's item draw for the New task dialog and "Move to host".
+ * A host as every dialog and popover offers it (spec 015, "Host load"): its
+ * icon, its name, the pressure dot, the "Held" badge, the lines of its
+ * load and the reason it cannot be reached. No line is cut: each one wraps to
+ * the width of the list. `HostSelect` draws it, and so does the host column of
+ * the model picker.
  */
 
-import type { HostDto } from "@/api"
+import type { HostView } from "@/api"
 import { HostDot } from "@/components/host-dot"
-import { HostLoadLines, PressureDot } from "@/components/host-load"
+import { HostLoadLines, HostLoadMarks } from "@/components/host-load"
+import type { HostLoad } from "@/lib/host-load"
+
+/** What a list of hosts reads of each one; a host with only a name shows only that. */
+export type HostOptionRow = HostLoad & Pick<HostView, "name"> & Partial<HostView>
 
 export function HostOption({
   name,
-  row,
+  load,
   reason,
 }: {
   name: string
-  row: HostDto | undefined
+  load?: HostLoad
+  /** Why the app cannot reach the host. */
   reason?: string | null
 }) {
   return (
-    <span className="flex min-w-0 items-start gap-2">
+    <span className="flex min-w-0 flex-1 items-start gap-2 whitespace-normal">
       <HostDot host={name} className="mt-1" decorative />
-      <span className="flex min-w-0 flex-col">
-        <span className="flex items-center gap-1.5">
-          {name}
-          {row ? <PressureDot load={row} /> : null}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span data-slot="option-label" className="min-w-0 wrap-anywhere">
+            {name}
+          </span>
+          {load ? <HostLoadMarks load={load} /> : null}
         </span>
-        {row ? <HostLoadLines load={row} /> : null}
+        {load ? <HostLoadLines load={load} /> : null}
         {reason ? (
-          <span className="text-xs whitespace-normal text-muted-foreground">{reason}</span>
+          <span className="text-xs leading-snug wrap-anywhere text-muted-foreground">
+            Not reachable: {reason}
+          </span>
         ) : null}
       </span>
     </span>

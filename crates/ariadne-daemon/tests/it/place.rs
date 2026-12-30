@@ -561,7 +561,7 @@ async fn reconnect_resends_only_unaccepted_inputs_and_restores_pending_output() 
 
 #[tokio::test]
 async fn a_relay_pane_preserves_arguments_environment_and_working_directory() {
-    use crate::common::{TIMEOUT, eventually};
+    use crate::common::{TIMEOUT, eventually_some};
     use ariadne_daemon::place::PaneLaunch;
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -587,11 +587,13 @@ async fn a_relay_pane_preserves_arguments_environment_and_working_directory() {
         .await
         .unwrap();
     let path = home.0.path().join("relays/argv-test.sock");
-    eventually(TIMEOUT, "argument test relay socket", || async {
-        path.exists()
+    // The socket file is there from the bind, a moment before the relay
+    // listens on it.
+    let socket = eventually_some(TIMEOUT, "argument test relay socket", || async {
+        tokio::net::UnixStream::connect(&path).await.ok()
     })
     .await;
-    let mut socket = BufReader::new(tokio::net::UnixStream::connect(path).await.unwrap());
+    let mut socket = BufReader::new(socket);
     let mut line = String::new();
     socket.read_line(&mut line).await.unwrap();
     socket

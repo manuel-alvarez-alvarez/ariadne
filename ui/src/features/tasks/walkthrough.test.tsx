@@ -477,7 +477,6 @@ it("says the change moved where the head is not the one explained, and marks the
   expect(within(pane).getByText(/The change moved/)).toBeTruthy()
   const open = within(await bar()).getByRole("button", { name: /2 steps$/ })
   expect(within(open).getByRole("img", { name: "Outdated" })).toBeTruthy()
-  expect(open.className).not.toContain("bg-primary")
 
   // The steps stay to read, and Explain again opens the picker in their place.
   fireEvent.click(open)
@@ -504,10 +503,10 @@ it("marks the control of a failed explanation of an earlier head, and keeps its 
   expect(within(await control()).queryByRole("img", { name: "Outdated" })).toBeNull()
 })
 
-it("fills the control of an explanation of the head on show with the accent", async () => {
+it("keeps the accent off the control of an explanation of the head on show", async () => {
   renderBrowser(worktree({ explanation: explanation() }))
   for (const each of within(await bar()).getAllByRole("button")) {
-    expect(each.className).toContain("bg-primary")
+    expect(each.className).not.toContain("bg-primary")
   }
   expect(screen.queryByRole("button", { name: "Explain" })).toBeNull()
 })

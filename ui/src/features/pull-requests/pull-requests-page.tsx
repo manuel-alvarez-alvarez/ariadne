@@ -4,12 +4,13 @@
  * for their review. The author of the task that opened a request of the
  * user's keeps it (005).
  *
- * A row is a grid of signals: the request, then one headed column for each
- * fact with one icon for its value. The request is its state icon and its
- * title, over its number, a link to the forge, and its author. CI, Forge and
- * Ariadne say how it stands (`status.ts`); a good value is quiet and a bad one
- * is loud. Task, Review and Babysit each link the session at work, and are
- * empty without one. The repository is the heading of the row's group, so no
+ * A row is a grid of signals: the request, CI, Approval, Ariadne work and its
+ * age. The request is its state icon and its title, over its number, a link to
+ * the forge, and its author. CI is the icon and the word of its value, and
+ * Approval the forge approval over the Ariadne review (`status.ts`); a good
+ * value is quiet and a bad one is loud. Ariadne work links the sessions at
+ * work in two fixed places: the Task or Babysit one, then the Review one. A
+ * place with no session is empty. The repository is the heading of the row's group, so no
  * row repeats it. The row ends in its age and an Actions menu with the panel
  * controls, and a click on the row opens the panel. Both offer an Ariadne
  * review and babysitting by hand (032). The look is the Forge tables' own
@@ -22,7 +23,7 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them
- * and the worst Ariadne result, and each session icon has the dot of its host.
+ * and the worst Ariadne result, and each session link has the dot of its host.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -35,7 +36,7 @@ import {
   PlayIcon,
   RefreshCwIcon,
 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
@@ -103,12 +104,15 @@ type Work = {
   to: ReturnType<typeof sessionPanelFrom>
 }
 
-/** The columns of Ariadne's work, in their order: each heading and the icon of its sessions. */
-const WORK: { kind: Work["kind"]; label: string; icon: LucideIcon }[] = [
-  { kind: "task", label: "Task", icon: PlayIcon },
-  { kind: "review", label: "Review", icon: EyeIcon },
-  { kind: "babysit", label: "Babysit", icon: BabyIcon },
-]
+/** The sessions of Ariadne's work: the word and the icon of each link. */
+const WORK: Record<Work["kind"], { word: string; icon: LucideIcon }> = {
+  task: { word: "Task", icon: PlayIcon },
+  review: { word: "Review", icon: EyeIcon },
+  babysit: { word: "Babysit", icon: BabyIcon },
+}
+
+/** The two places of the work cell, side by side, and the sessions each one holds. */
+const PLACES: Work["kind"][][] = [["task", "babysit"], ["review"]]
 
 /** Whether Ariadne works on the request on its row's host. */
 function holdsWork(row: PullRequestDto): boolean {
@@ -130,14 +134,9 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 
 const COLUMNS = [
   { header: "Request" },
-  { header: "CI", className: "text-center" },
-  { header: "Forge", className: "text-center", group: "Approval" },
-  { header: "Ariadne", className: "text-center", group: "Approval" },
-  ...WORK.map(({ label }) => ({
-    header: label,
-    className: "text-center",
-    group: "Ariadne work",
-  })),
+  { header: "CI" },
+  { header: "Approval" },
+  { header: "Ariadne work" },
   { header: "Updated", alignRight: true },
   // The actions column: named for screen readers alone.
   {},
@@ -417,36 +416,94 @@ function FactIcon({ fact, mark }: { fact: string; mark: Mark }) {
 }
 
 /**
- * The cell of one fact. In the narrow layout, which has no headings, a short
- * label stands before the icon, and a cell with nothing to show takes no room.
+ * The CI cell: the icon of the value, then its word. In the narrow layout, which
+ * has no headings, "CI" stands before them.
  */
-function FactCell({ label, children }: { label: string; children?: ReactNode }) {
+function ChecksCell({ mark }: { mark: Mark }) {
   return (
-    <TableCell className={children ? undefined : NO_LINE}>
-      {children ? (
-        <span className="flex min-h-5 flex-wrap items-center justify-center gap-x-1.5">
-          <span aria-hidden="true" className={cn("text-xs text-muted-foreground", FOLDED_ONLY)}>
-            {label}
-          </span>
-          {children}
+    <TableCell>
+      <span className="flex min-h-5 items-center gap-x-1.5 text-xs whitespace-nowrap">
+        <span aria-hidden="true" className={cn("text-muted-foreground", FOLDED_ONLY)}>
+          CI
         </span>
-      ) : null}
+        <FactIcon fact="CI checks" mark={mark} />
+        {/* The icon's name says the value. */}
+        <span aria-hidden="true">{mark.label}</span>
+      </span>
     </TableCell>
   )
 }
 
-/** The icon of a session at work, a link to its panel, with the dot of its host. */
-function WorkLink({
-  work,
-  icon: Icon,
-  number,
-  showHost,
-}: {
-  work: Work
-  icon: LucideIcon
-  number: number
-  showHost: boolean
-}) {
+/**
+ * The Approval cell: the forge approval over the Ariadne review, each a word
+ * and its icon. The words share a column, so the icons align. In the narrow
+ * layout both stand on the one line of facts.
+ */
+function ApprovalCell({ forge, ariadne }: { forge: Mark; ariadne: Mark }) {
+  return (
+    <TableCell>
+      <span className="grid w-max grid-cols-[auto_auto] items-center gap-x-1.5 text-xs leading-5 @max-[60rem]/table:flex @max-[60rem]/table:gap-x-2">
+        {[
+          { word: "Forge", fact: "Forge approval", mark: forge },
+          { word: "Ariadne", fact: "Ariadne review", mark: ariadne },
+        ].map(({ word, fact, mark }) => (
+          <span
+            key={word}
+            data-approval
+            className="contents @max-[60rem]/table:flex @max-[60rem]/table:items-center @max-[60rem]/table:gap-x-1.5"
+          >
+            {/* The icon's name says the fact. */}
+            <span aria-hidden="true" className="text-muted-foreground">
+              {word}
+            </span>
+            <FactIcon fact={fact} mark={mark} />
+          </span>
+        ))}
+      </span>
+    </TableCell>
+  )
+}
+
+/**
+ * The Ariadne work cell: two places of one width, so the Review links align
+ * down the table. A place holds one link for each session, one under another.
+ * In the narrow layout the links stand in the line of facts, and an empty place
+ * takes no room.
+ */
+function WorkCell({ work, number, showHost }: { work: Work[]; number: number; showHost: boolean }) {
+  return (
+    <TableCell className={work.length > 0 ? undefined : NO_LINE}>
+      <span className="grid w-max grid-cols-[repeat(2,4.75rem)] gap-x-2 @max-[60rem]/table:flex @max-[60rem]/table:w-auto @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2">
+        {PLACES.map((kinds) => {
+          const links = kinds.flatMap((kind) => work.filter((each) => each.kind === kind))
+          return (
+            <span
+              key={kinds[0]}
+              data-work-place
+              className={cn(
+                "flex flex-col items-start @max-[60rem]/table:flex-row @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2",
+                links.length === 0 && "@max-[60rem]/table:hidden",
+              )}
+            >
+              {links.map((each) => (
+                <WorkLink
+                  key={`${each.kind} ${each.host}`}
+                  work={each}
+                  number={number}
+                  showHost={showHost}
+                />
+              ))}
+            </span>
+          )
+        })}
+      </span>
+    </TableCell>
+  )
+}
+
+/** A session at work, a link to its panel: its icon, its word and its host's icon. */
+function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
+  const { word, icon: Icon } = WORK[work.kind]
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
   return (
     <Tooltip>
@@ -456,17 +513,14 @@ function WorkLink({
             to={work.to}
             aria-label={name}
             data-work={work.kind}
-            // The target is larger than the icon and leaves the line its height.
-            className={cn(
-              "-my-0.5 inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-sm text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              // Alone after its label, the icon stands as near to it as a fact's.
-              !showHost && "@max-[60rem]/table:-mx-1",
-            )}
+            // The target is taller than the line and leaves the line its height.
+            className="-my-0.5 inline-flex h-6 items-center gap-1 rounded-sm text-xs whitespace-nowrap text-status-review outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring @max-[60rem]/table:gap-0.5"
           />
         }
       >
         <Icon aria-hidden="true" className="size-4 shrink-0" />
-        {showHost ? <HostDot host={work.host} decorative /> : null}
+        {word}
+        {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>
@@ -480,7 +534,7 @@ function WorkLink({
  * rule here overrides it.
  */
 const FOLDED_ROW =
-  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-3! @max-[60rem]/table:pl-9!"
+  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-2.5! @max-[60rem]/table:pl-9!"
 
 /** The request starts at the row's edge, so its icon hangs before the facts. */
 const FOLDED_REQUEST = "@max-[60rem]/table:-ml-6 @max-[60rem]/table:basis-[calc(100%+1.5rem)]"
@@ -543,35 +597,11 @@ function PullRequestRow({
           }
         />
       </TableCell>
-      <FactCell label="CI">
-        <FactIcon fact="CI checks" mark={checksMark(row)} />
-      </FactCell>
-      <FactCell label="Forge">
-        <FactIcon fact="Forge approval" mark={reviewMark(row)} />
-      </FactCell>
-      <FactCell label="Ariadne">
-        <FactIcon fact="Ariadne review" mark={ariadne} />
-      </FactCell>
-      {/* The row ignores a click on a link, so the space around the icons
-          opens the request's panel, and each icon its session's. */}
-      {WORK.map(({ kind, label, icon }) => {
-        const sessions = work.filter((each) => each.kind === kind)
-        return (
-          <FactCell key={kind} label={label}>
-            {sessions.length > 0
-              ? sessions.map((each) => (
-                  <WorkLink
-                    key={each.host}
-                    work={each}
-                    icon={icon}
-                    number={row.number}
-                    showHost={showHost}
-                  />
-                ))
-              : null}
-          </FactCell>
-        )
-      })}
+      <ChecksCell mark={checksMark(row)} />
+      <ApprovalCell forge={reviewMark(row)} ariadne={ariadne} />
+      {/* The row ignores a click on a link, so the space around the links
+          opens the request's panel, and each link its session's. */}
+      <WorkCell work={work} number={row.number} showHost={showHost} />
       {/* The narrow layout has the age under the title. */}
       <TableCell className={cn("text-right", NO_LINE)}>
         <Activity>{age}</Activity>

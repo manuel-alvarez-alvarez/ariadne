@@ -909,18 +909,24 @@ async fn stream_all(cli: &Cli, hosts: &[HostDto], local: &Arc<Client>) -> Result
         let name = host.name.clone();
         let send = send.clone();
         let args = forwarded_args();
+        let following = args.iter().any(|arg| arg == "-f" || arg == "--follow");
+        // Started here and not in its task, so one at a time: on macOS a child
+        // that starts beside another can inherit the output pipe of that one,
+        // and the end of its stream then never shows.
+        let child = std::env::current_exe().and_then(|exe| {
+            tokio::process::Command::new(exe)
+                .args(args)
+                .arg("--endpoint")
+                .arg(selected.endpoint())
+                .env("ARIADNE_HOST_STREAM_ONCE", "1")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+        });
         tasks.spawn(async move {
-            let following = args.iter().any(|arg| arg == "-f" || arg == "--follow");
             let result: Result<()> = async {
-                let mut child = tokio::process::Command::new(std::env::current_exe()?)
-                    .args(args)
-                    .arg("--endpoint")
-                    .arg(selected.endpoint())
-                    .env("ARIADNE_HOST_STREAM_ONCE", "1")
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()?;
+                let mut child = child?;
                 let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
                 while let Some(line) = lines.next_line().await? {
                     if send.send((name.clone(), Some(line))).await.is_err() {

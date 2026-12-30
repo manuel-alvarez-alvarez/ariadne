@@ -18,10 +18,6 @@ import { cn } from "@/lib/format"
 const FRAME = [
   "rounded-xl border [&_table]:text-sm [&_tr[data-table-row]:hover]:bg-muted/50",
   "[&_th]:h-9 [&_th]:px-3 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground",
-  // Under a grouped heading, the names of the columns share the first line and
-  // the groups stand on a second one, with no rule between the two.
-  "[&_tr[data-table-names]]:border-b-0 [&_tr[data-table-names]>th]:h-6.5 [&_tr[data-table-names]>th]:pt-2 [&_tr[data-table-names]>th]:align-top",
-  "[&_tr[data-table-groups]>th]:h-6 [&_tr[data-table-groups]>th]:pb-1.5 [&_tr[data-table-groups]>th]:align-bottom",
   "[&_tbody>tr>td]:px-3 [&_tbody>tr>td]:py-2.5 [&_tbody>tr>td]:align-top",
   "[&_tbody>tr>td[data-table-empty]]:p-0 [&_tbody>tr>td[data-table-group]]:py-1.5",
 ].join(" ")
@@ -58,20 +54,6 @@ interface DataColumn {
   header?: ReactNode
   alignRight?: boolean
   className?: string
-  /** What the column is one of: columns side by side of one group share its heading. */
-  group?: string
-}
-
-/** The groups of `columns` in their order, each with how many columns it is over. */
-function columnGroups(columns: readonly DataColumn[]): { name: string; span: number }[] {
-  const groups: { name: string; span: number }[] = []
-  for (const [index, { group }] of columns.entries()) {
-    if (!group) continue
-    const last = groups.at(-1)
-    if (last && columns[index - 1]?.group === group) last.span += 1
-    else groups.push({ name: group, span: 1 })
-  }
-  return groups
 }
 
 /** What every list screen reads off its query. */
@@ -131,7 +113,6 @@ export function DataTable<T>({
 
   // Keep data rows in the same child slot when the loading rows disappear.
   const rows = !query.isPending || keepRowsWhilePending ? query.data : undefined
-  const groups = columnGroups(columns)
   const table = (
     // A screen this narrow for its columns scrolls sideways, and says so:
     // macOS draws no scrollbar until something moves, so the fade at the edge
@@ -142,16 +123,12 @@ export function DataTable<T>({
       label={label}
     >
       <TableHeader>
-        <TableRow
-          data-table-names={groups.length > 0 || undefined}
-          className="hover:bg-transparent"
-        >
+        <TableRow className="hover:bg-transparent">
           {columns.map((column, index) => (
             <TableHead
               // Columns are a fixed list per screen; a heading may repeat.
               // biome-ignore lint/suspicious/noArrayIndexKey: the position is the identity
               key={index}
-              rowSpan={groups.length > 0 && !column.group ? 2 : undefined}
               className={cn(
                 column.className,
                 column.alignRight && "text-right",
@@ -162,18 +139,6 @@ export function DataTable<T>({
             </TableHead>
           ))}
         </TableRow>
-        {groups.length > 0 ? (
-          <TableRow data-table-groups className="hover:bg-transparent">
-            {groups.map((group) => (
-              <TableHead key={group.name} colSpan={group.span} scope="colgroup">
-                {/* A bracket under the names it holds, open upwards. */}
-                <span className="flex items-center gap-1.5 before:mt-0.5 before:h-1.5 before:flex-1 before:self-start before:rounded-bl-sm before:border-b before:border-l after:mt-0.5 after:h-1.5 after:flex-1 after:self-start after:rounded-br-sm after:border-r after:border-b">
-                  {group.name}
-                </span>
-              </TableHead>
-            ))}
-          </TableRow>
-        ) : null}
       </TableHeader>
       <TableBody>
         {rows?.map((row) => (

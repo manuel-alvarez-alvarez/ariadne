@@ -1,10 +1,10 @@
 /** The size of the settings dialog in real layout (spec 015, rule 81). */
 
 import { QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { beforeEach, expect, it, vi } from "vitest"
-import { page } from "vitest/browser"
+import { page, userEvent } from "vitest/browser"
 
 import { createQueryClient } from "@/api"
 import { SettingsDialog } from "@/components/settings-dialog"
@@ -70,9 +70,15 @@ it.each([
   await screen.findByText("Tunnel down")
   // The install button of another machine names it, so it is the longest one.
   fireEvent.click(screen.getByRole("tab", { name: "Updates" }))
-  await page.getByRole("combobox", { name: "Update target" }).click()
-  await page.getByRole("option", { name: /Connected daemon/ }).click()
-  await page.getByRole("button", { name: "Check for updates" }).click()
+  await userEvent.click(await screen.findByRole("combobox", { name: "Update target" }))
+  const connected = await screen.findByRole("option", { name: /^Connected daemon/ })
+  const label = within(connected).getByText(/^Connected daemon/)
+  expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
+    connected.getBoundingClientRect().right,
+  )
+  expect(connected.getBoundingClientRect().right).toBeLessThanOrEqual(width)
+  await userEvent.click(connected)
+  fireEvent.click(screen.getByText("Check for updates"))
   await screen.findByText(`Install v1.3.0 on ${LONG}`)
   fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
   fireEvent.click(screen.getByText("Daemon setup help"))

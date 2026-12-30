@@ -107,17 +107,18 @@ it("shows one row for the same request on two hosts, with the session link of ea
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
   const review = within(row).getByRole("link", { name: "Open the review session of #42 on box" })
-  // Each link stands in the column of its work.
-  expect(review.closest("td")).not.toBe(box.closest("td"))
+  // Each link stands in the place of its work.
+  const place = (link: HTMLElement) => link.closest("[data-work-place]")
+  expect(place(review)).not.toBe(place(box))
   const local = within(row).getByRole("link", { name: "Open the task session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
-  expect(local.closest("td")).toBe(box.closest("td"))
+  expect(place(local)).toBe(place(box))
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/)
   errors.mockRestore()
 })
 
-it("keeps the review before the babysit when the newest host only babysits", async () => {
+it("keeps the babysit before the review when the newest host only babysits", async () => {
   const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })
   stubHosts({
     local: {
@@ -153,8 +154,8 @@ it("keeps the review before the babysit when the newest host only babysits", asy
   await within(row).findByRole("link", { name: "Open the babysit session of #42 on box" })
   const work = within(row).getAllByRole("link", { name: /^Open the/ })
   expect(work.map((link) => link.getAttribute("aria-label"))).toEqual([
-    "Open the review session of #42 on local",
     "Open the babysit session of #42 on box",
+    "Open the review session of #42 on local",
   ])
 })
 

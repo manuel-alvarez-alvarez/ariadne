@@ -1551,6 +1551,74 @@ async fn daemon_follow_keeps_other_hosts_after_a_drop_and_stops_on_interrupt() {
     remote.abort();
 }
 
+/// The follow of one host can hold open no output of another, so each stream
+/// that ends is said, also while the streams of other hosts go on.
+#[tokio::test]
+async fn a_follow_of_many_hosts_names_each_one_whose_stream_ends() {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncBufReadExt;
+    let logs = |stay: bool| {
+        get(move || async move {
+            let open = futures_util::stream::pending();
+            let events = open.take(usize::from(stay));
+            axum::response::Sse::new(
+                events.map(Ok::<axum::response::sse::Event, std::convert::Infallible>),
+            )
+        })
+    };
+    let (going, going_server) = serve(Router::new().route("/v1/logs/stream", logs(true))).await;
+    let (ending, ending_server) = serve(Router::new().route("/v1/logs/stream", logs(false))).await;
+    let host = |name: String, endpoint: &str| {
+        json!({
+            "name": name, "kind": "direct", "status": "ready", "endpoint": endpoint,
+            "error": null, "remote": null,
+            "sync": {"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0}
+        })
+    };
+    let registry: Vec<_> = (0..12)
+        .flat_map(|n| {
+            [
+                host(format!("going-{n}"), &going),
+                host(format!("ending-{n}"), &ending),
+            ]
+        })
+        .collect();
+    let registry = json!(registry);
+    let (endpoint, server) =
+        serve(Router::new().route("/v1/hosts", get(move || async move { Json(registry) }))).await;
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ariadne"))
+        .args([
+            "--endpoint",
+            &endpoint,
+            "--host",
+            "all",
+            "daemon",
+            "logs",
+            "-f",
+        ])
+        .env("ARIADNE_TELEMETRY", "off")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut errors = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut left: std::collections::BTreeSet<_> = (0..12)
+        .map(|n| format!("warning: ending-{n}: stream closed"))
+        .collect();
+    let read = async {
+        while !left.is_empty() {
+            let line = errors.next_line().await.unwrap().unwrap();
+            assert!(left.remove(&line), "{line}");
+        }
+    };
+    let all = tokio::time::timeout(std::time::Duration::from_secs(30), read).await;
+    assert!(all.is_ok(), "not said to be closed: {left:?}");
+    server.abort();
+    going_server.abort();
+    ending_server.abort();
+}
+
 /// A stub daemon on a port of its own: its endpoint, and the task that serves it.
 async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

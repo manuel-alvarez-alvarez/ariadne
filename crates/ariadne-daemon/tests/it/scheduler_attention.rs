@@ -1618,14 +1618,17 @@ async fn an_orchestrator_that_dies_the_moment_it_starts_is_given_up_on() {
     sched.goal(&goal);
     // Every death is flagged by the sweep and cleared by the launch that
     // replaces it, so the flag alone says nothing: what is waited for is the
-    // budget out — as many launches as it is worth, every one of them over,
-    // and the last of them still carrying its alarm. Woken on every poll
+    // mark the scheduler leaves on the goal once the budget is out, with
+    // every launch over and one of them carrying the alarm. A pass that finds
+    // an agent gone before its row says so starts the next one uncounted, so
+    // the rows can be more than the budget. Woken on every poll
     // rather than left to the tick: a death this session's own agent already
     // reported is a goal event away, not a sweep away.
     eventually(TIMEOUT, "the deaths to run the budget out", async || {
         sched.goal(&goal);
+        let goal = h.store.get_goal(&goal.id).await.unwrap();
         let rows = orchestrators(&h, &goal).await;
-        rows.len() >= SPAWN_RETRY_BUDGET
+        goal.orchestrator_given_up_at.is_some()
             && rows.iter().all(|s| !s.status().is_live())
             && rows
                 .iter()
@@ -1634,6 +1637,7 @@ async fn an_orchestrator_that_dies_the_moment_it_starts_is_given_up_on() {
     .await;
 
     let rows = orchestrators(&h, &goal).await;
+    assert!(rows.len() >= SPAWN_RETRY_BUDGET, "{rows:?}");
     assert_eq!(
         alarms(&rows),
         1,

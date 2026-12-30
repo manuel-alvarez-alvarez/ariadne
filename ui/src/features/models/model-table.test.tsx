@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostRow, ModelDto } from "@/api"
 import { aModel, anEffort } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { heldBox, LOCAL } from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
 import { ModelTable } from "./model-table"
 
@@ -260,6 +261,17 @@ describe("filtering", () => {
     await user().click(screen.getByRole("combobox", { name: "Filter by host" }))
     await user().click(await screen.findByRole("option", { name: "box" }))
     expect(shown()).toEqual(["claude-agent-acp:remote"])
+  })
+
+  it("shows the load of each host of the host filter, and that one is held", async () => {
+    daemonFetch.mockImplementation(async () => jsonResponse([LOCAL, heldBox()]))
+    table({ hosts: ["local", "box"] })
+    await user().click(screen.getByRole("combobox", { name: "Filter by host" }))
+    const box = await screen.findByRole("option", { name: /box.*CPU/ })
+    expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+    expect(within(box).getByText("Held")).toBeTruthy()
+    expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+    expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
   })
 
   it("clears every filter at once, and offers that only while one is on", async () => {

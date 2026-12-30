@@ -327,6 +327,10 @@ impl super::Scheduler {
             .iter()
             .find(|a| a.step == column)
             .ok_or_else(|| anyhow::anyhow!("column {} has no agent", step.id))?;
+        // A switch of this seat is under way, and wakes a pass at its end.
+        let Some(_seats) = self.launcher.acp.try_seats(&task.id) else {
+            return Ok(());
+        };
         let sessions = self
             .store
             .list_sessions(SessionFilter {
@@ -479,6 +483,10 @@ impl super::Scheduler {
             .into_iter()
             .next()
             .ok_or_else(|| anyhow::anyhow!("task has no agent"))?;
+        // A switch of this seat is under way, and wakes a pass at its end.
+        let Some(_seats) = self.launcher.acp.try_seats(&task.id) else {
+            return Ok(());
+        };
         let sessions = self
             .store
             .list_sessions(SessionFilter {

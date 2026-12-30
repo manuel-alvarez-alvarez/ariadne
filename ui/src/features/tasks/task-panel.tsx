@@ -15,11 +15,12 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
+import { FileDiffIcon, TerminalIcon } from "lucide-react"
 import { useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { type Host, type TaskDto, taskRow } from "@/api"
-import { CopyableIdMenu } from "@/components/copyable-id"
+import { CopyableId } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
@@ -37,10 +38,9 @@ import { goalQueryOptions } from "@/features/goals/queries"
 // Not the barrel: `@/features/sessions` re-exports the sessions table, which
 // imports this feature back (see `sessions-list.tsx`).
 import { sessionsQueryOptions } from "@/features/sessions/queries"
-import { useWebConsole } from "@/features/sessions/web-console"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { taskMenuEntries } from "@/lib/clipboard"
+import { copyDiffCommand, openConsole } from "@/lib/clipboard"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
 import { taskQueryOptions } from "./queries"
@@ -197,7 +197,6 @@ export function TaskPanel({
  * replaces this panel with the goal's in the same pane.
  */
 function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
-  const webConsole = useWebConsole({ kind: "task", id: task.id, task }, host)
   const goal = useQuery({
     ...goalQueryOptions(host, task.goal_id ?? ""),
     enabled: !task.execution_context && !!task.goal_id,
@@ -230,7 +229,27 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
             }
       }
       title={task.title}
-      actions={<TaskMenu host={host} task={taskRow(task)} variant="outline" />}
+      actions={
+        <TaskMenu
+          host={host}
+          task={taskRow(task)}
+          variant="outline"
+          leading={[
+            {
+              label: "Open console",
+              icon: <TerminalIcon />,
+              primary: true,
+              onSelect: () => void openConsole(task.id, host),
+            },
+            {
+              label: "Copy diff command",
+              icon: <FileDiffIcon />,
+              primary: true,
+              onSelect: () => void copyDiffCommand(task.id, host),
+            },
+          ]}
+        />
+      }
       status={
         <>
           <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />
@@ -258,13 +277,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
           ) : null}
         </>
       }
-      id={
-        <CopyableIdMenu
-          value={task.id}
-          label="task id"
-          entries={taskMenuEntries(task.id, host, webConsole)}
-        />
-      }
+      id={<CopyableId value={task.id} label="task id" />}
       stamps={
         <>
           <span>created</span>

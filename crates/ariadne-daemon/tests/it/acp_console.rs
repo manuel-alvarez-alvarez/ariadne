@@ -2333,6 +2333,15 @@ async fn a_lagged_trajectory_client_gets_a_resync_and_the_stream_ends() {
     sse_is_closed(&mut body).await;
 }
 
+/// Wait until the hold says ready. The session reads `idle` from the `stop`
+/// of its turn on, and the turn is over only once its usage is written too.
+async fn maintenance_ready(h: &Harness) {
+    eventually(TIMEOUT, "maintenance to be ready", async || {
+        h.get::<serde_json::Value>("/v1/maintenance").await["ready"] == true
+    })
+    .await;
+}
+
 /// Maintenance waits on a turn in flight, whatever the task it works for:
 /// the hold is not ready while the agent's turn runs, and is once it ends.
 #[tokio::test]
@@ -2374,8 +2383,7 @@ async fn a_turn_in_flight_holds_maintenance_until_it_ends() {
         h.session_status(&session).await == SessionStatus::Idle
     })
     .await;
-    let status: serde_json::Value = h.get("/v1/maintenance").await;
-    assert_eq!(status["ready"], true);
+    maintenance_ready(&h).await;
 }
 
 /// Maintenance waits on a startup prompt the launch took: the row reads
@@ -2434,8 +2442,7 @@ async fn a_startup_prompt_holds_maintenance_until_its_turn_ends() {
             && h.session_status(&session).await == SessionStatus::Idle
     })
     .await;
-    let status: serde_json::Value = h.get("/v1/maintenance").await;
-    assert_eq!(status["ready"], true);
+    maintenance_ready(&h).await;
 }
 
 #[tokio::test]

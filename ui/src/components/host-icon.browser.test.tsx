@@ -17,7 +17,7 @@ it("fits an icon-only host label and aligns the icon beside a visible host name"
   render(
     <QueryClientProvider client={new QueryClient()}>
       <HostLabel host="local" />
-      <HostOption name="box" row={undefined} />
+      <HostOption name="box" />
     </QueryClientProvider>,
   )
   const label = screen.getByRole("img", { name: "local" })

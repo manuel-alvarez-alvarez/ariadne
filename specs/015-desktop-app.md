@@ -376,7 +376,8 @@ Out: the daemon endpoints themselves (012).
     or default model; `auto` is an effort choice only.
     A form that offers a host list gives the picker a host column to the
     left of the agent column; the form passes the list only while a named host
-    is listed. Each row has the host's icon (rule 82) and name. A host
+    is listed. Each row has the host's icon (rule 82), and its name and
+    load in the format of rule 119. A host
     the app cannot reach is a disabled row with its reason. A host pick fills
     the agent and model columns with the models of that host and yields the
     host with an empty model and effort. The search finds models only within
@@ -1702,7 +1703,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     whatever its own status says, so a host with a socket path never reads as
     ready (`hostStatus`, which the Hosts screen and the host selects also
     use).
-    - Each host row shows its name, its pressure dot, one state line, the
+    - Each host row shows its name, its pressure dot and "Held" badge, one state line, the
       reason of a host the app cannot reach, the app's stream note, and the
       load line and held note of the "Host load" rules. The state line
       (`HostSyncState`, `ui/src/components/host-sync-state.tsx`) is one of:
@@ -1997,10 +1998,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts, and the worst Ariadne result among them. Its Task, Review
-      and Babysit columns have one icon per host for each session on the
-      request (026), each a link to the session panel on that host. Under rule
-      74 each session icon has the icon of its host, and a request with no session
+      those hosts, and the worst Ariadne result among them. Its Ariadne work
+      cell has one link per host for each session on the request (026, rule
+      150), each to the session panel on that host. Under rule
+      74 each link has its host's icon, and a request with no session
       names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
@@ -2012,8 +2013,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each session icon by its dot, its hint and its name”
-    proves the host dots;
+    “names the host of each session link by its dot, its hint and its name”
+    proves the host icons;
     “shows the worst Ariadne result among the hosts: %s” proves the result;
     “links the task session of each host that has one, each on its host” proves
     the session links;
@@ -2273,9 +2274,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     version before install and shows progress, failures, and relaunch guidance.
     The app checks this machine at startup and every 24 hours while open.
     It notifies the user when a release is available and requires a click to
-    install. Release selection and installation follow spec 016, rules 22–24.
+    install. When the picked host is no longer listed, the target is this
+    machine again, and the list shows it. Release selection and installation follow spec 016, rules 22–24.
     (`ui/src/components/release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`,
-    `::checks a named SSH host through the connected daemon`,
+    `::checks a named SSH host through the connected daemon, from a list with its load and that it is held`,
+    `::shows this machine as the target once the picked host is no longer listed`,
     `::checks again after 24 hours without requesting an installation`)
 
 
@@ -3483,14 +3486,27 @@ content blocks that are not text.
       `null` stats shows no meters and a muted "No data".
     - The Status cell of a held host also shows a red "Held" badge with the
       reason, for example "Held: memory 92 %".
-    - The header host picker shows each host's pressure dot, one dot in the
-      colour of the worst level, and a summary line under its name, for
-      example "CPU 40% · Mem 72% · Disk 120 GB free". The host list of the
-      New dialog (rule 146) shows the same dot and line. A host with no
-      stats shows neither. In the select, the line shows in the list and not
-      in the trigger.
-    - A held host stays selectable in each of them. Its row shows the note
-      "New work waits: <reason>".
+    - Every list of hosts in a dialog, a drawer or a popover shows a host in
+      one format. The first line has its name, its pressure dot, which is one
+      dot in the colour of the worst level, and a red "Held" badge while it
+      is held. The summary line is under it, for example
+      "CPU 40% · Mem 72% · Disk 120 GB free". A held host then shows the note
+      "New work waits: <reason>", and a host the app cannot reach shows
+      "Not reachable: <reason>". A host with no stats shows no dot and no
+      summary line.
+    - `HostOption` draws this format. `HostSelect` is the one select over
+      hosts: the New dialog (rule 146), "Move to host" (rule 129), the
+      daemon logs drawer (rule 71), the host filter of the models table and
+      the update target in Settings (rule 81a) use it. The host column of the
+      model picker (rule 14) draws `HostOption` too. The header host picker
+      shows the same marks and lines beside its state line (rule 55).
+    - No line of a host is cut. The list of a `HostSelect` is as wide as its
+      rows need, up to 22rem and the window, however narrow its trigger is.
+      A longer line wraps, and the summary wraps only between two facts. The
+      trigger is one line, with the icon and the name.
+    - A held host stays selectable in each of them. "Move to host" also keeps
+      each `ready` host selectable that only the app cannot reach, such as
+      one with a socket path.
     - A task card, and a board row's description, show the task's `reason`
       while the task has not ended, for example "Waiting: host over capacity
       (memory 92 %)": a task that waits on a held host says why. The reason
@@ -3505,6 +3521,16 @@ content blocks that are not text.
     `::draws one pressure dot of the worst level and the summary line of each host in the header picker`,
     `::keeps a held host selectable in the header picker, with the note that new work waits`,
     `ui/src/features/new/new-dialog-hosts.test.tsx::shows the load of each host in the list, and keeps a held host selectable`,
+    `ui/src/features/tasks/move-task.test.tsx::shows the load of each host and that one is held in the picker, and only the name once picked`,
+    `::offers a ready host the daemon reaches through a socket, and posts it`,
+    `ui/src/features/system/daemon-logs-drawer.test.tsx::shows the load of each host of the drawer's host select, and that one is held`,
+    `ui/src/features/forge/forge-hosts.test.tsx::shows the load of each host and that one is held in the model picker of Start %s`,
+    `ui/src/features/models/model-table.test.tsx::shows the load of each host of the host filter, and that one is held`,
+    `ui/src/components/release-updates.test.tsx::checks a named SSH host through the connected daemon, from a list with its load and that it is held`,
+    in Chromium and WebKit,
+    `ui/src/features/new/new-dialog.browser.test.tsx::shows the load and the hold of a host whole in the host list of a %s, at the narrowest window`,
+    `::shows the load and the hold of a host whole in the host column of the model picker`,
+    `ui/src/features/hosts/host-picker.browser.test.tsx::shows a long host name, its Held badge and its wait reason whole, at the narrowest board`,
     `ui/src/features/tasks/task-card.test.tsx::shows why a task waits on a held host, in the daemon's words`,
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
@@ -3596,7 +3622,12 @@ content blocks that are not text.
      keeps the branch and worktree, and disables while the request is pending.
      Cancel task appears when the task can be cancelled and opens a confirmation.
      Each action uses the daemon that supplied the task. The panel groups these
-     actions in the menu. On the Active board, cancellation waits for the daemon
+     actions in the menu. Before the menu, the panel header has two icon
+     buttons, Open console and Copy diff command. Open console does what "Open
+     console" does in rule 64, on the host of the task. Copy diff command
+     copies `ariadne task diff <id>`, with `--host NAME` for a named host. The
+     panel heading copies the task id from one button, with no menu beside the
+     id. On the Active board, cancellation waits for the daemon
      response before the row can leave the list. The dialog stays open during
      the request and shows a refusal. Success reports the daemon's result.
      Attention block updates keep an open task dialog on a standalone row.
@@ -3722,8 +3753,8 @@ content blocks that are not text.
        subject. The first use has no pick.
      - While an explanation runs, the control says so and links the panel of
        the explainer's session. No notice shows, and no second start.
-     - With a `done` explanation of the head on show, the control has the
-       accent fill. It shows the count of the steps, then "Step 2 of 7", with
+     - With a `done` explanation of the head on show, the control has an
+       outline and no accent fill. It shows the count of the steps, then "Step 2 of 7", with
        Previous and Next. A click on it opens a popover with the model, the
        effort and the short head. The popover lists each step with its number,
        its title and the file of its first anchor, and marks the current one. A
@@ -3753,7 +3784,7 @@ content blocks that are not text.
        with Explain again. That opens the picker of the control.
      - Where `head_sha` is not the head that the tree answers, the notice says
        that the change moved, and offers Explain again the same way. The
-       control then has a dashed edge, no fill, and an icon named "Outdated".
+       control then has a dashed edge and an icon named "Outdated".
        Its steps stay to read. A `failed` explanation of another head shows
        both: its reason in the notice, and the outdated control.
      - The explanation adds no pane and no row to the browser. The toolbar is
@@ -4141,9 +4172,33 @@ content blocks that are not text.
        Rename and Delete are in one overflow menu.
      - A dialog that an action opens returns the focus to the icon button, or
        to the menu trigger, that opened it.
+150. The columns of the Pull requests table. The header has one row:
+    Request, CI, Approval, Ariadne work and Updated. The actions column has no
+    visible heading. No heading groups other headings. A row has one cell
+    under each heading (026 says what each value means).
+    - CI shows the icon of its value, then its word: Passing, Failing,
+      Running, No checks or Unknown.
+    - Approval has two lines. The first shows “Forge” and the icon of the
+      forge approval. The second shows “Ariadne” and the icon of the Ariadne
+      review. Each icon keeps its value in its tooltip and accessible name.
+    - Ariadne work has two places of one width, side by side. The first holds
+      the Task link or the Babysit link, and the second the Review link. Each
+      link shows its icon, its word and, under rule 74, its host's icon.
+      A place has one link for each host, one under another. A place with no
+      session is empty, so the Review links align down the table.
+    - The words and the icons align in each cell and down each column. No
+      content leaves its cell.
+    - Below 60rem of table, the facts and the links follow in their order
+      under the title. They stand on one line where they fit, and wrap onto
+      more lines where they do not, as with sessions on many hosts. “CI”
+      stands before the CI value. No word is written twice.
+    - A click on the space around a link opens the panel of the request.
 
 ## Acceptance criteria
 
+- Rule 129, the task panel header:
+  `ui/src/features/tasks/task-panel.test.tsx::copies the task id from one button of the panel heading, with no menu`,
+  `::runs %s from an icon button before the task menu`.
 - Rule 149, the actions:
   `ui/src/components/header-actions.test.tsx::draws at most two primary actions as icons, then one overflow menu`,
   `::keeps a destructive action in the menu, also when it is marked primary`,
@@ -4399,7 +4454,7 @@ content blocks that are not text.
   `::shows a skeleton in place of the action until the explanation is read`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::keeps the picker open from Explain again until a model is picked in it`.
 - Rule 133, the control of a `done` explanation:
-  `ui/src/features/tasks/walkthrough.test.tsx::fills the control of an explanation of the head on show with the accent`,
+  `ui/src/features/tasks/walkthrough.test.tsx::keeps the accent off the control of an explanation of the head on show`,
   `::lists what the explanation ran on and its steps, and goes to the one picked`,
   `::explains with another model from the list of the steps`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.
@@ -4453,7 +4508,7 @@ content blocks that are not text.
   `::posts %s to the move route`,
   `::shows the reason of a %i refusal and leaves the task as it was`,
   `::shows the new host from the event stream after a move`,
-  `::closes the panel on Escape from the focus tooltip of its menu button`,
+  `::closes the panel on Escape from the focus tooltip of its first button`,
   `::keeps the panel open on Escape in its open menu`,
   `::offers a task of a named host the ready hosts of that daemon, with their pressure dots`,
   `::posts a picked host of a named host's daemon to that daemon`,
@@ -4462,7 +4517,7 @@ content blocks that are not text.
   `::says a failed read of a named host's hosts, and reads them again on Retry`.
 
 - Rule 81a: `release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`
-  `::checks a named SSH host through the connected daemon`, and
+  `::checks a named SSH host through the connected daemon, from a list with its load and that it is held`, and
   `::checks again after 24 hours without requesting an installation`.
 
 - Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
@@ -5987,6 +6042,24 @@ Acceptance for rule 137:
   `::says on the activity tab that a session waits for a login`.
 - The attention list:
   `ui/src/features/goals/attention-permissions.test.tsx::lists a session that waits for a login, with a link to its console`.
+
+- Rule 150: `ui/src/features/pull-requests/pull-requests-page.test.tsx::heads the table with one row of headings, none over another`,
+  `::shows the checks %s as an icon and its word in the CI column`,
+  `::shows the forge approval over the Ariadne review, each after its word`,
+  `::shows the forge decision %s as one icon on the Forge line`,
+  `::shows the review result %s, asked %s, as one icon on the Ariadne line`,
+  `::shows the words of an icon in its hint`,
+  `::links the review session in the second place while Ariadne reviews`,
+  `::links the keeper session in the first place while Ariadne babysits`,
+  `::links in the first place only the session of the task that opened the request`,
+  `::opens the request's panel from a click on the space of a work cell, and its session from the link`,
+  `ui/src/features/forge/forge-hosts.test.tsx::links the task session of each host that has one, each on its host`,
+  `::names the host of each session link by its dot, its hint and its name`,
+  `ui/src/features/forge/forge-tables.browser.test.tsx::lays the heading in one row, and aligns the words and the icons down each column`,
+  `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
+  `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`,
+  `::wraps the line of a request that both hosts work on, with nothing scrolled or cut`.
 
 ## Known gap
 
