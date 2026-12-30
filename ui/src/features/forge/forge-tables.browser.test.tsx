@@ -228,9 +228,9 @@ function scrollport(): HTMLElement {
   return document.querySelector("[data-slot=table-container]") as HTMLElement
 }
 
-/** Whether box `b` comes after box `a` as the eye reads: on a lower line, or further right. */
+/** Whether box `b` comes after box `a` as the eye reads: on a lower line, or further right on its line. */
 function after(a: DOMRect, b: DOMRect): boolean {
-  return b.top >= a.bottom - 1 || (b.left >= a.right - 1 && b.top < a.bottom)
+  return b.top >= a.bottom - 1 || (b.left >= a.right - 1 && b.top < a.bottom && b.bottom > a.top)
 }
 
 /**
@@ -345,9 +345,6 @@ for (const theme of ["light", "dark"] as const) {
         new RegExp(`^#${number} ?· ?by \\S+( you)? ?· ?\\S+$`),
       )
       expect(box(cells.updated).width).toBe(0)
-      // The menu ends the title's line.
-      expect(box(cells.actions).left).toBeGreaterThanOrEqual(box(cells.request).right - 1)
-      expect(box(cells.actions).top).toBeLessThan(box(cells.request).bottom)
       // Then the facts in one line, in their order, each a label before its icon.
       const drawn = FACTS.map((name) => cells[name]).filter((cell) => box(cell).width > 0)
       expect(drawn.map((cell) => cell.textContent)).toEqual(
@@ -366,6 +363,12 @@ for (const theme of ["light", "dark"] as const) {
         const label = cell.querySelector("[aria-hidden=true]") as Element
         expect(box(cell.querySelector("svg") as Element).left).toBeGreaterThan(box(label).right)
       }
+      // The menu ends that line, at the edge of the row.
+      const last = box(drawn.at(-1) as Element)
+      const menu = box(cells.actions)
+      expect(menu.left).toBeGreaterThan(last.right)
+      expect(row.right - menu.right).toBeLessThanOrEqual(13)
+      expect(Math.abs((menu.top + menu.bottom) / 2 - (last.top + last.bottom) / 2)).toBeLessThan(2)
     }
   })
 }

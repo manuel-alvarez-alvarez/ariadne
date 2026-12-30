@@ -474,11 +474,12 @@ function WorkLink({
 
 /**
  * The narrow layout of a request row: the request across it, then its facts in
- * one line that wraps, under the title, and the menu in a column of its own at
- * the end. The table's own fold is a grid, so each rule here overrides it.
+ * one line that wraps, under the title, and the menu at the end of that line,
+ * where the keyboard meets it last. The table's own fold is a grid, so each
+ * rule here overrides it.
  */
 const FOLDED_ROW =
-  "@max-[60rem]/table:relative @max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-3! @max-[60rem]/table:pr-11! @max-[60rem]/table:pl-9!"
+  "@max-[60rem]/table:flex! @max-[60rem]/table:flex-wrap @max-[60rem]/table:gap-x-3! @max-[60rem]/table:pl-9!"
 
 /** The request starts at the row's edge, so its icon hangs before the facts. */
 const FOLDED_REQUEST = "@max-[60rem]/table:-ml-6 @max-[60rem]/table:basis-[calc(100%+1.5rem)]"
@@ -572,7 +573,7 @@ function PullRequestRow({
       <TableCell className={cn("text-right", NO_LINE)}>
         <Activity>{age}</Activity>
       </TableCell>
-      <TableCell className="text-right @max-[60rem]/table:absolute @max-[60rem]/table:top-2 @max-[60rem]/table:right-3">
+      <TableCell className="text-right @max-[60rem]/table:ml-auto">
         <RowActions row={row} onInspect={onInspect} />
       </TableCell>
     </TableRow>
