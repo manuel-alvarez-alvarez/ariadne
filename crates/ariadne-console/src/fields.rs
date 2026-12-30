@@ -36,12 +36,19 @@ pub(crate) struct FormChoice {
     pub description: Option<String>,
 }
 
+/// The key suffixes of an Other companion: Claude sends `_custom`,
+/// Antigravity `_other`.
+const COMPANION_SUFFIXES: [&str; 2] = ["_custom", "_other"];
+
 /// Pair only an adjacent plain string companion with its choice question.
 pub(crate) fn companion<'a>(fields: &'a [FormField], field: &FormField) -> Option<&'a FormField> {
     let at = fields.iter().position(|f| f.key == field.key)?;
     let next = fields.get(at + 1)?;
     (matches!(field.kind, FieldKind::Single(_) | FieldKind::Multi(_))
-        && next.key == format!("{}_custom", field.key)
+        && next
+            .key
+            .strip_prefix(&field.key)
+            .is_some_and(|suffix| COMPANION_SUFFIXES.contains(&suffix))
         && matches!(next.kind, FieldKind::Text))
     .then_some(next)
 }
@@ -51,6 +58,21 @@ pub(crate) fn questions(fields: &[FormField]) -> Vec<FormField> {
         .iter()
         .enumerate()
         .filter(|(at, _)| *at == 0 || companion(fields, &fields[*at - 1]).is_none())
+        .map(|(_, field)| field.clone())
+        .collect()
+}
+
+/// The fields an opened question draws. An `_other` companion draws as part
+/// of its choice question; a `_custom` one keeps its own title and text.
+pub(crate) fn drawn(fields: &[FormField]) -> Vec<FormField> {
+    fields
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| {
+            *at == 0
+                || companion(fields, &fields[*at - 1])
+                    .is_none_or(|other| !other.key.ends_with("_other"))
+        })
         .map(|(_, field)| field.clone())
         .collect()
 }

@@ -324,24 +324,25 @@ export function formContent(
   return { content }
 }
 
+/** The key suffixes of an Other field: Claude sends `_custom`, Antigravity `_other`. */
+const OTHER_SUFFIXES = ["_custom", "_other"]
+
+/** Whether `next`, the field after `field`, is the Other field of that choice. */
+function isOtherOf(field: FormField, next: FormField) {
+  return (
+    (field.kind.type === "single" || field.kind.type === "multi") &&
+    next.kind.type === "text" &&
+    OTHER_SUFFIXES.some((suffix) => next.key === `${field.key}${suffix}`)
+  )
+}
+
 /** A choice and its following Other field form one question. */
 export function questionSteps(fields: readonly FormField[]) {
   return fields.flatMap((field, index) => {
     const previous = fields[index - 1]
-    if (
-      previous &&
-      (previous.kind.type === "single" || previous.kind.type === "multi") &&
-      field.key === `${previous.key}_custom` &&
-      field.kind.type === "text"
-    )
-      return []
+    if (previous && isOtherOf(previous, field)) return []
     const next = fields[index + 1]
-    const custom =
-      (field.kind.type === "single" || field.kind.type === "multi") &&
-      next?.key === `${field.key}_custom` &&
-      next.kind.type === "text"
-        ? next
-        : undefined
+    const custom = next && isOtherOf(field, next) ? next : undefined
     return [{ field, custom }]
   })
 }

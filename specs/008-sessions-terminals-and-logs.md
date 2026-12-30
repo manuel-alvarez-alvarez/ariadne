@@ -135,10 +135,13 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     `::closing_the_live_question_returns_to_the_oldest_open_question`,
     `::a_pending_permission_allows_the_live_question_to_take_an_answer`.
     A case-insensitive "(Recommended)" suffix becomes an accent "recommended" tag.
-    - An Other companion is a plain string field after its choice field, with key `<choice key>_custom`.
-      Claude sends `question_N` and `question_N_custom`. Codex and OpenCode send no companion.
+    - An Other companion is a plain string field directly after its choice field.
+      Its key is `<choice key>_custom` or `<choice key>_other`.
+      Claude sends `question_N` and `question_N_custom`. Antigravity sends `qN` and `qN_other`.
+      Codex and OpenCode send no companion.
       A question combines that pair, or contains one field.
-    - Picks remain in `content[key]`. Typed answers remain in `content[key_custom]`.
+    - Picks remain in `content[key]`. Typed answers remain in the companion key,
+      `content[key_custom]` or `content[key_other]`.
       A typed single answer sends only its companion key.
       A typed multi-select answer with no checked choices also sends only its companion key.
       The answer endpoint remains `POST /v1/sessions/{id}/questions/{question_id}/answer`.
@@ -763,6 +766,12 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 Number fields use `ariadne-console::app::tests::a_number_field_is_one_step_and_sends_its_value`.
 Number selection and question navigation use
 `ariadne-console::app::tests::a_number_picks_a_choice_and_moving_between_questions_keeps_the_answers`.
+
+Antigravity fields, in the picker and the closed row, use
+`ariadne-console::app::tests::a_choice_and_its_underscore_other_field_are_one_step` and
+`::an_answered_row_shows_the_underscore_other_text_in_the_line_of_its_question`.
+An opened question draws the `_other` field as part of its choice question
+(`ariadne-console::app::tests::an_opened_question_draws_an_underscore_other_field_in_its_choice_question`).
 
 24. Required multi-select custom answers contain no unchecked choices
 (`ariadne-console::app::tests::a_required_multi_select_answered_with_text_alone_sends_no_unchecked_choice`).

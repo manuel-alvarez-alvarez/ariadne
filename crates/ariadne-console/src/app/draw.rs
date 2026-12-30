@@ -2558,7 +2558,10 @@ impl App {
                         .get(&question.request_id)
                         .map(|form| &form.schema)
                 }) {
-                    let fields = crate::fields::form_fields(schema, &question.question);
+                    let fields = crate::fields::drawn(&crate::fields::form_fields(
+                        schema,
+                        &question.question,
+                    ));
                     for field in &fields {
                         // An untitled field carries the question as its title. With
                         // several fields its key tells them apart; a lone field is
@@ -2728,8 +2731,12 @@ fn structured_lines(
 /// the key. Any other line takes the one field's header, else the title.
 fn legacy_lines(answer: &str, form: &[fields::FormField], title: &str) -> Vec<String> {
     let owner = |key: &str| {
-        let owner = key.strip_suffix("_custom").unwrap_or(key);
-        form.iter().find(|field| field.key == owner)
+        form.iter()
+            .find(|field| fields::companion(form, field).is_some_and(|other| other.key == key))
+            .or_else(|| {
+                let owner = key.strip_suffix("_custom").unwrap_or(key);
+                form.iter().find(|field| field.key == owner)
+            })
     };
     let header_of = |key: &str| {
         owner(key)
