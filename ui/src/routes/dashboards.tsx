@@ -78,17 +78,22 @@ const DEFAULT_DASHBOARD_NAME = "default"
 export function DashboardsPage() {
   const [search, setSearch] = useSearchParams()
   const baseUrl = useBaseUrl()
-  const { hosts, isPending: hostsPending } = useHosts()
+  const {
+    hosts,
+    loaded: hostsLoaded,
+    isPending: hostsPending,
+    error: hostsError,
+    refetch: refetchHosts,
+  } = useHosts()
   const pick = useSettingsStore((state) => state.hostFilter)
   // The header picker's host when the app can reach it, else every host.
   const pickedRow = hosts.find((host) => host.name === pick)
-  // A picked host the screen is on stays queried when it drops, so the iframe
-  // neither switches to All nor reloads; one that was never reachable here
-  // opens on All.
+  // A picked host the iframe is open on stays queried when it drops, so the
+  // iframe neither switches to All nor reloads; one that is unreachable before
+  // the iframe opens on it opens on All.
   const held = useRef<string | null>(null)
-  if (pickedRow && pickedRow.url !== null) held.current = pick
-  else if (held.current !== pick) held.current = null
-  const queried = pickedRow && held.current === pick ? pick : ALL_HOSTS
+  const reachable = pickedRow !== undefined && pickedRow.url !== null
+  const queried = pickedRow && (reachable || held.current === pick) ? pick : ALL_HOSTS
   const unreachable =
     queried !== ALL_HOSTS && pickedRow?.url === null ? pickedRow.unreachable : null
   const { resolvedTheme } = useTheme()
@@ -109,6 +114,9 @@ export function DashboardsPage() {
     : dashboards.data?.[0]?.name
   const selectedName = search.get(DASHBOARD_PARAM) || fallbackName
   const selected = dashboards.data?.find((dashboard) => dashboard.name === selectedName)
+  const opens = hostsLoaded && !dashboards.isPending && !dashboards.isError && selected
+  if (opens && queried === pick) held.current = pick
+  else if (held.current !== pick) held.current = null
 
   // The iframe's `src` carries the theme only as its *opening* value — once
   // open, a theme change is a `postMessage`, never a fresh `src`, which would
@@ -203,6 +211,13 @@ export function DashboardsPage() {
       ) : null}
       {dashboards.isPending || hostsPending ? (
         <Skeleton className="min-h-0 flex-1" />
+      ) : !hostsLoaded ? (
+        <ErrorState
+          title="Could not load hosts"
+          error={hostsError}
+          onRetry={refetchHosts}
+          showIcon
+        />
       ) : dashboards.isError ? (
         <ErrorState
           title="Could not load dashboards"

@@ -2035,11 +2035,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     of the Hosts screen (rule 52) opens the drawer on its row's host instead,
     reachable or not. The footer and the command palette open it as above.
 72. The dashboards screen has no host select: it follows the header host picker
-    (rule 55). It waits for `GET /v1/hosts` before it draws the iframe. It
+    (rule 55). It waits for a successful `GET /v1/hosts` before it draws
+    the iframe. When the read fails with no earlier answer, it shows the error
+    with **Retry** and draws no iframe. It
     queries the picked host when the app can reach it, else All hosts, and
     sends no host the daemon does not list. Each change of the header pick
-    changes the host. If the picked host goes unreachable while the screen is
-    on it, the screen says why, and the iframe keeps its `src` and does not
+    changes the host. If the picked host goes unreachable while the iframe is
+    open on it, the screen says why, and the iframe keeps its `src` and does not
     reload when the host drops or returns. The
     iframe takes `host=` beside
     `daemon=`, and its Prometheus and Loki datasources use
@@ -5604,6 +5606,8 @@ content blocks that are not text.
   (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
   `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
   `::opens no iframe before the hosts answer, then opens on the header's host`,
+  `::opens on All when the header's host drops before the iframe opens`,
+  `::opens no iframe when the hosts cannot be read, and opens it once a retry reads them`,
   `::opens on All over a header pick it cannot reach`,
   `::sends no stale host when the saved pick is no longer listed`,
   `::keeps the header's host when it drops and returns, says why, and neither switches the iframe nor reloads it`); the iframe's datasources point at

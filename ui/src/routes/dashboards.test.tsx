@@ -276,6 +276,53 @@ describe("DashboardsPage", () => {
     expect(hostOf(await screen.findByTitle("custom dashboard"))).toBe("box")
   })
 
+  it("opens on All when the header's host drops before the iframe opens", async () => {
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const daemon = daemonFetch.getMockImplementation() as typeof fetch
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === "/v1/dashboards") await answered
+      return daemon(input, init)
+    })
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    await vi.waitFor(() => expect(queryClient.getQueryData(qk.hosts.list())).toBeDefined())
+
+    await act(async () => {
+      queryClient.setQueryData(qk.hosts.list(), [
+        LOCAL,
+        { ...BOX, status: "down", endpoint: null, error: "ssh closed" },
+      ])
+    })
+    answer()
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("all")
+  })
+
+  it("opens no iframe when the hosts cannot be read, and opens it once a retry reads them", async () => {
+    let fail = true
+    const daemon = daemonFetch.getMockImplementation() as typeof fetch
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname === "/v1/hosts" && fail) {
+        return jsonResponse({ error: { code: "internal", message: "hosts broke" } }, 500)
+      }
+      return daemon(input, init)
+    })
+    hostRows = [LOCAL, BOX]
+    useSettingsStore.setState({ hostFilter: "box" })
+    renderScreen(<DashboardsPage />, { route: "/dashboards" })
+    expect(await screen.findByText("Could not load hosts")).toBeTruthy()
+    expect(screen.queryByTitle("Default dashboard")).toBeNull()
+
+    fail = false
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(hostOf(await screen.findByTitle("Default dashboard"))).toBe("box")
+  })
+
   it("opens on All over a header pick it cannot reach", async () => {
     hostRows = [LOCAL, { ...BOX, status: "down", endpoint: null, error: "ssh closed" }]
     useSettingsStore.setState({ hostFilter: "box" })
