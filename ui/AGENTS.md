@@ -78,7 +78,7 @@ the newest version its author intended wherever that is enough on its own:
 | `@ts-morph/common` | its `minimatch`, pulled in by `shadcn`'s own `ts-morph`; GHSA-g3hv-75wg-m249, fixed in 11.0.9 |
 | `brace-expansion` | pulled in at two different majors, by `shadcn` and by `shadcn`'s own `ts-morph`; GHSA-q2hr-2g5m-vwhr, GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p |
 | `fast-uri` | pulled in by `@redocly/openapi-core`, itself pulled in by `openapi-typescript`; six GHSA ids, all fixed in 3.1.8 |
-| `js-yaml` | pulled in by the same `@redocly/openapi-core`; GHSA-2883-xcg3-v3hh |
+| `js-yaml` | pulled in by the same `@redocly/openapi-core`; GHSA-2883-xcg3-v3hh, and GHSA-2xrw-5p2q-h55j, fixed in 4.3.3 |
 | `proxy-addr` | pulled in by `shadcn`'s own MCP server; GHSA-jqcg-44mw-7w3h |
 | `source-map-js` | pulled in by `tailwindcss`; GHSA-68fv-2mgg-jv7q |
 | `undici` | pulled in by `shadcn`'s own MCP server, and again by `jsdom`; six GHSA ids, all fixed in 8.12.2 |
