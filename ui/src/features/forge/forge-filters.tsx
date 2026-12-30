@@ -12,6 +12,7 @@ import type { ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import type { RepositoryDto } from "@/api"
+import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -82,7 +83,8 @@ export function ForgeFilters({
   onQuery,
   placeholder,
   toggle,
-  children,
+  view,
+  refresh,
 }: {
   /** The repositories whose forge integration is enabled. */
   repositories: RepositoryDto[]
@@ -94,64 +96,83 @@ export function ForgeFilters({
   onQuery: (query: string | null) => void
   placeholder: string
   toggle?: { id: string; label: string; checked: boolean; onChange: (checked: boolean) => void }
-  /** A control of the tab's own, after the repository. */
-  children?: ReactNode
+  view?: PageHeaderFilter
+  refresh?: ReactNode
 }) {
   const items = [
     { value: ALL, label: "All repositories" },
     ...repositories.map((each) => ({ value: each.id, label: forgeName(each) })),
   ]
   return (
-    // One bar of controls of one height, eight pixels apart: the search takes
-    // what is left of the line, and the bar wraps where the screen is narrow.
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative max-w-sm min-w-48 flex-1 basis-60">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          type="search"
-          aria-label="Filter by text"
-          placeholder={placeholder}
-          value={query ?? ""}
-          onChange={(event) => onQuery(event.target.value || null)}
-          className="pl-8"
-        />
-      </div>
-      <Select
-        value={repository ?? ALL}
-        onValueChange={(value) => onRepository(value === ALL ? null : (value as string))}
-        items={items}
-      >
-        <SelectTrigger aria-label="Filter by repository" className="w-52 max-w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false} className="w-72">
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.value === ALL ? (
-                item.label
-              ) : (
-                <span className="truncate font-mono text-xs">{item.label}</span>
-              )}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {children}
-      {toggle ? (
-        // The switch sits in a box of the other controls' height and border,
-        // so the bar reads as one row of controls.
-        <div className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 dark:bg-input/30">
-          <Switch
-            id={toggle.id}
-            size="sm"
-            checked={toggle.checked}
-            onCheckedChange={toggle.onChange}
-          />
-          <Label htmlFor={toggle.id} className="text-sm font-normal">
-            {toggle.label}
-          </Label>
-        </div>
-      ) : null}
-    </div>
+    <PageHeaderFilters
+      filters={[
+        {
+          id: "text",
+          active: Boolean(query?.trim()),
+          control: (
+            <div className="relative w-60">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label="Filter by text"
+                placeholder={placeholder}
+                value={query ?? ""}
+                onChange={(event) => onQuery(event.target.value || null)}
+                className="pl-8"
+              />
+            </div>
+          ),
+        },
+        {
+          id: "repository",
+          active: repository !== null,
+          control: (
+            <Select
+              value={repository ?? ALL}
+              onValueChange={(value) => onRepository(value === ALL ? null : (value as string))}
+              items={items}
+            >
+              <SelectTrigger aria-label="Filter by repository" className="w-52 max-w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false} className="w-72">
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.value === ALL ? (
+                      item.label
+                    ) : (
+                      <span className="truncate font-mono text-xs">{item.label}</span>
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ),
+        },
+        ...(view ? [view] : []),
+        ...(toggle
+          ? [
+              {
+                id: toggle.id,
+                active: !toggle.checked,
+                control: (
+                  <div className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 dark:bg-input/30">
+                    <Switch
+                      id={toggle.id}
+                      size="sm"
+                      checked={toggle.checked}
+                      onCheckedChange={toggle.onChange}
+                    />
+                    <Label htmlFor={toggle.id} className="text-sm font-normal">
+                      {toggle.label}
+                    </Label>
+                  </div>
+                ),
+              },
+            ]
+          : []),
+        ...(refresh ? [{ id: "refresh", control: refresh }] : []),
+      ]}
+    />
   )
 }

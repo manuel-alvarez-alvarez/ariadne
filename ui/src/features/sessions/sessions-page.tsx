@@ -270,91 +270,142 @@ export function SessionsPage() {
       <PageHeader
         title="Sessions"
         description="Every agent Ariadne has run. Pick one to watch its console."
-      />
-
-      {/* The search first, since finding one conversation by what it was
-          about is what the bar is used for most, with the count at the other end
-          of its row. Under it, one compact trigger per
-          filter, each naming what it filters and what it is set to. The two
-          free-form ones — the directory and the activity window — open a
-          popover rather than sitting in the bar as bare fields: an empty date
-          field in WebKit shows today's date, which read as a filter that was
-          set. */}
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full max-w-md min-w-48 flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <TypedFilter
-              label="Search titles"
-              placeholder="Search titles"
-              value={browse.values.q}
-              onSettle={browse.filterBy}
-              param="q"
-              className="pl-8"
-            />
-          </div>
-
-          <div className="ml-auto flex items-center gap-3">
-            <div className="text-sm text-muted-foreground tabular-nums">
-              {pending ? (
-                <Skeleton className="h-4 w-28" />
-              ) : (
-                `${rows.length} of ${sessions.rows.length} sessions`
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <AgentFilter
-            value={browse.values.agent}
-            hosts={selection.read}
-            onSelect={(agent) => browse.filterBy("agent", agent)}
-          />
-          <FilterMenu
-            what="Status"
-            value={status ?? ALL}
-            valueLabel={status ? statusLabel(status) : null}
-            onSelect={(value) => filterBy(STATUS_PARAM, value)}
-            lead={[
-              { value: LIVE, label: "Live" },
-              { value: ATTENTION, label: "Needs attention" },
-            ]}
-            options={STATUSES.map((known) => ({
-              value: known,
-              label: SESSION_STATUS_META[known].label,
-            }))}
-            allLabel="All statuses"
-          />
-          <FilterMenu
-            what="Seat"
-            value={seat ?? ALL}
-            valueLabel={seat ? seatFilterLabel(seat) : null}
-            onSelect={(value) => filterBy(SEAT_PARAM, value)}
-            options={SEATS.map((known) => ({ value: known, label: SEAT_LABELS[known] }))}
-            allLabel="All seats"
-          />
-          <DirectoryFilter value={browse.values.dir} onSettle={browse.filterBy} />
-          <ActivityFilter
-            since={browse.values.since}
-            until={browse.values.until}
-            onChange={browse.filterByMany}
-          />
-
-          {filtered ? (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <XIcon />
-              Clear filters
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      <ScopeChips
-        goal={goalScope}
-        goalHost={goalHost}
-        task={taskScope}
-        taskHost={taskHost}
-        onClear={filterBy}
+        filters={[
+          {
+            id: "search",
+            active: Boolean(browse.values.q),
+            control: (
+              <div className="relative w-48">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <TypedFilter
+                  label="Search titles"
+                  placeholder="Search titles"
+                  value={browse.values.q}
+                  onSettle={browse.filterBy}
+                  param="q"
+                  className="pl-8"
+                />
+              </div>
+            ),
+          },
+          {
+            id: "agent",
+            active: Boolean(browse.values.agent),
+            control: (
+              <AgentFilter
+                value={browse.values.agent}
+                hosts={selection.read}
+                onSelect={(agent) => browse.filterBy("agent", agent)}
+              />
+            ),
+          },
+          {
+            id: "status",
+            active: status !== null,
+            control: (
+              <FilterMenu
+                what="Status"
+                value={status ?? ALL}
+                valueLabel={status ? statusLabel(status) : null}
+                onSelect={(value) => filterBy(STATUS_PARAM, value)}
+                lead={[
+                  { value: LIVE, label: "Live" },
+                  { value: ATTENTION, label: "Needs attention" },
+                ]}
+                options={STATUSES.map((known) => ({
+                  value: known,
+                  label: SESSION_STATUS_META[known].label,
+                }))}
+                allLabel="All statuses"
+              />
+            ),
+          },
+          {
+            id: "seat",
+            active: seat !== null,
+            control: (
+              <FilterMenu
+                what="Seat"
+                value={seat ?? ALL}
+                valueLabel={seat ? seatFilterLabel(seat) : null}
+                onSelect={(value) => filterBy(SEAT_PARAM, value)}
+                options={SEATS.map((known) => ({ value: known, label: SEAT_LABELS[known] }))}
+                allLabel="All seats"
+              />
+            ),
+          },
+          {
+            id: "directory",
+            active: Boolean(browse.values.dir),
+            control: <DirectoryFilter value={browse.values.dir} onSettle={browse.filterBy} />,
+          },
+          {
+            id: "activity",
+            active: Boolean(browse.values.since || browse.values.until),
+            control: (
+              <ActivityFilter
+                since={browse.values.since}
+                until={browse.values.until}
+                onChange={browse.filterByMany}
+              />
+            ),
+          },
+          ...(goalScope
+            ? [
+                {
+                  id: "goal",
+                  active: true,
+                  control: (
+                    <GoalScopeChip
+                      goal={goalScope}
+                      host={goalHost}
+                      onClear={() => filterBy(GOAL_PARAM, ALL)}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(taskScope
+            ? [
+                {
+                  id: "task",
+                  active: true,
+                  control: (
+                    <TaskScopeChip
+                      task={taskScope}
+                      host={taskHost}
+                      onClear={() => filterBy(TASK_PARAM, ALL)}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(filtered
+            ? [
+                {
+                  id: "clear",
+                  control: (
+                    <Button variant="ghost" size="sm" onClick={clearFilters}>
+                      <XIcon />
+                      Clear filters
+                    </Button>
+                  ),
+                },
+              ]
+            : []),
+          {
+            id: "count",
+            control: (
+              <div className="text-sm text-muted-foreground tabular-nums">
+                {pending ? (
+                  <Skeleton aria-label="Loading session count" className="h-4 w-28" />
+                ) : (
+                  `${rows.length} of ${sessions.rows.length} sessions`
+                )}
+              </div>
+            ),
+          },
+        ]}
       />
 
       {selection.listed.length > 1 ? (
@@ -633,44 +684,23 @@ function Dash() {
  * A goal or a task is a filter with no menu behind it — there is no list of
  * every goal worth putting in a dropdown, and a scope arrives as a link from
  * the work itself (`#/sessions?goal=<id>`) or as one deep link kept between
- * visits. So it shows as a chip: the thing's own name where the app knows it,
+ * visits. So it shows as a header chip: the thing's own name where the app knows it,
  * its short id where it does not, and one click to drop it.
  */
-function ScopeChips({
-  goal,
-  goalHost,
-  task,
-  taskHost,
-  onClear,
-}: {
-  goal: string | null
-  goalHost: Host
-  task: string | null
-  taskHost: Host
-  onClear: (param: FilterParam, value: string) => void
-}) {
-  const goals = useHostLists(goal === null ? [] : [goalHost], (host) => goalsQueryOptions(host))
-  const scoped = useQuery({ ...taskQueryOptions(taskHost, task ?? ""), enabled: task !== null })
-
-  if (!goal && !task) return null
+function GoalScopeChip({ goal, host, onClear }: { goal: string; host: Host; onClear: () => void }) {
+  const goals = useHostLists([host], (one) => goalsQueryOptions(one))
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {goal ? (
-        <ScopeChip
-          what="Goal"
-          name={goals.rows.find((one) => one.id === goal)?.title ?? shortId(goal)}
-          onClear={() => onClear(GOAL_PARAM, ALL)}
-        />
-      ) : null}
-      {task ? (
-        <ScopeChip
-          what="Task"
-          name={scoped.data?.title ?? shortId(task)}
-          onClear={() => onClear(TASK_PARAM, ALL)}
-        />
-      ) : null}
-    </div>
+    <ScopeChip
+      what="Goal"
+      name={goals.rows.find((one) => one.id === goal)?.title ?? shortId(goal)}
+      onClear={onClear}
+    />
   )
+}
+
+function TaskScopeChip({ task, host, onClear }: { task: string; host: Host; onClear: () => void }) {
+  const scoped = useQuery(taskQueryOptions(host, task))
+  return <ScopeChip what="Task" name={scoped.data?.title ?? shortId(task)} onClear={onClear} />
 }
 
 function ScopeChip({

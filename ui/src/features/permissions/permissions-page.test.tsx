@@ -14,7 +14,7 @@
  * between them.
  */
 
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 
@@ -22,6 +22,7 @@ import type { AiPermissionsStatusDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { anAiPermissionsStatus } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 import { PermissionsPage } from "./permissions-page"
 
 interface Recorded {
@@ -427,4 +428,20 @@ describe("tabs", () => {
 
     expect(location.url).toBe("/permissions?section=ai")
   })
+})
+
+it("places the loading repository filter and its select in the header only on Learned", async () => {
+  stubDaemon()
+  renderScreen(
+    <TestPageHeader>
+      <PermissionsPage />
+    </TestPageHeader>,
+    { route: "/permissions" },
+  )
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByLabelText("Loading repository filter")).toBeTruthy()
+  expect(await header.findByRole("combobox", { name: "Filter by repository" })).toBeTruthy()
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "AI" }))
+  expect(header.queryByRole("combobox", { name: "Filter by repository" })).toBeNull()
 })

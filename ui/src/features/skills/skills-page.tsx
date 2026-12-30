@@ -73,6 +73,43 @@ export function SkillsPage() {
       <PageHeader
         title="Skills"
         description="What an agent knows. Each skill is one document about one kind of work, and a task gives each of its agents the ones that work needs."
+        filters={
+          skills.isError
+            ? []
+            : [
+                {
+                  id: "document",
+                  active: selectedName !== null,
+                  control: skills.isPending ? (
+                    <Skeleton aria-label="Loading skills" className="h-8 w-64" />
+                  ) : (
+                    <EntityCombobox
+                      id="skill-combobox"
+                      label="Skill"
+                      className="w-64 sm:w-64"
+                      entityLabel="skill"
+                      placeholder="Select a skill…"
+                      selectedName={selectedName}
+                      onSelect={select}
+                      entities={skills.data.map((skill) => ({
+                        name: skill.name,
+                        details: skill.summary,
+                        builtin: skill.builtin,
+                        // Only worth a badge where it is not the default: a shipped
+                        // skill somebody has rewritten is the one thing here that
+                        // behaves unexpectedly.
+                        badge:
+                          skill.builtin && !skill.document_is_default ? (
+                            <Badge variant="outline" className="shrink-0">
+                              edited
+                            </Badge>
+                          ) : undefined,
+                      }))}
+                    />
+                  ),
+                },
+              ]
+        }
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <PlusIcon />
@@ -83,7 +120,7 @@ export function SkillsPage() {
       <LocalNote />
 
       {skills.isPending ? (
-        <LoadingSkills />
+        <Skeleton className="min-h-0 flex-1" />
       ) : skills.isError ? (
         <ErrorState
           title="Could not load skills"
@@ -93,28 +130,6 @@ export function SkillsPage() {
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-4">
-          <EntityCombobox
-            id="skill-combobox"
-            label="Skill"
-            entityLabel="skill"
-            placeholder="Select a skill…"
-            selectedName={selectedName}
-            onSelect={select}
-            entities={skills.data.map((skill) => ({
-              name: skill.name,
-              details: skill.summary,
-              builtin: skill.builtin,
-              // Only worth a badge where it is not the default: a shipped
-              // skill somebody has rewritten is the one thing here that
-              // behaves unexpectedly.
-              badge:
-                skill.builtin && !skill.document_is_default ? (
-                  <Badge variant="outline" className="shrink-0">
-                    edited
-                  </Badge>
-                ) : undefined,
-            }))}
-          />
           <section aria-label="Selected skill" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {selected ? (
               // Not keyed by the skill: a selection staying the same instance
@@ -167,16 +182,6 @@ export function SkillsPage() {
           if (blocker.state === "blocked") blocker.proceed()
         }}
       />
-    </div>
-  )
-}
-
-/** Both the combobox and the editor, before the catalog has arrived. */
-function LoadingSkills() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <Skeleton className="h-8 w-full sm:w-96" />
-      <Skeleton className="min-h-0 flex-1" />
     </div>
   )
 }

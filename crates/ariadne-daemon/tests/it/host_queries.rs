@@ -784,3 +784,127 @@ async fn all_reads_the_samples_before_the_epoch_and_no_later_one() {
         assert_eq!(body["errorType"], "bad_data", "{body}");
     }
 }
+
+/// The shipped dashboard on every host: a panel of work, spend or traffic
+/// answers one series for all the hosts, and a panel of a daemon's own
+/// resources answers one series for each host (036, rule 16). On one host the
+/// same queries read that daemon alone.
+#[tokio::test]
+async fn the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host() {
+    let (local, far, _dir) = pair().await;
+    // Each daemon holds the same series, so a total of two hosts is twice one.
+    for h in [&local, &far] {
+        let task = json!({"status": "finished", "repo": "r", "model": "m"});
+        let cancelled = json!({"status": "cancelled", "repo": "r", "model": "m"});
+        let failed = json!({"status": "failed", "repo": "r", "model": "m"});
+        let spend = json!({"kind": "input", "repo": "r", "model": "m"});
+        let cost = json!({"repo": "r", "model": "m"});
+        let gauges = [
+            ("ariadne.tasks_active", json!({})),
+            ("ariadne.attention_pending", json!({})),
+            ("ariadne.sessions_live", json!({})),
+            ("process.memory.usage_bytes", json!({})),
+            ("ariadne.db_size_bytes", json!({"file": "ariadne.db"})),
+        ];
+        let counters = [
+            ("ariadne.tasks_ended", task),
+            ("ariadne.tasks_ended", cancelled),
+            ("ariadne.tasks_ended", failed),
+            ("ariadne.tokens", spend),
+            ("ariadne.cost", cost),
+            ("ariadne.acp_launches", json!({"outcome": "ok"})),
+            (
+                "http.server.request.duration_count",
+                json!({"http.response.status_code": "200"}),
+            ),
+            (
+                "http.server.request.duration_bucket",
+                json!({"http.response.status_code": "200", "le": "+Inf"}),
+            ),
+            ("ariadne.scheduler_tick_duration_bucket", json!({"le": "1"})),
+            (
+                "ariadne.scheduler_tick_duration_bucket",
+                json!({"le": "+Inf"}),
+            ),
+        ];
+        for (name, labels) in gauges {
+            h.telemetry_store
+                .write_metrics(&[MetricPoint {
+                    name: name.into(),
+                    kind: MetricKind::Gauge,
+                    unit: None,
+                    description: None,
+                    labels,
+                    timestamp: at(-60),
+                    value: 2.0,
+                }])
+                .await
+                .unwrap();
+        }
+        for (name, labels) in counters {
+            let unit = match name {
+                "ariadne.cost" => "USD",
+                "ariadne.scheduler_tick_duration_bucket"
+                | "http.server.request.duration_count"
+                | "http.server.request.duration_bucket" => "s",
+                _ => "",
+            };
+            write(h, name, unit, labels, &[(-240, 1.0), (-60, 3.0)]).await;
+        }
+    }
+
+    let dashboard: Value = local.get("/v1/dashboards/default").await;
+    let panels = dashboard["document"]["spec"]["panels"].as_object().unwrap();
+    let per_host = ["scheduler-tick", "memory", "db-size"];
+    let mut read = 0;
+    for (name, panel) in panels {
+        for query in panel["spec"]["queries"].as_array().unwrap() {
+            let plugin = &query["spec"]["plugin"];
+            if plugin["kind"] != "PrometheusTimeSeriesQuery" {
+                continue;
+            }
+            read += 1;
+            let promql = plugin["spec"]["query"]
+                .as_str()
+                .unwrap()
+                .replace("${repo:regexliteral}", ".*")
+                .replace("${model:regexliteral}", ".*")
+                .replace("$__range", "5m")
+                .replace("$__rate_interval", "5m")
+                .replace("$bucket", "5m");
+            let format = plugin["spec"]["seriesNameFormat"].as_str().unwrap_or("");
+            let hosts = |body: &Value| -> Vec<Option<String>> {
+                let mut hosts: Vec<_> = body["data"]["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|series| series["metric"]["host"].as_str().map(str::to_string))
+                    .collect();
+                hosts.sort();
+                hosts
+            };
+            let all = on_all(&local, &promql).await;
+            let time = T.to_string();
+            let params = [("query", promql.as_str()), ("time", time.as_str())];
+            let one = data(&local, &query_uri("local", "api/v1/query", &params)).await;
+            if per_host.contains(&name.as_str()) {
+                assert!(format.contains("{{host}}"), "{name}: {format}");
+                assert_eq!(
+                    hosts(&all),
+                    [Some("far".into()), Some("local".into())],
+                    "{name}: {all}"
+                );
+            } else {
+                assert!(!format.contains("{{host}}"), "{name}: {format}");
+                assert_eq!(hosts(&all), [None], "{name}: {all}");
+            }
+            // One daemon alone answers one series, which names no other host.
+            assert_eq!(hosts(&one).len(), 1, "{name}: {one}");
+            if ["active-tasks", "needs-you", "live-sessions"].contains(&name.as_str()) {
+                assert_eq!(all["data"]["result"][0]["value"][1], "4", "{name}: {all}");
+                assert_eq!(one["data"]["result"][0]["value"][1], "2", "{name}: {one}");
+            }
+        }
+    }
+    assert_eq!(read, 17, "every Prometheus query of the document");
+}

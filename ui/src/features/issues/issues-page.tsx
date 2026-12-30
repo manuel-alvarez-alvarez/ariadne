@@ -183,7 +183,15 @@ export function IssuesPage() {
       <PageHeader
         title="Issues"
         description="Open issues from enabled repositories, read from the forge each time."
-        actions={
+      />
+      <ForgeFilters
+        repositories={enabled}
+        repository={filterOption(enabled, repositories.known, repositoryId)}
+        onRepository={setRepositoryId}
+        query={text}
+        onQuery={setText}
+        placeholder="Filter by title or description"
+        refresh={
           // No ledger stands behind this list, as one does behind the pull
           // requests: the issues are read from the forge on every load, so a
           // refresh reads them again. A live webhook tells the screen to on
@@ -199,14 +207,6 @@ export function IssuesPage() {
             </Button>
           ) : null
         }
-      />
-      <ForgeFilters
-        repositories={enabled}
-        repository={filterOption(enabled, repositories.known, repositoryId)}
-        onRepository={setRepositoryId}
-        query={text}
-        onQuery={setText}
-        placeholder="Filter by title or description"
         toggle={{
           id: "assigned-to-me",
           label: "Assigned to me",

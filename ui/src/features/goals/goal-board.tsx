@@ -35,6 +35,7 @@ import { Link } from "react-router-dom"
 import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
+import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
 import { StatusIcon } from "@/components/status-icon"
 import { goalUsageRows } from "@/components/token-figure"
 import { CostTotal, TokenTotal } from "@/components/token-total"
@@ -194,6 +195,7 @@ export function GoalBoard({
   query = "",
   showHost = false,
   empty,
+  renderControls = (filters) => <PageHeaderFilters filters={filters} />,
 }: {
   /** The hosts the board reads; each goal's tasks are read on its own host. */
   hosts: readonly Host[]
@@ -211,6 +213,8 @@ export function GoalBoard({
   showHost?: boolean
   /** Drawn in place of the list once the board has read that it has nothing. */
   empty?: ReactNode
+  /** Join the board controls with the screen search in one filter strip. */
+  renderControls?: (filters: readonly PageHeaderFilter[]) => ReactNode
 }) {
   const tasks = useBoardTasks(hosts, activeOnly)
   // The rows that run on a selected host, by `host_daemon_id`; a worker copy
@@ -346,11 +350,30 @@ export function GoalBoard({
     </>
   )
 
+  const controls = renderControls([
+    {
+      id: "group",
+      active: groupBy !== "goal",
+      control: <GroupControl value={groupBy} onChange={setGroupBy} />,
+    },
+    { id: "tree", active: tree, control: <TreeSwitch checked={tree} onChange={setTree} /> },
+  ])
+
   // The empty state says the board read nothing: it waits for the task reads, and
   // a failed one keeps its warning and its Retry instead.
   if (groups.length === 0 && empty && !tasks.hasNextPage) {
-    if (tasks.errors.length > 0) return warnings
-    return tasks.isSettled && !pending && !identitiesPending ? empty : <BoardSkeleton />
+    return (
+      <>
+        {controls}
+        {tasks.errors.length > 0 ? (
+          warnings
+        ) : tasks.isSettled && !pending && !identitiesPending ? (
+          empty
+        ) : (
+          <BoardSkeleton />
+        )}
+      </>
+    )
   }
 
   // A host whose tasks failed or are still loading keeps its goals and says
@@ -358,6 +381,7 @@ export function GoalBoard({
   // host failed.
   return (
     <>
+      {controls}
       {/* Outside the frame: the board fills the frame's whole height, so a
           warning inside it would push the board past the frame's bottom edge. */}
       {warnings}
@@ -392,10 +416,6 @@ export function GoalBoard({
               </Badge>
               <span className="sr-only">)</span>
             </h2>
-            <div className="flex items-center gap-4 text-xs text-muted-foreground">
-              <GroupControl value={groupBy} onChange={setGroupBy} />
-              <TreeSwitch checked={tree} onChange={setTree} />
-            </div>
           </div>
           <div
             className={BOARD_LIST}
@@ -496,11 +516,11 @@ export function GoalBoard({
   )
 }
 
-/** How the list is grouped, at the end of its heading line. */
+/** How the list is grouped, in the screen header. */
 function GroupControl({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
   const label = useId()
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span id={label}>Group</span>
       <Select
         items={GROUP_BY}
@@ -533,7 +553,7 @@ function TreeSwitch({
 }) {
   const label = useId()
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span id={label}>Tree</span>
       <Switch size="sm" aria-labelledby={label} checked={checked} onCheckedChange={onChange} />
     </div>
