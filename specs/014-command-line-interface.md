@@ -374,7 +374,8 @@ same binary also serves (013).
     to statuses.
 39a. `task cancel` cancels a task, behind the usual confirmation; `task retry`
     retries a failed one; `task diff` shows the task branch's diff against
-    its base, coloured and paged on a terminal, the daemon's bytes alone in
+    its base, or the diff of the request that a review or babysit task works
+    on (012), coloured and paged on a terminal, the daemon's bytes alone in
     a pipe.
 40. `goal ls` prints each goal's non-cancelled task progress after its status,
     with failed and stalled task counts. `goal inspect` prints the lane task

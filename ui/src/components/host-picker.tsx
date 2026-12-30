@@ -11,7 +11,9 @@
  * A row with sync problems has a control that opens them in place, grouped,
  * each failure and warning with a copy control; a failed host starts open.
  * The trigger counts the hosts with failures in red, or else the hosts with
- * warnings or pending work in amber. The drop down manages nothing: its
+ * warnings or pending work in amber. A push takes a moment and each one makes
+ * its host `pending`, so the trigger shows a `pending` host only once that has
+ * lasted `PENDING_GRACE_MS`. The drop down manages nothing: its
  * footer opens the Hosts page, which does.
  */
 
@@ -24,7 +26,7 @@ import {
   SettingsIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, useId, useState } from "react"
+import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 
@@ -96,13 +98,51 @@ function hasProblems(host: HostView): boolean {
   )
 }
 
+/** How long a host is `pending` before the trigger shows it: longer than a push takes. */
+const PENDING_GRACE_MS = 3_000
+
+/**
+ * The hosts as the trigger shows them: one that became `pending` less than
+ * `PENDING_GRACE_MS` ago reads `in_sync`, so a push that ends at once shows
+ * nothing. Failures, warnings and a pending restart show at once.
+ */
+function useTriggerHosts(hosts: HostView[]): HostView[] {
+  const since = useRef(new Map<string, number>())
+  const [, setTick] = useState(0)
+  const now = Date.now()
+  const pending = new Set(
+    hosts
+      // A host the app cannot reach waits for longer than a push: it shows at once.
+      // One that keeps a failure does too: it must not read as in sync.
+      .filter((host) => host.sync.state === "pending" && host.url !== null && !hasFailures(host))
+      .map((host) => host.name),
+  )
+  for (const name of since.current.keys()) if (!pending.has(name)) since.current.delete(name)
+  for (const name of pending) if (!since.current.has(name)) since.current.set(name, now)
+  const waits = [...since.current.values()]
+    .map((began) => began + PENDING_GRACE_MS - now)
+    .filter((wait) => wait > 0)
+  const next = waits.length > 0 ? Math.min(...waits) : null
+  useEffect(() => {
+    if (next === null) return
+    const timer = setInterval(() => setTick((tick) => tick + 1), next)
+    return () => clearInterval(timer)
+  }, [next])
+  return hosts.map((host) =>
+    pending.has(host.name) && now - (since.current.get(host.name) ?? now) < PENDING_GRACE_MS
+      ? { ...host, sync: { ...host.sync, state: "in_sync" } }
+      : host,
+  )
+}
+
 export function HostPicker() {
   const { hosts, isPending } = useHosts()
+  const shownHosts = useTriggerHosts(hosts)
   const pick = useSettingsStore((state) => state.hostFilter)
   const setPick = useSettingsStore((state) => state.setHostFilter)
   // A pick the hosts no longer list reads as All, which is what it filters to.
   const shown = hosts.some((host) => host.name === pick) ? pick : ALL
-  const shownHost = hosts.find((host) => host.name === shown)
+  const shownHost = shownHosts.find((host) => host.name === shown)
   const named = useHasNamedHosts()
   const countId = useId()
   // With `local` alone there is nothing to pick.
@@ -125,7 +165,7 @@ export function HostPicker() {
         {shown === ALL ? <ServerIcon /> : <HostDot host={shown} />}
         {shown === ALL ? "All hosts" : shown}
         {shownHost && shownHost.name !== LOCAL_HOST ? <HostSyncIcon host={shownHost} /> : null}
-        <AttentionCount id={countId} hosts={hosts} />
+        <AttentionCount id={countId} hosts={shownHosts} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"

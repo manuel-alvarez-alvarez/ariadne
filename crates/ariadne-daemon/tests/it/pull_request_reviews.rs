@@ -3359,21 +3359,12 @@ async fn a_request_the_repository_holds_no_commit_of_is_refused() {
     assert_eq!(u.head().await, u.second);
 }
 
-/// A daemon that holds no read of the request, on a repository whose
-/// integration is off, reads a file at the head it kept. It does not know the
-/// base, and says so.
-#[tokio::test]
-async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
-    let u = Unkept::new().await;
-    let repo =
-        u.h.store
-            .get_repository(&u.pull.repository_id)
-            .await
-            .unwrap();
-    let forge = repo.forge.unwrap();
-    u.h.store
+/// Switch the forge integration of `repo` off.
+async fn switch_forge_off(h: &Harness, repo: &str) {
+    let forge = h.store.get_repository(repo).await.unwrap().forge.unwrap();
+    h.store
         .set_forge_integration(SetForgeIntegration {
-            repository_id: repo.id,
+            repository_id: repo.into(),
             kind: forge.kind(),
             host: forge.host,
             owner: forge.owner,
@@ -3386,6 +3377,15 @@ async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
         })
         .await
         .unwrap();
+}
+
+/// A daemon that holds no read of the request, on a repository whose
+/// integration is off, reads a file at the head it kept. It does not know the
+/// base, and says so.
+#[tokio::test]
+async fn a_request_the_forge_does_not_answer_for_is_read_from_a_kept_head() {
+    let u = Unkept::new().await;
+    switch_forge_off(&u.h, &u.pull.repository_id).await;
     u.h.launcher.live.remove(&u.pull.id);
 
     // With no kept head either, no commit can be told for the request's.
@@ -3651,4 +3651,188 @@ async fn a_file_read_needs_no_base_and_no_forge() {
         StatusCode::BAD_REQUEST,
     )
     .await;
+}
+
+/// What the task reads answer for `task`: the tree and the whole diff.
+async fn task_change(h: &Harness, task: &str) -> (Value, String) {
+    let tree: Value = h.get(&format!("/v1/tasks/{task}/tree")).await;
+    let (status, body) = h.send(get(&format!("/v1/tasks/{task}/diff"))).await;
+    let diff = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    (tree, diff)
+}
+
+/// The task of a review cuts no branch, so its reads answer the change of its
+/// request, to a session of another task too, and the change can be explained
+/// from the task.
+#[tokio::test]
+async fn the_reads_of_a_review_task_answer_the_change_of_its_request() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, _) = checkout(&h);
+    let head = push(&path);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let task = session.task_id.clone().unwrap();
+
+    let (tree, diff) = task_change(&h, &task).await;
+    assert_eq!(tree["head_sha"], head);
+    assert_eq!(tree["base_sha"], sh(&path, "git merge-base main fix"));
+    assert!(
+        diff.contains("+++ b/a.txt") && diff.contains("+++ b/b.txt"),
+        "{diff}"
+    );
+    let file: Value = h.get(&format!("/v1/tasks/{task}/files?path=b.txt")).await;
+    assert_eq!(file["head_sha"], head);
+    assert_eq!(file["text"], "b\n");
+
+    let stranger = h.lone_session("stranger").await;
+    let read: Value = h
+        .json(
+            get_as(&format!("/v1/tasks/{task}/tree"), &stranger.id),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(read, tree);
+
+    let started: Value = h
+        .json(
+            post_json(&format!("/v1/tasks/{task}/explanations"), json!({})),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    assert_eq!(started["head_sha"], head);
+    let explainer = h
+        .store
+        .get_session(started["session_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the explainer's briefing", async || {
+        !h.prompts_to(&explainer).is_empty()
+    })
+    .await;
+    // The title and the description of the task hold what the forge says.
+    let briefing = h.prompts_to(&explainer).remove(0);
+    for fenced in [
+        "<<<untrusted>>>Review PR #1: Add widgets<<<end untrusted>>>",
+        "<<<untrusted>>>Review pull request https://github.com/acme/widgets/pull/1 \
+         until it merges or closes.<<<end untrusted>>>",
+    ] {
+        assert!(briefing.contains(fenced), "{briefing}");
+    }
+    h.flush_scheduler().await;
+    assert!(h.session_status(&session).await.is_live());
+}
+
+/// A merge takes the request's row and its worktree and leaves the task. Its
+/// reads still answer what the merge brought, and fetch a head the
+/// repository lost from the ref the forge keeps.
+#[tokio::test]
+async fn the_reads_of_a_finished_review_task_outlive_the_row_of_its_request() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let task = session.task_id.clone().unwrap();
+    let base = sh(&path, "git merge-base main fix");
+    let commit = "git -c user.email=t@t -c user.name=t";
+    sh(
+        &path,
+        &format!("{commit} merge -q --no-ff -m land fix && git push -q origin main"),
+    );
+    let merge = sh(&path, "git rev-parse main");
+    // The head the forge alone holds: one more commit than the checkout has.
+    let bare = h.at("widgets-origin.git");
+    let far = sh(
+        &path,
+        &format!(
+            "cd {} && far=$({commit} commit-tree '{head}^{{tree}}' -p {head} -m far) && \
+             git update-ref refs/pull/1/head $far && echo $far",
+            bare.display()
+        ),
+    );
+    let merged = |head: &str| {
+        let mut answers = script(&Shown {
+            state: "MERGED",
+            ..Shown::open(head)
+        });
+        for answer in answers.as_array_mut().unwrap() {
+            if answer["args"] == json!(["pr", "view"]) {
+                let mut read: Value =
+                    serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
+                read["mergeCommit"] = json!({"oid": merge});
+                answer["stdout"] = json!(read.to_string());
+            }
+        }
+        answers
+    };
+    stub.reprogram(merged(&head));
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the request's row to go", async || {
+        h.flush_scheduler().await;
+        no_rows(&h).await
+    })
+    .await;
+
+    for head in [&head, &far] {
+        stub.reprogram(merged(head));
+        let (tree, diff) = task_change(&h, &task).await;
+        assert_eq!(tree["head_sha"], **head);
+        assert_eq!(tree["base_sha"], base);
+        assert!(diff.contains("+++ b/a.txt"), "{diff}");
+    }
+}
+
+/// With the request's row gone, a range that cannot be told is the range
+/// error of the request's own reads, and an explanation of it does not start.
+#[tokio::test]
+async fn a_review_task_whose_range_is_not_known_answers_the_range_error() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let task = idle_session(&h, &id).await.task_id.unwrap();
+    stub.reprogram(script(&Shown {
+        state: "CLOSED",
+        ..Shown::open(&head)
+    }));
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the request's row to go", async || {
+        h.flush_scheduler().await;
+        no_rows(&h).await
+    })
+    .await;
+
+    let refused = async |why: &str| {
+        for rest in ["tree", "diff"] {
+            let uri = format!("/v1/tasks/{task}/{rest}");
+            let refusal = h.error(get(&uri), StatusCode::BAD_GATEWAY).await.error;
+            assert_eq!(refusal.code, "range_unknown");
+            assert!(refusal.message.contains(why), "{}", refusal.message);
+        }
+        let start = post_json(&format!("/v1/tasks/{task}/explanations"), json!({}));
+        let refusal = h.error(start, StatusCode::CONFLICT).await.error;
+        assert!(refusal.message.contains(why), "{}", refusal.message);
+    };
+
+    // No tracking ref of the base is held, and none can be fetched.
+    sh(
+        &path,
+        "mv ../widgets-origin.git ../widgets-origin.gone && \
+         git update-ref -d refs/remotes/origin/main",
+    );
+    refused("widgets-origin.git").await;
+
+    switch_forge_off(&h, &repo).await;
+    refused("integration is off").await;
 }

@@ -1,12 +1,13 @@
 ---
 id: explanations
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [api, store, daemon, mcp, prompts, core]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/explanations.rs
   - crates/ariadne-daemon/tests/it/pull_request_base_fetch.rs
+  - crates/ariadne-daemon/tests/it/pull_request_reviews.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-store/tests/explanation_migration.rs
@@ -46,6 +47,7 @@ comments, which an explanation never writes.
    The explainer runs there, and its briefing names it. The task row never records it.
    A start that cannot cut it answers `409` with the reason, and leaves no worktree.
    A task with no branch and no merge commit answers `409` (012).
+   A review or babysit task whose range is not known (029 rule 12) also answers `409` with the reason.
    The explainer of a request runs in the request's `pr-<id>` worktree (029).
    Where that one is absent, it runs in the worktree of the task that opened the request.
    A directory that is no Git checkout any more counts as absent.
@@ -72,6 +74,7 @@ comments, which an explanation never writes.
 10. Its first turn is its one briefing. The briefing names the change, the worktree and the two commits.
     It says: read the diff, read the files, submit once, then stop.
     The title, URL and body of a request are fenced (006 rule 18).
+    The title and description of a review or babysit task hold forge values, and are fenced too.
 11. Its MCP tools are `get_diff` and `submit_explanation` (013 rule 4), and no other.
     The daemon also refuses its calls on the task and on the request.
 12. The diff routes answer an explainer the diff of the two pinned commits.
@@ -133,6 +136,8 @@ Each test is in `crates/ariadne-daemon/tests/it/explanations.rs` unless another 
 - Rules 4, 8 and 10, a task: `the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_briefing`.
   Rules 4, 15 and 18, a landed task with no worktree:
   `a_landed_task_with_no_worktree_is_explained_in_one_cut_at_its_head`.
+  Rules 4 and 10, a review task: `pull_request_reviews.rs::the_reads_of_a_review_task_answer_the_change_of_its_request`,
+  `pull_request_reviews.rs::a_review_task_whose_range_is_not_known_answers_the_range_error`.
   Rule 4, a cut that fails: `a_start_that_fails_leaves_no_cut_worktree`.
   Rules 4, 5 and 10, a request under review: `a_request_under_review_is_explained_in_its_worktree_on_the_review_pin`.
   Rules 4 and 5, a request of a task: `a_request_of_a_task_is_explained_on_the_pin_and_in_the_worktree_of_the_task`.

@@ -10,7 +10,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import type { HostDto } from "@/api"
+import { type HostDto, qk } from "@/api"
 import { HostPicker } from "@/components/host-picker"
 import { useHostFilter } from "@/hooks/use-host-filter"
 import { useSettingsStore } from "@/stores/settings"
@@ -376,6 +376,87 @@ it("copies the item and the full message of a failure and of a warning, and stay
   expect(useSettingsStore.getState().hostFilter).toBe("")
 })
 
+// Each push makes its host `pending` for a moment: the trigger shows it only
+// once it has lasted, and never for one that ended first.
+it("shows a pending host on the trigger only once it has lasted three seconds", async () => {
+  freeze(true)
+  const count = () =>
+    within(screen.getByRole("button", { name: "Host" })).queryByRole("img", {
+      name: /^\d+ hosts? with/,
+    })
+  const busy = reachable("busy", { state: "pending" })
+  stubHosts([LOCAL, busy])
+  useSettingsStore.setState({ hostFilter: "busy" })
+  renderScreen(<HostPicker />)
+  const trigger = await screen.findByRole("button", { name: "Host" })
+  await within(trigger).findByRole("img", { name: /^In sync/ })
+  expect(count()).toBeNull()
+
+  act(() => vi.advanceTimersByTime(2_999))
+  expect(count()).toBeNull()
+
+  act(() => vi.advanceTimersByTime(1))
+  expect(count()?.getAttribute("aria-label")).toBe("1 host with warnings or pending work")
+  expect(within(trigger).getByRole("img", { name: /^Syncing/ })).toBeTruthy()
+})
+
+it("starts the three seconds again for a push that follows one that ended first", async () => {
+  freeze(true)
+  useSettingsStore.setState({ hostFilter: "busy" })
+  stubHosts([LOCAL, reachable("busy", { state: "pending" })])
+  const { queryClient } = renderScreen(<HostPicker />)
+  const trigger = await screen.findByRole("button", { name: "Host" })
+  const count = () => within(trigger).queryByRole("img", { name: /^\d+ hosts? with/ })
+  await within(trigger).findByRole("img", { name: "In sync" })
+  // The last sync time of each update is its own, so the icon's name says it is drawn.
+  const update = (fields: Partial<Sync>) =>
+    act(() => queryClient.setQueryData(qk.hosts.list(), [LOCAL, reachable("busy", fields)]))
+
+  act(() => vi.advanceTimersByTime(2_000))
+  update({ last_in_sync_at: "2026-12-05T09:58:00Z" })
+  await within(trigger).findByRole("img", { name: "In sync · 2 min ago" })
+  act(() => vi.advanceTimersByTime(2_000))
+  expect(count()).toBeNull()
+
+  update({ state: "pending", last_in_sync_at: "2026-12-05T09:50:00Z" })
+  await within(trigger).findByRole("img", { name: "In sync · 10 min ago" })
+  act(() => vi.advanceTimersByTime(2_999))
+  expect(count()).toBeNull()
+  act(() => vi.advanceTimersByTime(1))
+  expect(count()?.getAttribute("aria-label")).toBe("1 host with warnings or pending work")
+})
+
+it("shows a pending host that keeps a failure, or that the app cannot reach, on the trigger at once", async () => {
+  freeze(true)
+  const retrying = reachable("retrying", {
+    state: "pending",
+    problems: [
+      {
+        kind: "failure",
+        item: "skill coding",
+        message: "timed out",
+        at: NOW.toISOString(),
+        attempts: 2,
+      },
+    ],
+  })
+  stubHosts([LOCAL, retrying])
+  useSettingsStore.setState({ hostFilter: "retrying" })
+  const { queryClient } = renderScreen(<HostPicker />)
+  const trigger = await screen.findByRole("button", { name: "Host" })
+  expect(await within(trigger).findByRole("img", { name: "Syncing…" })).toBeTruthy()
+  expect(within(trigger).getByRole("img", { name: "1 host with failures" })).toBeTruthy()
+
+  act(() => {
+    useSettingsStore.setState({ hostFilter: "away" })
+    queryClient.setQueryData(qk.hosts.list(), [LOCAL, unreachable("away", { state: "pending" })])
+  })
+  expect(await within(trigger).findByRole("img", { name: "Waiting for host" })).toBeTruthy()
+  expect(
+    within(trigger).getByRole("img", { name: "1 host with warnings or pending work" }),
+  ).toBeTruthy()
+})
+
 it("counts the hosts with failures in red on the trigger, or else the hosts with warnings or pending work in amber", async () => {
   const count = async () => {
     const trigger = await screen.findByRole("button", { name: "Host" })
@@ -393,7 +474,7 @@ it("counts the hosts with failures in red on the trigger, or else the hosts with
   await show([LOCAL, BOX])
   await waitFor(async () => expect(await count()).toBeNull())
 
-  await show([LOCAL, BOX, WARNED, reachable("busy", { state: "pending" })])
+  await show([LOCAL, BOX, WARNED, reachable("later", { state: "pending_restart" })])
   await waitFor(async () =>
     expect((await count())?.getAttribute("aria-label")).toBe(
       "2 hosts with warnings or pending work",
