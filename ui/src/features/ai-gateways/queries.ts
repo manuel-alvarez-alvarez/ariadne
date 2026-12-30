@@ -3,7 +3,7 @@
  * host, and the models each gateway lists now.
  */
 
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import {
   type AiGatewayDto,
@@ -40,6 +40,16 @@ export function aiGatewayModelsQueryOptions(name: string) {
       )
       return items
     },
+  })
+}
+
+/** The models of gateway `name`, for the header of its section and its table. */
+export function useAiGatewayModels(name: string) {
+  return useQuery({
+    ...aiGatewayModelsQueryOptions(name),
+    // No event follows the gateway's own list, so each opening reads it again.
+    staleTime: 0,
+    retry: false,
   })
 }
 

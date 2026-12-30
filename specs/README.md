@@ -23,7 +23,7 @@ test that proves it. Conventions for writing and changing one are in
 | 008 | [Sessions and the console](008-sessions-terminals-and-logs.md) | session rows, the console, kill and resume |
 | 009 | [Scheduler, attention and watchdogs](009-scheduler-attention-and-watchdogs.md) | the reconciliation loop, the quiet clock, what needs a human |
 | 011 | [Models, effort and pins](011-models-effort-and-pins.md) | the catalog, `<agent>:<model>`, effort, and where a pin is set |
-| 012 | [HTTP API, event stream and usage](012-http-api-events-and-usage.md) | transports, the envelope, SSE, token accounting, and remote task contracts |
+| 012 | [HTTP API, event stream and usage](012-http-api-events-and-usage.md) | transports, the envelope, SSE, token and cost accounting, and remote task contracts |
 | 013 | [MCP tool surface](013-mcp-tool-surface.md) | the tools each seat sees, remote task context, and writes to far tasks |
 | 014 | [Command-line interface](014-command-line-interface.md) | the command tree, flags, failures, completions, `doctor` |
 | 015 | [Desktop app](015-desktop-app.md) | Ariadne Desktop, reusable workload views, its complete ordered message and tool transcript, and CLI parity, remote task inspection and host identity |
@@ -40,7 +40,7 @@ test that proves it. Conventions for writing and changing one are in
 | 028 | [Issues and goals](028-issues-and-goals.md) | live forge issues and goals created from them |
 | 029 | [Reviewing a request](029-reviewing-a-request.md) | the reviewer session on any explicitly requested PR, its detached worktree, its news, one review by priority, asking by hand regardless of authorship or review assignment, no Ariadne approval of its own, and no forge approval |
 | 030 | [Workflows](030-workflows.md) | the workflow every goal runs on: the document, the catalog, the routes, one agent per column, step moves and gates, and the `pr` column; saved remote task workflows |
-| 031 | [Needs attention](031-needs-attention.md) | persistent individual dismissal with independent cause revisions, daemon-only partial reads, valid recovery targets, the shared item shape, `GET /v1/attention`, the producer registry, the recovery producer, the session producer (a pending permission, input, a wait or an error), the question producer, the removal of the `wait_for_user` request, and the pull-request producer: an unassigned review request, a confirmed-ready request to merge and each escalated review thread |
+| 031 | [Needs attention](031-needs-attention.md) | persistent individual dismissal with independent cause revisions, daemon-only partial reads, valid recovery targets, the shared item shape, `GET /v1/attention`, the producer registry, the recovery producer, the session producer (a pending permission, input, a wait or an error), the question producer, the removal of the `wait_for_user` request, and the pull-request producer: an unassigned review request and each escalated review thread |
 | 032 | [Babysitting a request by hand](032-babysitting-a-request-by-hand.md) | the `keeper` seat, its goal-less task, its worktree and branch, asking by hand on any open request, ending it on the merge or the close, and the desktop panel |
 | 033 | [Telemetry](033-telemetry.md) | operational log and metric sources, their OpenTelemetry pipeline, retention, and log routes |
 | 034 | [Telemetry query APIs](034-telemetry-query.md) | the Prometheus and Loki routes over the telemetry store, the name translation, the supported PromQL and LogQL, and `ariadne query` |
@@ -54,3 +54,4 @@ test that proves it. Conventions for writing and changing one are in
 | 042 | [AI gateways](042-ai-gateways.md) | the OpenAI-compatible gateways the user names, their write-only key, their models, the default decision model, the coding models and the sessions of Claude Code on them, their push to each host, `ariadne ai-gateway` and the desktop page |
 | 043 | [Agent install](043-agent-install.md) | how Ariadne installs, upgrades and removes the agents of the ACP registry under its own home, on a user command alone, and how each host gets the installed set of the source |
 | 044 | [Explanations](044-explanations.md) | a guided walkthrough of a task's or a request's change: the fresh `explainer` session that reads it, the routes and shapes, the check of its anchors, and how it ends |
+| 045 | [Model prices](045-model-prices.md) | the token prices of the models of claude, codex and antigravity: the shipped snapshot of models.dev, the daily fetch, the price lookup by agent and model, and `GET /v1/prices` |

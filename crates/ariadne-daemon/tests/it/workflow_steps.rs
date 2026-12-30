@@ -1390,6 +1390,7 @@ async fn any_column_can_fail_the_task_and_usage_and_facts_name_the_column() {
                 input_tokens: 12,
                 cached_input_tokens: 3,
                 output_tokens: 4,
+                ..ariadne_core::TokenUsage::default()
             },
         )
         .await

@@ -7,6 +7,8 @@
 //! that matches nothing is still recorded — it simply moves neither flag.
 
 use ariadne_core::TokenUsage;
+use ariadne_store::{ModelUsage, ReportedCost, UsageReport};
+use serde::Deserialize;
 
 /// The agent's own session id, where an event carries one: every payload the
 /// runtime reports names it as `session_id`.
@@ -64,8 +66,10 @@ pub(super) fn attention_for_event(
     }
 }
 
-/// The token usage an event reports, as `(source, totals)` — the transcript
-/// the figures were read from, and its cumulative totals.
+/// The token usage an event reports, as `(source, report)` — the transcript
+/// the figures were read from, and its cumulative totals. A report that breaks
+/// them down by model has the price of each one, and can have the cost the
+/// agent reported.
 ///
 /// Any event may carry an `ariadne_usage`, and most carry none: an event
 /// without one simply has no news. What is refused
@@ -73,33 +77,43 @@ pub(super) fn attention_for_event(
 /// negative is a bug in whatever composed it, and failing the agent's event
 /// over it would cost the daemon the status and attention the same event
 /// carries.
-pub(super) fn usage_for_event(payload: &serde_json::Value) -> Option<(String, TokenUsage)> {
+pub(super) fn usage_for_event(payload: &serde_json::Value) -> Option<(String, UsageReport)> {
     let reported = payload.get("ariadne_usage")?;
-    let source = reported.get("source").and_then(|v| v.as_str());
-    let counter = |key: &str| reported.get(key).and_then(serde_json::Value::as_u64);
-    match (
-        source,
-        counter("input_tokens"),
-        counter("cached_input_tokens"),
-        counter("output_tokens"),
-    ) {
-        (Some(source), Some(input_tokens), Some(cached_input_tokens), Some(output_tokens))
-            if !source.is_empty() =>
-        {
-            Some((
-                source.to_string(),
-                TokenUsage {
-                    input_tokens,
-                    cached_input_tokens,
-                    output_tokens,
-                },
-            ))
-        }
-        _ => {
-            tracing::warn!(usage = %reported, "ignoring a malformed ariadne_usage");
-            None
-        }
+    let report = ReportedUsage::deserialize(reported)
+        .ok()
+        .filter(|usage| !usage.source.is_empty());
+    if report.is_none() {
+        tracing::warn!(usage = %reported, "ignoring a malformed ariadne_usage");
     }
+    let ReportedUsage {
+        source,
+        totals,
+        models,
+        reported,
+    } = report?;
+    Some((
+        source,
+        UsageReport {
+            reported,
+            ..match models {
+                Some(models) => UsageReport {
+                    models,
+                    reported: None,
+                },
+                None => totals.into(),
+            }
+        },
+    ))
+}
+
+/// An `ariadne_usage` as an event carries it.
+#[derive(serde::Deserialize)]
+struct ReportedUsage {
+    source: String,
+    #[serde(flatten)]
+    totals: TokenUsage,
+    models: Option<Vec<ModelUsage>>,
+    reported: Option<ReportedCost>,
 }
 
 // -- summary ------------------------------------------------------------
@@ -554,6 +568,7 @@ mod tests {
                 "source": "stub-session",
                 "input_tokens": 100,
                 "cached_input_tokens": 80,
+                "cache_write_input_tokens": 15,
                 "output_tokens": 10,
             },
         });
@@ -564,8 +579,11 @@ mod tests {
                 TokenUsage {
                     input_tokens: 100,
                     cached_input_tokens: 80,
+                    cache_write_input_tokens: 15,
                     output_tokens: 10,
+                    ..TokenUsage::default()
                 }
+                .into()
             ))
         );
     }
@@ -587,6 +605,12 @@ mod tests {
                                      "cached_input_tokens": 0, "output_tokens": 1}}),
             json!({"ariadne_usage": {"source": "/x.jsonl", "input_tokens": "100",
                                      "cached_input_tokens": 0, "output_tokens": 1}}),
+            json!({"ariadne_usage": {"source": "/x.jsonl", "input_tokens": 1,
+                                     "cached_input_tokens": 0, "output_tokens": 1,
+                                     "cache_write_input_tokens": -1}}),
+            json!({"ariadne_usage": {"source": "/x.jsonl", "input_tokens": 1,
+                                     "cached_input_tokens": 0, "output_tokens": 1,
+                                     "models": "none"}}),
             json!({"ariadne_usage": "none of it"}),
         ] {
             assert_eq!(usage_for_event(&payload), None, "{payload}");

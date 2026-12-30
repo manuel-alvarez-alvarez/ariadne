@@ -114,7 +114,7 @@ pub(crate) struct Harness {
     /// pool per write would be a handful of file descriptors opened and closed
     /// for every clock a test moves, and thirty tests doing that at once run a
     /// machine out of them.
-    db: sqlx::SqlitePool,
+    pub(crate) db: sqlx::SqlitePool,
     /// The same instance the harness's own launcher drives its ACP runtime
     /// with (024), for a test about its shutdown.
     pub failure_diagnosis: ariadne_daemon::failure_diagnosis::FailureDiagnosis,
@@ -275,6 +275,8 @@ pub(crate) fn harness() -> HarnessBuilder {
             cancel_grace: RUNS_OUT,
             turn_end_grace: RUNS_OUT,
             forge_wake_debounce: Duration::from_millis(1),
+            // Only a test about the price fetch starts its loop.
+            price_check: Duration::from_millis(10),
             ..Timeouts::default()
         },
         failure_diagnosis_deadline: None,
@@ -565,6 +567,7 @@ impl HarnessBuilder {
             agent_registry.discover().await;
         }
         agent_registry.start_set().await;
+        let prices = ariadne_daemon::prices::Prices::load(&store, agent_registry.clone()).await;
         let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
             store.clone(),
             bus.clone(),
@@ -601,6 +604,7 @@ impl HarnessBuilder {
             store: store.clone(),
             git: GitManager,
             acp: acp
+                .with_prices(prices.clone())
                 .with_exhausted_patterns(exhausted_patterns)
                 .with_portable_config(config.clone())
                 .with_ai_permissions(ai_permissions.clone())
@@ -668,6 +672,7 @@ impl HarnessBuilder {
             events: bus.clone(),
             telemetry_store: telemetry_store.clone(),
             log_stream: log_stream.clone(),
+            prices,
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),

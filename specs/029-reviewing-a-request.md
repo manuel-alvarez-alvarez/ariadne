@@ -412,7 +412,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     A quiet submit, an empty `body` with no `comments`, writes `reviewed_sha`
     from that checkout head and makes no forge call
     (`pull_request_reviews.rs::a_quiet_submit_stores_the_checkout_head_and_calls_no_forge`).
-    No session reports readiness. The daemon decides from forge evidence (031 rule 15).
+    No session reports readiness. The daemon decides from forge evidence (026 rule 27).
     A finding the `pr-reviewer` skill writes follows these rules:
     - The skill gives the title apart from the body; the reviewer seat's
       `pr-reviewer` supplement names that the `title` field of `submit_review` holds it.
@@ -526,9 +526,8 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 
 18. A review posted notifies nobody by
     itself: the approval and the merge stay the user's to give in their own
-    time, and only the `pull_request` attention producer's own readiness
-    item (031), confirmed against the forge's own evidence, tells the user
-    a request of theirs is actually ready to merge. A pr-reviewer session's
+    time, and nothing in Needs attention says that a request is ready to
+    merge (031 rule 15). A pr-reviewer session's
     own completed review raises no notification, no attention row and no
     badge increment of any kind.
 

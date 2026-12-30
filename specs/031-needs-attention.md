@@ -60,9 +60,9 @@ retry on its own, a forge CLI missing from the daemon's PATH, a live
 session's own flag — a pending human permission request, input, a wait or
 an error (rule 11) — and the second
 complete producer — `pull_requests` — which covers a review request nobody
-is assigned to and a request a babysitting task has confirmed ready to merge
-(rules 13-16), migrating the "ready to merge" / "review posted" session
-surface onto it and removing it from 029's own `waiting_user` rule.
+is assigned to and an escalated review thread (rules 13-17). A request that
+is ready to merge raises no item (rule 15), and 029's own `waiting_user`
+rule raises none for a posted review.
 
 Out: the recovery semantics themselves — the auto-switch ladder, the
 spawn-retry budget, the watchdog thresholds — which are 009's; the review
@@ -515,13 +515,13 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 
 ## The pull-request producer
 
-13. `crate::attention::pull_requests` raises three kinds of item, each read
+13. `crate::attention::pull_requests` raises two kinds of item, each read
     off a request's last fetch (`crate::forge::live::of_row`) rather than
-    from a guess: a review request nobody is assigned to, a kept request ready to merge from the forge's current evidence, and a thread its keeping
-    agent escalated (rule 17). The first two do not apply to a
+    from a guess: a review request nobody is assigned to, and a thread its keeping
+    agent escalated (rule 17). The first does not apply to a
     request that is closed, merged, back in draft, or that the last fetch
     has not read yet (`of_row` answers `None`): missing evidence withholds
-    both items the same way it withholds a recovery one.
+    the item the same way it withholds a recovery one.
 14. A review request item (`AttentionCause::Configuration`) is raised for
     every `reviewer` row that still asks for the user's review
     (`review_requested`) and has no asked review of its own
@@ -543,14 +543,8 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `created_at`: a review request gets its row the moment the first fetch
     finds it (029 rule 1), which is also the moment nobody was yet
     assigned to it.
-15. A readiness item is raised for a request a task or keeper holds, with `draft: false`,
-    `checks: success`, `mergeable: clean` and no unanswered comment of the other side on its current head.
-    No session claim or approval decision is required. Answered unresolved threads do not block it.
-    The review's own summary carries no question and does not block it.
-    The integration must be enabled. Comment evidence must be successful and current for the head.
-    Missing, failed or stale evidence withholds the item. Every call reads the current evidence.
-    The item's `since` is the forge update time. A head change advances its occurrence identity.
-    Draft promotion follows 026 rule 27. Fresh checks after the mark must pass before this item appears.
+15. A request that is ready to merge raises no item. The merge is the user's step on the forge.
+    The daemon reads readiness evidence for draft promotion alone (026 rule 27).
 16. `mergeable` is read off the forge's own mergeability for the head,
     never derived from `checks` or `review_decision`, and read by each
     state's own documented meaning rather than guessed from its name:
@@ -559,13 +553,13 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     answers `clean` for `CLEAN` and, by that same documentation, for
     `HAS_HOOKS` ("mergeable with passing commit status and pre-receive
     hooks") and `UNSTABLE` ("mergeable with non-passing commit status") —
-    `checks` is this producer's own gate on commit status passing, so
+    `checks` is the daemon's own gate on commit status passing, so
     reading `UNSTABLE` as `clean` here never lets a non-passing check
     through on its own; `UNKNOWN`, or no field at all, is `unknown`.
     `BEHIND` reads `behind` for the keeper's news (026 rule 12).
     `BLOCKED` and `DIRTY` read `blocked`. Draft evidence follows 026 rule 27.
-    `unknown` is never read as `clean`: a
-    readiness item answers for a confirmed mergeability, not an
+    `unknown` is never read as `clean`: draft
+    promotion answers for a confirmed mergeability, not an
     unevaluated one
     (`forge/github/pulls.rs::tests::mergeable_reads_every_merge_state_status_by_its_documented_meaning`,
     `::a_read_naming_no_merge_state_status_is_unknown`).
@@ -620,7 +614,7 @@ The scheduler also collects attention during reconciliation. Source revisions ch
 transactionally with relevant source mutations. Forge reads record changes of
 attention eligibility. Thus clearing and returning requires no intervening
 client read. `occurrence` carries that identity to notification consumers.
-Pull-request reviewer recovery, keeper recovery, review requests, merge readiness
+Pull-request reviewer recovery, keeper recovery, review requests
 and each escalated thread have separate source revisions. A change to one cause cannot restore another
 cause's dismissed reminder. Migration `0008_attention_pull_request_causes.sql`
 starts each revision at the previous shared value, preserving existing occurrences
@@ -654,7 +648,6 @@ Proof: `crates/ariadne-cli/src/main.rs::tests::dismisses_a_quota_item_whose_mode
 `attention.rs::keeper_failure_does_not_restore_a_dismissed_reviewer_blocker`,
 `attention.rs::reviewer_failure_does_not_restore_a_dismissed_keeper_blocker`,
 `attention.rs::keeper_failure_does_not_restore_a_dismissed_review_request`,
-`attention.rs::keeper_failure_does_not_restore_a_dismissed_ready_request`,
 `attention.rs::dismissing_one_escalated_thread_hides_no_other_and_a_new_escalation_returns_it`,
 `store.rs::an_escalation_stamps_its_mark_moves_its_own_revision_and_goes_with_the_row`,
 `attention.rs::dismissed_review_requests_return_without_an_intervening_read`,
@@ -977,33 +970,8 @@ proves the item needs no idle orchestrator.
   invents one; withdrawing an assignment does not stop a manual session
   (`pull_request_reviews.rs::an_unassigned_dependabot_request_is_reviewed_until_stopped`,
   `::a_withdrawn_review_request_keeps_its_manually_asked_review`).
-- A keeper on a Dependabot or another person's request raises readiness
-  attention once the same forge evidence holds on its current head. The author-role
-  mapping covers both kinds, and the keeper flow covers their shared
-  lifecycle: `forge/pulls.rs::tests::an_integrations_author_is_its_author_and_everyone_else_is_a_reviewer`,
-  `pull_request_babysit.rs::asking_keeps_a_dependabot_request_until_the_merge`.
-- A kept request raises readiness from current forge evidence, without a session report or approval decision.
-  Answered unresolved comments do not block readiness. Missing, failed or stale evidence withholds it.
-  (`attention.rs::a_ready_request_the_forges_own_evidence_backs_up_raises_a_readiness_item`,
-  `::clean_forge_evidence_without_an_approval_raises_readiness`,
-  `::a_ready_claim_with_pending_checks_raises_no_readiness_item`,
-  `::a_ready_claim_with_an_open_review_comment_raises_no_readiness_item`,
-  `::an_answered_ariadne_finding_does_not_block_readiness`,
-  `::an_answered_human_finding_does_not_block_readiness`,
-  `::a_completed_review_with_its_real_summary_and_a_resolved_finding_raises_a_readiness_item`,
-  `::a_ready_claim_with_a_resolved_review_thread_raises_a_readiness_item`,
-  `::a_ready_claim_with_unconfirmed_mergeability_raises_no_readiness_item`,
-  `::a_ready_claim_on_a_disabled_integration_raises_no_readiness_item`,
-  `::fresh_evidence_on_a_new_head_needs_no_session_confirmation`,
-  `::comment_evidence_behind_the_live_head_raises_no_readiness_item`,
-  `::a_failed_refresh_at_the_same_head_raises_no_readiness_item`,
-  `::a_ready_claim_on_a_request_no_task_keeps_raises_no_readiness_item`).
-- A failed route read withdraws readiness, and recovery restores it. A successful
-  route read with blocked mergeability also withdraws readiness. These tests
-  select the request’s readiness item; unrelated planning items do not satisfy
-  the readiness assertion or prevent its withdrawal.
-  (`kept_requests.rs::a_route_level_read_failure_withdraws_the_readiness_item_and_its_recovery_restores_it`,
-  `::a_successful_route_level_read_withdraws_readiness_when_mergeability_is_blocked`).
+- A kept request with successful checks, a clean merge state and no open comment raises no item
+  (`attention.rs::a_kept_request_ready_to_merge_raises_no_item`).
 - No posted review raises `waiting_user` on the
   session any more, so neither shows a row, a toast or a badge increment
   of its own on either client, even once the agent that carried the flag
@@ -1038,17 +1006,17 @@ proves the item needs no idle orchestrator.
 - A pull request target opens its panel by Ariadne PR id (`ui/src/features/pull-requests/pull-request-panel.test.tsx::opens the request named by an attention link`).
 - A `pull_request` producer item renders through the shared recovery
   rendering extension point, not the task or session fallback: a toast
-  titles an unassigned review request "Review needed" and a readiness
-  item "Ready to merge", naming the request, its repository and its
+  titles an unassigned review request "Review needed" and an escalated
+  thread "Thread escalated", naming the request, its repository and its
   required action; a session with no producer item behind it — a
   completed automated review's own bare `waiting_user` chief among them —
   raises neither a notification nor a badge; and repeated reads of the
   same item raise one toast, a withdrawal raises none, and a later,
-  different readiness transition on the same request raises its own
+  different item on the same request raises its own
   (`attention-alerts.test.tsx::raises a toast titled for an unassigned review request, naming the request and its action`,
-  `::titles a readiness item as ready to merge`,
+  `::titles an escalated thread of a request`,
   `::raises no notification or badge for a session with no recovery item behind it`,
-  `::raises one toast per readiness transition, none for a repeat, and none for a withdrawal`).
+  `::raises one toast per item of a request, none for a repeat, and none for a withdrawal`).
 
 - Rule 11b: `acp_console::login_holds_setup_for_attention_and_retries_after_authentication`
   proves the console item, the attention flag through a failed login,
@@ -1061,7 +1029,7 @@ proves the item needs no idle orchestrator.
 (`mod`, `recovery` — including `orchestrator_has_answered_for`,
 `access_items`, `orchestrator_given_up_items`, `reviewer_given_up_items`,
 `last_session_error` — `agent_requests`, `pull_requests` —
-`review_start_item`, `readiness_item`),
+`review_start_item`, `escalated_items`),
 `crates/ariadne-daemon/src/http/attention.rs`, `crates/ariadne-daemon/src/acp.rs`
 (`Delivery::GoalAttention`, `send_goal_attention`, `claim_message`,
 `prompt_once`'s confirmation of a completed `GoalAttention` turn),

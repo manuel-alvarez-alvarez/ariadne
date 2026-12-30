@@ -3965,6 +3965,26 @@
         }
       }
     },
+    "/v1/prices": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "The price of each model, in USD for each million tokens.",
+        "operationId": "price_table",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceTableDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pull-requests": {
       "get": {
         "tags": [
@@ -13136,6 +13156,50 @@
           }
         }
       },
+      "ModelPriceDto": {
+        "type": "object",
+        "description": "The price of one model, in USD for each million tokens.",
+        "required": [
+          "provider",
+          "model",
+          "input",
+          "cache_read",
+          "cache_write",
+          "output",
+          "source"
+        ],
+        "properties": {
+          "cache_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens that the cache served."
+          },
+          "cache_write": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens written to the cache."
+          },
+          "input": {
+            "type": "number",
+            "format": "double",
+            "description": "Prompt tokens that no cache served."
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "number",
+            "format": "double"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider on models.dev: `anthropic`, `openai` or `google`."
+          },
+          "source": {
+            "$ref": "#/components/schemas/PriceSource"
+          }
+        }
+      },
       "ModelRank": {
         "type": "string",
         "description": "A user-set rank, independent of discovery and model availability.\n\n`fast`, `balanced`, `frontier` and `flagship` are a ladder of capability\nand cost, from `fast` up. `local` is off the ladder: it says where a model\nruns.",
@@ -13975,6 +14039,37 @@
           "warn",
           "hold"
         ]
+      },
+      "PriceSource": {
+        "type": "string",
+        "description": "Where the row of a price comes from.",
+        "enum": [
+          "snapshot",
+          "fetch"
+        ]
+      },
+      "PriceTableDto": {
+        "type": "object",
+        "description": "Response of `GET /v1/prices`.",
+        "required": [
+          "prices"
+        ],
+        "properties": {
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When models.dev was last fetched with success. Null where it never\nwas."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPriceDto"
+            },
+            "description": "One row for each model, sorted by provider and then by model."
+          }
+        }
       },
       "PromptCapabilitiesDto": {
         "type": "object",
@@ -17830,18 +17925,39 @@
       },
       "TokenUsageDto": {
         "type": "object",
-        "description": "Tokens spent, as the agents' own transcripts report them.\n\nAlways present and always a number: nothing reported is zero, not null.",
+        "description": "Tokens spent, as the agents' own transcripts report them, and their cost.\n\nA counter is always present and always a number: nothing reported is zero,\nnot null. Only the cost can be null.",
         "required": [
           "input_tokens",
           "cached_input_tokens",
-          "output_tokens"
+          "cache_write_input_tokens",
+          "output_tokens",
+          "cost_usd",
+          "cost_estimated"
         ],
         "properties": {
+          "cache_write_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The subset of `input_tokens` written to the prompt cache, so never\nadded to it. No cache read is counted here.",
+            "minimum": 0
+          },
           "cached_input_tokens": {
             "type": "integer",
             "format": "int64",
             "description": "The subset of `input_tokens` served from the prompt cache, so never\nadded to it.",
             "minimum": 0
+          },
+          "cost_estimated": {
+            "type": "boolean",
+            "description": "Whether a part of `cost_usd` was computed after the fact, for usage\nfrom before the daemon kept costs."
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The cost in USD: what the agent reported, else what the tokens cost at\nthe prices of the time. Null where no part has a cost; a total adds\nonly the parts that have one."
           },
           "input_tokens": {
             "type": "integer",

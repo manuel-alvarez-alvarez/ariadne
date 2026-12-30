@@ -202,7 +202,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     reads is derived from the parameter types, and the value it sends back is
     deserialized from them, so a spelling set on one of the two alone offers
     a word and then refuses it.
-13. Readiness and draft promotion have no seat tools. The daemon owns both (026 rule 27, 031 rule 15).
+13. Readiness and draft promotion have no seat tools. The daemon owns both (026 rule 27).
 14. Every tool result is compact JSON on one line. It leaves out each
     object field whose value is `null`, an empty array or an empty object, at
     every depth; `false`, `0` and a string stay. A write answers a short

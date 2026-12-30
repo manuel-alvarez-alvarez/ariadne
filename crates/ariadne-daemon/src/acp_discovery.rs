@@ -210,6 +210,10 @@ struct CachedCatalog {
 #[derive(Clone, Serialize, Deserialize)]
 struct Choice {
     value: String,
+    /// What the agent calls the value, which for a model alias names the
+    /// model it runs (045). A catalog kept without names does not read, so
+    /// its agent is asked again.
+    name: String,
     description: Option<String>,
 }
 
@@ -440,11 +444,13 @@ impl AgentRegistry {
         let catalog = Catalog {
             models: vec![Choice {
                 value: "old-model".into(),
+                name: "old-model".into(),
                 description: None,
             }],
             thought_level: true,
             efforts: vec![Choice {
                 value: "low".into(),
+                name: "low".into(),
                 description: None,
             }],
             default_effort: Some("low".into()),
@@ -884,6 +890,19 @@ impl AgentRegistry {
             .collect()
     }
 
+    /// The name and the description that `agent_id` gives its model option
+    /// `value`.
+    pub(crate) async fn model_option(
+        &self,
+        agent_id: &str,
+        value: &str,
+    ) -> Option<(String, Option<String>)> {
+        let results = self.results.read().await;
+        let result = results.iter().find(|result| result.agent.id == agent_id)?;
+        let choice = result.catalog.models.iter().find(|c| c.value == value)?;
+        Some((choice.name.clone(), choice.description.clone()))
+    }
+
     /// Read the AI gateways again for the rows of their coding models.
     async fn read_gateways(&self) {
         let limit = self.timeouts.ai_gateway_models;
@@ -1027,12 +1046,13 @@ fn refuse_insecure_registry_url(url: &str) -> Result<()> {
     let parsed =
         reqwest::Url::parse(url).with_context(|| format!("invalid registry URL: {url}"))?;
     if parsed.scheme() != "https" {
-        bail!("the ACP registry index must be fetched over https: {url}");
+        bail!("the document must be fetched over https: {url}");
     }
     Ok(())
 }
 
-/// How the registry index's bytes are fetched. [`HttpsFetch`] is the only
+/// How the bytes of a published document are fetched: the registry index
+/// and the model prices (045). [`HttpsFetch`] is the only
 /// implementation a daemon ever runs on: real HTTPS, with every redirect
 /// hop checked the same way the first URL is. A test substitutes its own
 /// implementation — one that never opens a socket — so what it proves is
@@ -1081,7 +1101,7 @@ impl IndexFetch for HttpsFetch {
                 refuse_insecure_registry_url(&next)?;
                 current = next;
             }
-            bail!("too many redirects fetching the registry index from {url}");
+            bail!("too many redirects fetching {url}");
         })
     }
 }
@@ -1443,6 +1463,7 @@ fn choices(option: &v1::SessionConfigOption) -> Vec<Choice> {
         .into_iter()
         .map(|choice| Choice {
             value: choice.value.0.to_string(),
+            name: choice.name.clone(),
             description: choice
                 .description
                 .clone()
@@ -1452,6 +1473,7 @@ fn choices(option: &v1::SessionConfigOption) -> Vec<Choice> {
     if choices.is_empty() {
         choices.push(Choice {
             value: select.current_value.0.to_string(),
+            name: select.current_value.0.to_string(),
             description: None,
         });
     }

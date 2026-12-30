@@ -5,6 +5,8 @@
 
 import type { StepDto, TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto } from "@/api"
 
+import { aTokenUsage } from "./fixtures"
+
 let next = 0
 
 /** A fresh id that sorts after every id made before it, as the daemon's event ids do. */
@@ -181,7 +183,7 @@ export function aSnapshot(
       config_options: [],
       choices: [],
       queued: [],
-      usage: { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0 },
+      usage: aTokenUsage(),
       seat: "agent",
       step: "develop",
       host: "local",

@@ -520,8 +520,8 @@ reaches it as before.
 `ariadned --check-config` reads that file and exits: a key the daemon would
 refuse is named where it stands, without starting anything or touching the
 daemon that is already running. `ariadned --help` lists every key above but
-`ai_failure_diagnosis`, and the two environment variables (`ARIADNE_HOME`,
-`RUST_LOG`) with a line each.
+`ai_failure_diagnosis`, and the environment variables (`ARIADNE_HOME`,
+`RUST_LOG`, `ARIADNE_PRICE_FETCH`) with a line each.
 
 `telemetry_samples_days`, `telemetry_logs_days` and `telemetry_rollups_days`
 each have to be a positive number of days; a non-positive value is refused
@@ -529,6 +529,28 @@ at startup and by `--check-config`, by name, the same way a non-loopback
 `tcp_listen` is. See [Telemetry](telemetry.md) for what each retention
 window keeps, and for `ariadne daemon logs`'s own `--service` and `--level`
 flags.
+
+## Model prices
+
+The daemon knows the token price of each model that claude, codex and
+antigravity run. It ships a snapshot of the prices of
+[models.dev](https://models.dev). One time each day, it downloads
+`https://models.dev/api.json` and keeps the prices in its database. The request
+sends nothing about you. With no network, the daemon uses the last prices it
+has, and tries again one day later. To stop the download, set
+`ARIADNE_PRICE_FETCH=off` in the environment of the daemon.
+
+`GET /v1/prices` gives the table, in USD for each million tokens. See
+[spec 045](../specs/045-model-prices.md).
+
+The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
+the cost that the agent reports, or a cost from the tokens and these prices. A
+later price does not change a stored cost. `usage.cost_estimated` is true where a
+part of the cost is from the usage of an earlier release. See
+[spec 012](../specs/012-http-api-events-and-usage.md).
+
+A developer makes the shipped snapshot again with
+`cargo run -p ariadne-daemon --example price-snapshot`.
 
 ## The database of an earlier release
 
