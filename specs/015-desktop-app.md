@@ -3915,7 +3915,7 @@ content blocks that are not text.
   `::explains with another model from the list of the steps`,
   `ui/src/features/tasks/worktree-browser.browser.test.tsx::goes to the step picked in the list, with its card at the top of the box`.
 - Rule 133, no row and no pane:
-  `ui/src/features/tasks/worktree-browser.browser.test.tsx::gives $state explanation no row and no pane at any width, with files $files and expanded $expanded`.
+  `ui/src/features/tasks/worktree-browser-toolbar.browser.test.tsx::gives $state explanation no row and no pane at any width, with files $files and expanded $expanded`.
 - Rule 133, the lamps:
   `ui/src/features/tasks/walkthrough.test.tsx::marks each file of the tree that a step is about`,
   `::numbers each card of a step, with a lamp and an accent edge`.
