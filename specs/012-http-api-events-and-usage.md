@@ -1027,6 +1027,9 @@ Each route reads a head commit against a base.
   (`it/usage_cost.rs::an_antigravity_prompt_with_no_line_delays_the_tokens_of_the_next_turn`),
   and a resumed launch after it keeps the figures of its responses
   (`::a_resumed_antigravity_launch_after_a_prompt_with_no_line_keeps_its_response_figures`).
+  The running turn's figure rises where its lines hold more than the ended
+  turns spent
+  (`::an_antigravity_request_above_the_ended_turns_raises_the_figure_after_a_prompt_with_no_line`).
 - A Codex session stores its rollout's `total_token_usage`, not its prompt
   response (`transcript_usage.rs::a_codex_session_stores_its_rollouts_total_not_its_prompt_response`);
   a Claude session counts each request once, its subagents' included
@@ -1153,8 +1156,9 @@ sessions on its aliases keep an empty cost.
 
 An Antigravity prompt that never gets a `USER_INPUT` line makes the count of
 rule 16 one too high. A later turn's line then reads as an earlier prompt's.
-While that turn runs, its requests add no tokens to what the ended turns
-spent, though they can move tokens to their model's price. A resumed launch
+While that turn runs, its requests are not added to what the ended turns
+spent. The figure rises only where the lines of the launch hold more than
+that. Below it, a line can still move tokens to its model's price. A resumed launch
 can lag like this for all of its turns, and it keeps the price of the
 session's model for a request that it takes for an earlier launch's. The
 tokens at the end of each turn still match the prompt responses. In 40 real

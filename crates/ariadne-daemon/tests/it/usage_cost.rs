@@ -926,6 +926,28 @@ async fn an_antigravity_prompt_with_no_line_delays_the_tokens_of_the_next_turn()
     assert_cost(&usage, 5000.0 + 1000.0);
 }
 
+#[tokio::test]
+async fn an_antigravity_request_above_the_ended_turns_raises_the_figure_after_a_prompt_with_no_line()
+ {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, second]) = two_held_turns(gate.path(), [1000, 1500]).await;
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    w.prompt(&session);
+    reached(&second).await;
+    append(
+        &antigravity_transcript(&w.h),
+        &[user_input(0), planner_response(1, 1500, 0, 0)],
+    );
+
+    spent_input(&w, &session, 1500).await;
+    assert_eq!(w.h.session_status(&session).await, SessionStatus::Running);
+    std::fs::write(&second, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 2500);
+}
+
 /// The same across a resume: the resumed launch's one line reads as the
 /// earlier launch's, so the launch keeps the figures of its response.
 #[tokio::test]
