@@ -65,6 +65,7 @@ import { sessionQueryOptions, sessionsQueryOptions } from "@/features/sessions/q
 import { SessionDetailView, SessionPanelHeader } from "@/features/sessions/session-detail-view"
 import { isLiveStatus } from "@/features/sessions/session-display"
 import { HostSessionsList } from "@/features/sessions/sessions-list"
+import { useSessionStepTitles } from "@/features/tasks/task-sessions"
 import { WorktreeBrowser } from "@/features/tasks/worktree-browser"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
@@ -811,7 +812,7 @@ function TaskLink({ taskId, host }: { taskId: string; host: Host }) {
 /**
  * The sessions that work on the request, on every host that has it: the
  * review and the keeper sessions Ariadne runs on it (029, 032), and the
- * author of the task that keeps it.
+ * agents of the task that keeps it, each named by its workflow step.
  */
 function PullRequestSessions({
   copies,
@@ -823,6 +824,9 @@ function PullRequestSessions({
   const showHost = usePanelShowsHost()
   const worked = copies.filter((copy) => copy.id)
   const kept = copies.filter((copy) => copy.origin_task_id)
+  const sessionStep = useSessionStepTitles(
+    kept.map((copy) => ({ host: copy.host, taskId: copy.origin_task_id as string })),
+  )
   const select = (session: SessionDto, at: Host) => {
     const on = copies.find((copy) => copy.host === at)
     if (on) onSelect(on, session.id)
@@ -853,6 +857,7 @@ function PullRequestSessions({
               filters: { task: copy.origin_task_id as string, seat: "agent" as const },
             }))}
             showHost={showHost}
+            sessionStep={sessionStep}
             onSelect={select}
           />
         </section>

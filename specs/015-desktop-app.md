@@ -1404,7 +1404,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     goal's own `steps` rather than a daemon call: the staffed agent of
     `task_agent_id`, its `step`, and that step's `title` — the id itself
     where the workflow no longer names one. A row with no staffed agent
-    shows no step. The Sessions screen takes the column from the `step` of the
+    shows no step. The **Task workflow** table of the pull request panel names
+    its rows the same way, from the task and the goal on the host of the row.
+    A Skeleton stands in for the step while they load. The step id of the
+    session stands where the task cannot be read. The Sessions screen takes the column from the `step` of the
     session row (012), and its title from the goal, else from the loaded row
     of the task. The id of the column stands where neither is loaded. The
     title of a task is on its loaded row, else on the session row. A session
@@ -5351,6 +5354,10 @@ content blocks that are not text.
   `ui/src/features/sessions/sessions-list.test.tsx::names a row by its
   workflow step where the caller gives one, and names none where it gives
   none`).
+- The Task workflow table of the pull request panel names a row by the same
+  step title, with a Skeleton while the goal loads
+  (`ui/src/features/pull-requests/pull-request-panel.test.tsx::names each task
+  workflow session by the title of its agent's workflow step`).
 - The History tab renders a transition's reason as Markdown: lists, inline
   code and links, a link opening outside the app
   (`ui/src/features/tasks/task-history.test.tsx::renders a transition's

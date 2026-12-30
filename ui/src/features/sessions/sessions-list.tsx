@@ -25,7 +25,7 @@
  */
 
 import { useQueries } from "@tanstack/react-query"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import type { Host, SessionDto } from "@/api"
@@ -105,8 +105,8 @@ export function SessionsList({
   selectedId?: string
   /**
    * The workflow step a row's agent works, read by title under its seat.
-   * Only the task panel's own table passes this — the goal panel's and the
-   * Sessions page's calls leave it out, and their rows show no step.
+   * The task panel's table and the pull request panel's table of its task
+   * pass this. The goal panel's leaves it out, and its rows show no step.
    */
   sessionStep?: (session: SessionDto) => string | undefined
   /** Called with the whole session, so callers do not have to look it up again. */
@@ -139,7 +139,8 @@ export function HostSessionsList({
   /** Whether each row names its host: by default, when `lists` reads more than one. */
   showHost?: boolean
   selectedId?: string
-  sessionStep?: (session: SessionDto) => string | undefined
+  /** The step of a row, as in {@link SessionsList}, or what stands in while it loads. */
+  sessionStep?: (session: SessionDto, host: Host) => ReactNode
   onSelect: (session: SessionDto, host: Host) => void
 }) {
   const [search] = useSearchParams()
@@ -193,7 +194,7 @@ export function HostSessionsList({
             showHost={showHost}
             session={session}
             selected={session.id === selected}
-            step={sessionStep?.(session)}
+            step={sessionStep?.(session, host)}
             onSelect={(next) => onSelect(next, host)}
             onDialog={setDialog}
           />
@@ -219,7 +220,7 @@ function SessionRow({
   session: SessionDto
   selected: boolean
   /** The title of the workflow step the session's agent works, if any. */
-  step?: string
+  step?: ReactNode
   onSelect: (session: SessionDto) => void
   onDialog: (dialog: SessionRowDialog) => void
 }) {
@@ -234,9 +235,8 @@ function SessionRow({
     >
       {/* The seat and the id on the same line, small and quiet enough that
           the seat is still what the cell reads as. The step, where the
-          caller names one, rides underneath — the task panel's own agent,
-          not the goal panel's orchestrator or the Sessions page's mix of
-          both kinds. */}
+          caller names one, rides underneath — an agent of a task, not the
+          goal panel's orchestrator. */}
       <TableCell>
         <span className="flex items-center gap-2">
           <span>{seat}</span>
