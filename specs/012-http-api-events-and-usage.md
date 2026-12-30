@@ -175,10 +175,11 @@ the ACP runtime that reports the agent events (021), and the price table (045).
    `running` says that an agent of the task has a live session. `usage` is the total alone.
    `execution_context` holds only the execution owner, the source goal and the source daemon.
    A task with no goal on this daemon also carries `steps`: the id, the title and the shared
-   `session` of each column.
+   `session` of each column. A task with no workflow carries `agent` instead: the `model` and the
+   `effort` of its one agent.
    A row leaves out each field that is null, false or empty. An absent `host` is `local`, and
    an absent `host_daemon_id` is the `daemon_id` of the page.
-   `GET /v1/tasks/{id}` gives the full `TaskDto`: the row has no description, no agents, no
+   `GET /v1/tasks/{id}` gives the full `TaskDto`: the row has no description, no other agents, no
    usage per agent and no workflow. A page of 200 rows is meant to stay below 100 KB.
    Session creation and resume routes for unowned conversations do not exist.
    Migration 0002 deletes sessions with no goal, task or seat and drops their stored title column.
@@ -876,7 +877,11 @@ Each route reads a head commit against a base.
   (`task_list.rs::a_page_holds_50_tasks_by_default_and_200_at_most`). An
   unreadable cursor is refused
   (`::an_unreadable_cursor_of_the_task_list_is_refused`), and a row holds only
-  what a list shows (`::a_row_holds_only_what_a_list_shows`). `live` leaves the
+  what a list shows (`::a_row_holds_only_what_a_list_shows`). The row of a task
+  with no workflow names the model and the effort of its one agent
+  (`::each_row_of_the_list_holds_the_parts_of_its_own_task`), and 200 such rows
+  stay below 100 KB
+  (`::a_full_page_of_tasks_with_no_workflow_stays_below_100_kb`). `live` leaves the
   work of ended goals out of every page
   (`::the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goal`).
 - The session entry of an agent names its column
