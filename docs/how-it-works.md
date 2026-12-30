@@ -156,8 +156,16 @@ Other repositories retain their explicit landing policies.
 
 The desktop Goals board is a table with one short line for each task. One line
 at the top names the columns: Task, Workflow, Tokens, Cost, Updated and PR.
-Each task opens its panel. The rows of one goal sit together under the goal's
-line. A task with no goal is a row of its own.
+Each task opens its panel. The **Group** control at the top right says how the
+tasks stand, and each choice shows the same tasks:
+
+- **Goal** puts the tasks of one goal together under the goal's line. A task
+  with no goal is a row of its own.
+- **State** has the sections Needs you, Working, Waiting and Done. Done starts
+  folded.
+- **None** is one flat list, with what needs you first.
+
+State and None name the goal of each task in a Goal column.
 
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.
@@ -172,11 +180,11 @@ line. A task with no goal is a row of its own.
   the goal line.
 - A goal with no task to show adds one muted line that says why.
 - From 33.9rem wide up, the board never scrolls sideways. A narrow board
-  hides the step names first, then the host, the last activity and the pull
+  hides the step names first, then the goal, the host, the last activity and the pull
   request. A pinned task panel narrows the board the same way as a
   narrow window. Below 33.9rem the board scrolls sideways and cuts no column.
 
-Goals and tasks that need you come first, then the work that runs, then the
+Under Goal, goals and tasks that need you come first, then the work that runs, then the
 finished work. The **New** menu in the header creates a goal or a task with
 no goal. The Active filter hides finished and cancelled tasks. All, Finished,
 and custom filters show all tasks in matching goals. The heading counts the

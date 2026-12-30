@@ -2,8 +2,9 @@
 
 Desktop client for `ariadned`. A [Tauri 2](https://v2.tauri.app) window around a
 Vite + React + TypeScript app. The goals board is one dense table of
-tasks, the rows of a goal under a goal line that is always shown, with named
-columns that hide by the board's own width, and its
+tasks, with named columns that hide by the board's own width. Its `Group`
+control puts the rows under their goals, in sections by state, or in one flat
+list. Its
 "New" menu creates a goal or a task with no goal. The Workflows screen edits
 the catalog — shipped and
 your own, each with a document editor and a live kanban preview. The

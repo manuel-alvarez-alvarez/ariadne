@@ -1191,8 +1191,9 @@ Out: the daemon endpoints themselves (012).
     and cancelled tasks; All, Finished and custom filters show every task in
     each matching goal. Progress counts use all tasks, and show only where all
     tasks are loaded (rule 57b).
-    Rule 141 states the rows and the columns of the board, and rule 142 its
-    widths.
+    Rule 141 states the rows and the columns of the board, rule 142 its
+    widths, and rule 143 its `Group` control. The groups and the goal lines
+    below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
     progress a spinner circle, finished a check circle, failed a cross circle,
@@ -2194,7 +2195,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     room, and the description holds the full name. The label follows
     `task_updated` through the goal task list without a reload.
 84. The goals board shows each task whose `goal_id` is null, from every host
-    the board reads, as a group of one row (rule 39). The "Active" toggle and
+    the board reads, under `Goal` (rule 143) as a group of one row (rule 39). The "Active" toggle and
     the title search narrow these rows as they narrow the goals. A board with
     no goal and no task shows the empty state alone, with its "New goal"
     action. A `task_created` or `task_updated` event adds or moves a row, also
@@ -3777,7 +3778,8 @@ content blocks that are not text.
 141. The rows and the columns of the goals board. The list is a dense table
      under the "Tasks" heading. One line names its columns: Task, Workflow,
      Tokens, Cost, Updated and PR. A Host column stands after Task while a row
-     names its host (rules 57a and 74). The line and the heading stay at the
+     names its host (rules 57a and 74), and a Goal column directly after Task
+     where rule 143 says so. The line and the heading stay at the
      top while the rows scroll.
      - A task row is one line, 28 CSS pixels high. It has no border and no
        fill, and pointer hover and keyboard focus give it a soft tint.
@@ -3802,15 +3804,16 @@ content blocks that are not text.
      - The goal line has the daemon's own token total and cost of the goal in
        the Tokens and Cost columns. The app adds up no usage of tasks, goals
        or sessions, and so shows no total of the whole board.
-     - A row is one link to `?task=` with one tab stop. The PR link and the
-       menu button of rule 129 are outside that link and take no tab stop.
+     - A row is one link to `?task=` with one tab stop. The goal link, the PR
+       link and the menu button of rule 129 are outside that link and take no
+       tab stop.
 142. The widths of the goals board. The board is one grid, and each line takes
      its columns, so the columns align from line to line. From 33.9rem wide up,
      the board never scrolls sideways. Below 33.9rem it scrolls sideways and
      cuts no column more. It is a CSS container, so its own width decides the
      columns, and a pinned inspector narrows it like a narrow window.
-     - Below 60rem the name of the current step hides. Below 50rem the Host
-       column hides, below 46rem Updated, and below 40rem PR. A hidden column
+     - Below 60rem the name of the current step hides. Below 54rem the Goal
+       column hides, below 50rem Host, below 46rem Updated, and below 40rem PR. A hidden column
        hides whole, with its name, and takes no width.
      - The title, the state icon, the pipeline marks, the tokens and the cost
        show at each board width, and so does the menu button. The marks and
@@ -3819,8 +3822,53 @@ content blocks that are not text.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
+143. The `Group` control of the goals board stands in the "Tasks" heading
+     line. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
+     form shows the same tasks: those that the status filter, the title search
+     and the host selection leave, the tasks of folded goals and sections
+     included in the count.
+     - `Goal` is the list of rule 39: the goal lines, the folds and the order
+       of the groups.
+     - `None` is one flat list with no goal line. It sorts the tasks in three
+       bands: the tasks that need the user, then the live tasks, then the
+       finished and cancelled ones. In a band, the task with the newest
+       activity (the Updated cell of rule 141) is first.
+     - `State` has four sections, in this order: `Needs you`, `Working`,
+       `Waiting` and `Done`. `Needs you` holds each task with a session
+       attention flag, each failed task and each stalled task, and these are
+       the tasks that need the user under `None` too. `Working` holds the
+       other tasks in progress, `Waiting` the pending and ready ones, and
+       `Done` the finished and cancelled ones. The task with the newest
+       activity is first in its section.
+     - A section line has a fold chevron, the name and the number of its
+       tasks, "N loaded" while a host has more pages (rule 57b). A section
+       with no task does not show. `Done` starts folded.
+     - Under `State` and `None`, the Goal column shows the title of the task's
+       goal as a link to `?goal=`. It is empty for a task with no goal. No
+       goal line shows, so an attention item of a goal alone has no block
+       there; the attention strip still lists it (rule 59).
+     - The attention blocks of a task show below its row in each form, but
+       not in a folded goal or section.
+     - With no task to show, `State` and `None` have one muted line that says
+       so.
+     - The form and each fold are kept in `localStorage`, across a restart.
 
 ## Acceptance criteria
+
+- Rule 143, in `ui/src/features/goals/goal-board-group.test.tsx`:
+  `groups by goal at first, and offers Goal, State and None`,
+  `shows the same tasks as one flat list under None, in three bands, each by newest activity`,
+  `sorts by the activity of a task's session where that is newer than the task`,
+  `shows four sections under State, each with its name, its count and its tasks by newest activity`,
+  `shows no section that has no task`,
+  `links each task to its goal in a Goal column under State and None, outside the row's link`,
+  `gives the same tasks in each form of Group under %s`,
+  `gives the same tasks in each form of Group under a picked host`,
+  `shows the attention blocks of a task below its row in each form of Group`,
+  `keeps the form of Group and the fold of a section after a restart` and
+  `says that there is no task under State and None on a board of goals alone`;
+  the column in a browser:
+  `ui/src/features/goals/goal-board.browser.test.tsx::shows the goal of each row in its column, with %s and %srem: %s`.
 
 - Rule 141, in `ui/src/features/goals/goal-board.test.tsx`:
   `names its columns in one line over the rows, and the host only where a row names one`,

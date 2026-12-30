@@ -32,6 +32,7 @@ export const BOARD_LINE = "col-span-full grid grid-cols-subgrid items-center"
 /** Where each column stands, and the board's width below which it hides. */
 export const COLUMN = {
   title: "col-start-1 min-w-0",
+  goal: "col-start-2 max-w-[10rem] min-w-0 pl-3 @max-[54rem]/board:hidden",
   host: "col-start-3 max-w-[6.75rem] min-w-0 pl-3 @max-[50rem]/board:hidden",
   steps: "col-start-4 min-w-0 pl-3",
   tokens: "col-start-5 pl-3 text-right whitespace-nowrap",
@@ -55,7 +56,15 @@ export function boardMarksWidth(workflows: readonly number[]): number {
 }
 
 /** The names of the columns, in one line that stays at the top of the list. */
-export function BoardHead({ host }: { /** A row names its host. */ host: boolean }) {
+export function BoardHead({
+  goal,
+  host,
+}: {
+  /** The rows name their goals: no goal line stands over them. */
+  goal: boolean
+  /** A row names its host. */
+  host: boolean
+}) {
   return (
     <div
       data-board-head
@@ -65,6 +74,7 @@ export function BoardHead({ host }: { /** A row names its host. */ host: boolean
       )}
     >
       <span className={cn(COLUMN.title, "pl-1")}>Task</span>
+      {goal && <span className={COLUMN.goal}>Goal</span>}
       {host && <span className={COLUMN.host}>Host</span>}
       <span className={cn(COLUMN.steps, "truncate")}>Workflow</span>
       <span className={COLUMN.tokens}>Tokens</span>

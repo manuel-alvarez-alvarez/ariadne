@@ -1,0 +1,57 @@
+/**
+ * How *this* reader lays out the goals board, remembered across restarts.
+ *
+ * Local rather than URL state, as the folds are (`collapsed-lanes.ts`): a
+ * shared link names a goal, not the way someone reads the list. A store that
+ * cannot be read or written (a webview with storage disabled) degrades to the
+ * defaults.
+ */
+
+import { useCallback, useState } from "react"
+
+const GROUP_KEY = "ariadne.goals.board-group"
+
+/** The forms of the list: under the goals, in sections by state, or flat. */
+export const GROUP_BY = [
+  { value: "goal", label: "Goal" },
+  { value: "state", label: "State" },
+  { value: "none", label: "None" },
+] as const
+
+export type GroupBy = (typeof GROUP_BY)[number]["value"]
+
+export function useBoardGroup(): { groupBy: GroupBy; setGroupBy: (next: GroupBy) => void } {
+  const [stored, setStored] = useStored(GROUP_KEY)
+  // Anything that is not a form reads as the default.
+  const groupBy = GROUP_BY.find((form) => form.value === stored)?.value ?? "goal"
+  return { groupBy, setGroupBy: setStored }
+}
+
+/** One stored word, and the way to change it. */
+function useStored(key: string): [string | null, (next: string) => void] {
+  const [value, setValue] = useState(() => load(key))
+  const store = useCallback(
+    (next: string) => {
+      setValue(next)
+      save(key, next)
+    },
+    [key],
+  )
+  return [value, store]
+}
+
+function load(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function save(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // A board that cannot remember the form still takes it for this run.
+  }
+}

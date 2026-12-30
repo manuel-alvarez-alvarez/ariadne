@@ -1,7 +1,9 @@
 /**
  * The goals board: one dense table of task rows under one line that names its
- * columns, the rows of one goal adjacent under the goal's own line. A task
- * with no goal is a group of one row.
+ * columns. Its `Group` control says how the rows stand: the rows of one goal
+ * adjacent under the goal's own line, where a task with no goal is a group of
+ * one row; in sections by state; or as one flat list. Each form shows the same
+ * tasks.
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
@@ -21,6 +23,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
 } from "react"
@@ -34,6 +37,13 @@ import { goalUsageRows } from "@/components/token-figure"
 import { CostTotal, TokenTotal } from "@/components/token-total"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
@@ -52,8 +62,8 @@ import {
   useRunHostResolver,
   withoutWorkerCopies,
 } from "@/features/tasks/source-host"
-import { stepTitle } from "@/features/tasks/steps"
-import { rowNamesHost, TaskRow } from "@/features/tasks/task-row"
+import { stepTitle, type TrackStep } from "@/features/tasks/steps"
+import { rowNamesHost, TaskRow, taskActivity } from "@/features/tasks/task-row"
 import { cn, formatAbsolute, plural } from "@/lib/format"
 import { paths } from "@/routes/paths"
 import {
@@ -64,8 +74,17 @@ import {
   useBoardAttention,
 } from "./attention"
 import { AttentionBlock } from "./attention-block"
+import { GROUP_BY, type GroupBy, useBoardGroup } from "./board-prefs"
 import { useCollapsedLanes } from "./collapsed-lanes"
-import { type GroupOrder, goalCounts, goallessTasks, goalSummary, orderGroups } from "./groups"
+import {
+  flatOrder,
+  type GroupOrder,
+  goalCounts,
+  goallessTasks,
+  goalSummary,
+  orderGroups,
+  stateSections,
+} from "./groups"
 import { GOAL_STATUS_META, isTerminalGoalStatus } from "./status"
 
 /**
@@ -125,10 +144,23 @@ function useBoardTasks(hosts: readonly Host[], activeOnly: boolean) {
   return { ...read, rows }
 }
 
-/** One group of the list: a goal with its tasks, or one task with no goal. */
+/** One task as the board draws it. */
+interface BoardRow {
+  /** Ids are only unique on the host that minted them. */
+  key: string
+  /** The host that lists the task, which its links carry. */
+  host: Host
+  /** The task, with `host` the one it runs on. */
+  task: TaskRowDto
+  /** The columns of its goal's workflow, or of its own. */
+  steps: readonly TrackStep[]
+  goal?: HostRow<GoalDto>
+}
+
+/** One group of the list by goal: a goal with its tasks, or one task with no goal. */
 type BoardGroup =
-  | { kind: "goal"; key: string; goal: HostRow<GoalDto>; tasks: TaskRowDto[] }
-  | { kind: "task"; key: string; row: BoardTask }
+  | { kind: "goal"; key: string; goal: HostRow<GoalDto>; rows: BoardRow[] }
+  | { kind: "task"; key: string; row: BoardRow }
 
 export function GoalBoard({
   hosts,
@@ -193,6 +225,7 @@ export function GoalBoard({
     [tasks.errors, tasks.pending, tasks.partial],
   )
   const { isCollapsed, setCollapsed } = useCollapsedLanes()
+  const { groupBy, setGroupBy } = useBoardGroup()
   // Folding swaps the goal's rows for its summary, so the fold button is mounted
   // again: the goal it was on takes the keyboard back.
   const refocus = useRef<string | null>(null)
@@ -212,7 +245,7 @@ export function GoalBoard({
         ).filter(runsOnSelected),
         activeOnly,
         query,
-      ),
+      ).map((row) => boardRow(row)),
     [tasks.rows, daemonIds, identitiesLoading, runsOnSelected, activeOnly, query],
   )
   // Active work first: what is asking for a person, then what is still
@@ -221,28 +254,41 @@ export function GoalBoard({
     const all: BoardGroup[] = [
       ...goals.map((goal): BoardGroup => {
         const key = rowKey(goal.host, goal.id)
-        return { kind: "goal", key, goal, tasks: byGoal.get(key) ?? [] }
+        return { kind: "goal", key, goal, rows: byGoal.get(key) ?? [] }
       }),
-      ...noGoal.map((row): BoardGroup => ({ kind: "task", key: rowKey(row.host, row.id), row })),
+      ...noGoal.map((row): BoardGroup => ({ kind: "task", key: row.key, row })),
     ]
     return orderGroups(all, (group) =>
       groupOrder(group, attentionByHost.get(groupHost(group)) ?? NO_BOARD_ATTENTION),
     )
   }, [goals, byGoal, noGoal, attentionByHost])
+  // The tasks the board shows, in every form of the list: those of a folded
+  // goal too.
+  const shown = [
+    ...goals.flatMap((goal) =>
+      (byGoal.get(rowKey(goal.host, goal.id)) ?? []).filter((row) => visible(row.task)),
+    ),
+    ...noGoal,
+  ]
+  const total = shown.length
   // The Workflow column is as wide as the widest marks of any workflow it shows.
   const marksFloor = boardMarksWidth([
     ...goals.map((goal) => goal.steps.length),
-    ...noGoal.map((row) => row.steps?.length ?? 0),
+    ...noGoal.map((row) => row.steps.length),
   ])
-  const namesHost =
-    [...byGoal.values()].some((rows) => rows.some((row) => rowNamesHost(row, showHost))) ||
-    noGoal.some((row) => rowNamesHost({ ...row, host: row.executionHost }, showHost))
-  const total =
-    goals.reduce(
-      (count, goal) =>
-        count + (byGoal.get(rowKey(goal.host, goal.id))?.filter(visible).length ?? 0),
-      0,
-    ) + noGoal.length
+  const namesHost = shown.some((row) => rowNamesHost(row.task, showHost))
+  const rowProps = { attentionOf: attention, showHost, activeOnly }
+
+  /** The rows with what the forms without a goal line sort them by. */
+  const sortable = () =>
+    shown.map((row) => {
+      const own = attention(row.host)
+      return {
+        ...row,
+        flagged: own.byTask.has(row.task.id),
+        activity: taskActivity(row.task, own.lastActivity.get(row.task.id)),
+      }
+    })
 
   const warnings = (
     <>
@@ -293,7 +339,7 @@ export function GoalBoard({
             "scroll-pt-18 overflow-x-auto overflow-y-auto focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
           )}
         >
-          <div className="sticky top-0 z-30 flex h-11 items-center bg-background px-4">
+          <div className="sticky top-0 z-30 flex h-11 items-center justify-between gap-4 bg-background px-4">
             {/* The count is a badge to the eye and "Tasks (N)" to a screen reader. */}
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               {"Tasks "}
@@ -309,53 +355,88 @@ export function GoalBoard({
               </Badge>
               <span className="sr-only">)</span>
             </h2>
+            <GroupControl value={groupBy} onChange={setGroupBy} />
           </div>
           <div
             className={BOARD_LIST}
             style={{ "--board-marks": `${marksFloor}rem` } as CSSProperties}
           >
-            <BoardHead host={namesHost} />
-            {groups.map((group) => {
-              if (group.kind === "task") {
-                const { row } = group
-                const own = attention(row.host)
-                const blocks = own.blocksByTask.get(row.id)
+            <BoardHead goal={groupBy !== "goal"} host={namesHost} />
+            {groupBy === "goal" ? (
+              groups.map((group) => {
                 // Keep the row mounted when attention blocks appear or disappear.
+                if (group.kind === "task")
+                  return (
+                    <div key={group.key} className={BOARD_LINE}>
+                      <BoardRows rows={[group.row]} {...rowProps} />
+                    </div>
+                  )
+                const { goal } = group
+                // Finished goals open folded unless the user chose otherwise.
+                const collapsed = isCollapsed(goal.id, isTerminalGoalStatus(goal.status))
                 return (
-                  <div key={group.key} className={BOARD_LINE}>
-                    <TaskRow
-                      host={row.host}
-                      task={{ ...row, host: row.executionHost }}
-                      steps={row.steps ?? []}
-                      attention={own.byTask.get(row.id)}
-                      lastActivityAt={own.lastActivity.get(row.id)}
-                      showHost={showHost}
-                      activeOnly={activeOnly}
-                    />
-                    <AttentionBlocks items={blocks} />
+                  <GoalGroup
+                    key={group.key}
+                    goal={goal}
+                    rows={group.rows}
+                    unread={unread.has(goal.host)}
+                    partial={tasks.partial.includes(goal.host)}
+                    visible={visible}
+                    collapsed={collapsed}
+                    refocus={refocus}
+                    onToggle={() => setCollapsed(goal.id, !collapsed)}
+                    {...rowProps}
+                  />
+                )
+              })
+            ) : total === 0 ? (
+              tasks.isSettled && !pending && !identitiesPending ? (
+                <Placeholder
+                  text={
+                    tasks.rows.length === 0 && unread.size > 0
+                      ? UNREAD
+                      : `No ${activeOnly ? "active " : ""}tasks${tasks.hasNextPage ? " loaded" : ""}`
+                  }
+                />
+              ) : null
+            ) : groupBy === "none" ? (
+              // biome-ignore lint/a11y/useSemanticElements: this group is not a form control
+              <div role="group" aria-label="All tasks" className={BOARD_LINE}>
+                <BoardRows rows={flatOrder(sortable())} namesGoal {...rowProps} />
+              </div>
+            ) : (
+              stateSections(sortable()).map(({ section, tasks: rows }) => {
+                const lane = `state:${section.id}`
+                const collapsed = isCollapsed(lane, section.foldedAtFirst)
+                return (
+                  // biome-ignore lint/a11y/useSemanticElements: this group is not a form control
+                  <div
+                    key={section.id}
+                    role="group"
+                    aria-label={`${section.title}: Tasks`}
+                    className={BOARD_LINE}
+                  >
+                    <div
+                      data-section-line
+                      className="col-span-full flex h-7 items-center gap-2 text-xs"
+                    >
+                      <FoldToggle
+                        lane={lane}
+                        title={section.title}
+                        collapsed={collapsed}
+                        refocus={refocus}
+                        onToggle={() => setCollapsed(lane, !collapsed)}
+                      />
+                      <span className="text-sm font-medium">{section.title}</span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {tasks.hasNextPage ? `${rows.length} loaded` : rows.length}
+                      </span>
+                    </div>
+                    {collapsed ? null : <BoardRows rows={rows} inset namesGoal {...rowProps} />}
                   </div>
                 )
-              }
-              const { goal } = group
-              // Finished goals open folded unless the user chose otherwise.
-              const collapsed = isCollapsed(goal.id, isTerminalGoalStatus(goal.status))
-              return (
-                <GoalGroup
-                  key={group.key}
-                  goal={goal}
-                  tasks={group.tasks}
-                  showHost={showHost}
-                  unread={unread.has(goal.host)}
-                  partial={tasks.partial.includes(goal.host)}
-                  visible={visible}
-                  activeOnly={activeOnly}
-                  attention={attention(goal.host)}
-                  collapsed={collapsed}
-                  refocus={refocus}
-                  onToggle={() => setCollapsed(goal.id, !collapsed)}
-                />
-              )
-            })}
+              })
+            )}
             {pending || tasks.pending.length > 0 || identitiesPending ? (
               <div role="status" aria-label="Loading goals">
                 <BoardSkeleton />
@@ -370,38 +451,118 @@ export function GoalBoard({
   )
 }
 
+/** How the list is grouped, at the end of its heading line. */
+function GroupControl({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
+  const label = useId()
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span id={label}>Group</span>
+      <Select
+        items={GROUP_BY}
+        value={value}
+        onValueChange={(next) => {
+          if (next) onChange(next)
+        }}
+      >
+        <SelectTrigger size="sm" aria-labelledby={label} className="text-xs text-foreground">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end">
+          {GROUP_BY.map((form) => (
+            <SelectItem key={form.value} value={form.value}>
+              {form.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
+/** What every row of the board takes, whatever group it stands in. */
+interface RowProps {
+  attentionOf: (host: Host) => BoardAttention
+  showHost: boolean
+  activeOnly: boolean
+}
+
+/** The rows of one group, each with its attention blocks below it. */
+function BoardRows({
+  rows,
+  inset,
+  namesGoal = false,
+  attentionOf,
+  showHost,
+  activeOnly,
+}: RowProps & {
+  rows: readonly BoardRow[]
+  /** The group has a line of its own over its rows. */
+  inset?: boolean
+  /** No goal line stands over the rows, so each names its goal. */
+  namesGoal?: boolean
+}) {
+  return rows.map(({ key, host, task, steps, goal }) => {
+    const own = attentionOf(host)
+    return (
+      <Fragment key={key}>
+        <TaskRow
+          host={host}
+          task={task}
+          steps={steps}
+          attention={own.byTask.get(task.id)}
+          lastActivityAt={own.lastActivity.get(task.id)}
+          goal={namesGoal ? goal : undefined}
+          inset={inset}
+          showHost={showHost}
+          activeOnly={activeOnly}
+        />
+        <AttentionBlocks items={own.blocksByTask.get(task.id)} />
+      </Fragment>
+    )
+  })
+}
+
+/** One muted line in place of the rows of a group that has none to show. */
+function Placeholder({ text }: { text: string }) {
+  return (
+    <p
+      data-goal-placeholder
+      className="col-span-full flex h-7 min-w-0 items-center pl-7 text-xs text-muted-foreground"
+    >
+      <span className="min-w-0 truncate">{text}</span>
+    </p>
+  )
+}
+
 function GoalGroup({
   goal,
-  tasks,
-  showHost,
+  rows,
   unread,
   partial,
-  attention,
   visible,
-  activeOnly,
   collapsed,
   refocus,
   onToggle,
-}: {
+  ...rowProps
+}: RowProps & {
   goal: HostRow<GoalDto>
-  tasks: TaskRowDto[]
-  showHost: boolean
+  rows: BoardRow[]
   /** The goal's host has not given its tasks: an empty goal is not "No tasks". */
   unread: boolean
   /** The goal's host has pages of tasks left, so the goal's counts are not known. */
   partial: boolean
-  /** The whole host's index; the goal takes its own rows out of it. */
-  attention: BoardAttention
   visible: (task: TaskRowDto) => boolean
-  activeOnly: boolean
   collapsed: boolean
   refocus: RefObject<string | null>
   onToggle: () => void
 }) {
-  // An orchestrator belongs to no task, so it has no row to be flagged on: the
+  // The whole host's index; the goal takes its own items out of it. An
+  // orchestrator belongs to no task, so it has no row to be flagged on: the
   // goal's own line is the only place it can ask for a person.
+  const attention = rowProps.attentionOf(goal.host)
   const orchestrator = attention.byGoal.get(goal.id)
-  const shown = tasks.filter(visible)
+  const tasks = rows.map((row) => row.task)
+  const shown = rows.filter((row) => visible(row.task))
   const counts = goalCounts(tasks)
   const label = `${goal.title}: Tasks`
 
@@ -430,28 +591,9 @@ function GoalGroup({
       {/* A folded goal shows no block: its line keeps the badge. */}
       {collapsed ? null : <AttentionBlocks items={attention.blocksByGoal.get(goal.id)} />}
       {collapsed ? null : shown.length === 0 ? (
-        <p
-          data-goal-placeholder
-          className="col-span-full flex h-7 min-w-0 items-center pl-7 text-xs text-muted-foreground"
-        >
-          <span className="min-w-0 truncate">{placeholderText(goal, tasks, unread, partial)}</span>
-        </p>
+        <Placeholder text={placeholderText(goal, tasks, unread, partial)} />
       ) : (
-        shown.map((task) => (
-          <Fragment key={task.id}>
-            <TaskRow
-              host={goal.host}
-              task={task}
-              steps={goal.steps}
-              attention={attention.byTask.get(task.id)}
-              lastActivityAt={attention.lastActivity.get(task.id)}
-              inset
-              showHost={showHost}
-              activeOnly={activeOnly}
-            />
-            <AttentionBlocks items={attention.blocksByTask.get(task.id)} />
-          </Fragment>
-        ))
+        <BoardRows rows={shown} inset {...rowProps} />
       )}
     </div>
   )
@@ -473,13 +615,17 @@ function AttentionBlocks({ items }: { items: readonly AttentionItem[] | undefine
   )
 }
 
+/** The chevron of a goal line or of a section line. */
 function FoldToggle({
-  goal,
+  lane,
+  title,
   collapsed,
   refocus,
   onToggle,
 }: {
-  goal: GoalDto
+  /** What the fold is kept under (`collapsed-lanes.ts`). */
+  lane: string
+  title: string
   collapsed: boolean
   refocus: RefObject<string | null>
   onToggle: () => void
@@ -487,7 +633,7 @@ function FoldToggle({
   const button = useRef<HTMLButtonElement>(null)
   // Runs after each render: the button of the other state is the one mounted now.
   useEffect(() => {
-    if (refocus.current !== goal.id) return
+    if (refocus.current !== lane) return
     refocus.current = null
     button.current?.focus()
   })
@@ -497,9 +643,9 @@ function FoldToggle({
       variant="ghost"
       size="icon-xs"
       aria-expanded={!collapsed}
-      aria-label={`${collapsed ? "Expand" : "Collapse"} ${goal.title}`}
+      aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}
       onClick={() => {
-        refocus.current = goal.id
+        refocus.current = lane
         onToggle()
       }}
     >
@@ -584,7 +730,13 @@ function GoalLine({
       {/* Clipped, so a very narrow board never draws it over the token total;
           the padding keeps the chevron's and the link's focus rings inside. */}
       <div className="col-span-4 -ml-[3px] flex min-w-0 items-center gap-2 overflow-hidden py-[3px] pl-[3px] whitespace-nowrap">
-        <FoldToggle goal={goal} collapsed={collapsed} refocus={refocus} onToggle={onToggle} />
+        <FoldToggle
+          lane={goal.id}
+          title={goal.title}
+          collapsed={collapsed}
+          refocus={refocus}
+          onToggle={onToggle}
+        />
         <GoalTitle goal={goal} tasks={tasks} partial={partial} />
         <StatusIcon icon={status.icon} label={status.label} tone={status.text} />
         {children}
@@ -662,17 +814,17 @@ function groupOrder(group: BoardGroup, attention: BoardAttention): GroupOrder {
   const flagged = (task: TaskRowDto) =>
     attention.byTask.has(task.id) || taskAttentionReason(task) !== null
   if (group.kind === "task") {
-    const { row } = group
+    const { task } = group.row
     return {
-      needsAttention: flagged(row),
-      terminal: row.status === "finished" || row.status === "cancelled",
-      updatedAt: row.updated_at,
-      id: row.id,
+      needsAttention: flagged(task),
+      terminal: task.status === "finished" || task.status === "cancelled",
+      updatedAt: task.updated_at,
+      id: task.id,
     }
   }
-  const { goal, tasks } = group
+  const { goal, rows } = group
   return {
-    needsAttention: attention.byGoal.has(goal.id) || tasks.some(flagged),
+    needsAttention: attention.byGoal.has(goal.id) || rows.some((row) => flagged(row.task)),
     terminal: isTerminalGoalStatus(goal.status),
     updatedAt: goal.updated_at,
     id: goal.id,
@@ -684,22 +836,34 @@ function rowKey(host: Host, id: string): string {
   return `${host}\n${id}`
 }
 
+/** A listed task as a row of the board: under its goal, or on its own columns. */
+function boardRow(row: BoardTask, goal?: HostRow<GoalDto>): BoardRow {
+  return {
+    key: rowKey(row.host, row.id),
+    host: row.host,
+    task: { ...row, host: row.executionHost },
+    steps: goal ? goal.steps : (row.steps ?? []),
+    goal,
+  }
+}
+
 /** Group the listed goals' tasks, each on its goal's host. */
-function groupByGoal(tasks: BoardTask[], goals: HostRow<GoalDto>[]): Map<string, TaskRowDto[]> {
-  const groups = new Map<string, TaskRowDto[]>()
-  const shown = new Set(goals.map((goal) => rowKey(goal.host, goal.id)))
+function groupByGoal(tasks: BoardTask[], goals: HostRow<GoalDto>[]): Map<string, BoardRow[]> {
+  const groups = new Map<string, BoardRow[]>()
+  const shown = new Map(goals.map((goal) => [rowKey(goal.host, goal.id), goal]))
   for (const task of tasks) {
     // A task with no goal is a group of its own.
     if (!task.goal_id) continue
     const key = rowKey(task.host, task.goal_id)
     // Only the goals the board shows get a group.
-    if (!shown.has(key)) continue
+    const goal = shown.get(key)
+    if (!goal) continue
     let group = groups.get(key)
     if (!group) {
       group = []
       groups.set(key, group)
     }
-    group.push({ ...task, host: task.executionHost })
+    group.push(boardRow(task, goal))
   }
   return groups
 }

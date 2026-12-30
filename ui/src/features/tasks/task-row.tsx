@@ -1,29 +1,37 @@
 /**
  * One task as one 28 px line of the goals board, in the columns of
  * `board-columns.tsx`: the state icon, the title and the attention badge, the
- * host, the workflow as a mini pipeline, the tokens, the cost, the last
+ * goal where no goal line stands over the row, the host, the workflow as a mini pipeline, the tokens, the cost, the last
  * activity, the pull request and the row's menu.
  *
  * The row has no border and no fill; hover and keyboard focus tint it. Like
  * the {@link TaskCard} it is one link to the task panel and one tab stop.
- * Every hint is read off the link's description, and the PR link and the menu
- * button are real controls in columns of their own, outside the row's link,
+ * Every hint is read off the link's description, and the goal link, the PR
+ * link and the menu button are real controls in columns of their own, outside the row's link,
  * with no tab stop of their own.
  */
 
 import { useId } from "react"
 import { Link } from "react-router-dom"
 
-import { type Host, type TaskRowDto, type TaskUsage, UNKNOWN_HOST } from "@/api"
+import {
+  type GoalDto,
+  type Host,
+  type HostRow,
+  type TaskRowDto,
+  type TaskUsage,
+  UNKNOWN_HOST,
+} from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
 import { stepUsageRows, type UsageRow } from "@/components/token-figure"
 import { CostTotal, TokenTotal } from "@/components/token-total"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
-import { useTaskPanelTo } from "@/routes/paths"
+import { paths, useTaskPanelTo } from "@/routes/paths"
 import { BOARD_LINE, COLUMN } from "./board-columns"
 import { Pipeline } from "./pipeline"
 import { useLookedAtTask } from "./queries"
@@ -41,7 +49,7 @@ const INSET_REM = 1.75
 const EDGE_REM = 0.3125
 
 /** The latest thing that happened to a task: its own change, or a session's activity. */
-function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): string {
+export function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): string {
   return lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
     ? lastActivityAt
     : task.updated_at
@@ -75,6 +83,7 @@ export function TaskRow({
   steps,
   attention,
   lastActivityAt,
+  goal,
   inset = false,
   showHost = false,
   activeOnly = false,
@@ -88,6 +97,8 @@ export function TaskRow({
   attention?: SessionAttention | null
   /** The latest session activity of the task, as on the card. */
   lastActivityAt?: string | null
+  /** The goal that the row links to, where no goal line stands over it. */
+  goal?: HostRow<GoalDto>
   /** The row stands under a line of its group, so it starts further in. */
   inset?: boolean
   /**
@@ -116,6 +127,8 @@ export function TaskRow({
   )
   if (steps.length === 0 && task.agent)
     hints.push(`Model ${task.agent.model}; reasoning effort ${task.agent.effort ?? "default"}`)
+
+  if (goal) hints.push(`Goal ${goal.title}`)
 
   return (
     <div
@@ -207,8 +220,26 @@ export function TaskRow({
         </p>
       )}
 
-      {/* A real anchor cannot sit inside the row's link, so it is the row's
-          own cell, laid over the link's line in the PR column. */}
+      {/* A real anchor cannot sit inside the row's link, so each is the row's
+          own cell, laid over the link's line in its column. */}
+      {goal && (
+        <span data-column="goal" className={cn(COLUMN.goal, "relative z-10 row-start-1 flex")}>
+          <Tooltip>
+            <TooltipTrigger
+              tabIndex={NOT_A_STOP}
+              render={
+                <Link
+                  to={paths.goal(goal.id, goal.host)}
+                  className="min-w-0 truncate underline-offset-3 hover:text-foreground hover:underline"
+                />
+              }
+            >
+              {goal.title}
+            </TooltipTrigger>
+            <TooltipContent>{goal.title}</TooltipContent>
+          </Tooltip>
+        </span>
+      )}
       {task.pr_url && (
         <span data-column="pr" className={cn(COLUMN.pr, "relative z-10 row-start-1 flex")}>
           <PrLink

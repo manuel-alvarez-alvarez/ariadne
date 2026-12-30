@@ -9,7 +9,7 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
-import { expect, it } from "vitest"
+import { beforeEach, expect, it } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
 import { createQueryClient, type GoalDto, type TaskDto, type WorkflowStepDto } from "@/api"
@@ -18,6 +18,9 @@ import { daemonFetch } from "@/test/browser-setup"
 import { aGoal, aSession, aSessionPage, aTask, aTokenUsage, aWorkflow } from "@/test/fixtures"
 import { pagedTasks } from "@/test/paged-tasks"
 import { GoalBoard } from "./goal-board"
+
+// The browser keeps its storage from one test to the next.
+beforeEach(() => localStorage.clear())
 
 const EMPTY = { "/v1/sessions": { sessions: [], next_cursor: null, total: 0 } }
 
@@ -252,6 +255,31 @@ it.each([
     }
   },
 )
+
+it.each([
+  ["none", 33.9, false],
+  ["none", 54, true],
+  ["state", 54, true],
+  ["state", 75, true],
+])("shows the goal of each row in its column, with %s and %srem: %s", async (group, rem, shown) => {
+  localStorage.setItem("ariadne.goals.board-group", group)
+  const board = await mountBoard({ rem, ...fullBoard() })
+  const [row] = rowsOf() as [HTMLElement]
+
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+  expect(boxOf(row).height).toBe(28)
+  expect(drawn(row, "goal")).toBe(shown)
+  expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(80)
+  if (!shown) return
+  // Between the task and the workflow, over neither of them.
+  const goal = boxOf(cellOf(row, "goal"))
+  expect(goal.left).toBeGreaterThanOrEqual(boxOf(cellOf(row, "title")).right - 0.5)
+  expect(goal.right).toBeLessThanOrEqual(boxOf(cellOf(row, "steps")).left + 0.5)
+  // A click on the title of the goal reaches its own link, not the row's.
+  const link = cellOf(row, "goal")?.querySelector("a") as HTMLElement
+  const { left, top, height } = boxOf(link)
+  expect(link.contains(document.elementFromPoint(left + 4, top + height / 2))).toBe(true)
+})
 
 it("keeps the longest spelling of a cost whole on the narrowest board", async () => {
   const board = await mountBoard({ rem: 33.9, ...fullBoard(1e100) })
