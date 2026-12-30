@@ -3277,6 +3277,10 @@ impl AcpRuntime {
                 tracing::warn!(session = %launch.session_id, %error, "stopping relay pane failed");
             }
         }
+        // The last lines of an Antigravity transcript can be on disk only now.
+        if sink.spend.transcript_says(LaunchTranscript::is_antigravity) {
+            sink.record_spend(None).await;
+        }
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         // The queue went with the protocol.
@@ -3619,6 +3623,17 @@ impl LaunchSpend {
         })
         .await;
     }
+
+    /// Ask the launch's transcript a question it answers from what it has
+    /// read. A read under way answers no: its own write follows.
+    fn transcript_says(&self, question: fn(&LaunchTranscript) -> bool) -> bool {
+        let transcript = self.transcript.lock().expect("launch transcript").clone();
+        transcript.is_some_and(|transcript| {
+            transcript
+                .try_lock()
+                .is_ok_and(|transcript| question(&transcript))
+        })
+    }
 }
 
 /// A live-only event as the trajectory reads it: an id and a timestamp
@@ -3910,6 +3925,11 @@ impl EventSink {
             });
         }
         priced
+    }
+
+    async fn runs_antigravity(&self) -> bool {
+        let session = self.runtime.inner.store.get_session(&self.session_id).await;
+        session.is_ok_and(|session| agent_of(&session.model) == "antigravity-acp")
     }
 
     /// Record what this launch has spent so far by its transcript, if one is
@@ -5810,6 +5830,12 @@ async fn serve_with_input(
                 }
             }
             () = rpc.connection.incoming_closed() => return Ok(()),
+            // A line of an ended turn can arrive late (012, rule 16).
+            () = tokio::time::sleep(rpc.sink.runtime.inner.timeouts.transcript_poll),
+                if rpc.sink.spend.transcript_says(LaunchTranscript::owes_lines) =>
+            {
+                rpc.sink.record_spend(None).await;
+            }
         }
     }
 }
@@ -7025,7 +7051,9 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         .usage()
         .await
         .filter(|models| models.values().any(spent) || !spent(&rpc.launch_usage));
-    if from_transcript.is_none() {
+    // Antigravity's transcript can appear after a turn ends, so its reader
+    // stays (012, rule 16).
+    if from_transcript.is_none() && !rpc.sink.runs_antigravity().await {
         *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
     }
     let models = from_transcript.or(from_response);

@@ -18,7 +18,7 @@
 //! launch spent: a resumed conversation's file already holds what earlier
 //! launches spent, and each of them reports under a source of its own.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -72,7 +72,23 @@ pub(crate) struct LaunchTranscript {
     /// Whether the launch resumed a conversation: what the file holds when
     /// the launch starts is then an earlier launch's, and not counted.
     resumed: bool,
+    /// `resumed`, kept after the first lookup took the baseline.
+    #[serde(default)]
+    continues: bool,
     found: Option<Found>,
+    /// What the ended turns of the launch spent, for Antigravity alone. Kept
+    /// apart from `found`: a turn can end before its transcript exists.
+    #[serde(default)]
+    ended: EndedTurns,
+}
+
+/// What a launch had spent when its last turn ended.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct EndedTurns {
+    /// The least it had spent, by the lines and the prompt responses.
+    usage: TokenUsage,
+    /// The last step on disk at that time, where there was one.
+    step: Option<u64>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -96,7 +112,9 @@ impl LaunchTranscript {
             internal_session_id: internal_session_id.to_string(),
             cwd: cwd.to_path_buf(),
             resumed,
+            continues: resumed,
             found: None,
+            ended: EndedTurns::default(),
         };
         transcript.find();
         transcript
@@ -112,7 +130,7 @@ impl LaunchTranscript {
         match self.found.as_mut()? {
             Found::Codex(rollout) => Some(rollout.read()),
             Found::Claude(transcript) => Some(transcript.read()),
-            Found::Antigravity(transcript) => Some(transcript.read()),
+            Found::Antigravity(transcript) => Some(transcript.read(&self.ended)),
         }
     }
 
@@ -124,8 +142,29 @@ impl LaunchTranscript {
         if self.found.is_none() {
             self.find();
         }
+        let (mut lines, mut step) = (TokenUsage::default(), None);
         if let Some(Found::Antigravity(transcript)) = &mut self.found {
-            transcript.end_turn(turn, responses);
+            transcript.take_new_lines();
+            (lines, step) = (transcript.total(), transcript.last_step());
+        }
+        self.ended = EndedTurns {
+            usage: ended_usage(self.ended.usage, lines, turn, responses),
+            step: step.max(self.ended.step),
+        };
+    }
+
+    /// Whether this is an Antigravity transcript.
+    pub(crate) fn is_antigravity(&self) -> bool {
+        matches!(self.found, Some(Found::Antigravity(_)))
+    }
+
+    /// Whether lines of an ended turn can still arrive: the ended turns spent
+    /// more than the lines read hold.
+    pub(crate) fn owes_lines(&self) -> bool {
+        match &self.found {
+            Some(Found::Antigravity(transcript)) => !holds(&transcript.total(), &self.ended.usage),
+            Some(_) => false,
+            None => self.ended.usage != TokenUsage::default(),
         }
     }
 
@@ -193,7 +232,7 @@ impl LaunchTranscript {
         let found = if let Some((main, subagents)) = claude {
             Found::Claude(ClaudeTranscript::new(main, subagents))
         } else if let Some(path) = antigravity {
-            Found::Antigravity(AntigravityTranscript::new(path))
+            Found::Antigravity(AntigravityTranscript::new(path, self.continues))
         } else if let Some(path) = codex_rollout(&self.homes.codex.join("sessions"), id) {
             Found::Codex(CodexRollout::new(path))
         } else {
@@ -558,122 +597,186 @@ impl ClaudeTranscript {
 /// request, and a resume appends to the same file. Its `input_tokens` holds
 /// the fresh tokens alone, so the cache reads are added to it. Its
 /// `output_tokens` holds the reasoning. Measured on agy 1.6.5 on 2026-12-30.
+///
+/// A line can be written late. Its `step_index` still says where it belongs:
+/// each prompt is a `USER_INPUT` line, and the requests of its turn have the
+/// steps after it.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct AntigravityTranscript {
     tail: Tail,
-    /// The model and the usage of each request of this launch, by its
-    /// `step_index`.
-    requests: HashMap<u64, (String, TokenUsage)>,
-    /// What the launch had spent, at the least, when its last turn ended.
-    ended: TokenUsage,
+    /// Whether the launch resumed the conversation.
+    resumed: bool,
+    /// The last step that a resumed launch found: an earlier launch's.
+    baseline: Option<u64>,
+    /// The step of a resumed launch's first prompt. Its requests follow it.
+    start: Option<u64>,
+    /// The steps of the prompts read.
+    inputs: BTreeSet<u64>,
+    /// The model and the usage of each request read, by its `step_index`,
+    /// an earlier launch's included.
+    requests: BTreeMap<u64, (String, TokenUsage)>,
 }
 
 impl AntigravityTranscript {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, resumed: bool) -> Self {
         Self {
             tail: Tail::new(path),
-            requests: HashMap::new(),
-            ended: TokenUsage::default(),
+            resumed,
+            baseline: None,
+            start: None,
+            inputs: BTreeSet::new(),
+            requests: BTreeMap::new(),
         }
     }
 
     fn take_baseline(&mut self) {
         self.take_new_lines();
-        self.requests.clear();
+        self.baseline = self.last_step();
+        self.start = None;
+    }
+
+    fn last_step(&self) -> Option<u64> {
+        let request = self.requests.keys().next_back();
+        request.max(self.inputs.last()).copied()
+    }
+
+    /// The first prompt after `step`, or the last one where no step is known.
+    fn input_after(&self, step: Option<u64>) -> Option<u64> {
+        match step {
+            Some(step) => self.inputs.range(step + 1..).next().copied(),
+            None => self.inputs.last().copied(),
+        }
     }
 
     fn take_new_lines(&mut self) {
         for line in self.tail.new_lines() {
-            if line.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE") {
-                continue;
-            }
             let count = |key: &str| line.get(key).and_then(Value::as_u64);
-            let (Some(step), Some(input), Some(output)) = (
-                count("step_index"),
-                count("input_tokens"),
-                count("output_tokens"),
-            ) else {
+            let Some(step) = count("step_index") else {
                 continue;
             };
-            let cached = count("cache_read_tokens").unwrap_or(0);
-            let model = line.get("model").and_then(Value::as_str);
-            let usage = TokenUsage {
-                input_tokens: input + cached,
-                cached_input_tokens: cached,
-                output_tokens: output,
-                ..TokenUsage::default()
-            };
-            self.requests
-                .insert(step, (model.unwrap_or_default().to_string(), usage));
+            match line.get("type").and_then(Value::as_str) {
+                Some("USER_INPUT") => {
+                    self.inputs.insert(step);
+                }
+                Some("PLANNER_RESPONSE") => {
+                    let (Some(input), Some(output)) =
+                        (count("input_tokens"), count("output_tokens"))
+                    else {
+                        continue;
+                    };
+                    let cached = count("cache_read_tokens").unwrap_or(0);
+                    let model = line.get("model").and_then(Value::as_str);
+                    let usage = TokenUsage {
+                        input_tokens: input + cached,
+                        cached_input_tokens: cached,
+                        output_tokens: output,
+                        ..TokenUsage::default()
+                    };
+                    self.requests
+                        .insert(step, (model.unwrap_or_default().to_string(), usage));
+                }
+                _ => {}
+            }
         }
+        if self.resumed && self.start.is_none() {
+            self.start = self.input_after(self.baseline);
+        }
+    }
+
+    /// The requests of this launch: all of them, or those after its first
+    /// prompt where it resumed, so that a late line of an earlier launch is
+    /// not counted.
+    fn own(&self) -> impl Iterator<Item = (&u64, &(String, TokenUsage))> {
+        self.requests
+            .iter()
+            .filter(|(step, _)| !self.resumed || self.start.is_some_and(|start| **step > start))
     }
 
     fn total(&self) -> TokenUsage {
-        self.requests.values().map(|(_, usage)| *usage).sum()
+        self.own().map(|(_, (_, usage))| *usage).sum()
     }
 
-    /// What the lines hold by model. What the ended turns spent beyond them
-    /// names no model. That entry is there also when it is zero, so that a
-    /// line that arrives late moves its tokens from it to the line's model.
-    fn read(&mut self) -> BTreeMap<String, TokenUsage> {
+    /// What the lines hold by model. What the launch spent beyond them names
+    /// no model: the ended turns, and the requests on disk of the running
+    /// one, are the least it spent. That entry is there also when it is zero,
+    /// so that a line that arrives late moves its tokens from it to the
+    /// line's model.
+    fn read(&mut self, ended: &EndedTurns) -> BTreeMap<String, TokenUsage> {
         self.take_new_lines();
         let mut models: BTreeMap<String, TokenUsage> = BTreeMap::new();
-        for (model, usage) in self.requests.values() {
+        for (_, (model, usage)) in self.own() {
             *models.entry(model.clone()).or_default() += *usage;
         }
-        let total = self.total();
+        let lines = self.total();
+        let running: TokenUsage = match self.input_after(ended.step) {
+            Some(input) => self
+                .own()
+                .filter(|(step, _)| **step > input)
+                .map(|(_, (_, usage))| *usage)
+                .sum(),
+            None => TokenUsage::default(),
+        };
+        let beyond = |ended: u64, running: u64, lines: u64| (ended + running).saturating_sub(lines);
+        let ended = &ended.usage;
         *models.entry(String::new()).or_default() += TokenUsage {
-            input_tokens: self.ended.input_tokens.saturating_sub(total.input_tokens),
-            cached_input_tokens: self
-                .ended
-                .cached_input_tokens
-                .saturating_sub(total.cached_input_tokens),
-            cache_write_input_tokens: self.ended.cache_write_input_tokens,
-            output_tokens: self.ended.output_tokens.saturating_sub(total.output_tokens),
+            input_tokens: beyond(ended.input_tokens, running.input_tokens, lines.input_tokens),
+            cached_input_tokens: beyond(
+                ended.cached_input_tokens,
+                running.cached_input_tokens,
+                lines.cached_input_tokens,
+            ),
+            cache_write_input_tokens: ended.cache_write_input_tokens,
+            output_tokens: beyond(
+                ended.output_tokens,
+                running.output_tokens,
+                lines.output_tokens,
+            ),
             ..TokenUsage::default()
         };
         models
     }
+}
 
-    /// The turn's response adds `turn` to what the launch had spent: to the
-    /// last ended figure, or to the earlier responses where a daemon that
-    /// took the launch over has none. The lines can hold more, such as the
-    /// requests of a turn whose response reports no usage.
-    fn end_turn(&mut self, turn: TokenUsage, responses: TokenUsage) {
-        self.take_new_lines();
-        let total = self.total();
-        let add = |ended: u64, responses: u64, turn: u64, total: u64| {
-            total.max(ended.max(responses.saturating_sub(turn)) + turn)
-        };
-        let ended = self.ended;
-        self.ended = TokenUsage {
-            input_tokens: add(
-                ended.input_tokens,
-                responses.input_tokens,
-                turn.input_tokens,
-                total.input_tokens,
-            ),
-            cached_input_tokens: add(
-                ended.cached_input_tokens,
-                responses.cached_input_tokens,
-                turn.cached_input_tokens,
-                total.cached_input_tokens,
-            ),
-            // No line says what was written to the cache.
-            cache_write_input_tokens: add(
-                ended.cache_write_input_tokens,
-                responses.cache_write_input_tokens,
-                turn.cache_write_input_tokens,
-                0,
-            ),
-            output_tokens: add(
-                ended.output_tokens,
-                responses.output_tokens,
-                turn.output_tokens,
-                total.output_tokens,
-            ),
-            ..TokenUsage::default()
-        };
+/// What a launch had spent when a turn ended: the turn's response adds `turn`
+/// to the last ended figure, or to the earlier responses where a daemon that
+/// took the launch over has none. The `lines` can hold more, such as the
+/// requests of a turn whose response reports no usage.
+fn ended_usage(
+    ended: TokenUsage,
+    lines: TokenUsage,
+    turn: TokenUsage,
+    responses: TokenUsage,
+) -> TokenUsage {
+    let add = |ended: u64, responses: u64, turn: u64, lines: u64| {
+        lines.max(ended.max(responses.saturating_sub(turn)) + turn)
+    };
+    TokenUsage {
+        input_tokens: add(
+            ended.input_tokens,
+            responses.input_tokens,
+            turn.input_tokens,
+            lines.input_tokens,
+        ),
+        cached_input_tokens: add(
+            ended.cached_input_tokens,
+            responses.cached_input_tokens,
+            turn.cached_input_tokens,
+            lines.cached_input_tokens,
+        ),
+        // No line says what was written to the cache.
+        cache_write_input_tokens: add(
+            ended.cache_write_input_tokens,
+            responses.cache_write_input_tokens,
+            turn.cache_write_input_tokens,
+            0,
+        ),
+        output_tokens: add(
+            ended.output_tokens,
+            responses.output_tokens,
+            turn.output_tokens,
+            lines.output_tokens,
+        ),
+        ..TokenUsage::default()
     }
 }
 

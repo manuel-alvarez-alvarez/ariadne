@@ -42,7 +42,7 @@ fn price_document() -> String {
             "claude-opus-9": priced(1.0), "claude-haiku-9": priced(1000.0),
         }},
         "openai": {"models": {"gpt-one": priced(1.0), "gpt-two": priced(1000.0)}},
-        "google": {"models": {"gemini-4-neon": priced(1.0)}},
+        "google": {"models": {"gemini-4-neon": priced(1.0), "gemini-4-ten": priced(10.0)}},
     })
     .to_string()
 }
@@ -63,7 +63,23 @@ impl World {
     }
 
     /// The same, with the agents' relays in panes of `place`.
-    async fn placed(place: &str, agent_id: &str, model: &str, mut scripted: Value) -> Self {
+    async fn placed(place: &str, agent_id: &str, model: &str, scripted: Value) -> Self {
+        let poll = Duration::from_millis(20);
+        Self::built(place, poll, agent_id, model, scripted).await
+    }
+
+    /// The same as [`Self::new`], with the transcript read each `poll`.
+    async fn reading_each(poll: Duration, agent_id: &str, model: &str, scripted: Value) -> Self {
+        Self::built("none", poll, agent_id, model, scripted).await
+    }
+
+    async fn built(
+        place: &str,
+        poll: Duration,
+        agent_id: &str,
+        model: &str,
+        mut scripted: Value,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         scripted["agent_info"] = json!({"name": agent_id, "version": "1.0"});
         scripted["config_options"] = json!([{"id": "model", "name": "Model",
@@ -75,7 +91,7 @@ impl World {
             .session_place(place)
             .discover_agents()
             .timeouts(Timeouts {
-                transcript_poll: Duration::from_millis(20),
+                transcript_poll: poll,
                 ..Timeouts::default()
             })
             .await;
@@ -600,6 +616,11 @@ fn planner_response(step: u64, input: u64, read: u64, output: u64) -> Value {
            "output_tokens": output})
 }
 
+/// The prompt of a turn as an Antigravity transcript writes it.
+fn user_input(step: u64) -> Value {
+    json!({"step_index": step, "type": "USER_INPUT", "status": "DONE"})
+}
+
 /// The prompt response of a turn that spent `input` fresh tokens.
 fn antigravity_usage(input: u64, read: u64, output: u64) -> Value {
     json!({"inputTokens": input, "cachedReadTokens": read, "cachedWriteTokens": 0,
@@ -628,13 +649,7 @@ async fn an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs() 
     reached(&release).await;
     let path = antigravity_transcript(&w.h);
 
-    append(
-        &path,
-        &[
-            json!({"step_index": 0, "type": "USER_INPUT", "status": "DONE"}),
-            planner_response(1, 1000, 0, 10),
-        ],
-    );
+    append(&path, &[user_input(0), planner_response(1, 1000, 0, 10)]);
     eventually(TIMEOUT, "the first request", || async {
         w.usage(&session).await.input_tokens == 1000
     })
@@ -659,49 +674,146 @@ async fn an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs() 
     assert_eq!(w.usage(&session).await, running);
 }
 
-/// The last line of the first turn is written after its response. The turn
-/// ends with the response's figures, and the line counts no second time.
-#[tokio::test]
-async fn an_antigravity_line_written_after_its_turn_counts_once() {
-    let gate = tempfile::tempdir().unwrap();
-    let [first, second] = ["first", "second"].map(|name| gate.path().join(name));
+/// A request of `gemini-4-ten`, which costs ten times the session's model.
+fn planner_response_of_ten(step: u64, input: u64) -> Value {
+    let mut line = planner_response(step, input, 0, 0);
+    line["model"] = json!("gemini-4-ten-high");
+    line
+}
+
+/// A session whose two turns are each held until the test releases them.
+async fn two_held_turns(
+    gate: &Path,
+    inputs: [u64; 2],
+) -> (World, AgentSession, [std::path::PathBuf; 2]) {
+    let releases = ["first", "second"].map(|name| gate.join(name));
     let mut scripted = script();
-    let mut turns = [held(&first, json!([])), held(&second, json!([]))];
-    turns[0]["usage"] = antigravity_usage(3000, 0, 0);
-    turns[1]["usage"] = antigravity_usage(4000, 0, 0);
+    let mut turns = releases.clone().map(|release| held(&release, json!([])));
+    for (turn, input) in turns.iter_mut().zip(inputs) {
+        turn["usage"] = antigravity_usage(input, 0, 0);
+    }
     scripted["prompts"] = json!(turns);
     let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
     let session = w.started().await;
-    reached(&first).await;
+    reached(&releases[0]).await;
+    (w, session, releases)
+}
+
+async fn spent_input(w: &World, session: &AgentSession, input: u64) {
+    eventually(TIMEOUT, "the input to be stored", || async {
+        w.usage(session).await.input_tokens == input
+    })
+    .await;
+}
+
+/// The last line of the first turn is written after its response: the turn
+/// ends with the response's figures, and the line then takes its own model's
+/// price, with no next turn.
+#[tokio::test]
+async fn an_antigravity_line_written_after_its_turn_takes_its_models_price() {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, _]) = two_held_turns(gate.path(), [3000, 0]).await;
     let path = antigravity_transcript(&w.h);
-    append(&path, &[planner_response(1, 1000, 0, 0)]);
+    append(&path, &[user_input(0), planner_response(1, 1000, 0, 0)]);
     std::fs::write(&first, "go").unwrap();
     w.turns_ended(&session, 1).await;
     let ended = w.usage(&session).await;
     assert_eq!(ended.input_tokens, 3000);
     assert_cost(&ended, 3000.0);
 
-    w.prompt(&session);
-    reached(&second).await;
-    append(
-        &path,
-        &[
-            planner_response(2, 2000, 0, 0),
-            planner_response(3, 4000, 0, 0),
-        ],
-    );
-    eventually(TIMEOUT, "the second turn's request", || async {
-        w.usage(&session).await.input_tokens == 7000
+    append(&path, &[planner_response_of_ten(2, 2000)]);
+
+    eventually(TIMEOUT, "the late line's price", || async {
+        close_to(w.usage(&session).await.cost_usd, 1000.0 + 20000.0)
     })
     .await;
-    assert_cost(&w.usage(&session).await, 7000.0);
+    assert_eq!(w.usage(&session).await.input_tokens, 3000);
+}
+
+/// The agent ends before the daemon reads the last line again.
+#[tokio::test]
+async fn an_antigravity_launch_reads_its_late_line_when_it_ends() {
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    let mut scripted = script();
+    let mut turn = held(&release, json!([]));
+    turn["usage"] = antigravity_usage(2000, 0, 0);
+    scripted["prompts"] = json!([turn]);
+    let w = World::reading_each(
+        Duration::from_secs(3600),
+        "antigravity-acp",
+        "gemini-4-neon",
+        scripted,
+    )
+    .await;
+    let session = w.started().await;
+    reached(&release).await;
+    let path = antigravity_transcript(&w.h);
+    append(&path, &[user_input(0)]);
+    std::fs::write(&release, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+    append(&path, &[planner_response_of_ten(1, 2000)]);
+
+    w.h.launcher.acp.kill_and_wait(&session.id).await;
+
+    assert_cost(&w.usage(&session).await, 20000.0);
+}
+
+#[tokio::test]
+async fn an_antigravity_line_of_an_earlier_turn_leaves_the_running_turn_its_requests() {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, second]) = two_held_turns(gate.path(), [3000, 500]).await;
+    let path = antigravity_transcript(&w.h);
+    append(&path, &[user_input(0), planner_response(1, 1000, 0, 0)]);
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    w.prompt(&session);
+    reached(&second).await;
+    append(&path, &[user_input(3), planner_response(4, 500, 0, 0)]);
+    spent_input(&w, &session, 3500).await;
+
+    append(&path, &[planner_response_of_ten(2, 2000)]);
+    eventually(TIMEOUT, "the late line's price", || async {
+        close_to(w.usage(&session).await.cost_usd, 1500.0 + 20000.0)
+    })
+    .await;
+    assert_eq!(w.usage(&session).await.input_tokens, 3500);
     std::fs::write(&second, "go").unwrap();
     w.turns_ended(&session, 2).await;
     let usage = w.usage(&session).await;
-    assert_eq!(usage.input_tokens, 7000);
-    assert_cost(&usage, 7000.0);
+    assert_eq!(usage.input_tokens, 3500);
+    assert_cost(&usage, 1500.0 + 20000.0);
 }
 
+#[tokio::test]
+async fn an_antigravity_transcript_that_appears_after_a_turn_still_moves_the_next_one() {
+    let gate = tempfile::tempdir().unwrap();
+    let (w, session, [first, second]) = two_held_turns(gate.path(), [1000, 500]).await;
+    std::fs::write(&first, "go").unwrap();
+    w.turns_ended(&session, 1).await;
+
+    w.prompt(&session);
+    reached(&second).await;
+    append(
+        &antigravity_transcript(&w.h),
+        &[
+            user_input(0),
+            planner_response(1, 1000, 0, 0),
+            user_input(2),
+            planner_response(3, 500, 0, 0),
+        ],
+    );
+
+    spent_input(&w, &session, 1500).await;
+    assert_eq!(w.h.session_status(&session).await, SessionStatus::Running);
+    assert_cost(&w.usage(&session).await, 1500.0);
+    std::fs::write(&second, "go").unwrap();
+    w.turns_ended(&session, 2).await;
+    assert_eq!(w.usage(&session).await.input_tokens, 1500);
+}
+
+/// The first launch's one line is written after the second launch began.
 #[tokio::test]
 async fn a_resumed_antigravity_session_counts_only_the_requests_it_adds() {
     let mut scripted = script();
@@ -709,7 +821,7 @@ async fn a_resumed_antigravity_session_counts_only_the_requests_it_adds() {
     scripted["prompts"] = json!([{"updates": [], "usage": antigravity_usage(1000, 0, 0)}]);
     let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
     let path = antigravity_transcript(&w.h);
-    append(&path, &[planner_response(1, 1000, 0, 0)]);
+    append(&path, &[user_input(0)]);
     let session = w.started().await;
     w.turns_ended(&session, 1).await;
 
@@ -718,12 +830,16 @@ async fn a_resumed_antigravity_session_counts_only_the_requests_it_adds() {
     turn["usage"] = antigravity_usage(200, 0, 0);
     w.resumed(&session, turn).await;
     reached(&release).await;
-    append(&path, &[planner_response(2, 200, 0, 0)]);
+    append(
+        &path,
+        &[
+            planner_response(1, 1000, 0, 0),
+            user_input(2),
+            planner_response(3, 200, 0, 0),
+        ],
+    );
 
-    eventually(TIMEOUT, "the resumed request", || async {
-        w.usage(&session).await.input_tokens == 1200
-    })
-    .await;
+    spent_input(&w, &session, 1200).await;
     assert_cost(&w.usage(&session).await, 1200.0);
     std::fs::write(&release, "go").unwrap();
     w.turns_ended(&session, 2).await;

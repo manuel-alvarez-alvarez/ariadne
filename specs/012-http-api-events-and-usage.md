@@ -377,13 +377,19 @@ the ACP runtime that reports the agent events (021), and the price table (045).
       is one request, counted once by `step_index`. Its input is `input_tokens`
       + `cache_read_tokens`, its cached input the cache reads, and its output
       `output_tokens`, the reasoning included. Each request takes the price of
-      its own `model` (045, rule 17). A line can reach the disk after the
-      response of its turn. When a turn ends, no counter is thus below what
-      the prompt responses add up to. What they hold beyond the lines names no
-      model, and moves to the line's model when the line arrives. No counter is
-      below the lines either, which hold the requests of a turn whose response
-      reports no usage. A launch that a daemon without this reader started
-      keeps the figures of its prompt responses.
+      its own `model` (045, rule 17).
+      A line can reach the disk after the response of its turn. Its place is
+      its `step_index`, and each prompt is a `USER_INPUT` line. When a turn
+      ends, no counter is below what the prompt responses add up to. A running
+      turn adds the requests after its prompt to that figure. What the launch
+      spent beyond the lines names no model, and moves to a line's model when
+      the line arrives. While lines are owed, the transcript is also read
+      between turns, and it is read one more time when the agent ends. No
+      counter is below the lines, which hold the requests of a turn whose
+      response reports no usage. A resumed launch counts the requests after
+      its first prompt. The reader stays where no transcript is found by the
+      end of a turn. A launch that a daemon without this reader started keeps
+      the figures of its prompt responses.
     A launch that resumes a conversation counts only what the file gains
     after the launch starts: the rest is an earlier launch's, under its own
     source. The transcript is read again every `Timeouts::transcript_poll`
@@ -391,7 +397,8 @@ the ACP runtime that reports the agent events (021), and the price table (045).
     the turn's end, onto its `stop` event.
     Where no transcript is found by the end of a turn, or where it holds nothing
     of the launch while the prompt responses do, the launch falls back to the
-    prompt response for the rest of its life: its well-formed
+    prompt response for the rest of its life (an Antigravity launch keeps its
+    reader, as above): its well-formed
     `_meta.quota.token_count`, or its `usage` where quota is absent or
     malformed, as what that one turn spent (ACP). It adds cache reads and
     cache writes to input, records only the cache reads as cached input (a
@@ -985,9 +992,16 @@ Each route reads a head commit against a base.
 - A running Antigravity turn shows its tokens and its cost, at the price of
   its transcript's model without the effort
   (`it/usage_cost.rs::an_antigravity_session_shows_its_tokens_and_cost_while_its_turn_runs`).
-  A line written after its turn counts once
-  (`::an_antigravity_line_written_after_its_turn_counts_once`), a resumed
-  launch counts only the requests it adds
+  A line written after its turn takes its model's price with no next turn
+  (`::an_antigravity_line_written_after_its_turn_takes_its_models_price`), or
+  when the agent ends
+  (`::an_antigravity_launch_reads_its_late_line_when_it_ends`). It leaves the
+  running turn its own requests
+  (`::an_antigravity_line_of_an_earlier_turn_leaves_the_running_turn_its_requests`).
+  A transcript that appears after a turn moves the next one
+  (`::an_antigravity_transcript_that_appears_after_a_turn_still_moves_the_next_one`),
+  a resumed launch counts only the requests it adds, also where a line of the
+  earlier launch arrives late
   (`::a_resumed_antigravity_session_counts_only_the_requests_it_adds`), a
   transcript with no usage keeps the figures of the prompt responses
   (`::an_antigravity_transcript_with_no_usage_keeps_the_prompt_responses_figures`),
