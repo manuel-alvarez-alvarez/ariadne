@@ -374,6 +374,42 @@ async fn a_row_holds_only_what_a_list_shows() {
     }
 }
 
+#[tokio::test]
+async fn the_row_of_a_review_or_babysit_task_names_its_operation() {
+    let h = harness().await;
+    let (goal, repo) = h.goal().await;
+    let filled = fill(&h, &goal, &repo, 1).await;
+    let (babysitting, _) = h
+        .store
+        .start_pr_operation(StartPrOperation {
+            operation: PrOperation::Babysit,
+            repository_id: repo.id.clone(),
+            number: 1,
+            url: "https://github.com/acme/widgets/pull/1".into(),
+            title: "Add widgets".into(),
+            pin: test_pin(),
+            skills: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    let page: Value = h.get("/v1/tasks").await;
+    let rows = page["tasks"].as_array().unwrap();
+
+    let operations = [
+        (&filled.reviewing.task.id, "review"),
+        (&babysitting.task.id, "babysit"),
+    ];
+    for (id, operation) in operations {
+        assert_eq!(row(rows, id)["operation"], operation);
+    }
+    for other in rows {
+        if operations.iter().all(|(id, _)| other["id"] != **id) {
+            assert!(other.get("operation").is_none(), "{other}");
+        }
+    }
+}
+
 /// The largest row of a task with no workflow, on a model id as long as the
 /// ones that agents offer, still leaves a full page below 100 KB.
 #[tokio::test]

@@ -172,6 +172,11 @@ the same group, and joins the two with lines. The link mark beside a title
 counts the dependencies that no line shows. Point at the mark to see their
 titles.
 
+A review or babysit of a pull request stands under the task that opened the
+request. A line joins the two, with **Tree** on or off. Under **State**, the two
+can be in different sections. The row then has a mark that links to that task
+([rule 145](../specs/015-desktop-app.md)).
+
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.
   Point at a mark to see the step and its agent. A task with no workflow shows

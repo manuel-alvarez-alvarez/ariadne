@@ -516,6 +516,150 @@ it.each([undefined, "c1"])(
   },
 )
 
+const PR = "https://github.com/acme/app/pull/712"
+
+/** A review or babysit task: no goal, one column, the URL of its request. */
+function operation(kind: "review" | "babysit", title: string) {
+  const column = { ...(aWorkflow().steps[0] as WorkflowStepDto), id: kind, title: kind }
+  return aTask({
+    id: kind,
+    title,
+    goal_id: null,
+    operation: kind,
+    pr_url: PR,
+    status: "in_progress",
+    step: kind,
+    steps: [column],
+  })
+}
+
+/** A task that opened a request, its review and babysit, and a task on it. */
+function pairBoard() {
+  // One step: no other workflow on the board makes the Workflow column wider
+  // than a review or babysit needs.
+  const goal = aGoal({ status: "active", steps: stepsOf(1) })
+  const task = (id: string, depends_on: string[], rest: Partial<TaskDto> = {}) =>
+    aTask({ id, title: `Task ${id}`, goal_id: goal.id, status: "pending", depends_on, ...rest })
+  return {
+    goals: [goal],
+    tasks: [
+      operation("babysit", "Babysit: Task a"),
+      operation("review", "Review: Task a"),
+      task("b", ["a"]),
+      task("a", [], { pr_url: PR }),
+    ],
+  }
+}
+
+const PAIR = ["Review: Task a", "Babysit: Task a"]
+
+it.each([
+  ["off", "goal", 75],
+  ["on", "goal", 33.9],
+  ["off", "none", 33.9],
+  ["on", "state", 75],
+])(
+  "indents a review and a babysit one level under their original task, with lines, with Tree %s under %s at %srem",
+  async (tree, group, rem) => {
+    localStorage.setItem("ariadne.goals.board-tree", tree)
+    localStorage.setItem("ariadne.goals.board-group", group)
+    const { goals, tasks } = pairBoard()
+    // Under State the original and its review and babysit are in one section.
+    const together = tasks.map((task) =>
+      task.id === "a" ? { ...task, status: "in_progress" as const } : task,
+    )
+    const board = await mountBoard({ rem, goals, tasks: together })
+
+    const original = iconOf(rowNamed("Task a"))
+    const rows = rowsOf()
+    const at = rows.indexOf(rowNamed("Task a"))
+    expect(rows.slice(at + 1, at + 3)).toEqual(PAIR.map(rowNamed))
+    for (const title of PAIR) {
+      const icon = iconOf(rowNamed(title))
+      expect(icon.left - original.left).toBeCloseTo(16, 0)
+      const turn = boxOf(rowNamed(title).querySelector("[data-tree-turn]"))
+      expect(turn.left).toBeCloseTo(middle(original).x, 0)
+      expect(turn.right).toBeCloseTo(icon.left, 0)
+      expect(Math.abs(turn.top - middle(icon).y)).toBeLessThanOrEqual(1)
+    }
+    // One line goes from under the original task's icon to the babysit's turn.
+    const last = iconOf(rowNamed("Babysit: Task a"))
+    const pieces = [...document.querySelectorAll("[data-tree-stem], [data-tree-line]")]
+      .map(boxOf)
+      .filter((box) => Math.abs(box.left - middle(original).x) <= 1 && box.top < last.bottom)
+      .sort((x, y) => x.top - y.top)
+    expect(pieces[0]?.top).toBeCloseTo(original.bottom, 0)
+    pieces.reduce((above, piece) => {
+      expect(Math.abs(piece.top - above.bottom)).toBeLessThanOrEqual(1)
+      return piece
+    })
+    expect((pieces.at(-1) as DOMRect).bottom).toBeGreaterThanOrEqual(middle(last).y - 1)
+    // The operation is named whole, on a row of 28 px with the title in view.
+    expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+    for (const [index, title] of PAIR.entries()) {
+      const row = rowNamed(title)
+      const name = row.querySelector("[data-step-name]") as HTMLElement
+      expect(name.textContent).toBe(["Review", "Babysit"][index])
+      expect(name.getClientRects().length).toBeGreaterThan(0)
+      expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth)
+      expect(boxOf(name).right).toBeLessThanOrEqual(boxOf(cellOf(row, "steps")).right + 0.5)
+      expect(boxOf(row).height).toBe(28)
+      expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(60)
+    }
+  },
+)
+
+it.each([33.9, 75])(
+  "keeps the mark of an original task in the Task column, over a link of its own, at %srem",
+  async (rem) => {
+    localStorage.setItem("ariadne.goals.board-group", "state")
+    const { goals, tasks } = pairBoard()
+    const flagged = tasks.map((task) =>
+      task.id === "review" ? { ...task, title: `${task.title}, ${"long ".repeat(30)}` } : task,
+    )
+    // The review waits for a person, the original task for its turn: two sections.
+    await mountBoard({ rem, goals, tasks: flagged, waiting: "review" })
+
+    const row = screen.getByText(/^Review: Task a/).closest("[data-task-row]") as HTMLElement
+    const link = row.querySelector("a[data-original]") as HTMLElement
+    const mark = boxOf(link)
+    const title = boxOf(cellOf(row, "title"))
+    expect(mark.right).toBeLessThanOrEqual(title.right + 0.5)
+    expect(mark.left).toBeGreaterThanOrEqual(title.left)
+    // Nothing that the cell draws stands under the mark.
+    for (const part of (cellOf(row, "title") as HTMLElement).children)
+      expect(boxOf(part).right).toBeLessThanOrEqual(mark.left + 0.5)
+    expect(boxOf(row).height).toBe(28)
+    // A click on the mark reaches its own link, not the row's.
+    expect(link.contains(document.elementFromPoint(middle(mark).x, middle(mark).y))).toBe(true)
+  },
+)
+
+it("indents a review one level past the fourth, under an original task that stands there", async () => {
+  localStorage.setItem("ariadne.goals.board-tree", "on")
+  const { goals, tasks } = treeBoard()
+  const deep = tasks.map((task) => (task.id === "c5" ? { ...task, pr_url: PR } : task))
+  const board = await mountBoard({
+    rem: 33.9,
+    goals,
+    tasks: [operation("review", "Review: Task c5"), ...deep],
+  })
+
+  const [fifth, review, sixth] = ["Task c5", "Review: Task c5", "Task c6"].map(rowNamed) as [
+    HTMLElement,
+    HTMLElement,
+    HTMLElement,
+  ]
+  expect(iconOf(review).left - iconOf(fifth).left).toBeCloseTo(16, 0)
+  // The line to the task that depends on the fifth goes on past the review.
+  const straight = boxOf(sixth.querySelector("[data-tree-straight]"))
+  const past = boxOf(review.querySelector('[data-tree-line="5"]'))
+  expect(past.left).toBeCloseTo(straight.left, 0)
+  expect(past.bottom).toBeCloseTo(straight.top, 0)
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+  expect(boxOf(review.querySelector("[data-row-title]")).width).toBeGreaterThan(40)
+})
+
 it("indents four levels at most, and keeps each row whole on the narrowest board", async () => {
   localStorage.setItem("ariadne.goals.board-tree", "on")
   const { goals, tasks } = treeBoard()

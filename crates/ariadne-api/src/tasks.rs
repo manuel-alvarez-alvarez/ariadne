@@ -368,6 +368,10 @@ pub struct TaskRowDto {
     /// The pull or merge request of the task (`TaskDto.pr_url`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
+    /// The pull request operation of a review or babysit task
+    /// (`TaskDto.operation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<ariadne_core::workflow::PrOperation>,
     /// Ids of tasks that must finish before this one starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
@@ -485,6 +489,7 @@ impl TaskRowDto {
             reason: task.reason,
             branch: task.branch,
             pr_url: task.pr_url,
+            operation: task.operation,
             depends_on: task.depends_on,
             stacked_on: task.stacked_on,
             created_at: task.created_at,

@@ -170,9 +170,11 @@ the ACP runtime that reports the agent events (021), and the price table (045).
    `TaskPageDto` carries `tasks`, `daemon_id`, `next_cursor` and `total`, the number of tasks
    on all pages. Each entry of `tasks` is a `TaskRowDto`, the short row of a task: `id`,
    `goal_id`, `title`, `status`, `step`, `stalled`, `running`, `reason`, `branch`, `pr_url`,
-   `depends_on`, `stacked_on`, `usage`, `created_at`, `updated_at`, `host`, `host_daemon_id`,
+   `operation`, `depends_on`, `stacked_on`, `usage`, `created_at`, `updated_at`, `host`, `host_daemon_id`,
    `host_unreachable`, `host_pending` and `execution_context`.
    `running` says that an agent of the task has a live session. `usage` is the total alone.
+   `operation` is `review` or `babysit` on the task of a pull request operation (029, 032).
+   The row of an ordinary task has no such field.
    `execution_context` holds only the execution owner, the source goal and the source daemon.
    A task with no goal on this daemon also carries `steps`: the id, the title and the shared
    `session` of each column. A task with no workflow carries `agent` instead: the `model` and the
@@ -877,7 +879,9 @@ Each route reads a head commit against a base.
   (`task_list.rs::a_page_holds_50_tasks_by_default_and_200_at_most`). An
   unreadable cursor is refused
   (`::an_unreadable_cursor_of_the_task_list_is_refused`), and a row holds only
-  what a list shows (`::a_row_holds_only_what_a_list_shows`). The row of a task
+  what a list shows (`::a_row_holds_only_what_a_list_shows`). The row of a review
+  or babysit task names its `operation`, and no other row has that field
+  (`::the_row_of_a_review_or_babysit_task_names_its_operation`). The row of a task
   with no workflow names the model and the effort of its one agent
   (`::each_row_of_the_list_holds_the_parts_of_its_own_task`), and 200 such rows
   stay below 100 KB

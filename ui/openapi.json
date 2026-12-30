@@ -17304,6 +17304,17 @@
           "id": {
             "type": "string"
           },
+          "operation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrOperation",
+                "description": "The pull request operation of a review or babysit task\n(`TaskDto.operation`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pr_url": {
             "type": [
               "string",
