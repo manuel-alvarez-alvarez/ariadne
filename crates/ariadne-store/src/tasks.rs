@@ -873,20 +873,41 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let title = update.title.unwrap_or(task.title);
+        let (title, title_source, title_session_id) = match update.title {
+            Some(title) => (title, None, None),
+            None => (task.title, task.title_source, task.title_session_id),
+        };
         let description = update.description.unwrap_or(task.description);
         sqlx::query(
-            "UPDATE tasks SET title = ?, description = ?, updated_at = ?
+            "UPDATE tasks SET title = ?, description = ?, updated_at = ?, title_source = ?,
+                 title_session_id = ?
              WHERE id = ?",
         )
         .bind(&title)
         .bind(&description)
         .bind(now())
+        .bind(title_source)
+        .bind(title_session_id)
         .bind(id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         let task = self.get_task(id).await?;
+        self.publish(Change::TaskUpdated {
+            task: task.clone(),
+            transition: None,
+        });
+        Ok(task)
+    }
+
+    /// Replace the daemon title once without changing the branch.
+    pub async fn set_task_title(&self, id: &str, title: &str) -> Result<Task> {
+        let n = sqlx::query("UPDATE tasks SET title=?, title_source='agent', updated_at=? WHERE id=? AND goal_id IS NULL AND title_source='daemon'")
+            .bind(title).bind(now()).bind(id).execute(self.w()).await?.rows_affected();
+        let task = self.get_task(id).await?;
+        if n == 0 {
+            return Err(crate::titles::title_refusal(task.title_source.as_deref()));
+        }
         self.publish(Change::TaskUpdated {
             task: task.clone(),
             transition: None,

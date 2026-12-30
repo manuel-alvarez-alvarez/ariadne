@@ -134,7 +134,7 @@ dto! {
         steps: steps,
         repos: repos,
         usage: usage,
-        .. id, title, description, issue_url, orchestrated, model, effort, workflow,
+        .. id, title, title_source, description, issue_url, orchestrated, model, effort, workflow,
            created_at, updated_at
     }
 
@@ -185,7 +185,7 @@ dto! {
         stacked_on: Vec::new(),
         usage: usage,
         reason: reason,
-        .. id, goal_id, repo_id, title, description, branch, worktree_path, step,
+        .. id, goal_id, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
 

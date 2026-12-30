@@ -5,6 +5,7 @@ updated: 2026-12-29
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/src/http/placement.rs
   - crates/ariadne-daemon/tests/it/placement.rs
@@ -1391,7 +1392,7 @@ picker, the Hosts screen and one stream per host — is spec
        transitions and posts of the local record go.
      - Remote to local: a local task with the same id replaces the reference.
      - Remote to remote: the reference names the new host, its worker and the move id.
-     The task keeps its id, title, description, branch, agents, dependencies and goal. A task
+     The task keeps its id, title and its provenance, description, branch, agents, dependencies and goal. A task
      of no goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
      `task ls` and the app show it. A move that does not finish ends the mark, and the task
      stays with its old worker. A swap that a cancel or a deleted goal refuses ends the move
@@ -1448,8 +1449,15 @@ picker, the Hosts screen and one stream per host — is spec
      item repairs it as rule 143 states. The OpenAPI document carries the
      route and the error envelope for each refusal.
 
+145. A source daemon sends the provisional title and its provenance in the
+     standalone task draft. A worker advertises support as `task-titles-v1`.
+     Moves preserve which session was first, so a new host does not give the
+     naming instruction to another session. The worker owns title replacement. Its `task_updated` event updates the
+     source reference and publishes the change on the source daemon too.
+
 ## Acceptance criteria
 
+- Rule 145: `titles.rs::a_worker_agent_title_reaches_both_daemons_without_changing_the_branch`.
 - Rule 143, every failure with its item, message, time and attempts, the
   repair in the next `host_updated`, `error` unchanged and the two times
   (`host_sync.rs::every_failed_push_is_a_problem_until_a_push_repairs_it`).

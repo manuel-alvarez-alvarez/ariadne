@@ -2323,3 +2323,59 @@ fn the_host_colour_flag_offers_exactly_the_eight_host_colours() {
         assert_eq!(serde_json::to_value(color).unwrap(), name);
     }
 }
+
+#[test]
+fn goal_and_standalone_task_titles_are_optional_but_goal_task_titles_are_required() {
+    let Command::Goal {
+        command: GoalCommand::Create { title, .. },
+    } = parse(&[
+        "ariadne",
+        "goal",
+        "create",
+        "--model",
+        "stub:model",
+        "--repo",
+        "01REPO",
+        "-d",
+        "Plan from this description",
+    ])
+    .command
+    else {
+        panic!("goal create")
+    };
+    assert!(title.is_none());
+    let Command::Task {
+        command: TaskCommand::Create { goal, title, .. },
+    } = parse(&[
+        "ariadne",
+        "task",
+        "create",
+        "--repo",
+        "01REPO",
+        "--agent",
+        "=stub:model",
+        "-d",
+        "Work from this description",
+    ])
+    .command
+    else {
+        panic!("task create")
+    };
+    assert!(goal.is_none());
+    assert!(title.is_none());
+    let error = try_parse(&[
+        "ariadne",
+        "task",
+        "create",
+        "01GOAL",
+        "--agent",
+        "develop=stub:model",
+    ])
+    .err()
+    .expect("a goal task needs a title");
+    assert_eq!(
+        error.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+    assert!(error.to_string().contains("--title"));
+}

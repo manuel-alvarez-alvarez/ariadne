@@ -478,6 +478,8 @@ mod tests {
 
     fn task(repo: &Path) -> Task {
         Task {
+            title_source: None,
+            title_session_id: None,
             step: None,
             id: "task-1".into(),
             goal_id: Some("goal-1".into()),

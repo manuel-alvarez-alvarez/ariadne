@@ -5,7 +5,9 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use ariadne_api::goals::{CompleteGoalRequest, CreateGoalRequest, FinalizePlanRequest, GoalDto};
+use ariadne_api::goals::{
+    CompleteGoalRequest, CreateGoalRequest, FinalizePlanRequest, GoalDto, SetTitleRequest,
+};
 use ariadne_core::GoalStatus;
 use ariadne_store::{Goal, NewGoal, SessionFilter, TaskFilter};
 
@@ -63,6 +65,8 @@ pub(super) async fn create(
     State(state): State<AppState>,
     Json(req): Json<CreateGoalRequest>,
 ) -> ApiResult<(StatusCode, Json<GoalDto>)> {
+    let title = req.title.unwrap_or_default();
+    ariadne_store::creation_title(&title, &req.description)?;
     if req.repository_ids.is_empty() {
         return Err(ApiError::bad_request("a goal needs at least one repo"));
     }
@@ -86,7 +90,7 @@ pub(super) async fn create(
 
     let new = NewGoal {
         workflow: req.workflow,
-        title: req.title,
+        title,
         description: req.description,
         issue_url: req.issue_url,
         repository_ids: req.repository_ids,
@@ -138,6 +142,31 @@ pub(super) async fn get(
     Path(id): Path<String>,
 ) -> ApiResult<Json<GoalDto>> {
     to_dto(&state, state.store.get_goal(&id).await?).await
+}
+
+/// Set a provisional goal's title as its own orchestrator.
+#[utoipa::path(put, path = "/v1/goals/{id}/title", tag = "goals",
+    params(("id" = String, Path, description = "goal id")),
+    request_body = SetTitleRequest,
+    responses((status = 200, body = GoalDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn set_title(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SetTitleRequest>,
+) -> ApiResult<Json<GoalDto>> {
+    let ctx = call_ctx(&state.store, &headers).await?;
+    if !ctx.session.is_some_and(|session| {
+        session.seat() == Some(ariadne_core::Seat::Orchestrator)
+            && session.goal_id.as_deref() == Some(&id)
+            && session.status().is_live()
+    }) {
+        return Err(ApiError::forbidden(
+            "only this goal's live orchestrator may set its title",
+        ));
+    }
+    let title = super::caller::nonblank_title(&req.title)?;
+    to_dto(&state, state.store.set_goal_title(&id, title).await?).await
 }
 
 /// Cancel a goal.

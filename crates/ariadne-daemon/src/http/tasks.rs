@@ -352,6 +352,36 @@ pub(super) async fn create(
     Ok((status, Json(dto)))
 }
 
+/// Set a provisional standalone task's title as its own agent.
+#[utoipa::path(put, path = "/v1/tasks/{id}/title", tag = "tasks",
+    params(("id" = String, Path, description = "task id")),
+    request_body = ariadne_api::goals::SetTitleRequest,
+    responses((status = 200, body = TaskDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn set_title(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ariadne_api::goals::SetTitleRequest>,
+) -> ApiResult<Json<TaskDto>> {
+    let ctx = call_ctx(&state.store, &headers).await?;
+    let task = state.store.get_task(&id).await?;
+    if task.goal_id.is_some() {
+        return Err(ApiError::forbidden("a task of a goal takes no agent title"));
+    }
+    if !ctx.session.is_some_and(|session| {
+        session.seat() == Some(ariadne_core::Seat::Agent)
+            && session.task_id.as_deref() == Some(&id)
+            && session.status().is_live()
+    }) {
+        return Err(ApiError::forbidden(
+            "only this task's live agent on its execution host may set its title",
+        ));
+    }
+    let title = super::caller::nonblank_title(&req.title)?;
+    let task = state.store.set_task_title(&id, title).await?;
+    Ok(Json(task_dto_of(&state.store, task).await?))
+}
+
 /// List tasks as short rows, one page at a time, newest first.
 #[utoipa::path(get, path = "/v1/tasks", tag = "tasks",
     params(TaskListQuery),
@@ -917,6 +947,8 @@ pub(super) async fn create_standalone(
             "only the user may create a goal-less task",
         ));
     }
+    let title = req.title.unwrap_or_default();
+    ariadne_store::creation_title(&title, &req.description)?;
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
@@ -940,7 +972,7 @@ pub(super) async fn create_standalone(
             steps,
         };
         let request = CreateTaskRequest {
-            title: req.title,
+            title,
             description: req.description,
             repo_id: Some(req.repo_id.clone()),
             agents: req.agents,
@@ -951,7 +983,7 @@ pub(super) async fn create_standalone(
         return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
             .await;
     }
-    let (repo, title, description) = (&req.repo_id, &req.title, &req.description);
+    let (repo, title, description) = (&req.repo_id, title.as_str(), &req.description);
     let workflow = req.workflow.as_deref();
     let store = &state.store;
     let task = if req.host.is_none() {
