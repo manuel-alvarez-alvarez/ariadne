@@ -360,6 +360,22 @@ describe("task lists", () => {
   })
 
   it.each(["completed", "cancelled"] as const)(
+    "keeps the tasks of a goal that is %s out of the live list when they move after it",
+    (status) => {
+      const client = new QueryClient()
+      const other = aTask({ id: "01A", goal_id: "other" })
+      const late = aTask({ id: "01B", goal_id: GOAL.id, status: "cancelled" })
+      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
+      client.setQueryData(qk.tasks.list("local", { live: true }), list(other))
+
+      moved(client, late)
+
+      expect(ids(client, { live: true })).toEqual(["01A"])
+      expect(pages(client, { live: true })?.pages[0]?.total).toBe(1)
+    },
+  )
+
+  it.each(["completed", "cancelled"] as const)(
     "reads the live lists alone again when a goal is %s, and none while a goal goes on",
     (status) => {
       const client = new QueryClient()

@@ -121,7 +121,9 @@ export function useCompleteGoal(host: Host, goalId: string) {
       ),
     {
       alsoInvalidates: (queryClient) => {
-        // Completing tears the goal's sessions down.
+        // Completing tears the goal's sessions down, and takes its tasks out of
+        // the `live` lists.
+        void queryClient.invalidateQueries({ queryKey: qk.tasks.list(host, { live: true }) })
         void queryClient.invalidateQueries({ queryKey: qk.sessions.lists(host) })
       },
     },

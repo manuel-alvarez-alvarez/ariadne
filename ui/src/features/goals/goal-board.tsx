@@ -355,7 +355,8 @@ export function GoalBoard({
                 <BoardSkeleton />
               </div>
             ) : null}
-            <MoreTasks lists={tasks} />
+            {/* A press that waits for a read belongs to the list of its view. */}
+            <MoreTasks key={activeOnly ? "live" : "all"} lists={tasks} />
           </div>
         </section>
       </div>

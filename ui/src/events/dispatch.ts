@@ -36,6 +36,7 @@ import {
   type AcpAgentDto,
   cacheExplanation,
   type DomainEvent,
+  type GoalDto,
   type Host,
   type HostDto,
   hostBaseUrl,
@@ -452,11 +453,14 @@ interface TaskListKeyFilters {
 
 /**
  * Whether the daemon's `live` list holds a task. The row of a task does not say
- * whether its goal ended, so each task of a goal counts: the board shows only
- * the tasks of the goals it lists, and a goal never becomes live again.
+ * whether its goal ended, so the cached goal says it: the tasks of a cancelled
+ * goal still move after the event of the goal. A task of a goal that is not in
+ * the cache counts as live.
  */
-function isLive(task: TaskDto): boolean {
-  return !!task.goal_id || (task.status !== "finished" && task.status !== "cancelled")
+function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
+  if (!task.goal_id) return task.status !== "finished" && task.status !== "cancelled"
+  const goal = queryClient.getQueryData<GoalDto>(qk.goals.detail(host, task.goal_id))
+  return goal?.status !== "completed" && goal?.status !== "cancelled"
 }
 
 /**
@@ -501,7 +505,7 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     const belongs =
       (!filters.goal || task.goal_id === filters.goal) &&
       (!filters.status || task.status === filters.status) &&
-      (!filters.live || isLive(task))
+      (!filters.live || isLive(queryClient, host, task))
     const next = patchTaskPages(list, taskRow(task), belongs)
     if (next !== list) queryClient.setQueryData(query.queryKey, next)
   }

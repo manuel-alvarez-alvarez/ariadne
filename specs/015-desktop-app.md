@@ -1645,8 +1645,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `total` of the list moves with it. A task older than the last loaded page
     is not added while a page is left: its page brings it. The event reads no
     task list for that. A `goal_updated` of a completed or cancelled goal reads
-    the `live` lists again, since they leave out its tasks. A list in a read, or
-    marked stale, is read again instead. A read that a screen waits for is not
+    the `live` lists again, since they leave out its tasks. A later
+    `task_updated` of a task of that goal does not put the task back there. A
+    list in a read, or marked stale, is read again instead. A read that a screen waits for is not
     cancelled: it lands, and one more read follows it for all the events that
     arrived in it. The
     connection banner and status stay about `local`; a named host's state is
@@ -1764,7 +1765,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     scrolls to the end, or presses "Load more tasks" there. One scroll or one
     press loads one page of each host that has more, and a list that opens
     with its end in view loads none on its own. A press during a read of the
-    list says "Loading more tasks…", and its page follows that read.
+    list says "Loading more tasks…", and its page follows that read. A change
+    of view drops a press that still waits.
     - The Active view reads the `live` tasks alone (012). So "Load more tasks"
       never stands there for the tasks of ended goals, which that view hides,
       and an old task of an active goal is on the first pages. The other
@@ -4006,13 +4008,17 @@ content blocks that are not text.
   `::reads no page on its own when the end is in view, and one for each press of the button`),
   a press during a read of the list loads its page after that read
   (`ui/src/features/tasks/task-pages.test.tsx::loads the page of a press that came during a read of the list, once that read ends`),
+  and a change of view drops that press
+  (`::drops a press that waits for a read when the reader opens another view`),
   the Active view has no page left for the tasks of ended goals
   (`::shows an old task of a live goal on the Active board, with no page left for the ended goals`),
   also once a goal ends while the board is open
-  (`::takes the pages of a goal that ends off the Active board, and shows the older goal`),
+  (`::takes the pages of a goal that ends off the Active board, and shows the older goal`,
+  `::reads the Active board again when the reader completes a goal, before its event comes`),
   an event keeps the `live` list right
   (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`,
-  `::reads the live lists alone again when a goal is %s, and none while a goal goes on`),
+  `::reads the live lists alone again when a goal is %s, and none while a goal goes on`,
+  `::keeps the tasks of a goal that is %s out of the live list when they move after it`),
   the board counts nothing it has not read
   (`ui/src/features/tasks/task-pages.test.tsx::gives no finished count and calls no goal empty while pages are left`),
   the goal panel counts every task

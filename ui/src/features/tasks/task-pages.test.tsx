@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { type GoalDto, qk, rememberHosts, type TaskDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { CommandPalette } from "@/features/command-palette/command-palette"
+import { GoalActions } from "@/features/goals/goal-actions"
 import { GoalBoard } from "@/features/goals/goal-board"
 import { GoalPanel } from "@/features/goals/goal-panel"
 import { GoalTasks } from "@/features/goals/goal-tasks"
@@ -173,6 +174,87 @@ it("takes the pages of a goal that ends off the Active board, and shows the olde
   expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
   expect(screen.getByText("Task 00000")).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
+})
+
+it("reads the Active board again when the reader completes a goal, before its event comes", async () => {
+  const old = aGoal({ id: "g-old", title: "Old goal", status: "active" })
+  const ending = aGoal({ id: "g-ending", title: "Ending goal", status: "active" })
+  const ended: GoalDto[] = []
+  stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/goals": () => Response.json([old, ending].filter((goal) => !ended.includes(goal))),
+        [`/v1/goals/${ending.id}/complete`]: () => {
+          ended.push(ending)
+          return Response.json({ ...ending, status: "completed" })
+        },
+        ...pagedTasks([...tasksOf(old, 1), ...tasksOf(ending, 5, 1)], 3, ended),
+      },
+    },
+    [LOCAL],
+  )
+  renderScreen(
+    <>
+      <GoalsListPage />
+      <GoalActions host="local" goal={ending} />
+    </>,
+    { route: "/goals?status=planning,active", seed: () => {} },
+  )
+  await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
+
+  fireEvent.click(screen.getByRole("button", { name: "Complete goal" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  fireEvent.click(dialog.getByRole("button", { name: "Complete goal" }))
+
+  expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
+  expect(screen.getByText("Task 00000")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
+})
+
+it("drops a press that waits for a read when the reader opens another view", async () => {
+  const live = aGoal({ id: "g-live", title: "Live goal", status: "active" })
+  const done = aGoal({ id: "g-done", title: "Done goal", status: "completed" })
+  const answers = pagedTasks([...tasksOf(live, 5), ...tasksOf(done, 5, 5)], 3, [done])
+  const list = answers["/v1/tasks"] as (url: URL) => Response
+  let hold = false
+  const seen = stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/goals": [live, done],
+        ...answers,
+        "/v1/tasks": (url: URL) =>
+          hold ? (new Promise<Response>(() => {}) as unknown as Response) : list(url),
+      },
+    },
+    [LOCAL],
+  )
+  const { queryClient } = renderScreen(<GoalsListPage />, {
+    route: "/goals?status=planning,active",
+    // The app keeps the list of a view that the reader left.
+    seed: (client) =>
+      client.setDefaultOptions({
+        queries: { retry: false, gcTime: 60_000, staleTime: Number.POSITIVE_INFINITY },
+      }),
+  })
+  await screen.findByRole("button", { name: "Load more tasks" })
+  fireEvent.click(screen.getByRole("tab", { name: "All" }))
+  await waitFor(() => expect(pagesRead(seen)).toEqual([null, null]))
+  await screen.findByRole("button", { name: "Load more tasks" })
+
+  hold = true
+  const queryKey = qk.tasks.list("local", {})
+  act(() => void queryClient.invalidateQueries({ queryKey, exact: true }))
+  await waitFor(() => expect(pagesRead(seen)).toHaveLength(3))
+  fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }))
+  await screen.findByRole("button", { name: "Loading more tasks…" })
+
+  hold = false
+  fireEvent.click(screen.getByRole("tab", { name: "Active" }))
+  expect(await screen.findByRole("button", { name: "Load more tasks" })).toBeTruthy()
+  expect(pagesRead(seen)).toEqual([null, null, null])
+  queryClient.clear()
 })
 
 it("loads the page of a press that came during a read of the list, once that read ends", async () => {
