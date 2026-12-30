@@ -3827,12 +3827,16 @@ content blocks that are not text.
        figures and the names of the shown columns are never cut. The title
        gives up its width first, and ends in an ellipsis. Its column keeps
        11rem, or 15rem with the `Tree` of rule 144 on.
-     - A workflow has no limit of steps. Its marks keep their full size where
-       they fit. The marks of a long one are smaller, and stand on two or more
-       lines in the row's 28px. These run from left to right and back in turn,
-       so a line still joins each two steps that follow each other. The marks of one workflow have
-       one size. None touches another, and each is whole in its cell and takes
-       the pointer.
+     - The marks of a workflow keep their full size where they fit. The marks
+       of a long one are smaller, and stand on two or more lines in the row's
+       28px. These run from left to right and back in turn, so a line still
+       joins each two steps that follow each other. The marks of one workflow
+       have one size.
+     - Up to 200 steps, no mark touches another, and each is whole in its cell,
+       at least 3px wide, and takes the pointer. The daemon sets no limit of
+       steps. A longer workflow still has one mark for each step, but its marks
+       can be too small for their form and their tooltips; the task panel
+       shows its steps in full.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.

@@ -318,7 +318,8 @@ it.each([
     expect(marks).toHaveLength(count)
     // Each mark is round, whole in its cell, and big enough to see.
     for (const mark of marks) {
-      expect(mark.width).toBeGreaterThan(count > 100 ? 2 : 4)
+      // A ring of 1 px inside a mark is still open at 3 px.
+      expect(mark.width).toBeGreaterThan(count > 100 ? 3 : 4)
       expect(Math.abs(mark.height - mark.width)).toBeLessThan(0.1)
       expect(mark.left).toBeGreaterThanOrEqual(steps.left)
       expect(mark.right).toBeLessThanOrEqual(steps.right + 0.1)
