@@ -31,6 +31,7 @@ import {
   useRef,
 } from "react"
 import { Link } from "react-router-dom"
+
 import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"

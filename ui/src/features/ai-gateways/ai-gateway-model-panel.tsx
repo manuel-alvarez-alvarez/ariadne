@@ -5,6 +5,7 @@
  */
 
 import { type RefObject, useEffect } from "react"
+
 import type { AiGatewayModelDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"

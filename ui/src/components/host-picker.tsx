@@ -29,6 +29,7 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
+
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"

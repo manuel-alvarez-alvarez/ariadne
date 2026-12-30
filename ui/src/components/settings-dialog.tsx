@@ -9,6 +9,7 @@
 import { RotateCcwIcon, Undo2Icon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from "@/api"
 import { IconButton } from "@/components/icon-button"
 import { ReleaseUpdates } from "@/components/release-updates"

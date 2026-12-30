@@ -103,12 +103,14 @@ const PANELS = [
   },
 ]
 
-it.each(PANELS)(
-  "draws the actions, Pin, Expand and Close on the title row of the $name panel",
-  async ({ route, action }) => {
+it.each(PANELS.flatMap((each) => [384, 768].map((width) => ({ ...each, width }))))(
+  "draws the actions, Pin, Expand and Close on the title row of the $name panel at $width px",
+  async ({ route, action, width }) => {
+    useSettingsStore.setState({ panelWidth: width })
     await page.viewport(1280, 720)
     mount(route)
     const frame = await openPane()
+    expect(frame.getBoundingClientRect().width).toBe(width)
     const pane = within(frame)
     const first = await pane.findByRole("button", { name: action })
     await frames()

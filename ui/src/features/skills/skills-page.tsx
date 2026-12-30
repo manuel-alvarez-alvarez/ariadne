@@ -112,7 +112,13 @@ export function SkillsPage() {
               ]
         }
         actions={
-          <HeaderButton icon={<PlusIcon />} label="New skill" onClick={() => setCreateOpen(true)} />
+          <HeaderButton
+            // Save is the one filled button while the document has changes.
+            variant={dirty ? "outline" : "default"}
+            icon={<PlusIcon />}
+            label="New skill"
+            onClick={() => setCreateOpen(true)}
+          />
         }
       />
       <LocalNote />

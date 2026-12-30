@@ -1491,7 +1491,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     The group label and the tooltip tell the two **New turn** buttons apart.
     The Review **New turn** button calls the round route and shows the daemon's refusal text.
     Proof: `ui/src/features/pull-requests/pull-request-panel.test.tsx::asks for another review round and shows the daemon refusal`.
-    Proof: `pull-request-panel.test.tsx::groups the review and babysit buttons, each group by what runs`, `…::shows Start review and Start babysit in their groups when nothing runs`, `…::shows only New turn in the babysit group of a task-kept request` and `…::shows no group on a request that is not open`.
+    Proof: `pull-request-panel.test.tsx::draws one New turn icon for each group that runs, and puts each Stop in the menu`, `…::shows Start review and Start babysit in their groups when nothing runs`, `…::shows only New turn in the babysit group of a task-kept request` and `…::shows no group on a request that is not open`.
 
 51. The app reads every host of the settings daemon's `GET /v1/hosts` (037).
     `local` is the settings daemon, at the settings base URL. A named host is
@@ -4068,7 +4068,8 @@ content blocks that are not text.
        (`HEADER_TITLE`). The titles of the sections in them have one style
        (`SectionTitle`).
      - The icon buttons of one header have one size, a tooltip and an
-       accessible name: 2rem in the screen header, 1.75rem in the other
+       accessible name, also the clear button of a scope chip: 2rem in the
+       screen header, 1.75rem in the other
        headers. The small copy control beside an id or a path is a part of
        that value and keeps the size of its text.
      - The console bar is one row of icon buttons of one size. The title and
@@ -4096,7 +4097,7 @@ content blocks that are not text.
   `ui/src/features/agents/agent-install.test.tsx::asks before an uninstall`,
   `ui/src/features/ai-gateways/ai-gateways-page.test.tsx::gives the focus back to the control that opened each dialog`.
 - Rule 149, the panes:
-  `ui/src/components/pane-header.browser.test.tsx::draws the actions, Pin, Expand and Close on the title row of the $name panel`,
+  `ui/src/components/pane-header.browser.test.tsx::draws the actions, Pin, Expand and Close on the title row of the $name panel at $width px`,
   `::keeps the tabs of the $name panel in view as its body scrolls`,
   `ui/src/components/panel-sheet.test.tsx::ends the header with the actions, the id, Pin, Expand and Close, in tab order`,
   `::names the ancestor alone in the breadcrumb`,
@@ -4110,9 +4111,10 @@ content blocks that are not text.
   `ui/src/components/screen-header.browser.test.tsx::gives the pane, a dialog and the logs drawer the style of the screen title`,
   `ui/src/components/section-title.test.ts::draws every section title of a screen, a pane and a dialog with SectionTitle`.
 - Rule 149, the screen header:
-  `ui/src/components/screen-header.browser.test.tsx::keeps the $name header one row high with its whole title and every control, at each width`,
+  `ui/src/components/screen-header.browser.test.tsx::keeps the $name header one row high with its whole title and every control, at $widths px`,
   `::gives each icon button of the $name header one size and a name`,
   `::shows a tooltip on $names`,
+  `::gives the clear button of the %s scope the size of the Sessions header and a tooltip`,
   `::keeps the tabs of Forge and Permissions out of the body`.
 - Rule 149, the console bar:
   `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the console bar as one row of equal icon buttons with tooltips, at every width`.

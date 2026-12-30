@@ -6,6 +6,7 @@
  */
 
 import { LightbulbIcon } from "lucide-react"
+
 import type { ExplanationDto, TreeEntryDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import { Markdown } from "@/components/markdown"

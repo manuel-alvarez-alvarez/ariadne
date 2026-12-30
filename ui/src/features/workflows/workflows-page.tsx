@@ -71,6 +71,8 @@ export function WorkflowsPage() {
         }
         actions={
           <HeaderButton
+            // Save is the one filled button while the document has changes.
+            variant={dirty ? "outline" : "default"}
             icon={<PlusIcon />}
             label="New workflow"
             onClick={() => setCreateOpen(true)}

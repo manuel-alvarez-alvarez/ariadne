@@ -16,6 +16,7 @@ import { ForgePage } from "@/features/forge/forge-page"
 import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { PermissionsPage } from "@/features/permissions/permissions-page"
 import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
+import { SessionsPage } from "@/features/sessions/sessions-page"
 import { SkillsPage } from "@/features/skills/skills-page"
 import { WorkflowsPage } from "@/features/workflows/workflows-page"
 import { DashboardsPage } from "@/routes/dashboards"
@@ -78,6 +79,7 @@ function mount(entry: string) {
         element: <AppShell />,
         children: [
           { path: "goals", element: <GoalsListPage />, handle: { title: "Goals" } },
+          { path: "sessions", element: <SessionsPage />, handle: { title: "Sessions" } },
           { path: "permissions", element: <PermissionsPage />, handle: { title: "Permissions" } },
           { path: "skills", element: <SkillsPage />, handle: { title: "Skills" } },
           { path: "workflows", element: <WorkflowsPage />, handle: { title: "Workflows" } },
@@ -135,9 +137,15 @@ const SCREENS = [
   },
 ]
 
-it.each(SCREENS)(
-  "keeps the $name header one row high with its whole title and every control, at each width",
-  async ({ name, route, control, prepare }) => {
+it.each(
+  // The sidebar takes 192px: the narrowest header is 576px, beside a pinned inspector.
+  SCREENS.flatMap((each) => [
+    { ...each, widths: [576, 767, 768] },
+    { ...each, widths: [1151, 1152, 1280] },
+  ]),
+)(
+  "keeps the $name header one row high with its whole title and every control, at $widths px",
+  async ({ name, route, control, prepare, widths }) => {
     await page.viewport(1400, 800)
     const header = mount(route)
     const bar = within(header)
@@ -147,8 +155,7 @@ it.each(SCREENS)(
     await bar.findByRole("button", { name: "Needs attention, 12 items" })
     const title = bar.getByRole("heading", { level: 1, name })
 
-    // The sidebar takes 192px: the narrowest header is 576px, beside a pinned inspector.
-    for (const width of [576, 767, 768, 1151, 1152, 1280]) {
+    for (const width of widths) {
       await page.viewport(width + 192, 800)
       await expect.poll(() => header.clientWidth).toBe(width)
       await frames()
@@ -176,35 +183,64 @@ async function mountNarrow({ route, control, prepare }: (typeof SCREENS)[number]
   return header
 }
 
-it.each(SCREENS)("gives each icon button of the $name header one size and a name", async (each) => {
-  const header = await mountNarrow(each)
+/** The icon buttons that show in the header; each has the one size and a name. */
+function expectOneSize(header: HTMLElement) {
   const icons = [...header.querySelectorAll<HTMLElement>("button:not([role=tab])")].filter(
     (button) =>
       button.querySelector("svg") &&
       button.checkVisibility({ visibilityProperty: true }) &&
       button.getBoundingClientRect().width <= 40,
   )
-  expect(icons.length).toBeGreaterThan(5)
+  expect(icons.length).toBeGreaterThanOrEqual(5)
   for (const button of icons) {
     const box = button.getBoundingClientRect()
     const name = button.getAttribute("aria-label") ?? button.textContent
     expect.soft(name).toBeTruthy()
     expect.soft([box.width, box.height], name ?? "").toEqual([32, 32])
   }
+  return icons
+}
+
+/** Point at the button, and read the tooltip that comes. */
+async function expectTooltip(button: HTMLElement, text: string) {
+  await userEvent.hover(button)
+  await expect
+    .poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent)
+    .toContain(text)
+}
+
+it.each(SCREENS)("gives each icon button of the $name header one size and a name", async (each) => {
+  expectOneSize(await mountNarrow(each))
 })
 
+it.each(["goal", "task"])(
+  "gives the clear button of the %s scope the size of the Sessions header and a tooltip",
+  async (scope) => {
+    // Wide enough for the scope chip, which is the last filter, to show inline.
+    await page.viewport(2400, 800)
+    const header = mount(`/sessions?${scope}=g1`)
+    const name = `Show sessions for every ${scope}`
+    const clear = await within(header).findByRole("button", { name })
+    await expect.poll(() => clear.closest("[inert]")).toBeNull()
+    await frames()
+    expect(expectOneSize(header)).toContain(clear)
+    await expectTooltip(clear, name)
+  },
+)
+
 it.each([
-  { on: 0, names: ["Collapse sidebar", "Filter by status", "Needs attention, 12 items"] },
-  { on: 0, names: ["Host", "Search", "Change theme", "Settings"] },
-  { on: 3, names: ["New skill", "Save", "Discard", "More skill actions"] },
+  { on: 0, names: ["Collapse sidebar", "Filter by status"] },
+  { on: 0, names: ["Needs attention, 12 items", "Host"] },
+  { on: 0, names: ["Search", "Change theme"] },
+  { on: 0, names: ["Settings"] },
+  { on: 3, names: ["New skill", "Save"] },
+  { on: 3, names: ["Discard", "More skill actions"] },
   { on: 5, names: ["New dashboard", "More dashboard actions"] },
 ])("shows a tooltip on $names", async ({ on, names }) => {
   const header = await mountNarrow(SCREENS[on] as (typeof SCREENS)[number])
   for (const name of names) {
-    await userEvent.hover(within(header).getByRole("button", { name }))
-    await expect
-      .poll(() => document.querySelector('[data-slot="tooltip-content"]')?.textContent)
-      .toContain(name.split(",")[0])
+    const [text] = name.split(",") as [string]
+    await expectTooltip(within(header).getByRole("button", { name }), text)
   }
 })
 
