@@ -5,7 +5,7 @@
  * An id is almost never wanted for its own sake: it is on its way into a
  * terminal, as the argument of one of a handful of `ariadne` commands. Those
  * command lines are spelled out here, once, so that the goal panel, the task
- * panel and both places a session id shows up offer the same entries — and so
+ * panel and the sessions tables offer the same entries — and so
  * that a change to the CLI's surface is a change to one file. Only commands
  * that take *this* id are listed; `ariadne attach` is the one that takes all
  * three kinds, which is why the console actions appear in every list.

@@ -1,7 +1,7 @@
 /**
  * "Open web console": the session panel on its Console tab, with focus — for
  * the session itself, for a goal's orchestrator and for the session of a task's
- * current column. Every id menu and the command palette read it from here, so
+ * current column. Every menu with that entry and the command palette read it from here, so
  * they agree on which session a goal or a task means.
  */
 

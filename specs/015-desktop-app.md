@@ -975,6 +975,11 @@ Out: the daemon endpoints themselves (012).
     successor id replaces the open session while a same id leaves it selected.
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
+    The session panel shows Open console before Switch, for each status of the
+    session. It does what "Open console" does in rule 64, on the host of the
+    session. The panel heading copies the session id from one button and has no menu
+    (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from an icon button beside Switch`,
+    `::copies the session id from one button of the panel heading, with no menu`).
 33. Each model's Rank cell shows its `rank` from `GET /v1/models` as text:
     `flagship`, `frontier`, `balanced`, `fast`, `local`, or unranked where it
     is `null`.
@@ -3236,7 +3241,7 @@ content blocks that are not text.
      and `disabled`.
      - The goal actions (New task, Complete goal, Cancel goal, Delete goal),
        the task menu trigger (More task actions) and the session
-       actions (Switch, Kill session, Resume session) use it. Cancel goal,
+       actions (Open console, Switch, Kill session, Resume session) use it. Cancel goal,
        Delete goal, Cancel task and Kill session keep their confirmation.
        The task menu explains what a retry keeps.
      - The attention block shows its open action (in the drawer) and Dismiss,
