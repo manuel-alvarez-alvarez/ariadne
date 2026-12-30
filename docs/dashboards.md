@@ -27,8 +27,14 @@ The shipped **Default** dashboard has 15 panels in four open sections:
 | **Logs** | One table of the app logs at the warning and error levels, from every service |
 
 **Repository** and **Model** narrow each panel whose metric has that label:
-the tasks that ended, the cost and the tokens. The other panels show the whole
-daemon. **Per** sets the width of each bar.
+the tasks that ended, the cost and the tokens. The other panels ignore these two
+filters. **Per** sets the width of each bar.
+
+With **All** hosts picked, the panels of work, spend and traffic give totals
+for all hosts together. These are all of **Now**, all of **Activity and
+spend**, Agent launches and API requests. Scheduler pass, Daemon memory and
+Database size show each host's daemon separately, with the host name. The log
+table shows the records of every host.
 
 **Cost** is the total in USD that the usage added in the selected range. See
 [Where the cost shows](configuration.md#where-the-cost-shows).

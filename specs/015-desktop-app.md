@@ -2072,8 +2072,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     iframe takes `host=` beside
     `daemon=`, and its Prometheus and Loki datasources use
     `/v1/hosts/{host}/` of the settings daemon, with `all` for the combined
-    view. The shipped dashboard's series names end in `{{host}}`, which the
-    combined view fills from the `host` label the daemon adds.
+    view. 036 rule 16 says which panels of the shipped dashboard name the
+    host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
 74. One rule says where a host label shows, and `HostLabel`
     (`components/host-label.tsx`) draws every one. `useRowsShowHost()` and
@@ -5665,7 +5665,7 @@ content blocks that are not text.
   `::lists a host it cannot reach as a disabled option with its reason, and defaults to local over such a pick`,
   `::keeps the host it opened on when that host goes down, and says why`).
 - The dashboards screen has no host select and queries the header's host
-  (`crates/ariadne-daemon/tests/it/dashboards.rs::every_named_series_of_the_shipped_dashboard_carries_the_host`,
+  (`crates/ariadne-daemon/tests/it/host_queries.rs::the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host`,
   `ui/src/routes/dashboards.test.tsx::shows no host select of its own, and queries the host of each header pick`,
   `::opens no iframe before the hosts answer, then opens on the header's host`,
   `::drops the unreachable reason when the iframe leaves the screen`,
