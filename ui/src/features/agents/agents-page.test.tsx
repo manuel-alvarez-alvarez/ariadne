@@ -23,6 +23,7 @@ import { type AgentConfigDto, type ModelDto, qk } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { aModel, anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 import { openRowMenu } from "@/test/row-menu"
 import { AgentsPage } from "./agents-page"
 
@@ -238,14 +239,12 @@ describe("AgentsPage", () => {
     expect(screen.getByText(/none — Ariadne's own arguments only/)).toBeDefined()
   })
 
-  it("keeps Refresh beside the tabs and puts the turned-off count in its hint", async () => {
+  it("puts the turned-off model count and ranking in the Refresh hint", async () => {
     const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
-    const tabs = await screen.findByRole("tablist")
+    await screen.findByRole("tablist")
     const refresh = screen.getByRole("button", { name: "Refresh" })
-    expect(tabs.parentElement?.className).toContain("justify-between")
-    expect(tabs.parentElement?.contains(refresh)).toBe(true)
     expect(screen.queryByText("3 agents, 2 models, 1 turned off")).toBeNull()
 
     await user.hover(refresh)
@@ -775,4 +774,24 @@ describe("refreshing the ACP agents", () => {
     expect(screen.getByRole("tab", { name: /^codex-acp/ })).toBeDefined()
     expect(screen.getByRole("tab", { name: /^opencode-acp/ })).toBeDefined()
   })
+})
+
+it("places Add agent, Refresh and the shown tab's model filters in the header", async () => {
+  stubDaemon()
+  renderScreen(
+    <TestPageHeader>
+      <AgentsPage />
+    </TestPageHeader>,
+  )
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByRole("button", { name: "Add agent" })).toBeTruthy()
+  expect(header.getByRole("button", { name: "Refresh" })).toBeTruthy()
+  expect(await header.findByRole("searchbox", { name: "Search models" })).toBeTruthy()
+  expect(header.getByRole("combobox", { name: "Filter by rank" })).toBeTruthy()
+  expect(header.getByRole("combobox", { name: "Filter by available" })).toBeTruthy()
+
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "codex-acp" }))
+  expect(header.queryByRole("searchbox", { name: "Search models" })).toBeNull()
+  expect(header.getByRole("button", { name: "Refresh" })).toBeTruthy()
 })

@@ -36,6 +36,18 @@ it("renders its actions in place, with no heading, when there is no shell to han
   expect(screen.queryByText("What Ariadne is working on.")).toBeNull()
 })
 
+it("renders filters in place when mounted without the shell", () => {
+  renderScreen(
+    <PageHeader
+      title="Goals"
+      filters={[{ id: "tree", control: <button type="button">Tree</button>, active: true }]}
+    />,
+  )
+
+  expect(screen.getByRole("button", { name: "Tree" })).toBeTruthy()
+  expect(screen.queryByRole("button", { name: /Filters/ })).toBeNull()
+})
+
 it("shows its description as the tooltip of the shell's header title", async () => {
   startAt("/")
   const router = createBrowserRouter([

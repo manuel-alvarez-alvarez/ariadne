@@ -1,6 +1,6 @@
 /** The shell's persistent entry point to the shared live attention list. */
 
-import { ListIcon, RotateCcwIcon } from "lucide-react"
+import { BellIcon, ListIcon, RotateCcwIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { HostLabel } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
@@ -40,7 +40,7 @@ export function AttentionPopover() {
             <button
               type="button"
               ref={triggerRef}
-              className="h-8 rounded-md border px-2 text-sm text-status-warn-fg"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-sm text-status-warn-fg"
               aria-label={
                 attention.isPending
                   ? "Needs attention, loading"
@@ -49,8 +49,9 @@ export function AttentionPopover() {
             />
           }
         >
-          Needs attention{" "}
-          <span className="ml-1">
+          <BellIcon aria-hidden className="hidden size-4 @max-[46rem]/header:block" />
+          <span className="@max-[46rem]/header:sr-only">Needs attention</span>
+          <span>
             {attention.isPending ? (
               <Skeleton className="inline-block h-4 w-6" />
             ) : (

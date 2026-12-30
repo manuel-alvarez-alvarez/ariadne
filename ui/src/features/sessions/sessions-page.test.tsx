@@ -5,6 +5,7 @@ import { beforeEach, expect, it } from "vitest"
 
 import { aSession, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { TestPageHeader } from "@/test/page-header"
 
 import { SessionsPage } from "./sessions-page"
 
@@ -92,4 +93,22 @@ it("starts no session of its own", async () => {
   renderScreen(<SessionsPage />, { route: "/sessions" })
   await screen.findByText(/ of 2 sessions/)
   expect(screen.queryByRole("button", { name: /new session/i })).toBeNull()
+})
+
+it("places the Sessions search, filters, clear button and count in the header", async () => {
+  renderScreen(
+    <TestPageHeader>
+      <SessionsPage />
+    </TestPageHeader>,
+    { route: "/sessions?q=build" },
+  )
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByRole("textbox", { name: "Search titles" })).toHaveProperty("value", "build")
+  for (const name of ["agent", "status", "seat", "directory", "activity"]) {
+    expect(header.getByRole("button", { name: `Filter by ${name}` })).toBeTruthy()
+  }
+  expect(header.getByRole("button", { name: "Clear filters" })).toBeTruthy()
+  expect(header.getByLabelText("Loading session count")).toBeTruthy()
+  expect(await header.findByText("1 of 2 sessions")).toBeTruthy()
 })

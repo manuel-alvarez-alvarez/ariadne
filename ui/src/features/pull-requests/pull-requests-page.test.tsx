@@ -7,6 +7,7 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { aForge, aRepository } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { stubObserver } from "@/test/near-end"
+import { TestPageHeader } from "@/test/page-header"
 import { pull } from "@/test/pull-request"
 import { PullRequestsPage } from "./pull-requests-page"
 
@@ -644,4 +645,19 @@ it("shows action progress, blocks another submission, and reports errors on the 
   })
   expect(await screen.findByText("Could not change Ariadne's review")).toBeTruthy()
   expect(screen.queryByText("Action in progress")).toBeNull()
+})
+
+it("places the Pull requests filters in the header", () => {
+  renderScreen(
+    <TestPageHeader>
+      <PullRequestsPage />
+    </TestPageHeader>,
+    { route: "/forge/pull-requests" },
+  )
+
+  const header = within(screen.getByRole("banner"))
+  expect(header.getByRole("searchbox", { name: "Filter by text" })).toBeTruthy()
+  expect(header.getByRole("combobox", { name: "Filter by repository" })).toBeTruthy()
+  expect(header.getByRole("group", { name: "Whose requests" })).toBeTruthy()
+  expect(header.getByLabelText("Loading refresh")).toBeTruthy()
 })
