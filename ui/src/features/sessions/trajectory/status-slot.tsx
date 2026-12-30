@@ -31,7 +31,8 @@
  * session panel already shows its own heading.
  */
 
-import type { SessionStatus, TrajectorySnapshotDto } from "@/api"
+import { LOCAL_HOST, type SessionStatus, type TrajectorySnapshotDto } from "@/api"
+import { HostLabel } from "@/components/host-label"
 import { cachedShare, formatCost, formatTokens } from "@/lib/format"
 
 import { FactRow, type StateWord, type StatusFact, StatusRow } from "../console/status"
@@ -216,10 +217,11 @@ function detailFacts(session: SessionState): { left: StatusFact[]; right: Status
     const seat = session.step ? `${session.seat} · ${session.step}` : session.seat
     left.push({ key: "seat", text: seat, name: `Seat: ${seat}`, drop: ROW2.seat })
   }
+  const host = session.host || LOCAL_HOST
   left.push({
     key: "host",
-    text: `on ${session.host || "local"}`,
-    name: `Host: ${session.host || "local"}`,
+    text: <HostLabel host={host} className="size-3 align-middle" />,
+    name: `Host: ${host}`,
     drop: ROW2.host,
   })
   const model = optionName(session, "model", session.model)

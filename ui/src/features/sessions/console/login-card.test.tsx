@@ -105,7 +105,7 @@ it("shows the command and the host of a terminal method, copies it, and runs not
   renderConsole()
 
   expect(card().textContent).toContain(COMMAND)
-  expect(card().textContent).toContain("builder")
+  expect(within(card()).getByRole("img", { name: "builder" })).toBeTruthy()
   expect(within(card()).queryByRole("button", { name: "Log in with Terminal" })).toBeNull()
   fireEvent.click(within(card()).getByRole("button", { name: "Copy command" }))
 
@@ -117,7 +117,7 @@ it("names the host of a session opened on a named host, which its daemon calls l
   rememberHosts([LOCAL, BOX])
   renderConsole(waiting("local"), "box")
 
-  expect(within(card()).getByTitle("Host").textContent).toBe("box")
+  expect(within(card()).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("sends a null method on retry", async () => {

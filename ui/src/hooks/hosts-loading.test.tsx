@@ -13,7 +13,7 @@ import { SkillsPage } from "@/features/skills/skills-page"
 import { WorkflowsPage } from "@/features/workflows/workflows-page"
 import { useSettingsStore } from "@/stores/settings"
 import { stubHosts } from "@/test/hosts"
-import { useHostColor } from "./use-host-color"
+import { useHostAppearance } from "./use-host-appearance"
 import { useHostSelection, usePickedHost } from "./use-host-filter"
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -46,8 +46,8 @@ it("shows skeletons for the host picker and local note until hosts answer", () =
 
 it("shows no host colour before the hosts answer", () => {
   stubHosts({ local: { "/v1/hosts": () => undefined } })
-  const { result } = renderHook(() => useHostColor("local"), { wrapper })
-  expect(result.current).toBeNull()
+  const { result } = renderHook(() => useHostAppearance("local"), { wrapper })
+  expect(result.current.hue).toBeNull()
 })
 
 it.each([

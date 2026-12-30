@@ -120,6 +120,7 @@ export function stubDaemon(): Replies {
       const page = replies.older.shift()
       return page ? Response.json(page) : new Response(null, { status: 404 })
     }
+    if (path === "/v1/hosts") return Response.json([])
     if (path === "/console/files") return Response.json({ paths: replies.files })
     if (path === "/questions") return Response.json(replies.questions)
     return new Response(null, { status: 204 })

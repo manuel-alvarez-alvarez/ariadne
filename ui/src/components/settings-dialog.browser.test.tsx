@@ -6,7 +6,8 @@ import { MemoryRouter } from "react-router-dom"
 import { beforeEach, expect, it, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 
-import { createQueryClient } from "@/api"
+import { createQueryClient, qk } from "@/api"
+import { ReleaseUpdates } from "@/components/release-updates"
 import { SettingsDialog } from "@/components/settings-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useSettingsStore } from "@/stores/settings"
@@ -80,6 +81,7 @@ it.each([
   await userEvent.click(connected)
   fireEvent.click(screen.getByText("Check for updates"))
   await screen.findByText(`Install v1.3.0 on ${LONG}`)
+  fireEvent.click(screen.getByRole("tab", { name: "Connection" }))
   fireEvent.click(screen.getByText("Daemon setup help"))
   const size = popup.getBoundingClientRect()
   expect(size.left).toBeGreaterThanOrEqual(0)
@@ -115,4 +117,26 @@ it.each([
       expect(place.right, `${name}: ${control.outerHTML}`).toBeLessThanOrEqual(box.right)
     }
   }
+})
+
+it("uses the install button foreground for the target icon on its dark primary background", async () => {
+  const client = createQueryClient()
+  client.setQueryData(qk.hosts.list(), [
+    { name: "lab", kind: "ssh", status: "ready", endpoint: "http://lab.test:7676", color: "teal" },
+  ])
+  render(
+    <div className="dark">
+      <QueryClientProvider client={client}>
+        <ReleaseUpdates />
+      </QueryClientProvider>
+    </div>,
+  )
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Update target" }))
+  await userEvent.click(await screen.findByRole("option", { name: "lab" }))
+  await userEvent.click(screen.getByRole("button", { name: "Check for updates" }))
+
+  const install = await screen.findByRole("button", { name: "Install v1.3.0 on lab" })
+  const icon = within(install).getByRole("img", { name: "lab" })
+  expect(getComputedStyle(icon).color).toBe(getComputedStyle(install).color)
 })

@@ -124,7 +124,10 @@ export function AddAgentDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[80vh]">
-        <OverlayHeader title="Add agent" description="Ariadne installs the agent on local." />
+        <OverlayHeader
+          title="Add agent"
+          description="Ariadne installs the agent on the settings daemon."
+        />
         <AvailableAgents agents={agents} pending={pending} />
       </DialogContent>
     </Dialog>

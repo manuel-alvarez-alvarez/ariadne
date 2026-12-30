@@ -148,7 +148,7 @@ export function AgentsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Agents"
-        description="The ACP agents Ariadne spawns sessions with, over every selected host. The flags are appended to every launch of that agent, whichever profile is running on it, and a model turned off is taken out of the catalog the orchestrator sizes a plan from. Flags, ranks and switches are written to local, which pushes them to the other hosts."
+        description="The ACP agents Ariadne spawns sessions with, over every selected host. The flags are appended to every launch of that agent, whichever profile is running on it, and a model turned off is taken out of the catalog the orchestrator sizes a plan from. Flags, ranks and switches are written to the settings daemon, which pushes them to the other hosts."
         actions={
           <>
             <Button variant="outline" onClick={() => setAdding(true)}>

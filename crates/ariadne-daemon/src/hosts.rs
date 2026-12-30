@@ -121,6 +121,7 @@ pub struct Hosts(Arc<Inner>);
 struct Inner {
     cfg: Arc<Config>,
     colors: Mutex<std::collections::HashMap<String, ariadne_api::hosts::HostColor>>,
+    local_icon: Mutex<Option<String>>,
     setup: Mutex<std::collections::BTreeMap<String, setup::Record>>,
     extra: Mutex<Vec<Hosts>>,
     store: Store,
@@ -228,6 +229,15 @@ impl Hosts {
                 false,
             ));
         }
+        let icons: std::collections::HashMap<_, _> = stored
+            .iter()
+            .filter_map(|row| {
+                row.icon
+                    .as_ref()
+                    .map(|icon| (row.name.clone(), icon.clone()))
+            })
+            .collect();
+        *result.0.local_icon.lock().unwrap() = icons.get("local").cloned();
         *result.0.colors.lock().unwrap() = stored
             .into_iter()
             .filter_map(|r| {
@@ -243,6 +253,7 @@ impl Hosts {
         for child in result.0.extra.lock().unwrap().iter() {
             for host in child.0.hosts.lock().unwrap().iter_mut() {
                 host.color = result.0.colors.lock().unwrap().get(&host.name).copied();
+                host.icon = icons.get(&host.name).cloned();
             }
         }
         result
@@ -286,6 +297,7 @@ impl Hosts {
             links,
             cfg,
             colors: Mutex::new(Default::default()),
+            local_icon: Mutex::new(None),
             setup: Mutex::new(records),
             extra: Mutex::new(Vec::new()),
             store,
@@ -383,6 +395,7 @@ impl Hosts {
         let (stats, pressure) = self.0.cfg.load.latest();
         let mut local = HostDto {
             color: self.0.colors.lock().unwrap().get("local").copied(),
+            icon: self.0.local_icon.lock().unwrap().clone(),
             name: "local".into(),
             kind: HostKind::Local,
             endpoint: Some(match self.0.cfg.tcp_listen {
@@ -589,6 +602,7 @@ fn initial(name: &str, host: &HostConfig) -> HostDto {
     if host.endpoint.starts_with("ssh://") {
         HostDto {
             color: None,
+            icon: None,
             name: name.into(),
             kind: HostKind::Ssh,
             endpoint: None,
@@ -604,6 +618,7 @@ fn initial(name: &str, host: &HostConfig) -> HostDto {
     } else {
         HostDto {
             color: None,
+            icon: None,
             name: name.into(),
             kind: HostKind::Direct,
             endpoint: Some(host.endpoint.clone()),
@@ -1474,6 +1489,7 @@ impl Hosts {
         endpoint: Option<&str>,
         remote: Option<&str>,
         color: Option<ariadne_api::hosts::HostColor>,
+        icon: Option<&str>,
     ) -> Result<HostDto, String> {
         let encoded = color.map(|c| {
             serde_json::to_value(c)
@@ -1484,7 +1500,7 @@ impl Hosts {
         });
         self.0
             .store
-            .save_host(name, endpoint, remote, encoded.as_deref())
+            .save_host(name, endpoint, remote, encoded.as_deref(), icon)
             .await
             .map_err(|e| e.to_string())?;
         let unchanged = self.connection(name).is_some_and(|c| {
@@ -1501,6 +1517,9 @@ impl Hosts {
             if let Some(color) = color {
                 colors.insert(name.into(), color);
             }
+        }
+        if name == "local" {
+            *self.0.local_icon.lock().unwrap() = icon.map(str::to_owned);
         }
         if let Some(endpoint) = endpoint.filter(|_| !unchanged) {
             let mut cfg = (*self.0.cfg).clone();
@@ -1520,7 +1539,11 @@ impl Hosts {
                 self.0.shared.clone(),
                 false,
             );
-            child.0.hosts.lock().unwrap()[0].color = color;
+            {
+                let mut hosts = child.0.hosts.lock().unwrap();
+                hosts[0].color = color;
+                hosts[0].icon = icon.map(str::to_owned);
+            }
             child.start();
             let mut extra = self.0.extra.lock().unwrap();
             if let Some(index) = slot {
@@ -1531,7 +1554,9 @@ impl Hosts {
         }
         for child in self.0.extra.lock().unwrap().iter() {
             if child.0.cfg.hosts[0].0 == name {
-                child.0.hosts.lock().unwrap()[0].color = color;
+                let mut hosts = child.0.hosts.lock().unwrap();
+                hosts[0].color = color;
+                hosts[0].icon = icon.map(str::to_owned);
             }
         }
         let dto = self.list().into_iter().find(|h| h.name == name).unwrap();

@@ -1204,13 +1204,15 @@ printf '%s\n' "$HOME"
         self.begin(name, "register")?;
         if !update {
             let _mutation = self.mutation().await;
-            let color = self
-                .list()
-                .iter()
-                .find(|h| h.name == worker)
-                .and_then(|h| h.color);
-            self.save_connection(&worker, Some(&request.ssh), Some(&remote), color)
-                .await?;
+            let old = self.list().into_iter().find(|h| h.name == worker);
+            self.save_connection(
+                &worker,
+                Some(&request.ssh),
+                Some(&remote),
+                old.as_ref().and_then(|h| h.color),
+                old.as_ref().and_then(|h| h.icon.as_deref()),
+            )
+            .await?;
         }
         self.checkpoint(name, "register")?;
         if !request.repositories.is_empty() {

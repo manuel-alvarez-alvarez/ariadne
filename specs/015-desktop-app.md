@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
+  - ui/src/components/host-icon.browser.test.tsx
   - ui/src/components/app-shell.browser.test.tsx
   - ui/src/components/release-updates.test.tsx
   - ui/src/components/terminal-settings.test.tsx
@@ -375,12 +376,12 @@ Out: the daemon endpoints themselves (012).
     or default model; `auto` is an effort choice only.
     A form that offers a host list gives the picker a host column to the
     left of the agent column; the form passes the list only while a named host
-    is listed. Each row has the host's colour dot (rule 82), and its name and
+    is listed. Each row has the host's icon (rule 82), and its name and
     load in the format of rule 119. A host
     the app cannot reach is a disabled row with its reason. A host pick fills
     the agent and model columns with the models of that host and yields the
     host with an empty model and effort. The search finds models only within
-    the selected host. The trigger shows the host dot and name before the
+    the selected host. The trigger shows the host icon and name before the
     agent icon. With no host list, the picker has no host column and the
     trigger shows no host. Tests in `ui/src/features/models/pin-picker-hosts.test.tsx`:
     “shows a host column left of the agents, and the host on the trigger,
@@ -876,7 +877,7 @@ Out: the daemon endpoints themselves (012).
     Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
-    model, and says "rank differs from local", "available differs from local"
+    model, and says "rank differs from the settings daemon", "available differs from the settings daemon"
     or both beside a host whose copy is not `local`'s yet. A model `local` does
     not list has no difference to show. A `host_updated` of `local`'s stream
     whose `sync.last_in_sync_at` moved reloads the models of that host, so the
@@ -1513,7 +1514,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     named host; a named host that is down counts as listed.
 52. The Hosts screen, at `#/hosts` and titled "Hosts", lists each host's `name`,
     `kind`, `status`, `endpoint` and `error`, the facts `ariadne host ls`
-    prints, live through `host_updated`. Hosts come from setup or the settings daemon's `config.toml`. It stays with `local` alone.
+    prints, live through `host_updated`. The table stays visible with only `local`.
     Each named host's row menu offers **Reconnect** in each status. It sends
     `POST /v1/hosts/{name}/reconnect` to the settings daemon and is disabled
     while the request runs. A request that fails shows its error in a toast.
@@ -1542,8 +1543,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     does not change it. The settings dialog has no Hosts section.
     Its page header has one "Add machine" action, which opens the dialog of
     rule 52a. Each row has an Edit action. For a named host
-    the dialog has endpoint, remote and colour, with the name read-only; for
-    `local` it has colour alone, with no name field. Its submit sends `PATCH /v1/hosts/{name}` with
+    the dialog has endpoint, remote, colour and icon, with the name read-only.
+    For `local` it has colour and icon, with no name field. Its submit sends `PATCH /v1/hosts/{name}` with
     the changed fields only, and an emptied remote is `null`. The colour field
     offers "Default" and the eight colours of `HOST_COLORS` as swatches, and
     "Default" sends `null`, on add as on edit. Each named host's row has a Remove action, which
@@ -1557,7 +1558,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     (`ui/src/features/hosts/host-edit.test.tsx::adds a host with name, address, colour and an Advanced remote socket, and shows its row through host_updated`,
     `::offers Default and the eight colours as swatches`,
     `::sends only the changed fields of a named host, an emptied remote as null and Default as null`,
-    `::edits the colour of local alone`,
+    `::edits the colour and clears the icon of local`,
     `::sends color null when a new host keeps the Default colour`,
     `::shows a refusal at the field it names, and any other in the dialog`,
     `::disables the submit button while its request runs`,
@@ -1922,7 +1923,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 65. The skills, workflows, learned permissions, AI permission, agents and
     repositories screens write `local`, and the host picker does not change
     where they write. While a named host is listed, each says in one note that
-    it shows and writes the settings of `local`, and that Ariadne pushes them
+    it reads and writes settings through the settings daemon, and that Ariadne pushes them
     to the other hosts. No screen shows the sync state or a sync problem of a
     host: the header picker's drop down is the one place for both (rule 55).
     With only `local` listed, no screen shows the note. A skeleton stands for
@@ -1941,11 +1942,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/features/unreachable-hosts.test.tsx::shows the reason of an
     unreachable host on the AI tab, with no skeleton`).
 67. The repositories table has a Hosts column. For each named host it shows one
-    host pill, in a row that wraps, with one of three marks: checkout, no
+    host icon, in a row that wraps, with one of three marks: checkout, no
     checkout or not known. A host whose `sync.last_in_sync_at` is null never
-    synced. Each of its pills has the neutral mark: full colour, with a muted
-    dash icon. Its tooltip is `Not known yet`, and its accessible name is the
-    host and `Not known yet`. For each other host the mark comes from
+    synced. Each of its icons has the neutral mark: full colour, with a muted
+    dash icon. The tooltip and accessible name both show `<host>: Not known yet`.
+    For each other host the mark comes from
     `sync.missing_repositories` alone. A host with a checkout shows at full
     colour with a check icon. A host without one is dimmed with a muted cross
     icon. A repository with no forge is always in the host's
@@ -2000,11 +2001,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       those hosts, and the worst Ariadne result among them. Its Ariadne work
       cell has one link per host for each session on the request (026, rule
       150), each to the session panel on that host. Under rule
-      74 each link has the dot of its host, and a request with no session
+      74 each link has its host's icon, and a request with no session
       names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
-      them. Under rule 74 it has the dot of each host that lists it. Create goal opens
+      them. Under rule 74 it has the icon of each host that lists it. Create goal opens
       the New dialog on Goal, on the picked host if that host has the repository,
       else on `local`, else on the first host that has it. The dialog has the
       repository of that host selected (rule 148).
@@ -2013,7 +2014,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
     “names the host of each session link by its dot, its hint and its name”
-    proves the host dots;
+    proves the host icons;
     “shows the worst Ariadne result among the hosts: %s” proves the result;
     “links the task session of each host that has one, each on its host” proves
     the session links;
@@ -2093,13 +2094,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     view. 036 rule 16 says which panels of the shipped dashboard name the
     host.
 73. Every other screen reads `local`, and passes `"local"` explicitly.
-74. One rule says where a host label shows, and `HostLabel`
-    (`components/host-label.tsx`) draws every one. The rows of the two Forge
-    tables have no room for a name, so under the same rule they draw `HostDot` alone, with
-    the host in its hint and its accessible name (026, 028). `useRowsShowHost()` and
-    `usePanelShowsHost()` (`hooks/use-host-label.ts`) hold the rule:
+74. `HostLabel` draws a host icon. The rows of the two Forge tables use
+    `HostDot` under the same rule (026, 028). Both put the name in the tooltip
+    and accessible label (rule 82). `useRowsShowHost()` and `usePanelShowsHost()`
+    (`hooks/use-host-label.ts`) decide where the icon shows:
     - A row shows its host when the pick is All and `GET /v1/hosts` lists a
-      named host. A row of `local` then shows `local`.
+      named host. A row of `local` then shows its icon.
     - Under one picked host, `local` included, a row shows no host. The
       attention rows, their toasts and the palette rows are not such rows: they
       come from every reachable host under each pick, so they name their host,
@@ -2114,6 +2114,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     - With only `local` listed, no row and no panel shows a host.
     The goal panel's menu "Open console" passes the host NAME to `open_console`
     for a goal of a named host.
+    (`ui/src/features/goals/goal-board.test.tsx::names the host in each task row of a goal, and none on the goal line`,
+    `ui/src/features/forge/forge-hosts.test.tsx::names the host of each session link by its dot, its hint and its name`).
 75. An error of a named host names the host and gives its reason; the hint
     "Check the URL in settings" shows only for `local`. A list over many hosts
     (the goals board, the sessions screen and the agents screen) shows one
@@ -2199,41 +2201,29 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 
 ### Connection recovery
 
-82. Every host name in the app is drawn with `HostLabel` or the colour dot
-    (`HostDot`), in the colour of the host. `hostColor` (`lib/host-color.ts`)
-    gives it: the `HostDto.color` of the host when set, else grey for `local`,
-    else one of the eight `HOST_COLORS` by a stable hash of the name. The
-    tokens are `--host-<name>` in `index.css`, for the light and the dark theme.
-    - `HostLabel` draws the pill. `HostDot` draws the dot beside a name in the
-      header picker's trigger and in the logs drawer's
-      host select. In a row of the Forge tables the dot stands alone, and its
-      hint and accessible name give the host (rule 74). The picker rows and the Name column of the Hosts screen
-      draw `HostLabel`.
-    - The same holds for every other host name on screen, in a title, a
-      warning, a message or a toast as in a row: the attention list, the goal
-      board's table and warnings, the agents screen's ACP status, Hosts column, tooltip and flags
-      dialog, the models table, a repository's checkouts, the New dialog, the
-      AI card, the logs drawer's and the Permissions screen's unreachable host
-      messages and the review and babysit dialogs' host select. `hostTitle`
-      and `RefreshWarning` take the host as a `HostLabel`. Only a key, an id,
-      the palette's search value and an accessible label are plain text.
-    - A `host_updated` event repaints every one of these at once.
-    - Each pill reads at WCAG AA (4.5:1) on its tint, and each dot at 2:1 on
-      the page, in both themes.
-    - `HOST_COLORS` lists the eight colours with their labels in a fixed order,
-      and `HostColorSwatch` draws one of them.
-    (`ui/src/components/host-color.test.tsx::gives a host its override, else grey for local, else a stable colour of the eight`,
-    `ui/src/components/host-color.test.tsx::lists the eight colours in a fixed order with labels`,
-    `ui/src/lib/host-colors.test.ts::reads each host pill at WCAG AA, and each dot against the page, in the light theme`,
-    `ui/src/lib/host-colors.test.ts::reads each host pill at WCAG AA, and each dot against the page, in the dark theme`,
-    `ui/src/lib/host-colors.test.ts::declares every host token in both themes and in the Tailwind theme`,
-    `ui/src/components/host-color.test.tsx::draws the host select of the review dialogs with each host's dot`,
-    `ui/src/components/host-color.test.tsx::draws the host name of each error, warning and message in its colour, and repaints it live`,
-    `ui/src/features/system/daemon-logs-drawer.test.tsx::keeps the host it opened on when that host goes down, and says why`,
-    `ui/src/features/system/daemon-logs-drawer.test.tsx::draws each host of the drawer's host select with its colour dot`,
-    `ui/src/components/host-color.test.tsx::draws a swatch of a colour of the list`,
-    `ui/src/components/host-color.test.tsx::draws a HostLabel pill and a dot in the host colour, local in grey`,
-    `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
+82. `HostLabel` and `HostDot` draw the selected Lucide icon by itself. They
+    put the host name in the tooltip and accessible label. An absent or unknown
+    icon falls back to `laptop` for `local` and `server` for other hosts.
+    The Hosts table, host pickers, host selects and errors show both the icon
+    and name through the shared components. Tooltips, accessible labels and
+    toasts keep names as text. `hostColor` uses the colour override, grey for
+    `local`, or one of the eight colours by a stable hash of the name.
+    A `host_updated` event updates the icon and colour wherever the host shows.
+    The add and edit forms offer the full Lucide catalog with a search field.
+    Use default icon clears the override. Opening the picker or drawing the
+    first custom icon loads the shared index of names and loaders. Each icon
+    loads on demand. The desktop console's status row also uses the host
+    icon, with the name in the fact's accessible label. The primary install button
+    uses its foreground colour for the host icon.
+    (`ui/src/components/host-color.test.tsx::draws the configured icon and falls back to laptop or server`,
+    `::repaints every place a host name is drawn when host_updated changes its colour`,
+    `::draws the host name of each error, warning and message in its colour, and repaints it live`,
+    `ui/src/components/host-icon.browser.test.tsx::fits an icon-only host label and aligns the icon beside a visible host name`,
+    `::shows a searchable icon picker within the viewport and focuses its search`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps the host icon inside the session details row`,
+    `ui/src/components/settings-dialog.browser.test.tsx::uses the install button foreground for the target icon on its dark primary background`,
+    `ui/src/features/hosts/host-edit.test.tsx::adds a host with name, address, colour and an Advanced remote socket, and shows its row through host_updated`,
+    `::edits the colour and clears the icon of local`).
 
 81. The settings dialog shows its settings in named sections, one at a time.
     - A list at the left names the sections in this order: Connection,
@@ -3515,7 +3505,7 @@ content blocks that are not text.
     - No line of a host is cut. The list of a `HostSelect` is as wide as its
       rows need, up to 22rem and the window, however narrow its trigger is.
       A longer line wraps, and the summary wraps only between two facts. The
-      trigger is one line, with the colour dot and the name.
+      trigger is one line, with the icon and the name.
     - A held host stays selectable in each of them. "Move to host" also keeps
       each `ready` host selectable that only the app cannot reach, such as
       one with a socket path.
@@ -4198,7 +4188,7 @@ content blocks that are not text.
     - Ariadne work has two rows, level with the rows of Approval. The first
       holds the Task link or the Babysit link, and the second the Review link.
       Each link is a pill in the review colour, with its icon, its word and,
-      under rule 74, the dot of its host. A row has one link for each host,
+      under rule 74, its host's icon. A row has one link for each host,
       and wraps where the links do not fit. A row with no session is empty and
       keeps its height, so a Review link stands beside the Ariadne review.
     - The words and the pills align in each cell and down each column. No
@@ -6144,7 +6134,7 @@ Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves r
 
 99e1. The control that folds the session facts of the session panel is in the line of the panel heading. It has no row of its own.
 The pane remembers the fold in the settings store (`sessionFactsOpen`), across sessions and across a restart of the app. The facts are open until the user folds them.
-The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its pill (rule 82), and only where rule 74 says the panel names its host.
+The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its icon (rule 82), and only where rule 74 says the panel names its host.
 The model, the context and the cost show in the status row of the console alone, and the panel shows them nowhere.
 With the facts folded, the panel shows no fact of its own beyond its heading, except the host that rule 74 asks for. No fact shows two times in the panel and its console.
 The subtitle of the console is the title the agent gives, and never the heading of the panel (rule 99e).

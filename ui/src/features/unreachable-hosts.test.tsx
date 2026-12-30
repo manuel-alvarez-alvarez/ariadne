@@ -5,7 +5,7 @@
  * that read hosts: it is named, with its reason, and never left loading.
  */
 
-import { render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ApiError, type HostDto } from "@/api"
@@ -128,11 +128,11 @@ function tableOf(host?: string, error: Error = new Error("no route to host")) {
 
 it("shows the daemon hint only for local, on a table of a named host", () => {
   const network = ApiError.network(new Error("fetch failed"))
-  const view = render(tableOf("box", network))
+  renderScreen(tableOf("box", network))
   expect(screen.getByText(byContent("Could not load things on box"))).toBeTruthy()
   expect(screen.getByText(/fetch failed/)).toBeTruthy()
   expect(screen.queryByText(/Check the URL in settings/)).toBeNull()
-  view.unmount()
+  cleanup()
 
   render(tableOf(undefined, network))
   expect(screen.getByText("Could not load things")).toBeTruthy()

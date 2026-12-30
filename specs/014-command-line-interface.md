@@ -517,10 +517,11 @@ same binary also serves (013).
     the status. With `all`, `HOST` is the first column of a result that has
     the `host` label, and each warning of a host prints on stderr as
     `warning: <host>: <reason>`.
-50. `host ls` prints name, kind, status, endpoint, remote, sync (`in_sync`,
+50. `host ls` prints name, icon, kind, status, endpoint, remote, sync (`in_sync`,
     `pending` or `failed`), missing (repositories the host lacks), skipped
     (learned permissions not pushed), error and sync_error. `--columns` selects
-    them, and `--format json` prints the host objects unchanged. Completion of
+    them, and `--format json` prints the host objects unchanged. The ICON column
+    prints the stored name or `-`. Other host references use names. Completion of
     `--host` reads the registry of the daemon that `--endpoint` on the command
     line names, and offers `local` and `all` when that daemon does not answer or
     lists only `local`. Completion of an ID reads the host that `--host NAME`
@@ -535,19 +536,20 @@ same binary also serves (013).
     configured hosts. `all` with only `local` says that no named host is
     configured. `--host` on it is a usage error. Completion offers the named
     hosts and `all`.
-52. `host add NAME --endpoint ENDPOINT [--remote REMOTE] [--color COLOR]`
-    posts `/v1/hosts` with `{name, endpoint, remote?, color?}` to the local
+52. `host add NAME --endpoint ENDPOINT [--remote REMOTE] [--color COLOR]
+    [--icon NAME | --no-icon]` posts `/v1/hosts` with `{name, endpoint, remote?, color?, icon?}` to the local
     daemon and prints the new host's row, with the columns of `host ls`.
 53. `host edit NAME [--endpoint ENDPOINT] [--remote REMOTE | --no-remote]
-    [--color COLOR | --no-color]` patches `/v1/hosts/{name}` with only the
-    given fields. `--no-remote` and `--no-color` send `null`. It prints the
+    [--color COLOR | --no-color] [--icon NAME | --no-icon]` patches `/v1/hosts/{name}` with only the
+    given fields. `--no-remote`, `--no-color` and `--no-icon` send `null`. It prints the
     row. An edit with no flag is a usage error before any request.
 54. `--color` of `host add` and `host edit` takes only the eight `HostColor`
     values, and completion offers them. It is the colour of the host, not the
     global output setting. `--endpoint` of these two commands is the address
     of the host, not of the daemon; the global `--endpoint` before the
     subcommand still selects the daemon. `--remote` and `--no-remote`, and
-    `--color` and `--no-color`, exclude each other.
+    `--color` and `--no-color`, exclude each other. The same applies to
+    `--icon` and `--no-icon`. The daemon validates icon names (037, rule 56).
 55. `host rm NAME` sends `DELETE /v1/hosts/{name}` and prints the removed
     name. Completion of `host edit` offers each host, and of `host rm` each
     host but `local`.

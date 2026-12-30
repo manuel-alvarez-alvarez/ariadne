@@ -23,7 +23,7 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them
- * and the worst Ariadne result, and each session link has the dot of its host.
+ * and the worst Ariadne result, and each session link has its host's icon.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -510,7 +510,7 @@ function WorkCell({ work, number, showHost }: { work: Work[]; number: number; sh
   )
 }
 
-/** A session at work, a pill that links to its panel: its icon, its word and the dot of its host. */
+/** A session at work, a pill that links to its panel: its icon, its word and its host's icon. */
 function WorkLink({ work, number, showHost }: { work: Work; number: number; showHost: boolean }) {
   const { word, icon: Icon } = WORK[work.kind]
   const name = `Open the ${work.kind} session of #${number}${showHost ? ` on ${work.host}` : ""}`
@@ -528,7 +528,7 @@ function WorkLink({ work, number, showHost }: { work: Work; number: number; show
       >
         <Icon aria-hidden="true" className="size-3 shrink-0" />
         {word}
-        {showHost ? <HostDot host={work.host} className="size-2" /> : null}
+        {showHost ? <HostDot host={work.host} className="size-3" decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

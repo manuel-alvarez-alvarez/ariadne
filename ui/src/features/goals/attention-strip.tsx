@@ -2,7 +2,7 @@
 
 import { BellIcon, ListIcon, RotateCcwIcon } from "lucide-react"
 import { useRef, useState } from "react"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
 import { OverlayHeader } from "@/components/ui/overlay-header"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -259,7 +259,7 @@ function HostErrors({
   return attention.errors.map(({ host, error }) => (
     <p key={host} className={className}>
       {partial ? "Some items could not load" : "Could not load attention"} on{" "}
-      <HostLabel host={host} /> — {describeError(error)}. <Retry onClick={attention.refetch} />
+      <HostName host={host} /> — {describeError(error)}. <Retry onClick={attention.refetch} />
     </p>
   ))
 }

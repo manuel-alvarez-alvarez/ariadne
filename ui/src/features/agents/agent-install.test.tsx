@@ -126,6 +126,9 @@ it("installs from the add agent dialog on local", async () => {
 
   await user().click(await screen.findByRole("button", { name: "Add agent" }))
   const dialog = await screen.findByRole("dialog")
+  expect(
+    within(dialog).getByText("Ariadne installs the agent on the settings daemon."),
+  ).toBeTruthy()
   const nobuild = await within(dialog).findByRole("button", { name: "Install nobuild" })
   expect((nobuild as HTMLButtonElement).disabled).toBe(true)
   expect(within(dialog).getByText("No build for this machine")).toBeDefined()
@@ -390,8 +393,10 @@ it("names both hosts where local's operation joins a selected host", async () =>
   })
   renderScreen(<AgentsPage />)
 
-  expect(await within(await screen.findByTestId("acp-local")).findByText("local")).toBeDefined()
-  expect(within(screen.getByTestId("acp-box")).getByText("box")).toBeDefined()
+  expect(
+    await within(await screen.findByTestId("acp-local")).findByRole("img", { name: "local" }),
+  ).toBeDefined()
+  expect(within(screen.getByTestId("acp-box")).getByRole("img", { name: "box" })).toBeDefined()
 })
 
 it("drops an uninstalled agent that left the index", async () => {

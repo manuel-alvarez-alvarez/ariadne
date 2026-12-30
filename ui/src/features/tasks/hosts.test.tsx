@@ -87,7 +87,11 @@ it("names the host of the task panel under any pick while a named host is listed
 
   await screen.findByRole("heading", { name: TASK.title })
   await waitFor(() =>
-    expect(screen.getAllByTitle("Host").map((label) => label.textContent)).toEqual(["box"]),
+    expect(
+      [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')].map((label) =>
+        label.getAttribute("aria-label"),
+      ),
+    ).toEqual(["box"]),
   )
 })
 
@@ -247,7 +251,7 @@ it("labels a named source task with the client's worker alias", async () => {
     },
   })
   renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
-  expect(await screen.findByText("local")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "local" })).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
 })
 

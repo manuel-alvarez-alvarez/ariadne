@@ -70,6 +70,7 @@ beforeEach(() => {
     requests.push({ method: request.method, path: url.pathname, query: url.searchParams })
     const reply = replies[`${request.method} ${url.pathname}`]?.shift()
     if (reply) return typeof reply === "function" ? reply() : reply
+    if (url.pathname === "/v1/hosts") return Response.json([])
     if (url.pathname.endsWith("/steps")) return Response.json({ steps: [], earlier_steps: 0 })
     if (url.pathname.endsWith("/questions")) return Response.json([])
     return new Response(null, { status: 204 })
@@ -395,9 +396,13 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
     "Session tokens: ↑1.2k 50.0% ↓340",
     "Cost: $0.42",
   ])
+  const host = within(details).getByRole("listitem", { name: "Host: build-1" })
+  const icon = within(host).getByRole("img", { name: "build-1" })
+  expect(icon.textContent).toBe("")
+  expect(icon.getAttribute("title")).toBe("build-1")
   // The separators keep their spaces: they are no-break spaces.
   expect(within(details).getByRole("list", { name: "Session" }).textContent).toBe(
-    "reviewer · review\u00a0·\u00a0on build-1\u00a0·\u00a0Opus 5.5\u00a0·\u00a0Code",
+    "reviewer · review\u00a0·\u00a0\u00a0·\u00a0Opus 5.5\u00a0·\u00a0Code",
   )
   expect(within(details).getByRole("list", { name: "Usage" }).textContent).toBe(
     "▰▰▱▱▱▱▱▱25%50k/200k↑1.2k 50.0% ↓340$0.42",

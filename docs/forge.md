@@ -489,7 +489,7 @@ in two rows. The first holds **Task**, the session of the task that opened it,
 or **Babysit**, the keeper that babysits it by hand. The second holds
 **Review**, Ariadne's review. A row with no session is empty. Click a pill
 to open the session. With more than one host, a row has one link for each
-host, with the host's coloured dot.
+host, with the host's icon.
 The row ends in how long ago the request moved. The **…** button at the end
 of a row offers the panel's controls without opening the panel. A click on
 the number opens the request in the forge. A click anywhere else on the

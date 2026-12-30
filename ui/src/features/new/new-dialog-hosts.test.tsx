@@ -171,23 +171,31 @@ it("shows the load of each host in the list, and keeps a held host selectable", 
 })
 
 it("names a picked host that goes down or away, and creates nothing on another one", async () => {
-  const seen = stubHosts({ local: LOCAL_ANSWERS, box: BOX_ANSWERS })
+  const hosts = [LOCAL, BOX]
+  const seen = stubHosts({ local: LOCAL_ANSWERS, box: BOX_ANSWERS }, hosts)
   const { queryClient } = openNewDialog({ kind: "goal" })
   await pickRepository(/src\/widgets/)
   await choose("Host", "box")
   await pickModel(BOX_MODEL.id)
   describeWork("On box")
 
-  act(() => void queryClient.setQueryData(qk.hosts.list(), [LOCAL, DOWN]))
+  hosts[1] = DOWN
+  act(() => void queryClient.setQueryData(qk.hosts.list(), [...hosts]))
 
-  expect(await screen.findByText(/box cannot be reached: ssh: connection refused\./)).toBeTruthy()
+  const down = await screen.findByText(/cannot be reached: ssh: connection refused\./)
+  expect(within(down).getByTitle("box").querySelector("svg")).toBeTruthy()
+  expect(down.textContent).toContain("box cannot be reached")
   expect(await shown("combobox", "Host")).toContain("box")
   submit("goal")
   expect(posted(seen)).toEqual([])
 
-  act(() => void queryClient.setQueryData(qk.hosts.list(), [LOCAL]))
-  expect(await screen.findByText(/box cannot be reached: it is no longer listed\./)).toBeTruthy()
+  hosts.pop()
+  act(() => void queryClient.setQueryData(qk.hosts.list(), [...hosts]))
+  const missing = await screen.findByText(/cannot be reached: it is no longer listed\./)
+  expect(within(missing).getByTitle("box").querySelector("svg")).toBeTruthy()
   expect(await shown("combobox", "Host")).toContain("box")
+  submit("goal")
+  expect(posted(seen)).toEqual([])
 })
 
 it("clears the model and the effort when the host changes, in each agent row", async () => {

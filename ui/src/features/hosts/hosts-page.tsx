@@ -37,7 +37,7 @@ import { toast } from "sonner"
 
 import { api, type HostView, LOCAL_HOST, unwrap, useHosts } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { HostLoadCell } from "@/components/host-load"
 import { hostStatus } from "@/components/host-picker"
 import { HostSyncState } from "@/components/host-sync-state"
@@ -91,7 +91,7 @@ export function HostsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Hosts"
-        description="The machines this app reads. Add a machine, or edit or remove one here. local is the daemon of this machine."
+        description="The machines this app reads. Add a machine, or edit or remove one here."
         actions={
           <Button
             onClick={() => {
@@ -237,7 +237,7 @@ function HostRow({
   return (
     <TableRow data-table-row>
       <TableCell>
-        <HostLabel host={host.name} />
+        <HostName host={host.name} />
       </TableCell>
       <TableCell>{host.kind}</TableCell>
       <TableCell>
@@ -287,7 +287,7 @@ function HostRow({
                 disabledReason={
                   status === "ready"
                     ? undefined
-                    : `Sync now needs a ready host. ${name} is ${status}.`
+                    : `Sync now needs a ready host. This host is ${status}.`
                 }
                 onClick={() => sync.mutate()}
               />
@@ -332,7 +332,9 @@ function SetupRow({
   const stopped = setup.state === "incomplete" || setup.state === "failed"
   return (
     <TableRow data-table-row>
-      <TableCell>{setup.name}</TableCell>
+      <TableCell>
+        <HostName host={setup.name} />
+      </TableCell>
       <TableCell>ssh</TableCell>
       <TableCell>{stateLabel(setup)}</TableCell>
       <TableCell>-</TableCell>

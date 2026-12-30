@@ -171,7 +171,7 @@ it("shows the panel host label when a named host is listed", async () => {
   renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=pull-42&host=box",
   })
-  expect((await screen.findByTitle("Host")).textContent).toBe("box")
+  expect(await screen.findByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("opens a session from the sessions tab on box", async () => {
@@ -288,9 +288,11 @@ function twoCopies(
 
 /** The host label beside a piece of Ariadne's work in the panel, by rule 74. */
 const hostOfWork = (text: string) =>
-  within(screen.getByText(text).closest('[data-slot="ariadne-work"]') as HTMLElement).getByTitle(
-    "Host",
-  ).textContent
+  screen
+    .getByText(text)
+    .closest('[data-slot="ariadne-work"]')
+    ?.querySelector('[data-slot="host-icon"]')
+    ?.getAttribute("aria-label")
 
 const posted = (seen: SeenRequest[], origin: string, path: string, method: string) =>
   seen.some(
@@ -314,7 +316,9 @@ it("names the host that reviews and the task that keeps a request read on anothe
   expect(hostOfWork("Keeps it for a task")).toBe("local")
   expect(hostOfWork("Reviews it")).toBe("box")
   const keptBy = screen.getByRole("link", { name: /the author of task/ })
-  expect(within(keptBy.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("local")
+  expect(
+    within(keptBy.parentElement as HTMLElement).getByRole("img", { name: "local" }),
+  ).toBeTruthy()
   const kept = keptBy.getAttribute("href")
   expect(kept).toContain("task=task-7")
   expect(kept).not.toContain("host=")
@@ -450,8 +454,8 @@ it("lists the sessions of every host, each row named by its host, and opens one 
   })
   const reviewer = await screen.findByRole("row", { name: /^Open Reviewer session/ })
   const keeper = await screen.findByRole("row", { name: /^Open Keeper session/ })
-  expect(within(reviewer).getByTitle("Host").textContent).toBe("local")
-  expect(within(keeper).getByTitle("Host").textContent).toBe("box")
+  expect(within(reviewer).getByRole("img", { name: "local" })).toBeTruthy()
+  expect(within(keeper).getByRole("img", { name: "box" })).toBeTruthy()
   fireEvent.click(keeper)
   expect(location.url).toContain("session=session-box")
   expect(location.url).toContain("host=box")

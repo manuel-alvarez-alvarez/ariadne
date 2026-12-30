@@ -1,17 +1,42 @@
-/**
- * The colour of a host as a dot, beside its name where a `HostLabel` pill does
- * not fit: a select, a menu row, a trigger.
- */
+import { LaptopIcon, ServerIcon } from "lucide-react"
+import { LOCAL_HOST } from "@/api"
+import { LucideIcon } from "@/components/lucide-icon"
+import { useHostAppearance } from "@/hooks/use-host-appearance"
+import { cn } from "@/lib/format"
+import { HOST_HUE_CLASSES } from "@/lib/host-colors"
 
-import { HostColorSwatch } from "@/components/host-color-swatch"
-import { Skeleton } from "@/components/ui/skeleton"
-import { useHostColor } from "@/hooks/use-host-color"
-
-export function HostDot({ host, className }: { host: string; className?: string }) {
-  const color = useHostColor(host)
-  return color === null ? (
-    <Skeleton className="size-2.5 rounded-full" />
-  ) : (
-    <HostColorSwatch color={color} className={className} />
+/** The host icon, with an accessible name when it stands alone. */
+export function HostDot({
+  host,
+  className,
+  title = host,
+  decorative = false,
+}: {
+  host: string
+  className?: string
+  title?: string
+  decorative?: boolean
+}) {
+  const { hue, icon } = useHostAppearance(host)
+  return (
+    <span
+      role="img"
+      aria-label={decorative ? undefined : host}
+      aria-hidden={decorative || undefined}
+      title={title}
+      data-slot="host-icon"
+      data-host-color={hue}
+      className={cn(
+        "inline-flex size-4 shrink-0 align-[-0.2em]",
+        hue === null ? "animate-pulse text-muted-foreground" : HOST_HUE_CLASSES[hue].icon,
+        className,
+      )}
+    >
+      <LucideIcon
+        className="size-full"
+        name={icon}
+        fallback={host === LOCAL_HOST ? LaptopIcon : ServerIcon}
+      />
+    </span>
   )
 }

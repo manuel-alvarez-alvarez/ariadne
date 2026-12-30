@@ -185,6 +185,7 @@ pub(super) struct CreateHost {
     endpoint: String,
     remote: Option<String>,
     color: Option<ariadne_api::hosts::HostColor>,
+    icon: Option<String>,
 }
 
 #[derive(Default, serde::Deserialize, utoipa::ToSchema)]
@@ -197,6 +198,8 @@ pub(super) struct PatchHost {
     remote: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     color: Option<Option<ariadne_api::hosts::HostColor>>,
+    #[serde(default, deserialize_with = "present")]
+    icon: Option<Option<String>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
@@ -217,6 +220,23 @@ fn validate(name: &str, endpoint: &str, remote: Option<String>) -> ApiResult<()>
     crate::config::validate_hosts(&file).map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
+fn validate_icon(icon: Option<&str>) -> ApiResult<()> {
+    if icon.is_some_and(|icon| {
+        icon.len() > 64
+            || !icon.split('-').all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+    }) {
+        return Err(ApiError::bad_request(
+            "icon must be lowercase kebab-case (1 to 64 characters)",
+        ));
+    }
+    Ok(())
+}
+
 fn unknown() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "unknown_host", "unknown host")
 }
@@ -228,6 +248,7 @@ pub(super) async fn create(
 ) -> ApiResult<(StatusCode, Json<HostDto>)> {
     let _mutation = s.hosts.mutation().await;
     validate(&body.name, &body.endpoint, body.remote.clone())?;
+    validate_icon(body.icon.as_deref())?;
     if s.hosts.list().iter().any(|h| h.name == body.name) {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -242,6 +263,7 @@ pub(super) async fn create(
             Some(&body.endpoint),
             body.remote.as_deref(),
             body.color,
+            body.icon.as_deref(),
         )
         .await
         .map_err(ApiError::bad_request)?;
@@ -262,7 +284,7 @@ pub(super) async fn patch(
         .find(|h| h.name == name)
         .ok_or_else(unknown)?;
     if name == "local" && (body.endpoint.is_some() || body.remote.is_some()) {
-        return Err(ApiError::bad_request("local accepts only color"));
+        return Err(ApiError::bad_request("local accepts only color and icon"));
     }
     if body.endpoint == Some(None) {
         return Err(ApiError::bad_request("endpoint cannot be null"));
@@ -278,12 +300,15 @@ pub(super) async fn patch(
     if let Some(endpoint) = &endpoint {
         validate(&name, endpoint, remote.clone())?;
     }
+    let icon = body.icon.unwrap_or(old.icon);
+    validate_icon(icon.as_deref())?;
     s.hosts
         .save_connection(
             &name,
             endpoint.as_deref(),
             remote.as_deref(),
             body.color.unwrap_or(old.color),
+            icon.as_deref(),
         )
         .await
         .map(Json)

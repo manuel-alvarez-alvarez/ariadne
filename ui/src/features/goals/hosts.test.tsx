@@ -95,7 +95,7 @@ it("merges the goals of every host under All, each task row naming its host and 
   await screen.findByText(MY_TASK.title)
   await screen.findByText(THEIR_TASK.title)
   expect(rowHosts()).toEqual(["box", "local"])
-  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(document.querySelectorAll('[data-goal-line] [data-slot="host-icon"]')).toHaveLength(0)
 })
 
 it("reads each goal from its own daemon, and shows under a pick the tasks that run on it", async () => {
@@ -181,8 +181,11 @@ it("shows work of an unknown host only under All, with the label unknown host", 
   stubDaemons(answers)
   renderScreen(<GoalsListPage />, { route: "/goals" })
   const label = async (title: string) =>
-    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
-      ?.textContent
+    (await screen.findByText(title))
+      .closest("[data-task-row]")
+      ?.querySelector("[data-column=host]")
+      ?.querySelector("[aria-label]")
+      ?.getAttribute("aria-label")
   expect(await label(STRANGER.title)).toBe("unknown host")
   expect(await label(UNSTAMPED.title)).toBe("unknown host")
   expect(await label(MY_TASK.title)).toBe("local")
@@ -240,7 +243,7 @@ it("shows only the picked host's goals and tasks, and names no host on them", as
   await screen.findByText(THEIR_TASK.title)
   expect(screen.queryByText(MINE.title)).toBeNull()
   expect(screen.queryByText(MY_TASK.title)).toBeNull()
-  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(document.querySelectorAll('[data-slot="host-icon"][aria-label]')).toHaveLength(0)
   expect(rowHosts()).toEqual([])
 })
 
@@ -275,7 +278,7 @@ it("names no host on the goals or tasks with only local listed", async () => {
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   await screen.findByText(MY_TASK.title)
-  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(document.querySelectorAll('[data-slot="host-icon"][aria-label]')).toHaveLength(0)
   expect(rowHosts()).toEqual([])
 })
 
@@ -300,7 +303,7 @@ it("names local on a local attention row under All", async () => {
 
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
   const row = (await screen.findByText(STUCK.summary)).closest("li") as HTMLElement
-  expect(within(row).getByTitle("Host").textContent).toBe("local")
+  expect(within(row).getByRole("img", { name: "local" })).toBeTruthy()
 })
 
 it("lists the attention rows of every host under one picked host, each naming its host", async () => {
@@ -313,7 +316,7 @@ it("lists the attention rows of every host under one picked host, each naming it
 
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
   const row = (await screen.findByText(STUCK.summary)).closest("li") as HTMLElement
-  expect(within(row).getByTitle("Host").textContent).toBe("local")
+  expect(within(row).getByRole("img", { name: "local" })).toBeTruthy()
 })
 
 it("names the goal panel's host, local included, while a named host is listed", async () => {
@@ -323,7 +326,11 @@ it("names the goal panel's host, local included, while a named host is listed", 
 
   await screen.findByRole("heading", { name: MINE.title })
   await waitFor(() =>
-    expect(screen.getAllByTitle("Host").map((label) => label.textContent)).toEqual(["local"]),
+    expect(
+      [...document.querySelectorAll('[data-slot="host-icon"][aria-label]')].map((label) =>
+        label.getAttribute("aria-label"),
+      ),
+    ).toEqual(["local"]),
   )
 })
 
@@ -333,7 +340,7 @@ it("names no host in the goal panel with only local listed", async () => {
   renderScreen(<DetailPanels />, { route: `/goals?goal=${MINE.id}` })
 
   await screen.findByRole("heading", { name: MINE.title })
-  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(document.querySelectorAll('[data-slot="host-icon"][aria-label]')).toHaveLength(0)
 })
 
 it("opens the console of a goal of a named host with its host", async () => {
@@ -438,7 +445,7 @@ it("shows a question a remote host's stream delivers, and answers it on that hos
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
   const card = await screen.findByRole("region", { name: "Agent question" })
   const row = card.closest("li") as HTMLElement
-  expect(within(row).getByTitle("Host").textContent).toBe("box")
+  expect(within(row).getByRole("img", { name: "box" })).toBeTruthy()
   fireEvent.click(within(card).getByRole("button", { name: /Postgres/ }))
 
   await waitFor(() =>
@@ -454,7 +461,7 @@ it("shows a question a remote host's stream delivers, and answers it on that hos
 /** The host each task row names, sorted; a row that names none is left out. */
 function rowHosts(): string[] {
   return [...document.querySelectorAll("[data-task-row] [data-column=host]")]
-    .map((cell) => cell.textContent ?? "")
+    .map((cell) => cell.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "")
     .filter(Boolean)
     .sort()
 }
@@ -471,7 +478,7 @@ it("says which listed host is not shown and why", async () => {
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   const line = (await screen.findByText(/^Not shown:/)) as HTMLElement
-  expect(within(line).getByTitle("Host").textContent).toBe("box")
+  expect(within(line).getByTitle("box").querySelector("svg")).toBeTruthy()
   expect(line.textContent).toBe("Not shown:box(connection refused)")
 })
 
@@ -484,7 +491,7 @@ it("names the host that still loads while another has answered", async () => {
 
   await screen.findByRole("link", { name: MINE.title })
   const loading = screen.getByText(/^Still loading:/) as HTMLElement
-  expect(within(loading).getByTitle("Host").textContent).toBe("box")
+  expect(within(loading).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("says the tasks of a host are not loaded in its goals, and names the host, local too", async () => {

@@ -414,7 +414,7 @@ it("disables Sync now with its reason while the host is not ready", async () => 
   const { queryClient } = renderScreen(<HostsPage />)
   const sync = (await openRowMenu("far")).getByRole("menuitem", { name: "Sync now" })
   expect(sync.getAttribute("aria-disabled")).toBe("true")
-  const reason = "Sync now needs a ready host. far is down."
+  const reason = "Sync now needs a ready host. This host is down."
   expect(document.getElementById(sync.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     reason,
   )

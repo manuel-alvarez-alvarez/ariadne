@@ -149,7 +149,7 @@ export function FormDialogContent({
    * Why the form cannot submit yet, shown above the buttons. A reason also
    * disables the submit button.
    */
-  disabledReason?: string | null
+  disabledReason?: ReactNode
   /** A step of a longer form goes back to the step before it. */
   onBack?: () => void
   /** The button that closes the form unsaved; null where the submit closes it. */

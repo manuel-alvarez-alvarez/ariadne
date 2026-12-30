@@ -240,7 +240,7 @@ it.each([
   const header = await mountNarrow(SCREENS[on] as (typeof SCREENS)[number])
   for (const name of names) {
     const [text] = name.split(",") as [string]
-    await expectTooltip(within(header).getByRole("button", { name }), text)
+    await expectTooltip(within(header).getByRole("button", { name }), name === "Host" ? HOST : text)
   }
 })
 

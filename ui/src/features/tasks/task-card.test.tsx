@@ -71,7 +71,7 @@ it("shows the colored remote host and its unreachable state", () => {
       seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, { ...BOX, color: "blue" }]),
     },
   )
-  const label = screen.getByText("box")
+  const label = screen.getByRole("img", { name: "box" })
   expect(label.getAttribute("data-host-color")).toBe("blue")
   expect(label.getAttribute("title")).toBe("Host box cannot be reached; progress may be stale")
   expect(label.className).toContain("truncate")
@@ -81,7 +81,7 @@ it("shows the colored remote host and its unreachable state", () => {
 
 it("does not show a label for the local host", () => {
   card({ host: "local" })
-  expect(screen.queryByText("local")).toBeNull()
+  expect(screen.queryByRole("img", { name: "local" })).toBeNull()
 })
 
 it("updates the goal task host label from task_updated without a reload", async () => {
@@ -93,7 +93,7 @@ it("updates the goal task host label from task_updated without a reload", async 
       client.setQueryData(qk.hosts.list(), [LOCAL, { ...BOX, color: "blue" }])
     },
   })
-  expect(screen.getByText("box").getAttribute("data-host-color")).toBe("blue")
+  expect(screen.getByRole("img", { name: "box" }).getAttribute("data-host-color")).toBe("blue")
 
   const moved = { ...task, host: "elsewhere", host_unreachable: true }
   daemonFetch.mockImplementation((input: Request | string | URL) => {
@@ -108,8 +108,8 @@ it("updates the goal task host label from task_updated without a reload", async 
     data: { task: moved, transition: null },
   })
   await waitFor(() => {
-    expect(screen.queryByText("box")).toBeNull()
-    expect(screen.getByText("elsewhere").getAttribute("title")).toBe(
+    expect(screen.queryByRole("img", { name: "box" })).toBeNull()
+    expect(screen.getByRole("img", { name: "elsewhere" }).getAttribute("title")).toBe(
       "Host elsewhere cannot be reached; progress may be stale",
     )
   })
@@ -410,7 +410,7 @@ it("labels a projected task by worker identity and keeps the source route", asyn
     [LOCAL, BOX, gpu],
   )
   renderScreen(<TaskCard host="box" task={taskRow(worker)} steps={STEPS} />)
-  expect(await screen.findByText("local")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "local" })).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
   expect(screen.getByRole("link").getAttribute("href")).toContain("host=box")
 })
