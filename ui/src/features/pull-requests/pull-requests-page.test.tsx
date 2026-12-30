@@ -381,12 +381,15 @@ it("draws each session as a pill, apart from the colours of the values", async (
   ])
   const links = [...row.querySelectorAll("[data-work]")]
   expect(links).toHaveLength(3)
-  for (const link of links)
-    expect([...link.classList]).toEqual(
-      expect.arrayContaining(["rounded-full", "bg-status-review-soft"]),
-    )
+  // `local` has no colour of its own, so its sessions are grey.
+  await waitFor(() => {
+    for (const link of links)
+      expect([...link.classList]).toEqual(
+        expect.arrayContaining(["rounded-full", "bg-host-grey-soft"]),
+      )
+  })
   for (const value of row.querySelectorAll("[role=group]"))
-    expect([...value.classList]).not.toContain("bg-status-review-soft")
+    expect([...value.classList]).not.toContain("bg-host-grey-soft")
 })
 
 it("opens the request's panel from a click on the space of a work cell, and its session from the link", async () => {
