@@ -305,7 +305,7 @@ async fn host_ls_shows_remote_and_sync_state_of_each_host() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let registry = json!([
         {"name":"local","kind":"local","status":"ready","endpoint":endpoint,"error":null,"remote":null,"sync":{"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0}},
-        {"name":"far","kind":"ssh","status":"ready","endpoint":null,"error":null,"remote":"user@far:7000","sync":{"state":"failed","error":"push refused: disk full","missing_repositories":[{"id":"a","forge":"o/a"},{"id":"b","forge":null}],"skipped_permissions":3}}
+        {"name":"far","icon":"cloud","kind":"ssh","status":"ready","endpoint":null,"error":null,"remote":"user@far:7000","sync":{"state":"failed","error":"push refused: disk full","missing_repositories":[{"id":"a","forge":"o/a"},{"id":"b","forge":null}],"skipped_permissions":3}}
     ]);
     let app = Router::new().route("/v1/hosts", get(move || async move { Json(registry) }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -328,6 +328,8 @@ async fn host_ls_shows_remote_and_sync_state_of_each_host() {
         "MISSING",
         "SKIPPED",
         "REMOTE",
+        "ICON",
+        "cloud",
         "failed",
         "in_sync",
         "user@far:7000",
@@ -338,14 +340,24 @@ async fn host_ls_shows_remote_and_sync_state_of_each_host() {
     let far = table.lines().find(|l| l.starts_with("far")).unwrap();
     assert!(far.split_whitespace().any(|w| w == "2"), "{far}");
     assert!(far.split_whitespace().any(|w| w == "3"), "{far}");
-    let picked = run(vec!["host", "ls", "--columns", "name,sync,missing,skipped"]).await;
+    let picked = run(vec![
+        "host",
+        "ls",
+        "--columns",
+        "name,icon,sync,missing,skipped",
+    ])
+    .await;
     let lines: Vec<_> = picked
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())
         .collect();
-    assert_eq!(lines[0], ["NAME", "SYNC", "MISSING", "SKIPPED"], "{picked}");
-    assert_eq!(lines[1], ["local", "in_sync", "0", "0"], "{picked}");
-    assert_eq!(lines[2], ["far", "failed", "2", "3"], "{picked}");
+    assert_eq!(
+        lines[0],
+        ["NAME", "ICON", "SYNC", "MISSING", "SKIPPED"],
+        "{picked}"
+    );
+    assert_eq!(lines[1], ["local", "-", "in_sync", "0", "0"], "{picked}");
+    assert_eq!(lines[2], ["far", "cloud", "failed", "2", "3"], "{picked}");
     let json = run(vec!["host", "ls", "--format", "json"]).await;
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed[1]["sync"]["skipped_permissions"], 3);
@@ -2304,6 +2316,8 @@ async fn host_add_posts_the_host_and_prints_its_row() {
         "http://10.0.0.2:7676",
         "--color",
         "teal",
+        "--icon",
+        "cloud",
     ])
     .await;
     assert_eq!(code, 0, "{text}");
@@ -2315,6 +2329,7 @@ async fn host_add_posts_the_host_and_prints_its_row() {
     assert_eq!(seen[0].2["name"], "build");
     assert_eq!(seen[0].2["endpoint"], "http://10.0.0.2:7676");
     assert_eq!(seen[0].2["color"], "teal");
+    assert_eq!(seen[0].2["icon"], "cloud");
 }
 
 /// Spec 014, rule 53.
@@ -2323,8 +2338,15 @@ async fn host_edit_patches_only_the_given_fields_and_null_clears() {
     let (endpoint, seen) = writes_registry().await;
     for args in [
         vec!["--endpoint", "http://10.0.0.3:7676"],
-        vec!["--remote", "127.0.0.1:7676", "--color", "pink"],
-        vec!["--no-remote", "--no-color"],
+        vec![
+            "--remote",
+            "127.0.0.1:7676",
+            "--color",
+            "pink",
+            "--icon",
+            "cloud",
+        ],
+        vec!["--no-remote", "--no-color", "--no-icon"],
     ] {
         let mut full = vec!["--endpoint", endpoint.as_str(), "host", "edit", "build"];
         full.extend(args.iter());
@@ -2340,9 +2362,12 @@ async fn host_edit_patches_only_the_given_fields_and_null_clears() {
     assert_eq!(seen[0].2, json!({"endpoint": "http://10.0.0.3:7676"}));
     assert_eq!(
         seen[1].2,
-        json!({"remote": "127.0.0.1:7676", "color": "pink"})
+        json!({"remote": "127.0.0.1:7676", "color": "pink", "icon": "cloud"})
     );
-    assert_eq!(seen[2].2, json!({"remote": null, "color": null}));
+    assert_eq!(
+        seen[2].2,
+        json!({"remote": null, "color": null, "icon": null})
+    );
 }
 
 /// Spec 014, rule 53.
@@ -2364,6 +2389,17 @@ async fn host_flags_refuse_a_colour_outside_the_eight_and_a_clashing_pair() {
         vec!["host", "edit", "x", "--color", "mauve"],
         vec!["host", "edit", "x", "--color", "red", "--no-color"],
         vec!["host", "edit", "x", "--remote", "r", "--no-remote"],
+        vec!["host", "edit", "x", "--icon", "cloud", "--no-icon"],
+        vec![
+            "host",
+            "add",
+            "x",
+            "--endpoint",
+            "e",
+            "--icon",
+            "cloud",
+            "--no-icon",
+        ],
     ] {
         let mut full = vec!["--endpoint", endpoint.as_str()];
         full.extend(args.iter());

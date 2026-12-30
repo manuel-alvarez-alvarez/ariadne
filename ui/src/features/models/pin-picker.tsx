@@ -314,7 +314,7 @@ export function PinPicker({
     onPick: () => pickHost(choice.host),
     content: (
       <>
-        <HostDot host={choice.host} className="mt-1" />
+        <HostDot host={choice.host} className="mt-0.5" decorative />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-1.5">
             <span data-slot="option-label" className="truncate">
@@ -527,7 +527,7 @@ function TriggerLabel({
   const where =
     host === null ? null : (
       <>
-        <HostDot host={host} />
+        <HostDot host={host} decorative />
         <span className="shrink-0">{host}</span>
       </>
     )

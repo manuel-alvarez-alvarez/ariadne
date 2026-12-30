@@ -86,7 +86,7 @@ export function AgentFlagsDialog({
     const extraFlags = cleanFlags(values.flags)
     try {
       await updateConfig.mutateAsync({ agentId: config.agent_id, extraFlags })
-      toast.success(<>Flags saved{at}</>, {
+      toast.success(showHost ? `Flags saved on ${LOCAL_HOST}` : "Flags saved", {
         description:
           extraFlags.length > 0
             ? `${config.agent_id} is launched with ${extraFlags.join(" ")}.`

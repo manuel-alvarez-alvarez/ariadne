@@ -62,7 +62,7 @@ it("lists the tasks of every selected host, and opens a row on its own host", as
   await user.type(screen.getByRole("combobox"), "zebra")
 
   const remote = await screen.findByRole("option", { name: /^Zebra on box/ })
-  expect(remote.textContent).toContain("box")
+  expect(within(remote).getByRole("img", { name: "box" })).toBeTruthy()
   expect(screen.getByRole("option", { name: /^Zebra on local/ })).toBeTruthy()
   await user.click(remote)
 
@@ -76,9 +76,9 @@ it("names local on a local row under All", async () => {
   await user.type(screen.getByRole("combobox"), "zebra")
 
   const mine = await screen.findByRole("option", { name: /^Zebra on local/ })
-  expect(within(mine).getByTitle("Host").textContent).toBe("local")
+  expect(within(mine).getByRole("img", { name: "local" })).toBeTruthy()
   const remote = screen.getByRole("option", { name: /^Zebra on box/ })
-  expect(within(remote).getByTitle("Host").textContent).toBe("box")
+  expect(within(remote).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("names the host of every row under one picked host", async () => {
@@ -89,7 +89,7 @@ it("names the host of every row under one picked host", async () => {
   await user.type(screen.getByRole("combobox"), "zebra")
 
   const remote = await screen.findByRole("option", { name: /^Zebra on box/ })
-  expect(within(remote).getByTitle("Host").textContent).toBe("box")
+  expect(within(remote).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("offers a new task in the open goal on its own host under another pick", async () => {
@@ -118,7 +118,7 @@ it("searches the hosts outside the pick too", async () => {
 
   await screen.findByRole("option", { name: /^Zebra on box/ })
   const mine = await screen.findByRole("option", { name: /^Zebra on local/ })
-  expect(within(mine).getByTitle("Host").textContent).toBe("local")
+  expect(within(mine).getByRole("img", { name: "local" })).toBeTruthy()
 })
 
 it("opens the agents of a named host from Needs attention with the pick set to All hosts", async () => {

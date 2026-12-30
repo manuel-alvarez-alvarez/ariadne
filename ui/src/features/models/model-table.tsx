@@ -34,7 +34,7 @@ import { type ReactNode, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
-import { HostLabel } from "@/components/host-label"
+import { HostLabel, HostName } from "@/components/host-label"
 import { PageHeaderFilters } from "@/components/page-header-filters"
 import { RowMenu, RowMenuItem, RowMenuSubmenu } from "@/components/row-menu"
 import { Badge } from "@/components/ui/badge"
@@ -358,7 +358,7 @@ export function ModelTable({
                 <span className="space-y-1">
                   {errors.map(({ host, error }) => (
                     <span key={host} className="block text-destructive">
-                      Could not load the models on <HostLabel host={host} />: {describeError(error)}
+                      Could not load the models on <HostName host={host} />: {describeError(error)}
                     </span>
                   ))}
                 </span>
@@ -465,7 +465,7 @@ function FilterBar({
                     value={filters.host}
                     items={[
                       { value: "all", label: "All" },
-                      ...hosts.map((host) => ({ value: host, label: <HostLabel host={host} /> })),
+                      ...hosts.map((host) => ({ value: host, label: <HostName host={host} /> })),
                     ]}
                     onChange={(host) => onChange({ ...filters, host })}
                   />

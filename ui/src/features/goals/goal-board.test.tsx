@@ -196,12 +196,15 @@ it("names the host in each task row of a goal, and none on the goal line", async
   renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
 
   const host = async (title: string) =>
-    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
-      ?.textContent
+    (await screen.findByText(title))
+      .closest("[data-task-row]")
+      ?.querySelector("[data-column=host]")
+      ?.querySelector("[aria-label]")
+      ?.getAttribute("aria-label")
   expect(await host("Here")).toBe("local")
   expect(await host("There")).toBe("box")
   const line = document.querySelector("[data-goal-line]") as HTMLElement
-  expect(within(line).queryByTitle("Host")).toBeNull()
+  expect(within(line).queryByRole("img", { name: "local" })).toBeNull()
   expect(within(line).queryByText("local")).toBeNull()
 })
 
@@ -589,7 +592,7 @@ it("shows the execution host of a projected task in its row", async () => {
   })
   renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
   expect(await screen.findByText("Remote work")).toBeTruthy()
-  expect(await screen.findByText("box")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "box" })).toBeTruthy()
 })
 
 it("draws each goal-less task as a group of one row, in no goal's group", async () => {
@@ -617,7 +620,7 @@ it("names a goal-less task's host in its row, as a goal's task row does", async 
 
   const row = (await screen.findByText("Loose here")).closest("[data-task-row]") as HTMLElement
   const cell = row.querySelector("[data-column=host]") as HTMLElement
-  expect(cell.textContent).toBe("local")
+  expect(within(cell).getByRole("img", { name: "local" })).toBeTruthy()
 })
 
 it("names the host that holds the daemon id of a goal-less task, not the host that lists it", async () => {
@@ -638,7 +641,12 @@ it("names the host that holds the daemon id of a goal-less task, not the host th
   renderScreen(<GoalBoard hosts={["local", "box"]} goals={[]} showHost />)
 
   const row = (await screen.findByText("Loose there")).closest("[data-task-row]") as HTMLElement
-  expect(row.querySelector("[data-column=host]")?.textContent).toBe("box")
+  expect(
+    row
+      .querySelector("[data-column=host]")
+      ?.querySelector("[aria-label]")
+      ?.getAttribute("aria-label"),
+  ).toBe("box")
 })
 
 it("names no host on a goal-less task's row while the goals name none", async () => {
@@ -938,7 +946,14 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
   renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
 
   const row = (await screen.findByText("Remote")).closest("[data-task-row]") as HTMLElement
-  await waitFor(() => expect(row.querySelector("[data-column=host]")?.textContent).toBe("box"))
+  await waitFor(() =>
+    expect(
+      row
+        .querySelector("[data-column=host]")
+        ?.querySelector("[aria-label]")
+        ?.getAttribute("aria-label"),
+    ).toBe("box"),
+  )
 })
 
 it("labels unresolved work as an unknown host on a row even with only local configured", async () => {
@@ -950,10 +965,13 @@ it("labels unresolved work as an unknown host on a row even with only local conf
   board([goal])
 
   const label = async (title: string) =>
-    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
-      ?.textContent
+    (await screen.findByText(title))
+      .closest("[data-task-row]")
+      ?.querySelector("[data-column=host]")
+      ?.querySelector("[aria-label]")
+      ?.getAttribute("aria-label")
   expect(await label("Stray")).toBe("unknown host")
-  expect(await label("Mine")).toBe("")
+  expect(await label("Mine")).toBeUndefined()
 })
 
 it("labels a far task of an unconfigured worker as an unknown host on its row", async () => {
@@ -977,7 +995,12 @@ it("labels a far task of an unconfigured worker as an unknown host on its row", 
   board([goal])
 
   const row = (await screen.findByText("Remote")).closest("[data-task-row]") as HTMLElement
-  expect(row.querySelector("[data-column=host]")?.textContent).toBe("unknown host")
+  expect(
+    row
+      .querySelector("[data-column=host]")
+      ?.querySelector("[aria-label]")
+      ?.getAttribute("aria-label"),
+  ).toBe("unknown host")
 })
 
 it("names a waiting task's icon by its state word and keeps the dependencies in the tooltip", async () => {

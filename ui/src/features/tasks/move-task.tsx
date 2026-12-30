@@ -4,7 +4,7 @@ import { toast } from "sonner"
 import { type Host, LOCAL_HOST, type TaskRowDto, useDaemonHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { RefreshWarning } from "@/components/error-state"
-import { HostLabel } from "@/components/host-label"
+import { HostLabel, HostName } from "@/components/host-label"
 import { HostOption } from "@/components/host-option"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import {
@@ -110,7 +110,7 @@ export function MoveTaskDialog({
                 "the hosts"
               ) : (
                 <>
-                  the hosts of <HostLabel host={host} />
+                  the hosts of <HostName host={host} />
                 </>
               )
             }

@@ -8,7 +8,7 @@ import { afterEach, expect, it } from "vitest"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
 import { HostColorSwatch } from "@/components/host-color-swatch"
 import { HostDot } from "@/components/host-dot"
-import { HostLabel } from "@/components/host-label"
+import { HostLabel, HostName } from "@/components/host-label"
 import { HostPicker } from "@/components/host-picker"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { HostsPage } from "@/features/hosts/hosts-page"
@@ -67,22 +67,30 @@ it("draws a swatch of a colour of the list", () => {
   expect(swatch?.className).toContain("bg-host-violet")
 })
 
-it("draws a HostLabel pill and a dot in the host colour, local in grey", async () => {
-  stubHosts({}, [LOCAL, { ...BOX, color: "green" }])
+it("draws the configured icon and falls back to laptop or server", async () => {
+  stubHosts({}, [
+    LOCAL,
+    { ...BOX, color: "green", icon: "cloud" },
+    { ...BOX, name: "far", icon: "unknown-icon" },
+  ])
   renderScreen(
     <>
       <HostLabel host="box" />
       <HostLabel host="local" />
-      <span data-testid="dot">
-        <HostDot host="box" />
-      </span>
+      <HostDot host="far" />
     </>,
   )
-  await waitFor(() => expect(hueOf(screen.getByText("box"))).toBe("green"))
-  expect(screen.getByText("box").className).toContain("bg-host-green-soft")
-  expect(screen.getByText("box").className).toContain("text-host-green-fg")
-  expect(hueOf(screen.getByText("local"))).toBe("grey")
-  expect(screen.getByTestId("dot").firstElementChild?.getAttribute("data-host-color")).toBe("green")
+  const box = screen.getByRole("img", { name: "box" })
+  const local = screen.getByRole("img", { name: "local" })
+  const far = screen.getByRole("img", { name: "far" })
+  await waitFor(() => expect(box.querySelector(".lucide-cloud")).toBeTruthy())
+  expect(hueOf(box)).toBe("green")
+  expect(box.className).toContain("text-host-green")
+  expect(box.textContent).toBe("")
+  expect(box.getAttribute("title")).toBe("box")
+  expect(hueOf(local)).toBe("grey")
+  expect(local.querySelector(".lucide-laptop")).toBeTruthy()
+  expect(far.querySelector(".lucide-server")).toBeTruthy()
 })
 
 it("repaints every place a host name is drawn when host_updated changes its colour", async () => {
@@ -101,23 +109,25 @@ it("repaints every place a host name is drawn when host_updated changes its colo
   const row = async () =>
     within(await screen.findByRole("table"))
       .getByText("box")
-      .closest("[data-host-color]")
+      .parentElement?.querySelector("[data-host-color]")
   await waitFor(async () => expect((await row())?.getAttribute("data-host-color")).toBe("red"))
 
   await user.click(screen.getByRole("button", { name: "Host" }))
   const menu = await screen.findByRole("menu")
-  expect(hueOf(within(menu).getByText("box"))).toBe("red")
+  expect(hueOf(within(menu).getByTitle("box"))).toBe("red")
   await user.keyboard("{Escape}")
   expect(screen.getByRole("button", { name: "Host" }).querySelector("[data-host-color]")).toBeNull()
 
   act(() => {
     dispatchDomainEvent(queryClient, "local", {
       event: "host_updated",
-      data: { ...BOX, color: "blue" },
+      data: { ...BOX, color: "blue", icon: "cloud" },
     })
   })
   await waitFor(() => expect(document.querySelectorAll('[data-host-color="red"]').length).toBe(0))
-  expect(document.querySelectorAll('[data-host-color="blue"]').length).toBeGreaterThanOrEqual(2)
+  await waitFor(() =>
+    expect(document.querySelectorAll('[data-host-color="blue"] .lucide-cloud').length).toBe(2),
+  )
 })
 
 it("draws the host name of each error, warning and message in its colour, and repaints it live", async () => {
@@ -128,7 +138,7 @@ it("draws the host name of each error, warning and message in its colour, and re
       <RefreshWarning
         what={
           <>
-            tasks on <HostLabel host="box" />
+            tasks on <HostName host="box" />
           </>
         }
         error={new Error("boom")}
@@ -136,7 +146,7 @@ it("draws the host name of each error, warning and message in its colour, and re
       />
     </>,
   )
-  const names = () => screen.getAllByText("box")
+  const names = () => screen.getAllByTitle("box")
   await waitFor(() => expect(names().map(hueOf)).toEqual(["red", "red"]))
   act(() => {
     dispatchDomainEvent(queryClient, "local", {

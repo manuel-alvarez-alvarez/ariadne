@@ -392,6 +392,7 @@ mod tests {
         let host = |name: &str, status| {
             HostDto {
             color: None,
+            icon: None,
             name: name.into(),
             status,
             ..serde_json::from_value(json!({"name":"x","kind":"direct","status":"ready","endpoint":null,"error":null,"remote":null,"sync":{"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0}})).unwrap()

@@ -4752,6 +4752,7 @@ export interface components {
         CreateHost: {
             color?: components["schemas"]["HostColor"] | null;
             endpoint: string;
+            icon?: string | null;
             name: string;
             remote?: string | null;
         };
@@ -5316,6 +5317,7 @@ export interface components {
             color?: components["schemas"]["HostColor"] | null;
             held: boolean;
             held_reason?: string | null;
+            icon?: string | null;
             kind: components["schemas"]["HostKind"];
             name: string;
             pressure?: components["schemas"]["PressureLevel"] | null;
@@ -5579,6 +5581,7 @@ export interface components {
              *     "memory 92 %". Null while the host is not held.
              */
             held_reason?: string | null;
+            icon?: string | null;
             kind: components["schemas"]["HostKind"];
             name: string;
             pressure?: components["schemas"]["HostPressureDto"] | null;
@@ -6159,6 +6162,7 @@ export interface components {
         PatchHost: {
             color?: components["schemas"]["HostColor"] | null;
             endpoint?: string;
+            icon?: string | null;
             remote?: string | null;
         };
         /** @description A file or directory the daemon depends on. */

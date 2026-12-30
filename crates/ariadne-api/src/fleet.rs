@@ -24,6 +24,7 @@ pub struct FleetHostDto {
     pub kind: HostKind,
     pub status: HostStatus,
     pub color: Option<HostColor>,
+    pub icon: Option<String>,
     pub held: bool,
     pub held_reason: Option<String>,
     /// The worst pressure level, or null while the host reports none.

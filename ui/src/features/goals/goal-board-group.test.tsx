@@ -297,7 +297,12 @@ it.each(FORMS)(
     expect(within(row).getByRole("link", { name: /far/ }).getAttribute("href")).not.toContain(
       "host=",
     )
-    expect(row.querySelector("[data-column=host]")?.textContent).toBe("box")
+    expect(
+      row
+        .querySelector("[data-column=host]")
+        ?.querySelector("[aria-label]")
+        ?.getAttribute("aria-label"),
+    ).toBe("box")
   },
 )
 

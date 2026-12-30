@@ -12,7 +12,7 @@ import { cn } from "@/lib/format"
 import { HOST_COLORS, type HostColor } from "@/lib/host-colors"
 
 /** A field of a host form that the daemon can name in a refusal. */
-export type HostField = "name" | "endpoint" | "remote" | "color"
+export type HostField = "name" | "endpoint" | "remote" | "color" | "icon"
 
 /** The field a refusal is about, from the words the daemon names it in. */
 export function fieldOf(error: unknown): HostField | null {
@@ -20,6 +20,7 @@ export function fieldOf(error: unknown): HostField | null {
   if (error.status !== 400 && error.status !== 409) return null
   if (/remote/i.test(error.message)) return "remote"
   if (/endpoint/i.test(error.message)) return "endpoint"
+  if (/icon/i.test(error.message)) return "icon"
   if (/name/i.test(error.message)) return "name"
   if (/colou?r/i.test(error.message)) return "color"
   return null

@@ -174,9 +174,10 @@ The installer does not install tmux or herdr.
 See [the ACP runtime spec](../specs/021-acp-runtime.md) for the lifecycle rules.
 
 Hosts live in the settings daemon database. Add them on the app's Hosts screen or through `POST /v1/hosts`.
-Each named host has an endpoint, an optional SSH remote address, and an optional colour override.
+Each named host has an endpoint, an optional SSH remote address, and optional colour and icon overrides.
 Use `PATCH /v1/hosts/{name}` to change these values, or `DELETE /v1/hosts/{name}` to remove the connection.
-Set `color` to null to clear an override. The `local` host accepts colour changes only.
+Set `color` or `icon` to null to clear that override. The `local` host accepts both overrides.
+Use a lowercase Lucide name such as `cloud` or `hard-drive` for `icon`. Names can be up to 64 characters.
 The daemon keeps hosts after restart and starts their connections automatically.
 Old `[hosts]` tables cause a configuration error. Remove them and add each host again.
 See [Hosts](../specs/037-hosts.md) for accepted addresses and API errors.

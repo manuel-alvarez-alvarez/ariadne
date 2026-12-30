@@ -32,6 +32,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { describeError } from "@/lib/format"
 import type { HostColor } from "@/lib/host-colors"
 import { fieldOf, HostColorField, type HostField } from "./host-fields"
+import { HostIconField } from "./host-icon-field"
 import {
   connectBlocker,
   EMPTY_DRAFT,
@@ -69,9 +70,10 @@ interface DaemonValues {
   remote: string
   /** "" is the default colour. */
   color: HostColor | ""
+  icon: string
 }
 
-const EMPTY_DAEMON: DaemonValues = { name: "", endpoint: "", remote: "", color: "" }
+const EMPTY_DAEMON: DaemonValues = { name: "", endpoint: "", remote: "", color: "", icon: "" }
 
 export function AddMachineDialog({
   open,
@@ -214,6 +216,7 @@ function AddMachineFlow({
     const remote = daemon.remote.trim()
     if (remote) body.remote = remote
     body.color = daemon.color || null
+    body.icon = daemon.icon || null
     try {
       const created = await createHost.mutateAsync(body)
       toast.success("Machine added", { description: created.name })
@@ -455,6 +458,7 @@ function DaemonFields({
         error={at("color")}
         description="Default draws the machine in the colour its name gets."
       />
+      <HostIconField value={values.icon} onChange={(icon) => change({ icon })} error={at("icon")} />
       <Advanced open={!!at("remote")}>
         <TextField
           label="Remote socket"

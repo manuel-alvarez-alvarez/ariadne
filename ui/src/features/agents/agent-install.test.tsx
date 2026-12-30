@@ -390,8 +390,10 @@ it("names both hosts where local's operation joins a selected host", async () =>
   })
   renderScreen(<AgentsPage />)
 
-  expect(await within(await screen.findByTestId("acp-local")).findByText("local")).toBeDefined()
-  expect(within(screen.getByTestId("acp-box")).getByText("box")).toBeDefined()
+  expect(
+    await within(await screen.findByTestId("acp-local")).findByRole("img", { name: "local" }),
+  ).toBeDefined()
+  expect(within(screen.getByTestId("acp-box")).getByRole("img", { name: "box" })).toBeDefined()
 })
 
 it("drops an uninstalled agent that left the index", async () => {

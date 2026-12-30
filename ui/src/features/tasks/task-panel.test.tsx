@@ -372,7 +372,7 @@ it("names the worker in a source task panel", async () => {
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  expect(await screen.findByText("worker")).toBeTruthy()
+  expect(await screen.findByRole("img", { name: "worker" })).toBeTruthy()
 })
 
 it("shows the task's state in the pane as a pill with its word", async () => {

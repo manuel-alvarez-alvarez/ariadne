@@ -176,8 +176,10 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
                     endpoint,
                     remote,
                     color,
+                    icon,
+                    no_icon: _,
                 },
-        } => hosts::add(&client, name, endpoint, remote, color, format).await,
+        } => hosts::add(&client, name, endpoint, remote, color, icon, format).await,
         Command::Host {
             command:
                 HostCommand::Edit {
@@ -187,6 +189,8 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
                     no_remote,
                     color,
                     no_color,
+                    icon,
+                    no_icon,
                 },
         } => {
             let remote = if no_remote {
@@ -199,7 +203,8 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
             } else {
                 color.map(Some)
             };
-            hosts::edit(&client, &name, endpoint, remote, color, format).await
+            let icon = if no_icon { Some(None) } else { icon.map(Some) };
+            hosts::edit(&client, &name, endpoint, remote, color, icon, format).await
         }
         Command::Host {
             command: HostCommand::Rm { name },

@@ -113,7 +113,7 @@ export function HostMark({ host }: { host: string }) {
           />
         }
       >
-        <HostDot host={host} className="size-2" />
+        <HostDot host={host} decorative />
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

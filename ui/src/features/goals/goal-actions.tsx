@@ -23,10 +23,9 @@ import { BanIcon, CircleCheckIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { type RefObject, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import type { GoalDto, Host } from "@/api"
+import { type GoalDto, type Host, LOCAL_HOST } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DeleteDialog } from "@/components/delete-dialog"
-import { hostTitle } from "@/components/error-state"
 import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { useCancelGoal, useCompleteGoal, useDeleteGoal } from "./queries"
 import { isTerminalGoalStatus } from "./status"
@@ -147,7 +146,9 @@ function CompleteGoalDialog({
   async function confirm() {
     try {
       await complete.mutateAsync()
-      toast.success(hostTitle("Goal completed", host, 1), { description: goal.title })
+      toast.success(host === LOCAL_HOST ? "Goal completed" : `Goal completed on ${host}`, {
+        description: goal.title,
+      })
       onOpenChange(false)
     } catch {
       // Shown in the dialog.
@@ -200,7 +201,9 @@ function CancelGoalDialog({
   async function confirm() {
     try {
       await cancel.mutateAsync()
-      toast.success(hostTitle("Goal cancelled", host, 1), { description: goal.title })
+      toast.success(host === LOCAL_HOST ? "Goal cancelled" : `Goal cancelled on ${host}`, {
+        description: goal.title,
+      })
       onOpenChange(false)
     } catch {
       // Shown in the dialog.
@@ -281,7 +284,9 @@ function DeleteGoalDialog({
       inUseDescription="Only a goal that has stopped can be deleted — cancel it first, which is what tears its sessions and worktrees down."
       onDelete={async () => {
         await deleteGoal.mutateAsync()
-        toast.success(hostTitle("Goal deleted", host, 1), { description: goal.title })
+        toast.success(host === LOCAL_HOST ? "Goal deleted" : `Goal deleted on ${host}`, {
+          description: goal.title,
+        })
       }}
       onDeleted={onDeleted}
     />

@@ -73,9 +73,11 @@ it("checks a named SSH host through the connected daemon", async () => {
     args.host ? { ...available, target: args.host } : available,
   )
   renderScreen(<ReleaseUpdates />)
-  await screen.findByRole("option", { name: "lab (SSH)" })
   const user = userEvent.setup({ delay: null })
-  await user.selectOptions(screen.getByLabelText("Update target"), "host:lab")
+  const picker = screen.getByRole<HTMLButtonElement>("combobox", { name: "Update target" })
+  await waitFor(() => expect(picker.disabled).toBe(false))
+  await user.click(picker)
+  await user.click(await screen.findByRole("option", { name: "lab (SSH)" }))
   await user.click(screen.getByRole("button", { name: "Check for updates" }))
 
   await waitFor(() =>

@@ -21,8 +21,7 @@
 import { PlugZapIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { type Host, hostBaseUrl, LOCAL_HOST, type LogLineDto, useHosts } from "@/api"
-import { HostDot } from "@/components/host-dot"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { hostStatus } from "@/components/host-picker"
 import { OverlayHeader } from "@/components/ui/overlay-header"
 import {
@@ -169,12 +168,7 @@ export function DaemonLogsDrawer({
                     onValueChange={(value) => setChoice(value ?? LOCAL_HOST)}
                     items={hosts.map((row) => ({
                       value: row.name,
-                      label: (
-                        <span className="flex items-center gap-2">
-                          <HostDot host={row.name} />
-                          {row.name}
-                        </span>
-                      ),
+                      label: <HostName host={row.name} />,
                     }))}
                   >
                     <SelectTrigger size="sm" className="w-32" aria-label="Host">
@@ -184,10 +178,10 @@ export function DaemonLogsDrawer({
                       {hosts.map((row) => (
                         <SelectItem key={row.name} value={row.name} disabled={row.url === null}>
                           <span className="flex items-center gap-2">
-                            <HostDot host={row.name} />
+                            <HostName host={row.name} />
                             {row.url === null
-                              ? `${row.name} (${hostStatus(row).label}: ${row.unreachable ?? ""})`
-                              : row.name}
+                              ? ` (${hostStatus(row).label}: ${row.unreachable ?? ""})`
+                              : null}
                           </span>
                         </SelectItem>
                       ))}
@@ -235,7 +229,7 @@ export function DaemonLogsDrawer({
               role="status"
               className="shrink-0 border-b bg-status-danger-soft px-4 py-1.5 text-xs text-status-danger-fg"
             >
-              Host <HostLabel host={host} /> is not reachable{unreachable ? `: ${unreachable}` : ""}
+              Host <HostName host={host} /> is not reachable{unreachable ? `: ${unreachable}` : ""}
             </div>
           ) : null}
 

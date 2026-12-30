@@ -398,11 +398,11 @@ it("shows what each host's discovery made of the agent, each host by its pill", 
 
   const status = await screen.findByRole("list", { name: "ACP status" })
   const local = within(await within(status).findByTestId("acp-local"))
-  expect(local.getByText("local")).toBeTruthy()
+  expect(local.getByRole("img", { name: "local" })).toBeTruthy()
   expect(local.getByText("ready")).toBeTruthy()
   expect(local.queryByText("no_efforts")).toBeNull()
   const box = within(within(status).getByTestId("acp-box"))
-  expect(box.getByText("box")).toBeTruthy()
+  expect(box.getByRole("img", { name: "box" })).toBeTruthy()
   expect(box.getByText("ready")).toBeTruthy()
   expect(box.getByText("no_efforts")).toBeTruthy()
   expect(box.getByText("no_restart_resume")).toBeTruthy()
@@ -435,7 +435,7 @@ it("names no host in the ACP status where one host is selected", async () => {
 
   const box = within(await screen.findByTestId("acp-box"))
   expect(box.getByText("ready")).toBeTruthy()
-  expect(box.queryByText("box")).toBeNull()
+  expect(box.queryByRole("img", { name: "box" })?.getAttribute("aria-label")).toBeUndefined()
 })
 
 it("keeps the models selected on a tab only until the tab changes", async () => {
@@ -475,7 +475,7 @@ it("names local in the flags dialog and writes the list to local, for an agent o
   ).toBeTruthy()
   await user().click(screen.getByRole("button", { name: "Save flags" }))
 
-  await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Flags saved on local"))
+  await waitFor(() => expect(success.mock.calls[0]?.[0]).toBe("Flags saved on local"))
   const writes = localPuts(seen)
   expect(writes).toHaveLength(1)
   expect(writes[0]?.url.pathname).toBe("/v1/agents/claude-agent-acp")

@@ -79,6 +79,7 @@ async fn stored_hosts_follow_local_in_insertion_order() {
         hosts[1],
         HostDto {
             color: None,
+            icon: None,
             name: "zeta".into(),
             kind: HostKind::Direct,
             endpoint: Some("http://10.0.0.2:7676".into()),
@@ -96,6 +97,7 @@ async fn stored_hosts_follow_local_in_insertion_order() {
         hosts[2],
         HostDto {
             color: None,
+            icon: None,
             name: "alpha".into(),
             kind: HostKind::Ssh,
             endpoint: None,
@@ -208,6 +210,12 @@ async fn openapi_carries_the_route_the_dto_and_the_event() {
         ])
     );
     assert!(doc["components"]["schemas"]["HostDto"]["properties"]["color"].is_object());
+    for schema in ["HostDto", "FleetHostDto", "CreateHost", "PatchHost"] {
+        assert_eq!(
+            doc["components"]["schemas"][schema]["properties"]["icon"]["type"],
+            serde_json::json!(["string", "null"])
+        );
+    }
     assert!(doc["paths"]["/v1/hosts/{name}/setup"]["post"].is_object());
     assert!(doc["paths"]["/v1/hosts/{name}/setup"]["get"].is_object());
     assert!(doc["paths"]["/v1/hosts/{name}/update"]["get"].is_object());
@@ -1721,11 +1729,13 @@ esac
 #[tokio::test]
 async fn local_rejects_an_endpoint_even_when_null() {
     let h = harness().await;
-    h.error(
-        common::patch_json("/v1/hosts/local", serde_json::json!({"endpoint":null})),
-        axum::http::StatusCode::BAD_REQUEST,
-    )
-    .await;
+    let error = h
+        .error(
+            common::patch_json("/v1/hosts/local", serde_json::json!({"endpoint":null})),
+            axum::http::StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(error.error.message.contains("color and icon"));
 }
 
 #[tokio::test]
@@ -1736,9 +1746,10 @@ async fn host_routes_persist_nullable_overrides_and_publish_full_rows() {
     let ssh = common::ssh::stub_ssh(json!({"exit":1}));
     let mut h = harness().ssh(&ssh).await;
     let mut events = h.bus.subscribe();
-    let added: Value = h.json(common::post_json("/v1/hosts", json!({"name":"builder","endpoint":"ssh://box","remote":"/tmp/worker.sock","color":"teal"})), StatusCode::CREATED).await;
+    let added: Value = h.json(common::post_json("/v1/hosts", json!({"name":"builder","endpoint":"ssh://box","remote":"/tmp/worker.sock","color":"teal","icon":"not-a-real-lucide-icon"})), StatusCode::CREATED).await;
     assert_eq!(added["name"], "builder");
     assert_eq!(added["color"], "teal");
+    assert_eq!(added["icon"], "not-a-real-lucide-icon");
     let updated = common::next_event(&mut events, |e| matches!(&e.event, DomainEvent::HostUpdated(h) if h.name == "builder" && h.color == Some(ariadne_api::hosts::HostColor::Teal))).await;
     let DomainEvent::HostUpdated(row) = updated.event else {
         unreachable!()
@@ -1756,9 +1767,10 @@ async fn host_routes_persist_nullable_overrides_and_publish_full_rows() {
     assert_eq!(changed["endpoint"], "http://127.0.0.1:1");
     assert!(changed["remote"].is_null());
     assert!(changed["color"].is_null());
+    assert_eq!(changed["icon"], "not-a-real-lucide-icon");
     let local: Value = h
         .json(
-            common::patch_json("/v1/hosts/local", json!({"color":"pink"})),
+            common::patch_json("/v1/hosts/local", json!({"color":"pink","icon":"monitor"})),
             StatusCode::OK,
         )
         .await;
@@ -1774,6 +1786,8 @@ async fn host_routes_persist_nullable_overrides_and_publish_full_rows() {
     h.router = ariadne_daemon::http::router(h.state.clone());
     let rows: Value = h.get("/v1/hosts").await;
     assert_eq!(rows[0]["color"], "pink");
+    assert_eq!(rows[0]["icon"], "monitor");
+    assert_eq!(rows[1]["icon"], "not-a-real-lucide-icon");
     assert_eq!(rows[1]["endpoint"], "http://127.0.0.1:1");
     assert!(rows[1]["color"].is_null());
     let (status, body) = h.send(common::delete("/v1/hosts/builder")).await;
@@ -1791,11 +1805,45 @@ async fn host_routes_persist_nullable_overrides_and_publish_full_rows() {
     assert_eq!(h.store.list_hosts().await.unwrap().len(), 1);
     let cleared: Value = h
         .json(
-            common::patch_json("/v1/hosts/local", json!({"color":null})),
+            common::patch_json("/v1/hosts/local", json!({"color":null,"icon":null})),
             StatusCode::OK,
         )
         .await;
     assert!(cleared["color"].is_null());
+    assert!(cleared.get("icon").is_some_and(Value::is_null));
+}
+
+#[tokio::test]
+async fn host_routes_refuse_invalid_icon_names() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    let h = harness().await;
+    let long = "a".repeat(65);
+    for icon in [
+        "",
+        "Server",
+        "server_icon",
+        "server icon",
+        "-server",
+        "server-",
+        "a--b",
+        "é",
+        &long,
+    ] {
+        h.error(
+            common::post_json(
+                "/v1/hosts",
+                json!({"name":"box","endpoint":"/tmp/box.sock","icon":icon}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        h.error(
+            common::patch_json("/v1/hosts/local", json!({"icon":icon})),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -3945,6 +3993,15 @@ async fn skipped_failed_tool_and_sign_in_steps_let_setup_complete_and_connect_th
 
     let _: Value = h
         .json(
+            common::post_json(
+                "/v1/hosts",
+                json!({"name":"skipper","endpoint":"/tmp/old.sock","icon":"ship"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let _: Value = h
+        .json(
             common::post_json("/v1/hosts/skipper/setup/resume", json!({})),
             StatusCode::ACCEPTED,
         )
@@ -3969,6 +4026,9 @@ async fn skipped_failed_tool_and_sign_in_steps_let_setup_complete_and_connect_th
     );
     let hosts: Vec<HostDto> = h.get("/v1/hosts").await;
     assert_eq!(hosts.iter().filter(|h| h.name == "skipper").count(), 1);
+    let worker = hosts.iter().find(|h| h.name == "skipper").unwrap();
+    assert_eq!(worker.kind, ariadne_api::hosts::HostKind::Ssh);
+    assert_eq!(worker.icon.as_deref(), Some("ship"));
 }
 
 #[tokio::test]

@@ -1445,7 +1445,7 @@ See [the setup contract](../specs/037-hosts.md#ssh-worker-setup).
 
 Without `--host`, commands use the resolved daemon endpoint.
 
-Use `ariadne host ls` to list configured hosts. The columns are `name`, `kind`, `status`, `cpu`, `load`, `memory`, `swap`, `disk`, `pressure`, `held`, `endpoint`, `remote`, `sync`, `missing`, `skipped`, `error` and `sync_error`.
+Use `ariadne host ls` to list configured hosts. The columns are `name`, `icon`, `kind`, `status`, `cpu`, `load`, `memory`, `swap`, `disk`, `pressure`, `held`, `endpoint`, `remote`, `sync`, `missing`, `skipped`, `error` and `sync_error`.
 `cpu`, `load`, `memory`, `swap` and `disk` are the latest sample of the host's machine.
 `pressure` is the worst level of the sample: `ok`, `warn` or `hold`.
 `held` names the metrics that hold the host, for example `memory 92 %`.
@@ -1457,8 +1457,10 @@ Use `ariadne host reconnect NAME` to reconnect one named host, or `ariadne host 
 The command waits until each host is `ready` or `down`, up to `--timeout SECONDS` (default 30).
 It then prints one row per host, with the columns of `host ls`; `--format json` prints the hosts.
 It exits 1 when a host is not `ready` at the end. `local` cannot be reconnected, and `--host` does not apply to it.
-Use `ariadne host add NAME --endpoint ENDPOINT [--remote REMOTE] [--color COLOR]` to add a host, and print its row.
-Use `ariadne host edit NAME` with `--endpoint`, `--remote`, `--no-remote`, `--color` or `--no-color` to change it. Only the flags you give change, and you must give one.
+Use `ariadne host add NAME --endpoint ENDPOINT [--remote REMOTE] [--color COLOR] [--icon NAME | --no-icon]` to add a host, and print its row.
+Use `ariadne host edit NAME` with `--endpoint`, `--remote`, `--no-remote`, `--color`, `--no-color`, `--icon` or `--no-icon` to change it. Only the flags you give change, and you must give one.
+For example, `ariadne host edit local --icon laptop-minimal` sets the desktop icon for this machine.
+Use `--no-icon` to restore the default. The `ICON` column prints the stored Lucide name or `-`.
 Use `ariadne host rm NAME` to remove a host and print its name.
 `--color` takes `red`, `orange`, `amber`, `green`, `teal`, `blue`, `violet` or `pink`. On these commands, `--endpoint` and `--color` belong to the host. Put the global `--endpoint` before `host`.
 They run on the local daemon, and `--format json` prints the host.

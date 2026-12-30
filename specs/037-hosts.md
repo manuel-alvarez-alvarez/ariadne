@@ -5,6 +5,7 @@ updated: 2026-12-30
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-daemon/tests/it/titles.rs
   - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/src/http/placement.rs
@@ -66,7 +67,7 @@ picker, the Hosts screen and one stream per host — is spec
 ## Behavior
 
 1. The settings daemon database stores each named host's `name`, `endpoint`,
-   optional `remote`, and optional `color`. It also stores an optional colour for `local`.
+   optional `remote`, `color` and `icon`. It stores the colour and icon for `local` too.
    An additive migration preserves existing data. Stored hosts start when the daemon starts.
    Startup and `ariadned --check-config` refuse any `[hosts]` table with the same error.
    The error tells users to add each host again on the Hosts screen or with `ariadne host add`.
@@ -83,7 +84,7 @@ picker, the Hosts screen and one stream per host — is spec
    `ssh`); `endpoint` (the address a client on this machine uses: for `local`
    the `tcp_listen` URL when set, else the socket path; for `direct` the
    configured value; for `ssh` null until a forward is up); `status` (`ready`,
-   `connecting`, `down`); `error`; `remote`; `sync` (rule 22); nullable `color` (rule 56);
+   `connecting`, `down`); `error`; `remote`; `sync` (rule 22); nullable `color` and `icon` (rule 56);
    and `stats`, `pressure`, `held` and `held_reason` (rules 112 to 116).
 5. An `ssh` host is `down`, with a null `endpoint` and the error
    `ssh forward not started`, until its forward starts. A `direct` host is
@@ -580,22 +581,27 @@ picker, the Hosts screen and one stream per host — is spec
 
 56. `HostColor` has snake_case values `red`, `orange`, `amber`, `green`, `teal`, `blue`, `violet`, and `pink`.
     `HostDto.color` is the selected value or null. Null means no override; the daemon computes no default.
-    Every `host_updated` event carries it, the events of a load sample of `local` included.
-57. `POST /v1/hosts` accepts `{name, endpoint, remote?, color?}` and returns 201 with the full `HostDto`.
+    `HostDto.icon` and `FleetHostDto.icon` carry the selected Lucide name or null.
+    The daemon accepts 1 to 64 ASCII characters in segments of lowercase
+    letters or digits separated by single hyphens. It has no Lucide catalog.
+    Every `host_updated` event carries the colour and icon, including local
+    load samples. Setup keeps both when it registers an existing host.
+57. `POST /v1/hosts` accepts `{name, endpoint, remote?, color?, icon?}` and returns 201 with the full `HostDto`.
     The daemon persists and starts the host immediately. Invalid names or addresses return 400 with the field named.
     An existing name returns 409.
-58. `PATCH /v1/hosts/{name}` accepts `{endpoint?, remote?, color?}` and returns 200 with the full `HostDto`.
-    Present fields replace stored values. Null clears `remote` or `color`; omitted fields retain their values.
+58. `PATCH /v1/hosts/{name}` accepts `{endpoint?, remote?, color?, icon?}` and returns 200 with the full `HostDto`.
+    Present fields replace stored values. Null clears `remote`, `color` or `icon`. Omitted fields keep their values.
     Endpoint or remote changes stop the old connection and start its replacement.
-    Colour changes retain the connection. For `local`, only `color` is accepted; other fields return 400.
+    Colour and icon changes keep the connection. For `local`, only `color` and `icon`
+    are accepted. The refusal for connection fields names both.
 59. `DELETE /v1/hosts/{name}` removes the database row and stops forwarding, health checks, and sync.
     It returns 204 with no body and leaves the remote daemon untouched. Deleting `local` returns 400.
 60. PATCH and DELETE return 404 with code `unknown_host` for an unknown name.
 61. The UI accepts host changes and deletions only from the `local` event stream.
     Deletion removes the cached host row, closes its stream through the host provider, and drops `qk.host(name)`.
-    Host configuration and colours never enter catalog sync.
+    Host configuration, colours and icons never enter catalog sync.
 62. `ariadne host add`, `edit` and `rm` call rules 57 to 59 on the local daemon
-    and take `--color` from the eight `HostColor` values (014, rules 52 to 57).
+    (014, rules 52 to 57).
 
 
 63. Repository population extends setup with an optional `repositories` map from source IDs to worker destinations.
@@ -1663,7 +1669,11 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 56, the event of a load sample: `host_load.rs::a_sample_publishes_the_local_host_with_its_color`.
 - Rules 1–3, 6, and 56–60: `hosts.rs::host_routes_persist_nullable_overrides_and_publish_full_rows`,
   `::host_routes_refuse_invalid_fields_duplicates_and_unknown_names`,
-  `::local_rejects_an_endpoint_even_when_null`.
+  `::local_rejects_an_endpoint_even_when_null`,
+  `::host_routes_refuse_invalid_icon_names`.
+- Rule 56, setup and fleet:
+  `hosts.rs::skipped_failed_tool_and_sign_in_steps_let_setup_complete_and_connect_the_machine`,
+  `fleet_state.rs::a_ready_host_gets_the_fleet_state_of_its_source`.
 - Rule 1, configuration: `hosts.rs::a_bad_host_is_refused_by_name_at_startup_and_by_check_config`,
   `::even_an_empty_hosts_table_is_refused`.
 - Rules 4 and 5: `hosts.rs::a_daemon_without_hosts_lists_only_local`,

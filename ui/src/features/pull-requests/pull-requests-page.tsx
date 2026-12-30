@@ -466,7 +466,7 @@ function WorkLink({
         }
       >
         <Icon aria-hidden="true" className="size-4 shrink-0" />
-        {showHost ? <HostDot host={work.host} className="size-2" /> : null}
+        {showHost ? <HostDot host={work.host} decorative /> : null}
       </TooltipTrigger>
       <TooltipContent className={HOST_HINT}>{name}</TooltipContent>
     </Tooltip>

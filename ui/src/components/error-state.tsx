@@ -12,7 +12,7 @@
 import { AlertCircleIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { ApiError, type Host, LOCAL_HOST } from "@/api"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { describeError } from "@/lib/format"
@@ -114,7 +114,7 @@ export function hostTitle(title: string, host: Host, hostCount: number): ReactNo
   if (host === LOCAL_HOST && hostCount <= 1) return title
   return (
     <>
-      {title} on <HostLabel host={host} />
+      {title} on <HostName host={host} />
     </>
   )
 }

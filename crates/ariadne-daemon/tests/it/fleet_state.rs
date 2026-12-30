@@ -214,9 +214,18 @@ async fn a_ready_host_gets_the_fleet_state_of_its_source() {
         .task_on(&goal, &repo, "Build it there", test_pin())
         .await;
     source.task_runs_on_host(&far_task, "far").await;
+    let changed: HostDto = source
+        .json(
+            crate::common::patch_json("/v1/hosts/local", json!({"icon":"cloud"})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(changed.icon.as_deref(), Some("cloud"));
     source.state.hosts.start();
     let kept = state_of_source(&host).await;
     let state = kept.state;
+    assert_eq!(state.hosts[0].icon.as_deref(), Some("cloud"));
+    assert_eq!(state.hosts[1].icon, None);
     assert_eq!(
         state.source.daemon_id,
         source.store.daemon_id().await.unwrap()
@@ -297,6 +306,7 @@ async fn the_fleet_state_carries_no_raw_stats_paths_or_session_content() {
             "color",
             "held",
             "held_reason",
+            "icon",
             "kind",
             "name",
             "pressure",

@@ -1,39 +1,34 @@
-/**
- * The host a row or a panel belongs to, drawn the one way the app draws it.
- *
- * Whether a row draws it at all is `useRowsShowHost()`, and whether a panel
- * does is `usePanelShowsHost()` (`@/hooks/use-host-label`): this component only
- * draws the name, in the host's colour (`hostColor`).
- */
-
 import type { Host } from "@/api"
-import { Badge } from "@/components/ui/badge"
-import { useHostColor } from "@/hooks/use-host-color"
+import { HostDot } from "@/components/host-dot"
 import { cn } from "@/lib/format"
-import { HOST_HUE_CLASSES } from "@/lib/host-colors"
 
+/** Where the host icon stands in for the name. The caller decides when it shows. */
 export function HostLabel({
   host,
   className,
-  title = "Host",
+  title,
 }: {
   host: Host
   className?: string
   title?: string
 }) {
-  const hue = useHostColor(host)
+  return <HostDot host={host} title={title} className={className} />
+}
+
+/** Where the app needs the icon and the visible name together. */
+export function HostName({
+  host,
+  className,
+  title,
+}: {
+  host: Host
+  className?: string
+  title?: string
+}) {
   return (
-    <Badge
-      variant="outline"
-      data-host-color={hue}
-      className={cn(
-        "shrink-0 border-transparent font-mono",
-        hue === null ? "animate-pulse bg-muted" : HOST_HUE_CLASSES[hue].pill,
-        className,
-      )}
-      title={title}
-    >
-      {host}
-    </Badge>
+    <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)} title={title}>
+      <HostDot host={host} decorative />
+      <span className="truncate">{host}</span>
+    </span>
   )
 }

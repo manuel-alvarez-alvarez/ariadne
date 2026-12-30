@@ -19,7 +19,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "react-router-dom"
 import { type Host, LOCAL_HOST, useHosts } from "@/api"
 import { ErrorState, hostErrorDescription } from "@/components/error-state"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader, PageHeaderLead } from "@/components/page-header"
 import { HEADER_TABS } from "@/components/page-header-context"
@@ -101,7 +101,7 @@ function AiHost({ host, unreachable }: { host: Host; unreachable?: string | null
         <ErrorState
           title={
             <>
-              Host <HostLabel host={host} /> is not reachable
+              Host <HostName host={host} /> is not reachable
             </>
           }
           error={new Error(unreachable)}
@@ -116,7 +116,7 @@ function AiHost({ host, unreachable }: { host: Host; unreachable?: string | null
               "Could not load the model's settings"
             ) : (
               <>
-                Could not load the model's settings on <HostLabel host={host} />
+                Could not load the model's settings on <HostName host={host} />
               </>
             )
           }

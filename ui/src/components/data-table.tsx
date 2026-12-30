@@ -2,7 +2,12 @@ import { type ComponentProps, Fragment, type ReactNode } from "react"
 
 import { type Host, LOCAL_HOST } from "@/api"
 import { EmptyState } from "@/components/empty-state"
-import { ErrorState, hostErrorDescription, RefreshWarning } from "@/components/error-state"
+import {
+  ErrorState,
+  hostErrorDescription,
+  hostTitle,
+  RefreshWarning,
+} from "@/components/error-state"
 import { ScrollableTable } from "@/components/scroll-edge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -116,7 +121,7 @@ export function DataTable<T>({
   if (query.isError && !stale) {
     return (
       <ErrorState
-        title={host === LOCAL_HOST ? errorTitle : `${errorTitle} on ${host}`}
+        title={hostTitle(errorTitle, host, 1)}
         error={query.error}
         description={hostErrorDescription(host, query.error)}
         onRetry={() => void query.refetch()}

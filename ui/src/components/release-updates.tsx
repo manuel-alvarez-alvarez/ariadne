@@ -3,6 +3,8 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useHosts } from "@/api"
+import { ValueSelect } from "@/components/form-select"
+import { HostLabel, HostName } from "@/components/host-label"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -84,6 +86,14 @@ function ReleaseUpdateControls() {
   const [progress, setProgress] = useState("")
   const local = useLocalRelease()
   const choices = hosts.filter((host) => host.kind !== "local")
+  const options = [
+    { value: "local", label: "This machine" },
+    { value: "connected", label: `Connected daemon (${endpoint})` },
+    ...choices.map((host) => ({
+      value: `host:${host.name}`,
+      label: `${host.name} (${host.kind === "ssh" ? "SSH" : "direct"})`,
+    })),
+  ]
   const host = choices.find((host) => `host:${host.name}` === selected)
   const target = host ? { host: host.name, endpoint } : selected === "connected" ? { endpoint } : {}
   const targetKey = JSON.stringify(target)
@@ -111,23 +121,27 @@ function ReleaseUpdateControls() {
 
   return (
     <section aria-label="Release updates" className="space-y-3 text-sm">
-      <label className="flex items-center gap-2 whitespace-nowrap">
-        Update target
-        <select
-          className="min-w-0 rounded-md border bg-background p-1"
+      <div className="flex items-center gap-2 whitespace-nowrap">
+        <span>Update target</span>
+        <ValueSelect
+          ariaLabel="Update target"
+          className="w-auto min-w-0"
           disabled={pending}
           value={selected}
-          onChange={(event) => setSelected(event.target.value)}
-        >
-          <option value="local">This machine</option>
-          <option value="connected">Connected daemon ({endpoint})</option>
-          {choices.map((host) => (
-            <option key={host.name} value={`host:${host.name}`}>
-              {host.name} ({host.kind === "ssh" ? "SSH" : "direct"})
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={(value) => value && setSelected(value)}
+          options={options}
+          renderOption={({ value, label }) => {
+            const row = choices.find((host) => `host:${host.name}` === value)
+            return row ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <HostName host={row.name} /> <span>({row.kind === "ssh" ? "SSH" : "direct"})</span>
+              </span>
+            ) : (
+              label
+            )
+          }}
+        />
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -152,14 +166,21 @@ function ReleaseUpdateControls() {
               install.mutate({ target, tag: result.available, key: targetKey })
             }}
           >
-            Install {result.available} on {target.endpoint ? result.target : "this machine"}
+            Install {result.available} on{" "}
+            {host ? (
+              <HostLabel host={host.name} />
+            ) : target.endpoint ? (
+              result.target
+            ) : (
+              "this machine"
+            )}
           </Button>
         )}
       </div>
       <div role="status" aria-live="polite">
         {result && (
           <p>
-            {result.target} · Current {result.current}
+            {host ? <HostLabel host={host.name} /> : result.target} · Current {result.current}
             {result.available && ` · Latest stable ${result.available}`}
             {result.repository && ` · ${result.repository}`}
           </p>

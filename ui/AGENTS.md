@@ -529,21 +529,19 @@ Which host a screen reads follows who owns what it shows:
   picker. The dashboards screen follows the picker alone. Its iframe takes `host=` and its
   datasources use `/v1/hosts/{host}/` of the settings daemon.
 
-Every host name is drawn in the host's colour (spec 015 rule 82): `HostLabel`
-(`components/host-label.tsx`) is the pill and `HostDot` (`components/host-dot.tsx`)
-the dot beside a name where a pill does not fit, such as a select. A row of the
-two Forge tables has no pill: it draws the dot alone, and the hint and the
-accessible name give the host. `hostColor`
-(`lib/host-color.ts`) is the one rule for the colour, `HOST_COLORS`
-(`lib/host-colors.ts`) the eight with their labels, and `--host-<name>` in
-`index.css` the tokens. Never print a bare host name.
+Show a host with `HostLabel` or `HostDot` (spec 015 rule 82). Both draw
+the icon in the host's colour. The tooltip and accessible label give the name.
+Use `HostName` or `HostOption` wherever the name must also be visible, such as
+the Hosts table, host pickers, host selects and errors. Keep names as text in
+tooltips, accessible labels and toasts. Use `hostColor` (`lib/host-color.ts`)
+for the colour and the `--host-<name>` tokens in `index.css` to draw it.
+Load Lucide icons on demand. Open the picker to read the icon catalog.
 
-A row or a panel names its host with `HostLabel`, or with a dot in the Forge
-tables, and only where `useRowsShowHost()` or `usePanelShowsHost()`
-(`hooks/use-host-label.ts`) says so. Spec 015 rule 74 is the rule they hold.
-The goals board and the sessions screen also read `useHostSelection()`
-(`hooks/use-host-filter.ts`): its `absent` hosts, which `HostCoverage` names
-with `HostLabel` (rule 80).
+A row or a panel shows the icon only where `useRowsShowHost()` or
+`usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. Spec 015 rule 74
+defines when. The goals board and sessions screen also read
+`useHostSelection()` (`hooks/use-host-filter.ts`). `HostCoverage` shows absent
+hosts (rule 80).
 
 ### The event stream
 

@@ -29,8 +29,7 @@ import {
   submitOnChord,
 } from "@/components/form-dialog"
 import { ValueSelect } from "@/components/form-select"
-import { HostDot } from "@/components/host-dot"
-import { HostLabel } from "@/components/host-label"
+import { HostName } from "@/components/host-label"
 import { HostOption } from "@/components/host-option"
 import { MarkdownField } from "@/components/markdown-field"
 import { Button } from "@/components/ui/button"
@@ -215,14 +214,7 @@ export function NewDialog({
       },
     })
     toast.success("Goal created", {
-      description:
-        goal.host === LOCAL_HOST ? (
-          goal.title
-        ) : (
-          <>
-            {goal.title} on <HostLabel host={goal.host} />
-          </>
-        ),
+      description: goal.host === LOCAL_HOST ? goal.title : `${goal.title} on ${goal.host}`,
       // The board lists the picked hosts only: say how to see the new goal.
       ...(pickedHosts.includes(goal.host)
         ? {}
@@ -314,7 +306,7 @@ export function NewDialog({
               key={one.what}
               title={
                 <>
-                  Could not load {one.what} on <HostLabel host={one.host} />
+                  Could not load {one.what} on <HostName host={one.host} />
                 </>
               }
               error={one.error}
@@ -462,12 +454,7 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
               disabled: !usableHost(kind, one),
             }))}
             // One line: the load of a host is for the list.
-            renderValue={({ value }) => (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <HostDot host={value} />
-                <span className="truncate">{value}</span>
-              </span>
-            )}
+            renderValue={({ value }) => <HostName host={value} />}
             renderOption={({ value }) => {
               const row = hosts.find((one) => one.name === value)
               return <HostOption name={value} row={row} reason={row?.unreachable} />
@@ -478,7 +465,7 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
 
       {missing.length > 0 && owner !== null ? (
         <FieldError>
-          <HostLabel host={owner} /> has no checkout of{" "}
+          <HostName host={owner} /> has no checkout of{" "}
           {missing
             .map(({ pick, row }) =>
               row?.forge ? `${row.forge.owner}/${row.forge.name}` : (row?.path ?? pick.id),

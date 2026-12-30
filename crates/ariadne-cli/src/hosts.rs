@@ -28,6 +28,7 @@ fn print_hosts(hosts: &[HostDto], format: Format) -> Result<()> {
         hosts,
         &[
             col("name", UNCAPPED),
+            col("icon", UNCAPPED),
             col("kind", UNCAPPED),
             col("status", UNCAPPED),
             col("cpu", UNCAPPED),
@@ -52,6 +53,7 @@ fn print_hosts(hosts: &[HostDto], format: Format) -> Result<()> {
             let [cpu, load, memory, swap, disk] = stats_cells(host);
             vec![
                 text(&value["name"]),
+                text(&value["icon"]),
                 text(&value["kind"]),
                 text(&value["status"]),
                 cpu,
@@ -97,10 +99,11 @@ pub(crate) async fn add(
     endpoint: String,
     remote: Option<String>,
     color: Option<String>,
+    icon: Option<String>,
     format: Format,
 ) -> Result<()> {
     let body = serde_json::json!({
-        "name": name, "endpoint": endpoint, "remote": remote, "color": color,
+        "name": name, "endpoint": endpoint, "remote": remote, "color": color, "icon": icon,
     });
     let host: HostDto = client
         .post_json("/v1/hosts", &body)
@@ -116,6 +119,7 @@ pub(crate) async fn edit(
     endpoint: Option<String>,
     remote: Option<Option<String>>,
     color: Option<Option<String>>,
+    icon: Option<Option<String>>,
     format: Format,
 ) -> Result<()> {
     let mut body = serde_json::Map::new();
@@ -128,9 +132,12 @@ pub(crate) async fn edit(
     if let Some(color) = color {
         body.insert("color".into(), color.into());
     }
+    if let Some(icon) = icon {
+        body.insert("icon".into(), icon.into());
+    }
     if body.is_empty() {
         return Err(Failure::usage(
-            "nothing to change: give --endpoint, --remote, --no-remote, --color or --no-color",
+            "nothing to change: give --endpoint, --remote, --no-remote, --color, --no-color, --icon or --no-icon",
         )
         .err());
     }

@@ -893,6 +893,12 @@ pub(crate) enum HostCommand {
         /// The colour of the host
         #[arg(long = "color", id = "host_color", value_parser = host_color())]
         color: Option<String>,
+        /// The Lucide icon name of the host
+        #[arg(long, value_name = "NAME", conflicts_with = "no_icon")]
+        icon: Option<String>,
+        /// Add the host with its default icon
+        #[arg(long)]
+        no_icon: bool,
     },
     /// Change a host and show its row
     ///
@@ -916,6 +922,12 @@ pub(crate) enum HostCommand {
         /// Clear the colour of the host
         #[arg(long)]
         no_color: bool,
+        /// The new Lucide icon name of the host
+        #[arg(long, value_name = "NAME", conflicts_with = "no_icon")]
+        icon: Option<String>,
+        /// Clear the icon of the host
+        #[arg(long)]
+        no_icon: bool,
     },
     /// Remove a host from the local daemon
     Rm {
