@@ -146,7 +146,9 @@ message protocol are spec 015's.
     proves that their queries read the exported counter and give a single
     spend as it is, just after its export and at the last instant of the
     window. `dashboards.rs::the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart`
-    proves that both keep the charges of an hour past the raw retention.
+    proves that both keep the charges of an hour past the raw retention, and
+    `::the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups`
+    that consecutive hours each keep their own.
 
 ## Sources
 

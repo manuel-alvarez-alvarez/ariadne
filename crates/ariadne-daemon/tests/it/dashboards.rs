@@ -323,6 +323,61 @@ async fn the_cost_panels_keep_the_charges_of_a_rolled_up_hour_across_a_restart()
     }
 }
 
+/// Consecutive windows of an hour each give that hour's charge, from the raw
+/// samples and then from the rollups, also the charge that shows first in the
+/// first sample of its hour.
+#[tokio::test]
+async fn the_cost_panels_give_each_hour_its_own_charge_from_raw_samples_and_rollups() {
+    let h = harness().await;
+    let spend = |offset: i64, value: f64| MetricPoint {
+        name: "ariadne.cost".into(),
+        kind: MetricKind::Counter,
+        unit: Some("USD".into()),
+        description: None,
+        labels: json!({"repo": "ariadne", "model": "claude-sonnet-5"}),
+        timestamp: at(offset),
+        value,
+    };
+    // $5 in hour one, $3 in hour two, and then nothing.
+    let first = [spend(60, 5.0)];
+    h.telemetry_store
+        .write_metrics_from_zero(&first, &first)
+        .await
+        .unwrap();
+    for point in [spend(3660, 8.0), spend(7260, 8.0)] {
+        h.telemetry_store.write_metrics(&[point]).await.unwrap();
+    }
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    let charges = async || {
+        let mut charges = Vec::new();
+        for name in ["cost-over-time", "cost-by-model"] {
+            let promql =
+                dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]["plugin"]
+                    ["spec"]["query"]
+                    .as_str()
+                    .expect("a query string")
+                    .replace("${repo:regexliteral}", ".*")
+                    .replace("${model:regexliteral}", ".*")
+                    .replace("$__range", "1h")
+                    .replace("$bucket", "1h");
+            for hour in [1, 2] {
+                let data = instant_query(&h, &promql, &(Q + hour * 3600).to_string()).await;
+                charges.push(data["result"][0]["value"][1].as_str().map(String::from));
+            }
+        }
+        charges
+    };
+    let expected = ["5", "3", "5", "3"].map(|charge| Some(charge.to_string()));
+    assert_eq!(charges().await, expected, "from the raw samples");
+
+    h.telemetry_store
+        .enforce_retention(&at(7200), &at(7200), &at(0), &at(-86_400))
+        .await
+        .unwrap();
+    assert_eq!(charges().await, expected, "from the rollups");
+}
+
 #[tokio::test]
 async fn every_named_series_of_the_shipped_dashboard_carries_the_host() {
     let h = harness().await;

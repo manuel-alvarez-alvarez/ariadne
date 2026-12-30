@@ -604,6 +604,16 @@ const HOURLY_MARK: &str = "UPDATE metric_samples INDEXED BY idx_metric_samples_u
 /// limit of 32,766.
 const ROLLUPS_PER_STATEMENT: usize = 500;
 
+/// What a counter rose from `previous` to `value`: a lower value is a counter
+/// that started again from zero.
+fn risen(previous: f64, value: f64) -> f64 {
+    if value < previous {
+        value
+    } else {
+        value - previous
+    }
+}
+
 /// One `(series, hour)` of a pass.
 struct Group {
     min: f64,
@@ -642,12 +652,7 @@ impl Group {
             self.first_ts = ts.to_string();
         }
         if ts >= self.last_ts.as_str() {
-            // A lower value is a counter that started again from zero.
-            self.rise += if value < self.last {
-                value
-            } else {
-                value - self.last
-            };
+            self.rise += risen(self.last, value);
             self.last = value;
             self.last_ts = ts.to_string();
         }
@@ -728,6 +733,8 @@ where
         .collect();
 
     let mut hours: Vec<(&str, String, Group)> = Vec::new();
+    // The hours a late sample lands in: their rise is read again in order.
+    let mut late_hours: BTreeSet<(&str, String)> = BTreeSet::new();
     for id in ids {
         let carry = carried.get(id).map(|(ts, value)| (ts.as_str(), *value));
         let since = carry.map_or("", |(ts, _)| ts);
@@ -767,6 +774,7 @@ where
         // Stable, and an end sorts before a sample of the same time.
         changes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
         let (points, held) = densify(start, &changes, times);
+        late_hours.extend(late.iter().map(|(ts, _)| (id, hour_bucket(ts))));
 
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         for &(ts, value) in late.iter().chain(&points) {
@@ -800,8 +808,17 @@ where
             }
         }
     }
+    // Asked before the write: it changes the rise of a row.
+    let mut late = Vec::new();
+    for (id, hour) in late_hours {
+        let lost = lost_order(connection, id, &hour).await?;
+        late.push((id, hour, lost));
+    }
     for chunk in hours.chunks(ROLLUPS_PER_STATEMENT) {
         write_rollups(connection, chunk).await?;
+    }
+    for (id, hour, lost) in late {
+        read_rise_again(connection, id, &hour, lost).await?;
     }
     // The writer lock is held since before the read, so these are its rows.
     sqlx::query(HOURLY_MARK)
@@ -816,6 +833,71 @@ where
     .execute(&mut *connection)
     .await?;
     Ok(rolled)
+}
+
+/// The end of the times of `hour`: `~` sorts after each digit and colon.
+fn hour_end(hour: &str) -> String {
+    format!("{}~", &hour[..13])
+}
+
+/// Whether the row of `hour` saw its counter rise, and the raw samples that
+/// say in which order are gone.
+async fn lost_order(connection: &mut SqliteConnection, id: &str, hour: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM metric_rollups_1h
+                         WHERE series_id = ?1 AND hour = ?2 AND COALESCE(rise, 1) > 0)
+            AND NOT EXISTS (SELECT 1 FROM metric_samples
+                             WHERE series_id = ?1 AND rolled_up = 1 AND ts >= ?2 AND ts < ?3)",
+    )
+    .bind(id)
+    .bind(hour)
+    .bind(hour_end(hour))
+    .fetch_one(connection)
+    .await?)
+}
+
+/// The rise of an hour with a late sample: that of its stored samples in
+/// their order, from the hour's first value. The rises of two groups of
+/// samples that overlap do not add up. Where the order is `lost`, the row
+/// keeps no rise.
+async fn read_rise_again(
+    connection: &mut SqliteConnection,
+    id: &str,
+    hour: &str,
+    lost: bool,
+) -> Result<()> {
+    let mut rise = None;
+    if !lost {
+        let (mut previous, last_ts): (f64, String) = sqlx::query_as(
+            "SELECT first, last_ts FROM metric_rollups_1h WHERE series_id = ?1 AND hour = ?2",
+        )
+        .bind(id)
+        .bind(hour)
+        .fetch_one(&mut *connection)
+        .await?;
+        let values: Vec<f64> = sqlx::query_scalar(
+            "SELECT value FROM metric_samples
+              WHERE series_id = ?1 AND ts >= ?2 AND ts <= ?3 ORDER BY ts, rowid",
+        )
+        .bind(id)
+        .bind(hour)
+        .bind(last_ts)
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut total = 0.0;
+        for value in values {
+            total += risen(previous, value);
+            previous = value;
+        }
+        rise = Some(total);
+    }
+    sqlx::query("UPDATE metric_rollups_1h SET rise = ?3 WHERE series_id = ?1 AND hour = ?2")
+        .bind(id)
+        .bind(hour)
+        .bind(rise)
+        .execute(connection)
+        .await?;
+    Ok(())
 }
 
 /// Add each group to its hourly row, many rows in one statement.
@@ -852,15 +934,11 @@ async fn write_rollups(
                 THEN excluded.last ELSE metric_rollups_1h.last END,
             first_ts = MIN(metric_rollups_1h.first_ts, excluded.first_ts),
             last_ts = MAX(metric_rollups_1h.last_ts, excluded.last_ts),
-            -- The two rises, and the step between the two groups of samples.
+            -- The two rises, and the step from the row to the group after it.
+            -- A late group is not after it: `read_rise_again` settles that row.
             rise = metric_rollups_1h.rise + excluded.rise + CASE
-                WHEN excluded.first_ts >= metric_rollups_1h.last_ts THEN
-                    CASE WHEN excluded.first < metric_rollups_1h.last THEN excluded.first
-                    ELSE excluded.first - metric_rollups_1h.last END
-                WHEN excluded.last_ts <= metric_rollups_1h.first_ts THEN
-                    CASE WHEN metric_rollups_1h.first < excluded.last THEN metric_rollups_1h.first
-                    ELSE metric_rollups_1h.first - excluded.last END
-                ELSE 0 END",
+                WHEN excluded.first < metric_rollups_1h.last THEN excluded.first
+                ELSE excluded.first - metric_rollups_1h.last END",
     );
     query.build().execute(connection).await?;
     Ok(())
@@ -967,6 +1045,52 @@ mod tests {
             };
             let rollups = store.read_rollups(&id, range).await.unwrap();
             assert_eq!(rollups[0].rise, Some(7.0), "{passes:?}");
+        }
+    }
+
+    /// Late samples between the samples of a rolled hour: the rise is that of
+    /// the samples in their order. Where the raw samples of the hour are
+    /// gone, the order is not known, and the row keeps no rise.
+    #[tokio::test]
+    async fn a_late_sample_within_a_rolled_hour_gives_the_rise_in_order() {
+        for (raw_cutoff, rise) in [("2025-01-01", Some(5.0)), ("2026-01-01", None)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+                .await
+                .unwrap();
+            let write = async |ts: &str, value: f64| {
+                let ts = format!("2026-01-01T{ts}:00.000Z");
+                let point = point("spend", json!({}), &ts, value);
+                store.write_metrics(&[point]).await.unwrap();
+            };
+            write("00:01", 1.0).await;
+            write("00:04", 5.0).await;
+            write("03:00", 5.0).await;
+            store
+                .rollup_old_samples("2026-01-01T02:00:00Z")
+                .await
+                .unwrap();
+            if raw_cutoff == "2026-01-01" {
+                store
+                    .delete_old_samples("2026-01-01T01:00:00Z")
+                    .await
+                    .unwrap();
+            }
+            // A counter that started again, between the two samples.
+            write("00:02", 0.0).await;
+            write("00:03", 2.0).await;
+            store
+                .rollup_old_samples("2026-01-01T02:00:00Z")
+                .await
+                .unwrap();
+
+            let id = store.list_series(&[]).await.unwrap().remove(0).id;
+            let range = TimeRange {
+                since: "2026-01-01T00:00:00Z".into(),
+                until: "2026-01-01T00:59:00Z".into(),
+            };
+            let rollups = store.read_rollups(&id, range).await.unwrap();
+            assert_eq!(rollups[0].rise, rise, "raw samples before {raw_cutoff}");
         }
     }
 

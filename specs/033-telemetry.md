@@ -147,7 +147,10 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
    it stored no sample (rule 3d). The pass reads the new samples by the
    partial index of rule 2. It marks them with one statement, and writes
    many hourly rows in one statement. A repeated rollup ignores represented samples,
-   while a late sample merges with the preserved hourly summary. Raw samples
+   while a late sample merges with the preserved hourly summary. A late
+   sample can fall between samples that the row already counts, so the pass
+   reads the rise of that hour again from its samples in their order. Where
+   the raw samples of the hour are gone, the row keeps no rise. Raw samples
    remain until it deletes, by whole hours, samples older than
    `telemetry_samples_days` (default 7), log records older than
    `telemetry_logs_days` (default 14), and rollups older than
@@ -297,6 +300,9 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
 - A rollup keeps the rise of a counter within its hour, over a reset, also
   where two passes roll the hour (rule 4)
   (`ariadne-store::telemetry::metrics::tests::a_rollup_keeps_the_rise_of_its_hour`).
+- A late sample within a rolled hour gives the rise of the samples in order,
+  and no rise where the raw samples of the hour are gone (rule 4)
+  (`ariadne-store::telemetry::metrics::tests::a_late_sample_within_a_rolled_hour_gives_the_rise_in_order`).
 - Raw samples go by whole hours (rule 4)
   (`ariadne-store::telemetry::retention::tests::retention_deletes_raw_samples_by_whole_hours`).
 - One retention pass rolls up before raw retention deletes, so a sample stays

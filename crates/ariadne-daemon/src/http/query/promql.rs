@@ -438,7 +438,8 @@ impl Series {
         }
     }
 
-    /// The latest value at or before `t`, a raw sample or one of a rollup.
+    /// The latest value at or before `t`: a raw sample, or the last value of
+    /// an hour that ended by then.
     fn before(&self, t: i64) -> Option<f64> {
         let end = self.points.partition_point(|(time, _)| *time <= t);
         let raw = self.points[..end].last().copied();
@@ -446,11 +447,8 @@ impl Series {
             .rollups
             .iter()
             .rev()
-            .find(|rollup| rollup.start <= t)
-            .map(|rollup| match rollup.start + HOUR_MS - 1 {
-                last if last <= t && rollup.count > 1.0 => (last, rollup.last),
-                _ => (rollup.start, rollup.first),
-            });
+            .map(|rollup| (rollup.start + HOUR_MS - 1, rollup.last))
+            .find(|(end, _)| *end <= t);
         raw.into_iter()
             .chain(rolled)
             .max_by_key(|(time, _)| *time)
@@ -489,6 +487,14 @@ impl Series {
     }
 }
 
+/// One value of [`Window::steps`].
+struct Step {
+    time: i64,
+    value: f64,
+    /// For a rolled hour, its first value and its rise from there to `value`.
+    rolled: Option<(f64, Option<f64>)>,
+}
+
 #[derive(Debug, Default)]
 struct Window {
     points: Vec<(i64, f64)>,
@@ -512,17 +518,21 @@ impl Window {
         all
     }
 
-    /// [`Self::expanded`], with the rise of a rolled hour on its last value.
-    fn steps(&self) -> Vec<(i64, f64, Option<f64>)> {
-        let raw = self.points.iter().map(|(t, v)| (*t, *v, None));
-        let mut all: Vec<_> = raw.collect();
-        for rollup in &self.rollups {
-            all.push((rollup.start, rollup.first, None));
-            if rollup.count > 1.0 {
-                all.push((rollup.start + HOUR_MS - 1, rollup.last, rollup.rise));
-            }
-        }
-        all.sort_by_key(|(time, _, _)| *time);
+    /// The values money moved through: each raw sample, and each rolled hour
+    /// as one step at its end, so that all the hour charged counts there.
+    fn steps(&self) -> Vec<Step> {
+        let raw = self.points.iter().map(|(time, value)| Step {
+            time: *time,
+            value: *value,
+            rolled: None,
+        });
+        let rolled = self.rollups.iter().map(|rollup| Step {
+            time: rollup.start + HOUR_MS - 1,
+            value: rollup.last,
+            rolled: Some((rollup.first, rollup.rise)),
+        });
+        let mut all: Vec<_> = raw.chain(rolled).collect();
+        all.sort_by_key(|step| step.time);
         all
     }
 
@@ -1184,29 +1194,41 @@ fn range_function(name: &str, window: &WindowAt) -> Option<f64> {
     }
 }
 
+/// What a counter rose from `previous` to `value`: a lower value is a counter
+/// that started again from zero.
+fn risen(previous: f64, value: f64) -> f64 {
+    if value < previous {
+        value
+    } else {
+        value - previous
+    }
+}
+
 /// What a counter in USD charged in the window: each rise from the value it
 /// held at the window's start, and each value after a reset. Money is not
 /// extrapolated, so a single charge reads as itself. With no value from before
-/// the window, one point says no change.
+/// the window, one raw point says no change.
 fn charged(window: &WindowAt) -> Option<f64> {
     let mut steps = window.steps();
-    steps.retain(|(time, _, _)| *time > window.start && *time <= window.end);
-    let mut previous = match window.before {
-        Some(value) => value,
-        None if steps.len() > 1 => steps[0].1,
-        None => return None,
+    steps.retain(|step| step.time > window.start && step.time <= window.end);
+    let first = steps.first()?;
+    let mut previous = match (window.before, first.rolled) {
+        (Some(value), _) => value,
+        (None, Some((value, _))) => value,
+        (None, None) if steps.len() > 1 => first.value,
+        (None, None) => return None,
     };
-    if steps.is_empty() {
-        return None;
-    }
     let mut total = 0.0;
-    for (_, value, rise) in steps {
-        total += rise.unwrap_or(if value < previous {
-            value
-        } else {
-            value - previous
-        });
-        previous = value;
+    for step in steps {
+        total += match step.rolled {
+            // The rise into the hour, then the rise within it. A row from
+            // before the store kept the rise has its two ends alone.
+            Some((first, rise)) => {
+                risen(previous, first) + rise.unwrap_or_else(|| risen(first, step.value))
+            }
+            None => risen(previous, step.value),
+        };
+        previous = step.value;
     }
     Some(total)
 }
@@ -1854,18 +1876,26 @@ mod tests {
     #[test]
     fn increase_of_a_counter_in_usd_reads_the_rise_of_a_rolled_up_hour() {
         let hour = (T - 10 * HOUR_MS).div_euclid(HOUR_MS) * HOUR_MS;
-        // $5, a restart, then $3 in one hour.
-        let rollup = Rollup {
-            start: hour,
+        let rolled = |start: i64, first: f64, last: f64, rise: Option<f64>| Rollup {
+            start,
             min: 0.0,
-            max: 5.0,
-            sum: 8.0,
+            max: 9.0,
+            sum: 0.0,
             count: 4.0,
-            first: 0.0,
-            last: 3.0,
-            rise: Some(8.0),
+            first,
+            last,
+            rise,
         };
-        let mut cost = Series::new(labels(&[(NAME, "usd")]), Vec::new(), vec![rollup]);
+        // $5, a restart and $3 in one hour. Then $2 that shows in the first
+        // value of the next hour, and $1 within it.
+        let mut cost = Series::new(
+            labels(&[(NAME, "usd")]),
+            Vec::new(),
+            vec![
+                rolled(hour, 0.0, 3.0, Some(8.0)),
+                rolled(hour + HOUR_MS, 5.0, 6.0, Some(1.0)),
+            ],
+        );
         cost.money = true;
         let data = [cost];
         let at = |query: &str, t: i64| match Evaluator::new(&data, t, t)
@@ -1874,9 +1904,11 @@ mod tests {
             Ok(Value::Vector(samples)) => samples.first().map(|s| s.value),
             other => panic!("{other:?}"),
         };
-        assert_eq!(at("increase(usd[2h])", hour + HOUR_MS), Some(8.0));
-        // A window that starts inside the hour counts it at the hour's end.
-        assert_eq!(at("increase(usd[30m])", hour + HOUR_MS), Some(8.0));
+        assert_eq!(at("increase(usd[1h])", hour + HOUR_MS), Some(8.0));
+        assert_eq!(at("increase(usd[1h])", hour + 2 * HOUR_MS), Some(3.0));
+        assert_eq!(at("increase(usd[2h])", hour + 2 * HOUR_MS), Some(11.0));
+        // A window that starts inside an hour counts it at the hour's end.
+        assert_eq!(at("increase(usd[30m])", hour + 2 * HOUR_MS), Some(3.0));
     }
 
     #[test]

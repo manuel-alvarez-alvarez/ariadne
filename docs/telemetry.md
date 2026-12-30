@@ -175,7 +175,9 @@ instant selector sees the rollup's last value, and `min_over_time`,
 `max_over_time`, `avg_over_time`, `sum_over_time` and `count_over_time`
 read the rollup's columns. For a counter in USD, the rollup keeps what the hour
 charged, also over a restart of the daemon. `increase` counts that charge at
-the end of the hour.
+the end of the hour. A sample can arrive late, after the raw samples of its
+hour are gone. That hour then gives only the change from its first value to its
+last.
 
 ### The supported LogQL
 

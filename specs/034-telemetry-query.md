@@ -115,9 +115,10 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
     A counter in USD is money, and they do not extrapolate it: `increase`
     gives its charges in the window, from the value it held at the window's
     start, and `rate` gives them for each second. With no value from before
-    the window, one point gives no answer. Past the raw retention, the hour's
-    `rise` (033 rule 4) keeps the charges within it, also over a reset, and
-    they count at the end of the hour.
+    the window, one point gives no answer. Past the raw retention, all that a
+    rolled-up hour charged counts at the end of that hour: the rise into its
+    first value, and its `rise` (033 rule 4), also over a reset. A row with
+    no `rise` gives the change from its first value to its last.
     Arithmetic and functions drop `__name__`; a comparison that filters
     keeps it, and `last_over_time`, `sort`, `sort_desc`, `label_replace`
     and `label_join` keep it. One-to-one matching keeps only the `on`
