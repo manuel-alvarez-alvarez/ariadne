@@ -152,9 +152,9 @@ async fn ingest_event_inner(
     // news even from a launch the session has moved past: the turn a
     // relaunch cancelled reports what it spent only after the relaunch, and
     // its source is its own launch, which nothing later replaces.
-    if let Some((source, usage)) = usage_for_event(&req.payload)
+    if let Some((source, report)) = usage_for_event(&req.payload)
         && let Some(moved) = store
-            .upsert_session_usage_of_event(&session.id, &source, usage, &event.id)
+            .upsert_session_usage_of_event(&session.id, &source, report, &event.id)
             .await?
     {
         crate::metrics::record_tokens(store, &session.id, moved).await;

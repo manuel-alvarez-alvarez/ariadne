@@ -24,6 +24,7 @@ fn tokens(input_tokens: u64, cached_input_tokens: u64, output_tokens: u64) -> To
         input_tokens,
         cached_input_tokens,
         output_tokens,
+        ..TokenUsageDto::default()
     }
 }
 
@@ -206,7 +207,13 @@ async fn a_claude_session_counts_each_request_once_with_its_subagents() {
     })
     .await;
 
-    assert_eq!(usage(&h, &session.id).await, tokens(100431, 90232, 291));
+    assert_eq!(
+        usage(&h, &session.id).await,
+        TokenUsageDto {
+            cache_write_input_tokens: 10180,
+            ..tokens(100431, 90232, 291)
+        }
+    );
 }
 
 #[tokio::test]

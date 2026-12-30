@@ -64,6 +64,7 @@ mod plan_finalize;
 mod plan_mode;
 mod portable_config;
 mod posts;
+mod prices;
 mod prompts;
 mod relay;
 mod remote_tasks;
@@ -92,6 +93,7 @@ mod trajectory;
 mod trajectory_acp;
 mod transcript_usage;
 mod unknown_fields;
+mod usage_cost;
 mod workflows;
 
 mod kept_requests;

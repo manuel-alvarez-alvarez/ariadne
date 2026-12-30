@@ -231,6 +231,7 @@ async fn source_sessions_history_diffs_and_usage_resolve_the_worker_identity() {
                 input_tokens: 20,
                 cached_input_tokens: 5,
                 output_tokens: 8,
+                ..ariadne_core::TokenUsage::default()
             },
         )
         .await

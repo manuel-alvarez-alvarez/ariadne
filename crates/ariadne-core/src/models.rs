@@ -124,21 +124,36 @@ impl FromStr for ModelRef {
 /// Cumulative and total, never a delta: `input_tokens` counts every prompt
 /// token the conversation was billed for, cache reads and cache writes
 /// included, and `cached_input_tokens` is the subset of it served from the
-/// prompt cache — so the two are never added together. `output_tokens`
-/// counts completion tokens, thinking and reasoning included.
+/// prompt cache — so the two are never added together.
+/// `cache_write_input_tokens` is another subset of it, apart from the cache
+/// reads: the tokens written to the prompt cache. `output_tokens` counts
+/// completion tokens, thinking and reasoning included.
+///
+/// The cost is what the store keeps beside the counters (012): a reader of a
+/// transcript knows none, so neither cost field is serialized.
 ///
 /// Addition is how a session, a task and a goal are totalled from the
 /// transcripts under them, and it saturates: a counter no arithmetic here can
 /// overflow in practice must not be the thing that panics a daemon if one
-/// ever does.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// ever does. A sum has the cost of the parts that have one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TokenUsage {
     /// Prompt tokens, cache reads and cache writes included.
     pub input_tokens: u64,
     /// The subset of `input_tokens` served from the prompt cache.
     pub cached_input_tokens: u64,
+    /// The subset of `input_tokens` written to the prompt cache.
+    #[serde(default)]
+    pub cache_write_input_tokens: u64,
     /// Completion tokens, thinking and reasoning included.
     pub output_tokens: u64,
+    /// The cost in USD, or none where no part has one.
+    #[serde(skip)]
+    pub cost_usd: Option<f64>,
+    /// Whether a part of the cost was computed after the fact, off the
+    /// counters and the session's model alone.
+    #[serde(skip)]
+    pub cost_estimated: bool,
 }
 
 impl Add for TokenUsage {
@@ -150,7 +165,15 @@ impl Add for TokenUsage {
             cached_input_tokens: self
                 .cached_input_tokens
                 .saturating_add(rhs.cached_input_tokens),
+            cache_write_input_tokens: self
+                .cache_write_input_tokens
+                .saturating_add(rhs.cache_write_input_tokens),
             output_tokens: self.output_tokens.saturating_add(rhs.output_tokens),
+            cost_usd: match (self.cost_usd, rhs.cost_usd) {
+                (Some(one), Some(two)) => Some(one + two),
+                (one, two) => one.or(two),
+            },
+            cost_estimated: self.cost_estimated || rhs.cost_estimated,
         }
     }
 }
@@ -170,6 +193,32 @@ impl Sum for TokenUsage {
 impl<'a> Sum<&'a TokenUsage> for TokenUsage {
     fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
         iter.copied().sum()
+    }
+}
+
+/// The price of a model, in USD for each million tokens (045).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Price {
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+impl Price {
+    /// What `usage` costs in USD. Each token is priced once: the cache reads
+    /// and the cache writes are part of the input, so the fresh input is what
+    /// remains of it without them.
+    pub fn cost(&self, usage: &TokenUsage) -> f64 {
+        let fresh = usage
+            .input_tokens
+            .saturating_sub(usage.cached_input_tokens)
+            .saturating_sub(usage.cache_write_input_tokens);
+        (fresh as f64 * self.input
+            + usage.cached_input_tokens as f64 * self.cache_read
+            + usage.cache_write_input_tokens as f64 * self.cache_write
+            + usage.output_tokens as f64 * self.output)
+            / 1e6
     }
 }
 
@@ -303,19 +352,28 @@ mod tests {
         let one = TokenUsage {
             input_tokens: 100,
             cached_input_tokens: 80,
+            cache_write_input_tokens: 7,
             output_tokens: 10,
+            cost_usd: Some(0.5),
+            cost_estimated: true,
         };
         let two = TokenUsage {
             input_tokens: 5,
             cached_input_tokens: 1,
+            cache_write_input_tokens: 3,
             output_tokens: 2,
+            cost_usd: Some(0.25),
+            cost_estimated: false,
         };
         assert_eq!(
             one + two,
             TokenUsage {
                 input_tokens: 105,
                 cached_input_tokens: 81,
+                cache_write_input_tokens: 10,
                 output_tokens: 12,
+                cost_usd: Some(0.75),
+                cost_estimated: true,
             }
         );
         assert_eq!([one, two].into_iter().sum::<TokenUsage>(), one + two);
@@ -325,6 +383,44 @@ mod tests {
         );
     }
 
+    /// A part with no cost adds nothing to a cost, and a sum with no cost in
+    /// it has none, rather than a zero.
+    #[test]
+    fn a_sum_has_the_cost_of_the_parts_that_have_one() {
+        let costs = |parts: &[Option<f64>]| {
+            parts
+                .iter()
+                .map(|cost_usd| TokenUsage {
+                    cost_usd: *cost_usd,
+                    ..TokenUsage::default()
+                })
+                .sum::<TokenUsage>()
+                .cost_usd
+        };
+        assert_eq!(costs(&[Some(0.5), None, Some(0.25)]), Some(0.75));
+        assert_eq!(costs(&[None, None]), None);
+    }
+
+    /// Ten fresh tokens, twenty read, thirty written and forty of output, each
+    /// at a price of its own.
+    #[test]
+    fn each_token_is_priced_once_at_the_price_of_its_kind() {
+        let price = Price {
+            input: 1_000_000.0,
+            cache_read: 10_000.0,
+            cache_write: 100.0,
+            output: 1.0,
+        };
+        let usage = TokenUsage {
+            input_tokens: 60,
+            cached_input_tokens: 20,
+            cache_write_input_tokens: 30,
+            output_tokens: 40,
+            ..TokenUsage::default()
+        };
+        assert_eq!(price.cost(&usage), 10.20304);
+    }
+
     /// Nothing here panics a daemon: a counter at the top of its range
     /// saturates rather than overflowing.
     #[test]
@@ -332,7 +428,9 @@ mod tests {
         let full = TokenUsage {
             input_tokens: u64::MAX,
             cached_input_tokens: u64::MAX,
+            cache_write_input_tokens: u64::MAX,
             output_tokens: u64::MAX,
+            ..TokenUsage::default()
         };
         assert_eq!(full + full, full);
     }

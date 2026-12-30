@@ -135,7 +135,6 @@ impl Pull {
             // computing it, never read as clean. A draft instead uses
             // GitHub's `mergeable` conflict evidence: `MERGEABLE` lets the
             // daemon promote it, while unknown or missing evidence waits.
-            // Readiness attention still requires a non-draft (026 rule 27).
             // Preserve `BEHIND` for the keeper's base-update news.
             mergeable: match (
                 self.merge_state_status.as_deref(),

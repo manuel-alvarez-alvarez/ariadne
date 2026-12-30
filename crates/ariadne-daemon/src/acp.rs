@@ -40,8 +40,9 @@ use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
+use ariadne_core::models::agent_of;
 use ariadne_core::{PermissionMode, PromptKind, TokenUsage};
-use ariadne_store::{PullRequestTold, Store};
+use ariadne_store::{ModelUsage, PullRequestTold, ReportedCost, Store, UsageReport};
 
 use crate::acp_calls::{self, PromptTurn, Steer, auth_required};
 use crate::acp_questions::{QUESTION_EVENT, QUESTION_RESOLVED_EVENT, Questions};
@@ -54,10 +55,11 @@ use crate::ai_permissions::derive::derive;
 use crate::http::classify::summarize;
 use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
+use crate::prices::Prices;
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
 use crate::trajectory::brief_of;
-use crate::transcript::{LaunchTranscript, TranscriptHomes};
+use crate::transcript::{LaunchTranscript, TranscriptHomes, holds};
 
 /// Live console events buffered per subscriber before it is told to resync.
 const CONSOLE_CAPACITY: usize = 1024;
@@ -329,6 +331,8 @@ struct Inner {
     timeouts: Timeouts,
     /// Where the agents write the transcripts a launch reads its usage from.
     transcripts: TranscriptHomes,
+    /// The token prices that a launch's usage takes its cost from (045).
+    prices: Option<Prices>,
     /// Live agents by Ariadne session id.
     running: Mutex<HashMap<String, RunningAgent>>,
     /// Sessions the user reopened after their work ended.
@@ -1120,6 +1124,7 @@ impl AcpRuntime {
                 places: None,
                 timeouts,
                 transcripts,
+                prices: None,
                 running: Mutex::new(HashMap::new()),
                 user_resumed: Mutex::default(),
                 held_kills: Mutex::default(),
@@ -1280,6 +1285,14 @@ impl AcpRuntime {
         Arc::get_mut(&mut self.inner)
             .expect("runtime is not shared while configured")
             .portable_config = Some(cfg);
+        self
+    }
+
+    /// Take the cost of each launch's usage from `prices` (012, rule 16).
+    pub fn with_prices(mut self, prices: Prices) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the runtime is not shared while it is configured")
+            .prices = Some(prices);
         self
     }
 
@@ -1603,6 +1616,7 @@ impl AcpRuntime {
             launch_id,
             task_id,
             agent_session: Arc::new(OnceLock::new()),
+            spend: Arc::default(),
             console: self.console_of(session_id),
         };
         let pending = choice.clone();
@@ -2001,6 +2015,7 @@ impl AcpRuntime {
             launch_id,
             task_id,
             agent_session: Arc::new(OnceLock::new()),
+            spend: Arc::default(),
             console: self.console_of(session_id),
         };
         sink.update_display(&json!(turn.agent_session), &["queued"], |state| {
@@ -2030,6 +2045,7 @@ impl AcpRuntime {
                 launch_id: agent.launch_id.clone(),
                 task_id: agent.task_id.clone(),
                 agent_session: Arc::new(OnceLock::new()),
+                spend: Arc::default(),
                 console,
             },
         })
@@ -2865,6 +2881,7 @@ impl AcpRuntime {
             launch_id: launch.launch_id.clone(),
             task_id,
             agent_session: Arc::new(OnceLock::new()),
+            spend: Arc::default(),
             console: self.console_of(&launch.session_id),
         };
         let mut listed = self
@@ -2974,6 +2991,7 @@ impl AcpRuntime {
             launch_id: launch.launch_id.clone(),
             task_id: io.task_id,
             agent_session: Arc::new(OnceLock::new()),
+            spend: Arc::default(),
             console: self.console_of(&launch.session_id),
         };
         let outbound = io.outbound.clone();
@@ -3143,14 +3161,21 @@ impl AcpRuntime {
                             .is_some_and(|response| {
                                 response["result"]["stopReason"] == "cancelled"
                             });
+                        let mut total = TokenUsage::default();
                         for request in &history.requests {
                             if request.message["method"] == "session/prompt"
-                                && pending
-                                    .is_none_or(|pending| request.input_seq != pending.input_seq)
                                 && let Some(response) = &request.response
                                 && let Some(usage) = usage_for_prompt_response(&response["result"])
                             {
-                                rpc.launch_usage += usage;
+                                total += usage;
+                                rpc.launch_totals.push(total);
+                                // The turn that is still to be processed adds
+                                // its own usage then.
+                                if pending
+                                    .is_none_or(|pending| request.input_seq != pending.input_seq)
+                                {
+                                    rpc.launch_usage += usage;
+                                }
                             }
                         }
                     }
@@ -3543,8 +3568,45 @@ struct EventSink {
     /// payload names as `session_id`, and what the ingestion records on the
     /// row.
     agent_session: Arc<OnceLock<String>>,
+    /// What this launch's usage and cost are read from.
+    spend: Arc<LaunchSpend>,
     /// The session's live console channel.
     console: broadcast::Sender<AgentEventDto>,
+}
+
+/// Where one launch's usage and cost come from (012, rule 16).
+#[derive(Default)]
+struct LaunchSpend {
+    /// The session's transcript, read for what this launch spent: from
+    /// session setup on, until a turn ends with none found.
+    transcript: Mutex<Option<Arc<Mutex<LaunchTranscript>>>>,
+    /// The last cost the agent reported since the turn started: the turn's
+    /// `stop` carries it, so the tokens it adds are not priced again.
+    reported: Mutex<Option<ReportedCost>>,
+    /// The total cost of the conversation when the launch began, where its
+    /// transcript says so: part of every cost the agent reports.
+    carried_usd: Mutex<Option<f64>>,
+}
+
+impl LaunchSpend {
+    async fn read(&self, transcript: LaunchTranscript) {
+        let read = tokio::task::spawn_blocking(move || (transcript.carried_usd(), transcript));
+        if let Ok((carried, transcript)) = read.await {
+            *self.carried_usd.lock().expect("carried cost") = carried;
+            *self.transcript.lock().expect("launch transcript") =
+                Some(Arc::new(Mutex::new(transcript)));
+        }
+    }
+
+    /// What the launch has spent by its transcript, by model, read off the
+    /// runtime's threads; `None` where it has no transcript, or none is found.
+    async fn usage(&self) -> Option<BTreeMap<String, TokenUsage>> {
+        let transcript = self.transcript.lock().expect("launch transcript").clone()?;
+        tokio::task::spawn_blocking(move || transcript.lock().expect("transcript lock").usage())
+            .await
+            .ok()
+            .flatten()
+    }
 }
 
 /// A live-only event as the trajectory reads it: an id and a timestamp
@@ -3804,11 +3866,51 @@ impl EventSink {
         }
     }
 
-    /// Record what this launch has spent so far, as its `stop` would.
-    async fn record_usage(&self, usage: TokenUsage) {
+    /// Each model's usage beside the price that model has now (012, rule 16).
+    /// An empty model is the session's own, whose agent's prices all of them
+    /// take. A model of an AI gateway has none (045, rule 24).
+    async fn priced(&self, models: BTreeMap<String, TokenUsage>) -> Vec<ModelUsage> {
+        let inner = &self.runtime.inner;
+        let prices = inner
+            .prices
+            .as_ref()
+            .filter(|_| !self.runtime.is_on_gateway(&self.session_id));
+        let session = match prices {
+            Some(_) => inner.store.get_session(&self.session_id).await.ok(),
+            None => None,
+        };
+        let mut priced = Vec::new();
+        for (model, tokens) in models {
+            let price = match (prices, &session) {
+                (Some(prices), Some(session)) => {
+                    let named = match model.is_empty() {
+                        true => &session.model,
+                        false => &model,
+                    };
+                    prices.price(agent_of(&session.model), named).await
+                }
+                _ => None,
+            };
+            priced.push(ModelUsage {
+                model,
+                tokens,
+                price,
+            });
+        }
+        priced
+    }
+
+    /// Record what this launch has spent so far by its transcript, if one is
+    /// found, and the cost its agent `reported` for it.
+    async fn record_spend(&self, reported: Option<ReportedCost>) {
+        let models = self.spend.usage().await.unwrap_or_default();
+        let report = UsageReport {
+            models: self.priced(models).await,
+            reported,
+        };
         let store = &self.runtime.inner.store;
         match store
-            .upsert_session_usage(&self.session_id, &self.launch_id, usage)
+            .upsert_session_usage(&self.session_id, &self.launch_id, report)
             .await
         {
             Err(e) => {
@@ -3871,9 +3973,10 @@ struct Rpc {
     /// reports one turn (ACP), and the `stop` carries their running sum.
     /// Reported only where the launch has no transcript.
     launch_usage: TokenUsage,
-    /// The session's transcript, read for what this launch spent: from
-    /// session setup on, until a turn ends with none found.
-    transcript: Option<Arc<Mutex<LaunchTranscript>>>,
+    /// That sum after each response the relay kept when this daemon took the
+    /// launch over, the one of a turn that is still to be processed included:
+    /// the daemon before can have stored its usage.
+    launch_totals: Vec<TokenUsage>,
     /// Set once the agent is being killed: no queued prompt starts after it.
     closing: Arc<AtomicBool>,
     /// Told each time a turn's `stop` has been recorded.
@@ -3927,6 +4030,38 @@ struct Rpc {
 }
 
 impl Rpc {
+    /// Tell apart, by model and kind of token, the usage this launch wrote
+    /// before there were costs, so the next write prices only what comes after
+    /// it (012, rule 15). Its totals name the point of the transcript, or the
+    /// prompt response, that they were read at.
+    async fn split_past_usage(&self, transcript: LaunchTranscript) -> Result<LaunchTranscript> {
+        let (store, session, launch) = (
+            &self.sink.runtime.inner.store,
+            &self.sink.session_id,
+            &self.sink.launch_id,
+        );
+        let Some(past) = store.past_usage(session, launch).await? else {
+            return Ok(transcript);
+        };
+        let (transcript, models) = tokio::task::spawn_blocking(move || {
+            let models = transcript.usage_at(&past);
+            (transcript, models)
+        })
+        .await
+        .context("reading the past usage of the launch")?;
+        let models = models.or_else(|| {
+            let total = self
+                .launch_totals
+                .iter()
+                .find(|total| holds(total, &past))?;
+            Some(BTreeMap::from([(String::new(), *total)]))
+        });
+        if let Some(models) = models {
+            store.split_past_usage(session, launch, &models).await?;
+        }
+        Ok(transcript)
+    }
+
     fn new(
         connection: ConnectionTo<Agent>,
         outbound: Outbound,
@@ -3944,7 +4079,7 @@ impl Rpc {
             sink,
             turn,
             launch_usage: TokenUsage::default(),
-            transcript: None,
+            launch_totals: Vec::new(),
             closing,
             turn_ended,
             questions: Questions::default(),
@@ -4778,9 +4913,23 @@ impl RuntimeIncoming {
                 if let Some(cost) = update.get("cost") {
                     let cost =
                         serde_json::from_value::<ariadne_store::SessionCost>(cost.clone()).ok();
+                    let reported = cost
+                        .as_ref()
+                        .filter(|cost| cost.currency == "USD" && cost.amount >= 0.0)
+                        .map(|cost| ReportedCost {
+                            usd: cost.amount,
+                            tokens: update
+                                .pointer("/cumulativeUsage/totalTokens")
+                                .and_then(Value::as_u64),
+                            carried_usd: *self.sink.spend.carried_usd.lock().expect("carried cost"),
+                        });
                     self.sink
                         .update_display(&session_id, &["cost"], |state| state.cost = cost)
                         .await;
+                    if reported.is_some() {
+                        *self.sink.spend.reported.lock().expect("reported cost") = reported;
+                        self.sink.record_spend(reported).await;
+                    }
                 }
             }
             Some("available_commands_update") => {
@@ -5448,14 +5597,14 @@ async fn run_protocol(
         })
         .await
         .context("reading relay transcript baseline")??;
-        rpc.transcript = Some(Arc::new(Mutex::new(transcript)));
-    } else {
-        rpc.transcript = tokio::task::spawn_blocking(move || {
-            LaunchTranscript::open(homes, &internal, &cwd_owned, resumed)
-        })
-        .await
-        .ok()
-        .map(|transcript| Arc::new(Mutex::new(transcript)));
+        let transcript = rpc.split_past_usage(transcript).await?;
+        rpc.sink.spend.read(transcript).await;
+    } else if let Ok(transcript) = tokio::task::spawn_blocking(move || {
+        LaunchTranscript::open(homes, &internal, &cwd_owned, resumed)
+    })
+    .await
+    {
+        rpc.sink.spend.read(transcript).await;
     }
     let mut options = setup.config_options;
     if !rpc.on_gateway {
@@ -6719,7 +6868,8 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
     // The transcript is read again while the turn runs, so a long turn's
     // figure moves before its `stop`.
-    let (reading, sink) = (rpc.transcript.clone(), rpc.sink.clone());
+    let sink = rpc.sink.clone();
+    *sink.spend.reported.lock().expect("reported cost") = None;
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response = loop {
         let response: Result<Value> = async {
@@ -6778,11 +6928,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                             rpc.settle_steering(prompt, outcome, true).await?;
                         }
                     }
-                    _ = ticks.tick(), if reading.is_some() => {
-                        if let Some(usage) = transcript_usage(reading.as_ref()).await {
-                            sink.record_usage(usage).await;
-                        }
-                    }
+                    _ = ticks.tick() => sink.record_spend(None).await,
                 }
             };
             // The message belongs to this turn, so its record comes before the
@@ -6848,21 +6994,42 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         "stop_reason": response.get("stopReason"),
     });
     // The transcript's figure where there is one, else the prompt
-    // responses': both report under this launch, so only one of them may.
-    let from_transcript = transcript_usage(rpc.transcript.as_ref()).await;
-    if from_transcript.is_none() {
-        rpc.transcript = None;
-    }
+    // responses': both report under this launch, so only one of them may. A
+    // resumed conversation's transcript that holds nothing of this launch,
+    // while the response does, is not the one the agent writes now.
+    let spent = |usage: &TokenUsage| usage.input_tokens + usage.output_tokens > 0;
     let from_response = usage_for_prompt_response(&response).map(|usage| {
         rpc.launch_usage += usage;
-        rpc.launch_usage
+        BTreeMap::from([(String::new(), rpc.launch_usage)])
     });
-    if let Some(usage) = from_transcript.or(from_response) {
+    let from_transcript = rpc
+        .sink
+        .spend
+        .usage()
+        .await
+        .filter(|models| models.values().any(spent) || !spent(&rpc.launch_usage));
+    if from_transcript.is_none() {
+        *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
+    }
+    let models = from_transcript.or(from_response);
+    let reported = rpc
+        .sink
+        .spend
+        .reported
+        .lock()
+        .expect("reported cost")
+        .take();
+    if models.is_some() || reported.is_some() {
+        let models = models.unwrap_or_default();
+        let usage: TokenUsage = models.values().sum();
         stop["ariadne_usage"] = json!({
             "source": rpc.sink.launch_id,
             "input_tokens": usage.input_tokens,
             "cached_input_tokens": usage.cached_input_tokens,
+            "cache_write_input_tokens": usage.cache_write_input_tokens,
             "output_tokens": usage.output_tokens,
+            "models": rpc.sink.priced(models).await,
+            "reported": reported,
         });
     }
     // This exact delivery's own turn just ended — not merely some turn on
@@ -6947,16 +7114,6 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     Ok(())
 }
 
-/// What the launch has spent by its transcript, read off the runtime's
-/// threads; `None` where it has no transcript, or none is found.
-async fn transcript_usage(transcript: Option<&Arc<Mutex<LaunchTranscript>>>) -> Option<TokenUsage> {
-    let transcript = transcript?.clone();
-    tokio::task::spawn_blocking(move || transcript.lock().expect("transcript lock").usage())
-        .await
-        .ok()
-        .flatten()
-}
-
 /// What one turn spent, as its ACP prompt response reports it — a cancelled
 /// turn's included. Adapter quota totals include subagents, so use them where
 /// their shape is complete.
@@ -6974,21 +7131,25 @@ fn usage_for_prompt_response(response: &Value) -> Option<TokenUsage> {
 /// Map one ACP usage object into Ariadne's counters. Input holds every prompt
 /// token: fresh, cache read and cache written. Cached input holds only the
 /// cache reads, named by `read_field`: a cache write is a token the model read
-/// for the first time, not a cache hit.
+/// for the first time, not a cache hit. Codex's quota names the cache writes
+/// `cacheWriteInputTokens`; every other object names them `cachedWriteTokens`.
 fn adapter_usage(usage: &Value, read_field: &str) -> Option<TokenUsage> {
     let input_tokens = usage.get("inputTokens").and_then(Value::as_u64)?;
     let output_tokens = usage.get("outputTokens").and_then(Value::as_u64)?;
     let cached_input_tokens = usage.get(read_field).and_then(Value::as_u64).unwrap_or(0);
-    let cached_write_tokens = usage
+    let cache_write_input_tokens = usage
         .get("cachedWriteTokens")
+        .or_else(|| usage.get("cacheWriteInputTokens"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
     Some(TokenUsage {
         input_tokens: input_tokens
             .checked_add(cached_input_tokens)?
-            .checked_add(cached_write_tokens)?,
+            .checked_add(cache_write_input_tokens)?,
         cached_input_tokens,
+        cache_write_input_tokens,
         output_tokens,
+        ..TokenUsage::default()
     })
 }
 
@@ -7985,6 +8146,7 @@ mod tests {
             launch_id: "launch".into(),
             task_id: None,
             agent_session: std::sync::Arc::new(std::sync::OnceLock::new()),
+            spend: std::sync::Arc::default(),
             console,
         };
         let held = store.event_order().lock().await;
@@ -8273,7 +8435,9 @@ mod tests {
             Some(TokenUsage {
                 input_tokens: 60,
                 cached_input_tokens: 20,
+                cache_write_input_tokens: 30,
                 output_tokens: 40,
+                ..TokenUsage::default()
             })
         );
 
@@ -8291,7 +8455,9 @@ mod tests {
             Some(TokenUsage {
                 input_tokens: 15,
                 cached_input_tokens: 5,
+                cache_write_input_tokens: 6,
                 output_tokens: 7,
+                ..TokenUsage::default()
             })
         );
 
@@ -8307,7 +8473,9 @@ mod tests {
             Some(TokenUsage {
                 input_tokens: 100431,
                 cached_input_tokens: 90232,
+                cache_write_input_tokens: 10189,
                 output_tokens: 291,
+                ..TokenUsage::default()
             })
         );
 
@@ -8322,7 +8490,28 @@ mod tests {
             Some(TokenUsage {
                 input_tokens: 5,
                 cached_input_tokens: 0,
+                cache_write_input_tokens: 4,
                 output_tokens: 2,
+                ..TokenUsage::default()
+            })
+        );
+
+        // Codex's quota names its cache writes in another way.
+        let codex = json!({"_meta": {"quota": {"token_count": {
+            "inputTokens": 8019,
+            "cachedInputTokens": 2674159,
+            "cacheWriteInputTokens": 11,
+            "outputTokens": 2844,
+            "reasoningOutputTokens": 761,
+        }}}});
+        assert_eq!(
+            usage_for_prompt_response(&codex),
+            Some(TokenUsage {
+                input_tokens: 2682189,
+                cached_input_tokens: 2674159,
+                cache_write_input_tokens: 11,
+                output_tokens: 2844,
+                ..TokenUsage::default()
             })
         );
 
@@ -8336,6 +8525,7 @@ mod tests {
                 input_tokens: 8,
                 cached_input_tokens: 0,
                 output_tokens: 9,
+                ..TokenUsage::default()
             })
         );
         assert_eq!(usage_for_prompt_response(&json!({})), None);

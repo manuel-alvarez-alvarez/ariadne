@@ -18,9 +18,9 @@ import { describeError, formatTokens } from "@/lib/format"
 import { readModelDetails } from "./ai-gateway-model-details"
 import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
 import {
-  aiGatewayModelsQueryOptions,
   aiGatewaysQueryOptions,
   decisionModelQueryOptions,
+  useAiGatewayModels,
   useSetCodingModels,
   useUpdateDecisionModel,
 } from "./queries"
@@ -39,12 +39,7 @@ function isChatModel({ model_type }: AiGatewayModelDto): boolean {
 }
 
 export function AiGatewayModels({ name }: { name: string }) {
-  const query = useQuery({
-    ...aiGatewayModelsQueryOptions(name),
-    // No event follows the gateway's own list, so each opening reads it again.
-    staleTime: 0,
-    retry: false,
-  })
+  const query = useAiGatewayModels(name)
   const selection = useQuery(decisionModelQueryOptions())
   const update = useUpdateDecisionModel()
   // The selection is on the gateway's own row, which `ai_gateway_updated` reads again.
@@ -72,11 +67,6 @@ export function AiGatewayModels({ name }: { name: string }) {
 
   return (
     <>
-      {selection.error ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load the default decision model: {describeError(selection.error)}
-        </p>
-      ) : null}
       <DataTable
         pinnedEnd
         label={`Models of ${name}`}

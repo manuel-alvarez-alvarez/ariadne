@@ -35,7 +35,7 @@ it("pins the opaque final header, loading cells and row cells while the table sc
       expect(Math.abs(cell.getBoundingClientRect().right - rightEdge)).toBeLessThan(1)
       const canvas = document.createElement("canvas")
       const context = canvas.getContext("2d") as CanvasRenderingContext2D
-      context.fillStyle = getComputedStyle(cell).backgroundColor
+      context.fillStyle = getComputedStyle(cell, "::before").backgroundColor
       context.fillRect(0, 0, 1, 1)
       expect(context.getImageData(0, 0, 1, 1).data[3]).toBe(255)
     }
@@ -49,29 +49,6 @@ it("pins the opaque final header, loading cells and row cells while the table sc
   port.scrollLeft = 100
   await expect.poll(() => table.getBoundingClientRect().left).toBeLessThan(position - 90)
   expectPinned()
-})
-
-it("draws the pinned cell of a selected row in the color of the row", async () => {
-  render(
-    <DataTable
-      pinnedEnd
-      columns={[{ header: "Item" }, {}]}
-      query={{ data: ["Item A"], isPending: false }}
-      errorTitle="Could not load items"
-      empty="No items"
-      rowKey={(row) => row}
-      renderRow={(row) => (
-        <TableRow data-table-row data-state="selected">
-          <TableCell>{row}</TableCell>
-          <TableCell>Menu</TableCell>
-        </TableRow>
-      )}
-    />,
-  )
-  const row = screen.getByRole("row", { name: "Item A Menu" }) as HTMLTableRowElement
-  const color = (element: Element) => getComputedStyle(element).backgroundColor
-  await expect.poll(() => color(row.cells[1] as Element)).toBe(color(row))
-  expect(color(row)).not.toBe(color(screen.getAllByRole("columnheader")[1] as Element))
 })
 
 it("keeps the loading and empty rows inside the folded table frame and shows a retry on failure", () => {

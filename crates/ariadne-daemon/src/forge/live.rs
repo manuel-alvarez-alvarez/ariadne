@@ -52,7 +52,7 @@ pub struct Live {
     /// `details` standing, so a reader can tell "the comments are exactly
     /// as stale as the head they were last read on" (`Details::head_sha`)
     /// from "the most recent attempt to read them failed outright" —
-    /// the second a `pull_request` readiness item must withhold on even
+    /// the second draft promotion must withhold on even
     /// where the head has not moved at all, since a reopened thread or a
     /// withdrawn approval the failed read would have caught is invisible
     /// to a head comparison alone. A call that touches no comment
@@ -843,7 +843,7 @@ fn is_mine(comment: &PullRequestComment, role: &str, login: &str) -> bool {
 /// posts to the conversation thread, under the integration's own `login`,
 /// rather than to a line of the diff. `forge/news.rs` reads this to leave
 /// it out of the news, since its findings are already told as inline
-/// comments; `attention::pull_requests::readiness_item` reads it to leave
+/// comments; `attention::pull_requests::ready_evidence` reads it to leave
 /// it out of what a reply must still answer, since a summary carries
 /// nothing to answer.
 pub(crate) fn is_review_summary(comment: &PullRequestComment, login: &str) -> bool {

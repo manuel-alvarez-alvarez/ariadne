@@ -153,8 +153,9 @@ browser that misses a library names it when it starts.
 `src/test/setup.ts`: it loads the app's CSS and stubs the daemon's `fetch`,
 and keeps the browser's own `ResizeObserver` and web storage. It fails a test
 on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
-turn console in a box of 560 by 480 CSS pixels, answers it as the daemon, and
-waits for drawn frames. The rules of the next section apply, with one
+turn console in a box of 560 by 480 CSS pixels and answers it as the daemon.
+`src/test/browser-frames.ts` waits for drawn frames; a test without the console
+imports `frames` from there. The rules of the next section apply, with one
 addition: a browser test waits for `frames()` or for `expect.poll`, never for
 a timer. WebKit keeps a whole-pixel scroll offset, so compare places to 1 px.
 
@@ -285,9 +286,9 @@ src/
     permissions/   the Permissions screen: Learned (every approval a `learn`
                    or `ai` repository has kept, and one added by hand) and AI
                    (the model's settings behind the `ai` permission mode)
-    ai-gateways/   the AI Gateways screen: the gateways of `local`, their add,
-                   edit and remove dialogs, the models table of one gateway,
-                   and the side panel of one model
+    ai-gateways/   the AI Gateways screen: one section for each gateway of
+                   `local` with its models table, the add, edit and remove
+                   dialogs, and the side panel of one model
     system/        the daemon-logs drawer and the log stream behind it
   test/            setup, fresh modules per file, render harness, DTO fixtures
                    and the browser stand-ins the suite shares

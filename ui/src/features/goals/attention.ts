@@ -423,9 +423,7 @@ function reasons(index: Map<string, Flagged>): Map<string, SessionAttention> {
  *
  * Everything else lands where it always did — the task's panel for a row that
  * is about a task, the session's for one that is only about a session — since
- * a death or a stall is something to read rather than something to answer. A
- * pull request that is ready to merge is one of the latter: its session's
- * panel links to the request, where the merge is done.
+ * a death or a stall is something to read rather than something to answer.
  *
  * The screen it is answered *from* matters as well as its params: the list
  * carries onto every screen (`attention-alerts.tsx`), and the sessions one
@@ -583,7 +581,7 @@ const RECOVERY_CAUSE_TITLE: Record<AttentionCause, string> = {
 
 export function recoveryHeadline(item: AttentionItemDto): string {
   if (item.producer === "pull_request") {
-    return item.reason === "configuration" ? "Review needed" : "Ready to merge"
+    return item.reason === "configuration" ? "Review needed" : "Thread escalated"
   }
   return RECOVERY_CAUSE_TITLE[item.reason]
 }

@@ -99,17 +99,21 @@ ariadne ai-gateway rm office
 
 ## In the desktop app
 
-Open **AI Gateways** in the sidebar. The table shows the name, the base URL, and
-`set` or `—` for the key of each gateway.
+Open **AI Gateways** in the sidebar. The screen shows one section for each
+gateway. The header of a section shows the name, the base URL, **Key set** or
+**No key**, the number of models and the number of coding models. The models are
+in a table under the header.
 
 - **Add gateway** asks for a name, a base URL and an optional API key.
-- Each row has a **⋮** menu with **Show models**, **Edit** and **Remove**.
+- Click the chevron in a header to fold or open the section.
 - **Edit** changes a gateway. The name stays. Leave **API key** empty to keep
   the stored key, or select **Clear key** to remove it.
-- **Remove** removes a gateway, after you confirm.
-- **Show models** shows the models of a gateway in a table: the ID, the type, the
-  context window and the owner. Each decision model has a **decision** badge.
-  When the gateway does not answer, it shows the reason.
+- **Remove**, in the **⋮** menu of the header, removes a gateway after you
+  confirm.
+- The models table shows the ID, the type, the context window and the owner. Each
+  decision model has a **decision** badge.
+- When a gateway does not answer, its header shows **Not answering**. The section
+  shows the reason. Click **Retry** to read the models again.
 - Select **Set as default** in the **⋮** menu of a decision model. The selected
   model shows a **default** badge, and its menu has **Clear default**.
 - Select **Use for coding** in the **⋮** menu of a chat model to add it to the coding models. A

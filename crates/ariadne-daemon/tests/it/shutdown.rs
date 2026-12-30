@@ -5,7 +5,7 @@
 use axum::Router;
 use axum::routing::get;
 
-use crate::common::daemon::Daemon;
+use crate::common::daemon::{self, Daemon};
 use crate::common::{RUNS_OUT, TIMEOUT, eventually, store_copy};
 
 /// Whether a process with this pid still exists.
@@ -119,7 +119,7 @@ async fn a_start_beside_a_running_daemon_opens_no_database() {
     let _held =
         std::os::unix::net::UnixListener::bind(ariadne_client::endpoint::socket_path(&home))
             .unwrap();
-    let mut start = tokio::process::Command::new(env!("CARGO_BIN_EXE_ariadned"))
+    let mut start = tokio::process::Command::from(daemon::command(env!("CARGO_BIN_EXE_ariadned")))
         .arg("--home")
         .arg(&home)
         .env("PATH", "/usr/bin:/bin")

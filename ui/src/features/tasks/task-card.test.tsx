@@ -8,7 +8,7 @@ import type { TaskDto } from "@/api"
 import { qk, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, aTaskList, aTaskPage, aTaskRow, GOAL_ID } from "@/test/fixtures"
+import { aTask, aTaskList, aTaskPage, aTaskRow, aTokenUsage, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, LOCAL } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
@@ -129,7 +129,7 @@ it("shows the current staffed model and compact task token totals", () => {
       },
     ],
     usage: {
-      total: { input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 },
+      total: aTokenUsage({ input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 }),
       agents: [],
     },
   })
@@ -148,7 +148,7 @@ it.each(["finished", "cancelled"] as const)(
   (status) => {
     card({
       status,
-      usage: { total: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 }, agents: [] },
+      usage: { total: aTokenUsage(), agents: [] },
     })
     expect(screen.getAllByText("0").length).toBeGreaterThan(0)
     expect(screen.queryByText("claude-agent-acp:claude-sonnet-5")).toBeNull()
@@ -305,13 +305,13 @@ it("hovers the token figure into Input, Output and a row per step, with no tab s
     step: "build",
     agents: [],
     usage: {
-      total: { input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 },
+      total: aTokenUsage({ input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 }),
       agents: [
         {
           agent_id: "a1",
           skills: [],
           step: "build",
-          usage: { input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 },
+          usage: aTokenUsage({ input_tokens: 1234, cached_input_tokens: 300, output_tokens: 56 }),
         },
       ],
     },

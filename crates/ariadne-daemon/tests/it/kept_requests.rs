@@ -14,8 +14,8 @@ use crate::common::forge::{
     stub_forge_cli,
 };
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, harness, next_event, post_json,
-    sh, test_pin, with_forge,
+    Harness, TIMEOUT, as_session, assert_quiet, eventually, harness, post_json, sh, test_pin,
+    with_forge,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::tasks::TaskDto;
@@ -1380,8 +1380,22 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
         .await;
         stub.reprogram(script.clone());
         std::fs::write(&reply_gate, "go").unwrap();
+        // The reply is in the cache, and the poll's read is still held. The
+        // reply's own read, and the one of the poll it wakes, run only after
+        // the held one published: the forge reads of a request take turns.
+        eventually(TIMEOUT, "the reply to be in the cache", async || {
+            h.launcher
+                .live
+                .get(&id)
+                .and_then(|live| live.details)
+                .is_some_and(|d| d.comments.iter().any(|c| c.body == "Thanks!"))
+        })
+        .await;
+        let answered = conversation_reads(&stub);
+        std::fs::write(&gate, "go").unwrap();
+        answered
     };
-    let (reply, ()) = tokio::join!(
+    let (reply, answered) = tokio::join!(
         h.json::<Value>(
             as_session(
                 &format!("/v1/pull-requests/{id}/comments/{other_side}/reply"),
@@ -1393,12 +1407,7 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
         release_when_posted
     );
 
-    // The reply is answered, and the poll's read is still held. The reply
-    // woke the next poll, and one worker runs the polls in turn: its
-    // conversation read starts only after the held poll published.
-    let answered = conversation_reads(&stub);
-    std::fs::write(&gate, "go").unwrap();
-    eventually(TIMEOUT, "the poll after the held one", async || {
+    eventually(TIMEOUT, "a read after the held one", async || {
         conversation_reads(&stub) > answered
     })
     .await;
@@ -1704,217 +1713,6 @@ fn script_with_read(head: &str, read: &Value) -> Value {
             r#"{"behind_by": 0}"#
         ),
     ])
-}
-
-/// `script_for_head`, with the request's own read fully approved, every
-/// check green, and the forge reporting the head clear to merge: what a
-/// babysat request's readiness item needs beside its own `ready` report.
-fn script_ready_for_head(head: &str) -> Value {
-    script_with_read(head, &ready_pull(head))
-}
-
-/// `script_ready_for_head`, with the one entry whose args start with
-/// `failing` made to fail outright.
-fn script_ready_for_head_with(head: &str, failing: &[&str]) -> Value {
-    let Value::Array(mut entries) = script_ready_for_head(head) else {
-        unreachable!()
-    };
-    for entry in &mut entries {
-        if entry["args"] == json!(failing) {
-            entry["exit"] = json!(1);
-            entry["stdout"] = json!("boom");
-        }
-    }
-    Value::Array(entries)
-}
-
-/// A direct, route-level read through `GET /v1/pull-requests/{id}/comments`
-/// moves the readiness item itself, not only `evidence_ok`: a failed read there
-/// withdraws it from a fresh `attention::collect`, and publishes
-/// `pull_requests_changed`, the one thing that reaches an existing
-/// watcher — a `WakeOnly` poll worker, left untouched throughout, could
-/// never repair that disagreement on its own. The recovery brings the
-/// item back and publishes the same way.
-#[tokio::test]
-async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recovery_restores_it() {
-    use ariadne_api::stream::DomainEvent;
-    let head = "a".repeat(40);
-    let Kept {
-        h,
-        stub,
-        agent: _,
-        id,
-        repo,
-        ..
-    } = kept_request(script_ready_for_head(&head)).await;
-    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
-    fetch_again(&h, &stub, &repo).await;
-    settle_request_fetches(&h, &stub).await;
-
-    let items = || async {
-        ariadne_daemon::attention::collect(&h.store, &h.launcher)
-            .await
-            .items
-            .into_iter()
-            .filter(|item| item.id == format!("pull_request:ready:{id}"))
-            .collect::<Vec<_>>()
-    };
-    eventually(TIMEOUT, "the readiness item", async || {
-        !items().await.is_empty()
-    })
-    .await;
-
-    let mut events = h.bus.subscribe();
-    let moved = |event: &ariadne_daemon::bus::BusEvent| matches!(&event.event, DomainEvent::PullRequestsChanged(p) if p.repository_id == repo);
-
-    stub.reprogram(script_ready_for_head_with(&head, &["pr", "view"]));
-    let error = h
-        .error(
-            crate::common::get(&format!("/v1/pull-requests/{id}/comments")),
-            StatusCode::BAD_GATEWAY,
-        )
-        .await;
-    assert!(!error.error.message.is_empty());
-    next_event(&mut events, moved).await;
-    let withdrawn = items().await;
-    assert!(
-        withdrawn.is_empty(),
-        "a fresh attention read withholds the item once the route's own read failed: {withdrawn:?}"
-    );
-
-    stub.reprogram(script_ready_for_head(&head));
-    let _: Value = h.get(&format!("/v1/pull-requests/{id}/comments")).await;
-    next_event(&mut events, moved).await;
-    assert!(!items().await.is_empty(), "the recovery restores it");
-}
-
-/// A direct, route-level read that succeeds outright, same as the one
-/// before it, but reads the approval dismissed: `evidence_ok` stays
-/// `true` on both reads, so comparing only that flag would miss this
-/// transition entirely. Comparing the fingerprint of everything the
-/// readiness item depends on catches it all the same, withdraws the
-/// item, and publishes `pull_requests_changed` — held in `WakeOnly`
-/// throughout, so nothing but this direct read could have told anyone.
-#[tokio::test]
-async fn a_successful_route_level_read_withdraws_readiness_when_mergeability_is_blocked() {
-    use ariadne_api::stream::DomainEvent;
-    let head = "a".repeat(40);
-    let Kept {
-        h,
-        stub,
-        agent: _,
-        id,
-        repo,
-        ..
-    } = kept_request(script_ready_for_head(&head)).await;
-    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
-    fetch_again(&h, &stub, &repo).await;
-    settle_request_fetches(&h, &stub).await;
-
-    let items = || async {
-        ariadne_daemon::attention::collect(&h.store, &h.launcher)
-            .await
-            .items
-            .into_iter()
-            .filter(|item| item.id == format!("pull_request:ready:{id}"))
-            .collect::<Vec<_>>()
-    };
-    eventually(TIMEOUT, "the readiness item", async || {
-        !items().await.is_empty()
-    })
-    .await;
-
-    let mut events = h.bus.subscribe();
-    let moved = |event: &ariadne_daemon::bus::BusEvent| matches!(&event.event, DomainEvent::PullRequestsChanged(p) if p.repository_id == repo);
-
-    let mut dismissed = ready_pull(&head);
-    dismissed["mergeStateStatus"] = json!("BLOCKED");
-    stub.reprogram(script_with_read(&head, &dismissed));
-    let _: Value = h.get(&format!("/v1/pull-requests/{id}/comments")).await;
-    assert!(
-        h.launcher.live.get(&id).unwrap().evidence_ok,
-        "the read succeeded outright; evidence_ok never moved"
-    );
-    next_event(&mut events, moved).await;
-    assert!(
-        items().await.is_empty(),
-        "the dismissed approval withdraws the item although evidence_ok stayed true throughout"
-    );
-}
-
-/// A direct, route-level read that is this request's very first —
-/// `LivePulls` holds nothing of it yet, the way a restart or an outer
-/// list failure before the poll's own first read would leave it, while
-/// the store's own `ready` claim already stands — still publishes once
-/// it creates the readiness item out of nothing: `attention::items`
-/// skips a row the cache holds no evidence for at all (`live::of_row`),
-/// so the very first successful read can turn an absent item into a
-/// present one, which an existing watcher has no way to learn of on its
-/// own under `WakeOnly`. A repeated, identical read after that publishes
-/// nothing more.
-#[tokio::test]
-async fn a_first_successful_route_level_read_creates_the_readiness_item_and_publishes_it() {
-    use ariadne_api::stream::DomainEvent;
-    let head = "a".repeat(40);
-    let Kept {
-        h,
-        stub,
-        agent: _,
-        id,
-        repo,
-        ..
-    } = kept_request(script_ready_for_head(&head)).await;
-    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
-    fetch_again(&h, &stub, &repo).await;
-
-    let items = || async {
-        ariadne_daemon::attention::collect(&h.store, &h.launcher)
-            .await
-            .items
-            .into_iter()
-            .filter(|item| item.id == format!("pull_request:ready:{id}"))
-            .collect::<Vec<_>>()
-    };
-    eventually(TIMEOUT, "the readiness item", async || {
-        !items().await.is_empty()
-    })
-    .await;
-
-    settle_request_fetches(&h, &stub).await;
-
-    // A restart, or an outer list failure before the poll's own first
-    // read, leaves the cache holding nothing of this row, though the
-    // store's own `ready` claim stands untouched.
-    h.launcher.live.remove(&id);
-    assert!(
-        items().await.is_empty(),
-        "a fresh attention read sees no item with nothing cached"
-    );
-
-    let mut events = h.bus.subscribe();
-    let moved = |event: &ariadne_daemon::bus::BusEvent| matches!(&event.event, DomainEvent::PullRequestsChanged(p) if p.repository_id == repo);
-
-    let _: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
-    next_event(&mut events, moved).await;
-    assert!(
-        !items().await.is_empty(),
-        "the first successful read creates the item"
-    );
-
-    // Start the absence listen after the first read's event has arrived. It
-    // is the boundary this assertion means: the next route read itself must
-    // publish nothing, rather than a subscriber created for the first read
-    // mistaking that already-proven transition for a second one.
-    drop(events);
-    let mut events = h.bus.subscribe();
-    // The same read again changes nothing: no second publish.
-    let _: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
-    assert!(
-        tokio::time::timeout(QUIET, next_event(&mut events, moved))
-            .await
-            .is_err(),
-        "a repeated, unchanged read publishes nothing more"
-    );
 }
 
 /// A merge done on the forge while the `pr` agent is down ends the task on
