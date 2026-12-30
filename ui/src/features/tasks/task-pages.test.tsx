@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { type GoalDto, qk, rememberHosts, type TaskDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { CommandPalette } from "@/features/command-palette/command-palette"
+import { GoalBoard } from "@/features/goals/goal-board"
 import { GoalPanel } from "@/features/goals/goal-panel"
 import { GoalTasks } from "@/features/goals/goal-tasks"
 import { GoalsListPage } from "@/features/goals/goals-list-page"
@@ -111,6 +112,75 @@ it("asks for 200 rows and loads the next page when the reader scrolls to the end
   await screen.findByRole("heading", { name: "Tasks (450)" })
   expect(pagesRead(seen)).toEqual([null, "task-00250", "task-00050"])
   expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
+})
+
+it("shows an old task of a live goal on the Active board, with no page left for the ended goals", async () => {
+  const live = aGoal({ id: "g-live", title: "Live goal", status: "active" })
+  const done = aGoal({ id: "g-done", title: "Done goal", status: "completed" })
+  const tasks = [
+    ...tasksOf(live, 1),
+    ...tasksOf(done, 650, 1).map((task) => ({ ...task, status: "finished" as const })),
+    aTask({ id: "task-00700", goal_id: null, title: "Alone", status: "finished" }),
+  ]
+  const seen = stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/goals": (url: URL) =>
+          Response.json(url.searchParams.get("status")?.includes("completed") ? [done] : [live]),
+        ...pagedTasks(tasks, 200, [done]),
+      },
+    },
+    [LOCAL],
+  )
+  renderScreen(<GoalsListPage />, { route: "/goals?status=planning,active" })
+
+  expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
+  expect(screen.getByText("Task 00000")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
+  expect(pagesRead(seen)).toEqual([null])
+
+  // The other views show the ended goals, so their pages are there to load.
+  fireEvent.click(screen.getByRole("tab", { name: "Finished" }))
+  expect(await screen.findByRole("button", { name: "Load more tasks" })).toBeTruthy()
+})
+
+it("loads the page of a press that came during a read of the list, once that read ends", async () => {
+  const goal = aGoal()
+  const answers = pagedTasks(tasksOf(goal, 5), 3)
+  const list = answers["/v1/tasks"] as (url: URL) => Response
+  let held: (() => void) | undefined
+  let hold = false
+  const seen = stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        ...answers,
+        "/v1/tasks": (url: URL) => {
+          if (!hold) return list(url)
+          hold = false
+          return new Promise<Response>((resolve) => {
+            held = () => resolve(list(url))
+          }) as unknown as Response
+        },
+      },
+    },
+    [LOCAL],
+  )
+  const board = <GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} />
+  const { queryClient } = renderScreen(board, { route: "/goals" })
+  await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
+
+  hold = true
+  act(() => void queryClient.invalidateQueries({ queryKey: qk.tasks.lists("local") }))
+  await waitFor(() => expect(held).toBeDefined())
+  fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }))
+  expect(await screen.findByRole("button", { name: "Loading more tasks…" })).toBeTruthy()
+  expect(pagesRead(seen)).toEqual([null, null])
+
+  await act(async () => held?.())
+  expect(await screen.findByRole("heading", { name: "Tasks (5)" })).toBeTruthy()
+  expect(pagesRead(seen)).toEqual([null, null, "task-00002"])
 })
 
 it("gives no finished count and calls no goal empty while pages are left", async () => {

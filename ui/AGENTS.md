@@ -448,7 +448,8 @@ infinite query.
 A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
 it with `useTaskLists` (`features/tasks/queries.ts`), and read a field that the
 row does not have from `taskQueryOptions`. Its `partial` names the hosts with
-pages left: do not count their tasks or call their list empty. Put `MoreTasks`
+pages left: do not count their tasks or call their list empty. A view that hides
+the work of ended goals passes `live`, so no page holds only hidden tasks. Put `MoreTasks`
 at the end of a list, and call `useEveryTaskPage` only in a view that needs
 every task (spec 015, rule 57b).
 

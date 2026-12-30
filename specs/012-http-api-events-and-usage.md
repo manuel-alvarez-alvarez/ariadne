@@ -157,7 +157,9 @@ and the ACP runtime that reports the agent events (021).
    `GET /v1/tasks` lists tasks in pages, newest first, by descending task id.
    Its `limit` and `cursor` have the names, the default and the bounds of `GET /v1/sessions`,
    and an unreadable cursor gets the same answer.
-   `goal`, `no_goal`, `status` and `origin_task_id` narrow the list before it is cut in pages.
+   `goal`, `no_goal`, `live`, `status` and `origin_task_id` narrow the list before it is cut in pages.
+   `live=true` keeps the tasks of the goals that are planning or active, ended tasks too, and the
+   tasks with no goal that are neither finished nor cancelled.
    `TaskPageDto` carries `tasks`, `daemon_id`, `next_cursor` and `total`, the number of tasks
    on all pages. Each entry of `tasks` is a `TaskRowDto`, the short row of a task: `id`,
    `goal_id`, `title`, `status`, `step`, `stalled`, `running`, `reason`, `branch`, `pr_url`,
@@ -755,7 +757,9 @@ Each route reads a head commit against a base.
   (`task_list.rs::a_page_holds_50_tasks_by_default_and_200_at_most`). An
   unreadable cursor is refused
   (`::an_unreadable_cursor_of_the_task_list_is_refused`), and a row holds only
-  what a list shows (`::a_row_holds_only_what_a_list_shows`).
+  what a list shows (`::a_row_holds_only_what_a_list_shows`). `live` leaves the
+  work of ended goals out of every page
+  (`::the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goal`).
 - The session entry of an agent names its column
   (`workflow_steps.rs::a_sessions_step_is_its_staffed_agents_column`).
 - A context update changes the session DTO before its turn ends and carries no

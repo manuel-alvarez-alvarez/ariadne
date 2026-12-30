@@ -4,6 +4,9 @@
  *
  * The mark works only after a scroll, and one scroll loads one page: a list
  * that opens with its end in view must not read page after page on its own.
+ *
+ * A page asked for while the list is read again waits for that read: to start
+ * at once would cancel the read, and lose what it was started for.
  */
 
 import { useEffect, useRef, useState } from "react"
@@ -15,7 +18,15 @@ import { Button } from "@/components/ui/button"
 export function MoreTasks({ lists }: { lists: MorePages }) {
   const box = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
-  const { hasNextPage } = lists
+  const [asked, setAsked] = useState(false)
+  const { hasNextPage, isFetching } = lists
+  const fetchNextPage = useRef(lists.fetchNextPage)
+  fetchNextPage.current = lists.fetchNextPage
+  useEffect(() => {
+    if (!asked || isFetching) return
+    setAsked(false)
+    if (hasNextPage) fetchNextPage.current()
+  }, [asked, isFetching, hasNextPage])
   useEffect(() => {
     if (!hasNextPage) return
     // A scroll event does not bubble, so the scroll of the box around this
@@ -30,20 +41,21 @@ export function MoreTasks({ lists }: { lists: MorePages }) {
   if (!hasNextPage) return null
   function load() {
     setScrolled(false)
-    lists.fetchNextPage()
+    setAsked(true)
   }
+  const loading = asked || lists.isFetchingNextPage
   return (
     <div ref={box} className="col-span-full flex flex-col items-center py-2">
       <Button
         variant="ghost"
         size="sm"
-        disabled={lists.isFetchingNextPage}
+        disabled={loading}
         onClick={load}
         className="text-muted-foreground"
       >
-        {lists.isFetchingNextPage ? "Loading more tasks…" : "Load more tasks"}
+        {loading ? "Loading more tasks…" : "Load more tasks"}
       </Button>
-      <NearEnd armed={scrolled && !lists.isFetching} pages={lists.pages} onReach={load} />
+      <NearEnd armed={scrolled && !loading && !isFetching} pages={lists.pages} onReach={load} />
     </div>
   )
 }

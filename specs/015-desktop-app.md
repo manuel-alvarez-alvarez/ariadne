@@ -1640,7 +1640,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     cached sessions list it belongs in, newest activity first, and refetch
     none of them. A list whose read is still under way is refetched instead.
     `task_updated` writes the short row of the task into each cached task list
-    whose `goal` and `status` filters hold it, newest first, on the loaded page
+    whose `goal`, `status` and `live` filters hold it, newest first, on the loaded page
     its id belongs to, and takes it out of each one whose filter it left. The
     `total` of the list moves with it. A task older than the last loaded page
     is not added while a page is left: its page brings it. The event reads no
@@ -1758,7 +1758,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     board and the task list of a goal panel load the next page when the reader
     scrolls to the end, or presses "Load more tasks" there. One scroll or one
     press loads one page of each host that has more, and a list that opens
-    with its end in view loads none on its own.
+    with its end in view loads none on its own. A press during a read of the
+    list says "Loading more tasks…", and its page follows that read.
+    - The Active view reads the `live` tasks alone (012). So "Load more tasks"
+      never stands there for the tasks of ended goals, which that view hides,
+      and an old task of an active goal is on the first pages. The other
+      views read every task. A host with an older Ariadne does not know
+      `live`, and lists every task.
     - While a host has more pages, the board says only what it knows. The
       badge of the heading reads "N loaded". A goal of that host shows no
       finished count: its folded line and its tooltip read "N tasks loaded".
@@ -3990,6 +3996,12 @@ content blocks that are not text.
   (`::asks for 200 rows and loads the next page when the reader scrolls to the end`,
   `ui/src/features/goals/goal-board.browser.test.tsx::reads the next page of tasks when the reader scrolls to the end`,
   `::reads no page on its own when the end is in view, and one for each press of the button`),
+  a press during a read of the list loads its page after that read
+  (`::loads the page of a press that came during a read of the list, once that read ends`),
+  the Active view has no page left for the tasks of ended goals
+  (`::shows an old task of a live goal on the Active board, with no page left for the ended goals`),
+  an event keeps its `live` list right
+  (`ui/src/events/dispatch.test.ts::keeps an ended task of a goal in the live list, and takes out one with no goal`),
   the board counts nothing it has not read
   (`ui/src/features/tasks/task-pages.test.tsx::gives no finished count and calls no goal empty while pages are left`),
   the goal panel counts every task

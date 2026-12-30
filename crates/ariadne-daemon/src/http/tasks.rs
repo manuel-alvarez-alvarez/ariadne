@@ -3,6 +3,8 @@
 //! the two step calls that move it through its columns are in
 //! [`super::steps`].
 
+use std::collections::HashSet;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine;
@@ -13,7 +15,7 @@ use ariadne_api::tasks::{
     AgentAssignment, CreateTaskRequest, TaskDto, TaskListQuery, TaskPageDto, TaskRowDto,
     TaskTransitionDto, TransitionRequest, UpdateTaskRequest,
 };
-use ariadne_core::{Actor, TaskStatus};
+use ariadne_core::{Actor, GoalStatus, TaskStatus};
 use ariadne_store::{Goal, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
@@ -385,12 +387,28 @@ pub(super) async fn list(
                 .await?
         }
     };
+    let live_goals: Option<HashSet<String>> = match q.live {
+        true => Some(
+            state
+                .store
+                .list_goals(&[GoalStatus::Planning, GoalStatus::Active])
+                .await?
+                .into_iter()
+                .map(|goal| goal.id)
+                .collect(),
+        ),
+        false => None,
+    };
     tasks.retain(|task| {
         q.goal
             .as_ref()
             .is_none_or(|goal| task.goal_id.as_ref() == Some(goal))
             && (!q.no_goal || task.goal_id.is_none())
             && q.status.is_none_or(|status| task.status() == status)
+            && live_goals.as_ref().is_none_or(|live| match &task.goal_id {
+                Some(goal) => live.contains(goal),
+                None => !matches!(task.status(), TaskStatus::Finished | TaskStatus::Cancelled),
+            })
     });
     let total = tasks.len();
     // The store lists by id, and an id sorts by its time.

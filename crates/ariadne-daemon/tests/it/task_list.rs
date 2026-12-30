@@ -15,7 +15,7 @@ use tracing_subscriber::registry::LookupSpan;
 use ariadne_api::tasks::{TaskDto, TaskRowDto};
 use ariadne_core::id::new_id;
 use ariadne_core::workflow::PrOperation;
-use ariadne_core::{Actor, Seat, TaskStatus, TokenUsage};
+use ariadne_core::{Actor, GoalStatus, Seat, TaskStatus, TokenUsage};
 use ariadne_store::{
     Goal, NewTask, NewTaskAgent, Repository, SourceTaskReference, StartPrOperation, Task,
 };
@@ -456,4 +456,62 @@ async fn an_unreadable_cursor_of_the_task_list_is_refused() {
         .await;
 
     assert_eq!(error.error.code, "invalid_cursor");
+}
+
+/// `live` answers what the active view of the goals board shows: each task of
+/// a goal that is planning or active, an ended one too, and each task with no
+/// goal that is neither finished nor cancelled. The rest is on no page.
+#[tokio::test]
+async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goal() {
+    let h = harness().await;
+    let (live, repo) = h.goal().await;
+    let ended = h.goal_on(&repo, test_pin()).await;
+    let of_live = h
+        .store
+        .create_task(new_task(&live, &repo, "of a live goal", vec![]))
+        .await
+        .unwrap();
+    let cancelled_of_live = h
+        .store
+        .create_task(new_task(&live, &repo, "cancelled in a live goal", vec![]))
+        .await
+        .unwrap();
+    h.store
+        .create_task(new_task(&ended, &repo, "of an ended goal", vec![]))
+        .await
+        .unwrap();
+    let mut alone = Vec::new();
+    for title in ["alone", "alone and cancelled"] {
+        let steps = vec![
+            staffing("develop", &["coding"]),
+            staffing("review", &["code-review"]),
+        ];
+        let task = h
+            .store
+            .create_standalone_task(&repo.id, title, "do", Some(&live.workflow), steps)
+            .await
+            .unwrap();
+        alone.push(task.id);
+    }
+    for id in [&cancelled_of_live.id, &alone[1]] {
+        h.store
+            .transition_task(id, TaskStatus::Cancelled, Actor::User, None, None)
+            .await
+            .unwrap();
+    }
+    h.store
+        .set_goal_status(&ended.id, GoalStatus::Cancelled)
+        .await
+        .unwrap();
+
+    let page: Value = h.get("/v1/tasks?live=true&limit=200").await;
+
+    let mut expected = vec![of_live.id, cancelled_of_live.id, alone[0].clone()];
+    expected.sort();
+    expected.reverse();
+    assert_eq!(ids(&page), expected);
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["next_cursor"], Value::Null);
+    let all: Value = h.get("/v1/tasks?limit=200").await;
+    assert_eq!(all["total"], 5);
 }

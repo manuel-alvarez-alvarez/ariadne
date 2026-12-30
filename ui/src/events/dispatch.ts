@@ -442,6 +442,16 @@ function invalidateWatchedPullRequest(
 interface TaskListKeyFilters {
   goal?: string
   status?: string
+  live?: true
+}
+
+/**
+ * Whether the daemon's `live` list holds a task. The row of a task does not say
+ * whether its goal ended, so each task of a goal counts: the board shows only
+ * the tasks of the goals it lists, and a goal never becomes live again.
+ */
+function isLive(task: TaskDto): boolean {
+  return !!task.goal_id || (task.status !== "finished" && task.status !== "cancelled")
 }
 
 /**
@@ -485,7 +495,8 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
     const belongs =
       (!filters.goal || task.goal_id === filters.goal) &&
-      (!filters.status || task.status === filters.status)
+      (!filters.status || task.status === filters.status) &&
+      (!filters.live || isLive(task))
     const next = patchTaskPages(list, taskRow(task), belongs)
     if (next !== list) queryClient.setQueryData(query.queryKey, next)
   }
@@ -502,7 +513,7 @@ interface SessionListKeyFilters {
 /**
  * Write a started or moved session into every cached sessions list, in place.
  *
- * This is the one list the dispatcher patches rather than refetches. A list
+ * Like the task lists, these are patched rather than refetched. A list
  * holds every session the host ever ran (`all: true`), so a refetch reads the
  * whole history page by page, and sessions move several times a second while
  * agents work. Refetching on each move kept the daemon answering the same

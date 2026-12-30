@@ -110,10 +110,12 @@ type BoardTask = HostRow<TaskRowDto & { executionHost: string }>
 
 /**
  * The loaded tasks of the hosts the board reads, goal-less ones too: the newest
- * page of each host, and the older ones as the reader scrolls to the end.
+ * page of each host, and the older ones as the reader scrolls to the end. An
+ * active board reads no task it hides for its ended goal: a page of those adds
+ * no row, and an old task of a live goal would wait behind them.
  */
-function useBoardTasks(hosts: readonly Host[]) {
-  const read = useTaskLists(hosts)
+function useBoardTasks(hosts: readonly Host[], activeOnly: boolean) {
+  const read = useTaskLists(hosts, activeOnly ? { live: true } : {})
   const runHostOf = useRunHostResolver()
   const rows = useMemo(
     () => read.rows.map((row) => ({ ...row, executionHost: runHostOf(row.host_daemon_id) })),
@@ -154,7 +156,7 @@ export function GoalBoard({
   /** Drawn in place of the list once the board has read that it has nothing. */
   empty?: ReactNode
 }) {
-  const tasks = useBoardTasks(hosts)
+  const tasks = useBoardTasks(hosts, activeOnly)
   // The rows that run on a selected host, by `host_daemon_id`; a worker copy
   // is left out by its source copy, so that cut comes first.
   const runsOnSelected = useCallback(
