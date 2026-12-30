@@ -1699,6 +1699,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       host, and a count: the named hosts with failures (a `failed` sync, or
       a problem of kind `failure` in any state) in red, or with none, the
       named hosts with a warning or a sync that is not `in_sync` in amber.
+      Each push makes its host `pending` for a moment (037 rule 24). The
+      trigger shows a reachable host's `pending` sync, in the count and in
+      the state icon, only once it has lasted three seconds.
+      One that keeps a failure shows at once.
       A host the app cannot reach is not counted for that alone. With
       neither, it shows no count.
     - The arrow keys reach each row, each open control, each copy control
@@ -5188,6 +5192,9 @@ content blocks that are not text.
   `::shows each failure and warning with its item, message, relative time and attempt count`,
   `::copies the item and the full message of a failure and of a warning, and stays open`,
   `::counts the hosts with failures in red on the trigger, or else the hosts with warnings or pending work in amber`,
+  `::shows a pending host on the trigger only once it has lasted three seconds`,
+  `::starts the three seconds again for a push that follows one that ended first`,
+  `::shows a pending host that keeps a failure, or that the app cannot reach, on the trigger at once`,
   `::has no reconnect or other management action, and opens the Hosts page from Manage hosts`,
   `::reaches each row, each open control and each copy control by the keyboard`,
   `::keeps the relative times and the retry countdown current while the drop down is open`);
