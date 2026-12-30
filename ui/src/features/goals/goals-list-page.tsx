@@ -20,7 +20,7 @@ import {
 import { useMemo, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
-import { LOCAL_HOST, useHostLists } from "@/api"
+import { useHostLists } from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
 import { HostCoverage } from "@/components/host-coverage"
@@ -42,7 +42,7 @@ import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { keySequenceLabel } from "@/lib/shortcuts"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { HOST_PARAM, taskPanelFrom } from "@/routes/paths"
+import { goalPanelTo, taskPanelFrom } from "@/routes/paths"
 import { CreateGoalDialog } from "./create-goal-dialog"
 import {
   DEFAULT_GOAL_STATUS_FILTER,
@@ -128,11 +128,7 @@ export function GoalsListPage() {
 
   /** The goal just created opens its own panel, on its host — no hunting for it on the board. */
   function openGoal(goalId: string, host: string) {
-    const next = new URLSearchParams(search)
-    next.set("goal", goalId)
-    if (host === LOCAL_HOST) next.delete(HOST_PARAM)
-    else next.set(HOST_PARAM, host)
-    setSearch(next)
+    setSearch(goalPanelTo(search, goalId, host).search)
   }
 
   // The board owns the scrolling (its headers stick to it), so the screen is a
