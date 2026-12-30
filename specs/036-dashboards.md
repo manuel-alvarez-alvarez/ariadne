@@ -14,6 +14,7 @@ tests:
   - ui/dashboard/src/plugins.test.ts
   - ui/dashboard/src/calendar-periods.test.ts
   - ui/dashboard/src/time-series-values.test.ts
+  - ui/dashboard/src/range-totals.test.ts
   - ui/dashboard/src/bar-tooltip.test.tsx
 ---
 
@@ -51,9 +52,11 @@ message protocol are spec 015's.
    (hour, 6 hours, day) is the width of each bar over time, set as both the
    window and the query's minimum step; rule 17 says where the bars of the
    Activity and spend panels start.
-9. A total over the selected range reads `[$__range] @ end()`, so every step
-   of the range query shows the whole range and a series with nothing in
-   it drops out instead of showing a count from before the range.
+9. A total over the selected range is an `instant` query that reads
+   `[$__range] @ end()`. It ends at the exact end of the range, so a long
+   range never shows less than a shorter one that ends at the same time. The
+   renderer moves the end of a range query back to a whole step, and that
+   step grows with the range. A series with nothing in the range drops out.
 10. The desktop renderer opens a dashboard in view mode: Perses's own Edit
     button, not a prop the renderer sets, is what switches it into edit
     mode, and Perses's own Save and Cancel both return it to view mode —
@@ -220,6 +223,9 @@ message protocol are spec 015's.
     proves 17e's count of a period, and
     `::the_bars_keep_each_charge_in_its_period_past_the_raw_retention` that of
     a rolled-up hour, also where two periods meet inside it.
+18. `range-totals.test.ts::counts up to now on a short and on a long range, in
+    %s` proves the end of the totals of rule 9 through the installed
+    Prometheus query plugin.
 
 ## Known gap
 
