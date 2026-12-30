@@ -657,3 +657,23 @@ async fn loki_bounds_keep_their_nanoseconds() {
     .await;
     assert!(lines(&ended_at).is_empty(), "the end is exclusive");
 }
+
+#[tokio::test]
+async fn a_time_the_store_cannot_hold_answers_bad_data() {
+    let h = harness().await;
+    for (path, params) in [
+        ("/api/v1/query", vec![("query", "up"), ("time", "1e300")]),
+        (
+            "/api/v1/query_range",
+            vec![("query", "up"), ("start", "-1e300"), ("end", "1e300")],
+        ),
+        ("/api/v1/query", vec![("query", "up offset 9000y")]),
+    ] {
+        let (status, body) = h.send(get(&uri(path, &params))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{params:?}");
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["errorType"], "bad_data", "{body}");
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains("out of range"), "{body}");
+    }
+}

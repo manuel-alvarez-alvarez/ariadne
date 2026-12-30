@@ -75,7 +75,9 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 semver = "1"
 serde = { workspace = true }
 # `raw_value`: the tunnel passes a smee.io delivery body on as smee wrote it (027).
-serde_json = { workspace = true, features = ["raw_value"] }
+# `float_roundtrip`: a sample another daemon sends reads as the exact `f64` it
+# stored, so a query over every host gives that host's own result (037).
+serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
 serde_urlencoded = { workspace = true }
 pulldown-cmark = { workspace = true }
 promql-parser = { workspace = true, features = ["ser"] }

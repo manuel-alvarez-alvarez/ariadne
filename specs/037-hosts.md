@@ -211,8 +211,11 @@ picker, the Hosts screen and one stream per host — is spec
       `{"series": [{"labels", "points": [[ms, value]], "rollups", "money"}]}`:
       each series that a selector names, with its raw samples and the rollups
       of the hours with none (034, rule 13). `money` marks a counter in USD
-      (034, rule 11). A bad selector answers `400`. The OpenAPI document does
-      not carry this route: only daemons call it;
+      (034, rule 11). A value is a JSON number that reads back as the same
+      `f64`; an infinity or `NaN` is the string `"+Inf"`, `"-Inf"` or
+      `"NaN"`. A bad selector answers `400`, and so does a bound before the
+      year 0 or after the year 9999. The OpenAPI document does not carry this
+      route: only daemons call it;
     - a Loki vector, matrix or stream result is the concatenation of every
       host's, each series or stream with the same `host` label;
     - `series` answers every label set with `host`; `labels` adds `host`;
@@ -1798,7 +1801,13 @@ picker, the Hosts screen and one stream per host — is spec
   before a read (`::a_bad_query_on_all_is_refused_before_a_host_is_read`), an
   older daemon (`::all_skips_a_daemon_without_series_data_and_warns`), and the
   series route
-  (`::series_data_answers_the_points_and_rollups_of_the_named_series`).
+  (`::series_data_answers_the_points_and_rollups_of_the_named_series`) with
+  infinite values
+  (`::an_infinite_sample_or_rollup_of_a_host_reaches_the_query`), exact ones
+  (`::a_host_sends_each_value_exactly_as_it_stores_it`) and its bounds
+  (`::all_reads_the_samples_before_the_epoch_and_no_later_one`). A step past
+  the end ends the range
+  (`::all_ends_a_range_whose_step_is_longer_than_time_itself`).
 - Rule 20 (`tests/hosts.rs::query_host_all_reads_the_merged_answer_and_prints_a_host_column`,
   `commands/query.rs::tests::a_host_moves_the_route_under_the_hosts_prefix`,
   `::host_all_puts_the_host_column_first`,

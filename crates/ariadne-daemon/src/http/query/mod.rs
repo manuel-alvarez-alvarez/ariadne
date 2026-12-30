@@ -336,7 +336,7 @@ struct PromQuery {
 
 impl PromQuery {
     fn instant(params: &Params) -> Result<Self, QueryError> {
-        let t = params.time("time", Some(now_ms()))?;
+        let t = promql::stored_time(params.time("time", Some(now_ms()))?)?;
         Ok(Self {
             expr: promql::parse(params.get("query").unwrap_or(""))?,
             start: t,
@@ -346,8 +346,8 @@ impl PromQuery {
     }
 
     fn range(params: &Params) -> Result<Self, QueryError> {
-        let start = params.time("start", None)?;
-        let end = params.time("end", None)?;
+        let start = promql::stored_time(params.time("start", None)?)?;
+        let end = promql::stored_time(params.time("end", None)?)?;
         let step = params.step(start, end)?;
         let expr = promql::parse(params.get("query").unwrap_or(""))?;
         match expr.value_type() {
@@ -364,8 +364,8 @@ impl PromQuery {
     }
 
     /// What the query reads.
-    fn reads(&self) -> promql::Reads<'_> {
-        promql::reads(&self.expr, self.start, self.end)
+    fn reads(&self) -> Result<promql::Reads<'_>, QueryError> {
+        Ok(promql::reads(&self.expr, self.start, self.end)?)
     }
 
     /// The `data` of the answer over the loaded `series`.
@@ -386,8 +386,8 @@ impl PromQuery {
             });
         };
         let mut out: BTreeMap<Labels, Vec<(i64, f64)>> = BTreeMap::new();
-        let mut t = self.start;
-        while t <= self.end {
+        let mut next = Some(self.start);
+        while let Some(t) = next.filter(|t| *t <= self.end) {
             match evaluator.eval(&self.expr, t)? {
                 Value::Scalar(v) => out.entry(Labels::new()).or_default().push((t, v)),
                 Value::Vector(samples) => {
@@ -400,14 +400,14 @@ impl PromQuery {
                 Value::String(_) => return Err(not_ranged("string")),
                 Value::Matrix(_) => return Err(not_ranged("range vector")),
             }
-            t += step;
+            next = t.checked_add(step);
         }
         Ok(matrix(out.into_iter().collect()))
     }
 
     /// Answer from this daemon's own series.
     async fn answer(&self, state: &AppState) -> ApiResult {
-        let reads = self.reads();
+        let reads = self.reads()?;
         let series = promql::load(
             &state.telemetry_store,
             &reads.selectors,
@@ -483,12 +483,11 @@ async fn read_series(
         .iter()
         .map(|text| promql::parse_selector(text))
         .collect::<Result<Vec<_>, _>>()?;
-    let bound = |ms: i64| ms.clamp(promql::MIN_TIME_MS, promql::MAX_TIME_MS);
     let series = promql::load(
         &state.telemetry_store,
         &selectors.iter().collect::<Vec<_>>(),
-        bound(request.from_ms),
-        bound(request.to_ms),
+        promql::stored_time(request.from_ms)?,
+        promql::stored_time(request.to_ms)?,
     )
     .await?;
     Ok(SeriesData { series })

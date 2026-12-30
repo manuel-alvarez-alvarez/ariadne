@@ -613,7 +613,18 @@ async fn a_bad_query_on_all_is_refused_before_a_host_is_read() {
     for (path, params) in [
         ("api/v1/query", vec![("query", "topk(")]),
         ("api/v1/query", vec![("query", "up"), ("time", "noon")]),
+        ("api/v1/query", vec![("query", "up"), ("time", "1e300")]),
+        ("api/v1/query", vec![("query", "up offset 9000y")]),
+        ("api/v1/query", vec![("query", "up @ 1e15")]),
         ("api/v1/query_range", vec![("query", "up")]),
+        (
+            "api/v1/query_range",
+            vec![("query", "up"), ("start", "-1e300"), ("end", "1e300")],
+        ),
+        (
+            "api/v1/query_range",
+            vec![("query", "up"), ("start", "9.3e15"), ("end", "9.3e15")],
+        ),
         (
             "api/v1/query_range",
             vec![
@@ -647,4 +658,112 @@ async fn all_skips_a_daemon_without_series_data_and_warns() {
     assert_eq!(samples(&body), pairs(&[("{}", "30")]));
     let warnings = body["warnings"].as_array().unwrap();
     assert!(warnings.contains(&json!("far: status 404")), "{body}");
+}
+
+#[tokio::test]
+async fn all_ends_a_range_whose_step_is_longer_than_time_itself() {
+    let (local, _far, _dir) = pair().await;
+    let time = T.to_string();
+    let params = [
+        ("query", "sum(ariadne_tokens_total)"),
+        ("start", &time),
+        ("end", &time),
+        ("step", "1e300"),
+    ];
+    let body = data(&local, &query_uri("all", "api/v1/query_range", &params)).await;
+    let values = &body["data"]["result"][0]["values"];
+    assert_eq!(*values, json!([[T as f64, "37"]]), "{body}");
+}
+
+#[tokio::test]
+async fn an_infinite_sample_or_rollup_of_a_host_reaches_the_query() {
+    let (local, far, _dir) = pair().await;
+    for (name, value) in [("high", f64::INFINITY), ("low", f64::NEG_INFINITY)] {
+        write(&far, name, "{x}", json!({}), &[(-7200, value)]).await;
+    }
+    far.telemetry_store
+        .enforce_retention(&at(-3600), &at(-3600), &at(-86_400), &at(-86_400))
+        .await
+        .unwrap();
+    for (name, value) in [("up", f64::INFINITY), ("down", f64::NEG_INFINITY)] {
+        write(&far, name, "{x}", json!({}), &[(-60, value)]).await;
+    }
+    for (query, want) in [
+        ("sum(up_total)", "+Inf"),
+        ("sum(down_total)", "-Inf"),
+        ("sum(max_over_time(high_total[4h]))", "+Inf"),
+        ("sum(min_over_time(low_total[4h]))", "-Inf"),
+    ] {
+        let body = on_all(&local, query).await;
+        assert_eq!(samples(&body), pairs(&[("{}", want)]), "{query}: {body}");
+    }
+    // One read that carries the infinite series and an ordinary one.
+    let body = on_all(
+        &local,
+        r#"sum by (__name__) ({__name__=~"up_total|ariadne_tokens_total",host="far"})"#,
+    )
+    .await;
+    assert_eq!(
+        samples(&body),
+        pairs(&[
+            (r#"{"__name__":"ariadne_tokens_total"}"#, "7"),
+            (r#"{"__name__":"up_total"}"#, "+Inf"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_host_sends_each_value_exactly_as_it_stores_it() {
+    let (local, far, _dir) = pair().await;
+    // A plain parse of this decimal reads the next `f64`.
+    let exact = 0.45381447547010156;
+    let labels = json!({});
+    write(
+        &far,
+        "ariadne.cost",
+        "USD",
+        labels.clone(),
+        &[(-7200, 0.0), (-7140, exact)],
+    )
+    .await;
+    far.telemetry_store
+        .enforce_retention(&at(-3600), &at(-3600), &at(-86_400), &at(-86_400))
+        .await
+        .unwrap();
+    write(&far, "raw", "{x}", labels, &[(-60, exact)]).await;
+    for query in [
+        "sum(raw_total)",
+        "sum(increase(ariadne_cost_total[4h]))",
+        "sum(max_over_time(ariadne_cost_total[4h]))",
+    ] {
+        let body = on_all(&local, query).await;
+        let want = pairs(&[("{}", "0.45381447547010156")]);
+        assert_eq!(samples(&body), want, "{query}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn all_reads_the_samples_before_the_epoch_and_no_later_one() {
+    let (local, far, _dir) = pair().await;
+    let points = [(-T - 60, 5.0), (-T, 9.0)];
+    write(&far, "ancient", "{x}", json!({}), &points).await;
+    let params = [("query", "sum(ancient_total)"), ("time", "-30")];
+    let body = data(&local, &query_uri("all", "api/v1/query", &params)).await;
+    assert_eq!(samples(&body), pairs(&[("{}", "5")]), "{body}");
+
+    let request = |from_ms: i64, to_ms: i64| {
+        let selectors = ["ancient_total"];
+        post_json(
+            SERIES_DATA,
+            json!({"selectors": selectors, "from_ms": from_ms, "to_ms": to_ms}),
+        )
+    };
+    let body: Value = far.json(request(-90_000, -30_000), StatusCode::OK).await;
+    assert_eq!(body["series"][0]["points"], json!([[-60_000, 5.0]]));
+    for (from, to) in [(i64::MIN, 0), (0, i64::MAX)] {
+        let (status, body) = far.send(request(from, to)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["errorType"], "bad_data", "{body}");
+    }
 }

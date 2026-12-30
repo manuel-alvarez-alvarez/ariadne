@@ -299,7 +299,7 @@ async fn evaluate(state: &AppState, ranged: bool, query: Option<String>, body: &
     } else {
         PromQuery::instant(&params)?
     };
-    let reads = query.reads();
+    let reads = query.reads()?;
     let request = |host: &str| SeriesDataRequest {
         selectors: host_selectors(&reads.selectors, host),
         from_ms: reads.from,
