@@ -17263,6 +17263,27 @@
           }
         }
       },
+      "TaskRowAgentDto": {
+        "type": "object",
+        "description": "What the one agent of a task with no workflow runs on.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent where the agent runs the model at its own effort."
+          },
+          "model": {
+            "type": "string",
+            "description": "`<agent>:<model>`.",
+            "example": "codex-acp:o3"
+          }
+        }
+      },
       "TaskRowContext": {
         "type": "object",
         "description": "The part of [`TaskExecutionContext`] that a list reads.",
@@ -17307,6 +17328,17 @@
           "updated_at"
         ],
         "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskRowAgentDto",
+                "description": "What the one agent of a task with no workflow runs on. Absent for a\ntask with columns, whose agents only `GET /v1/tasks/{id}` gives."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "branch": {
             "type": "string"
           },

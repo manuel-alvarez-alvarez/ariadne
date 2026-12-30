@@ -8,6 +8,8 @@ export type TaskPages = InfiniteData<TaskPageDto>
 /** The list row of a whole task, as `GET /v1/tasks` gives it. */
 export function taskRow(task: TaskDto): TaskRowDto {
   const context = task.execution_context
+  // The agent of a task with no workflow works no column.
+  const agent = task.agents.find(({ step }) => !step)
   return {
     id: task.id,
     goal_id: task.goal_id,
@@ -15,6 +17,7 @@ export function taskRow(task: TaskDto): TaskRowDto {
     status: task.status,
     step: task.step,
     steps: task.steps?.map(({ id, title, session }) => ({ id, title, session })),
+    agent: agent && { model: agent.model, effort: agent.effort },
     stalled: task.stalled,
     running: task.agents.some((agent) => !!agent.session_id),
     reason: task.reason,

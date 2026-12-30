@@ -1,5 +1,6 @@
 /**
- * Which goal lanes the board has folded away, remembered across reloads.
+ * Which goals and which sections of the board are folded away, remembered
+ * across reloads. A lane is a goal by its id, or a section by `state:<id>`.
  *
  * The board has an opinion of its own — a finished goal opens collapsed, as
  * the one-line summary in its header — so "collapsed" is not a set of ids but
@@ -83,21 +84,21 @@ function isLaneCollapsed(state: LaneCollapse, id: string, byDefault: boolean): b
 
 export function useCollapsedLanes(): {
   /** `byDefault` is the board's own opinion for this lane; the user overrides it. */
-  isCollapsed: (goalId: string, byDefault: boolean) => boolean
-  setCollapsed: (goalId: string, collapsed: boolean) => void
+  isCollapsed: (laneId: string, byDefault: boolean) => boolean
+  setCollapsed: (laneId: string, collapsed: boolean) => void
 } {
   const [state, setState] = useState(load)
 
-  const setCollapsed = useCallback((goalId: string, collapsed: boolean) => {
+  const setCollapsed = useCallback((laneId: string, collapsed: boolean) => {
     setState((current) => {
-      const next = setLaneCollapsed(current, goalId, collapsed)
+      const next = setLaneCollapsed(current, laneId, collapsed)
       save(next)
       return next
     })
   }, [])
 
   const isCollapsed = useCallback(
-    (goalId: string, byDefault: boolean) => isLaneCollapsed(state, goalId, byDefault),
+    (laneId: string, byDefault: boolean) => isLaneCollapsed(state, laneId, byDefault),
     [state],
   )
 

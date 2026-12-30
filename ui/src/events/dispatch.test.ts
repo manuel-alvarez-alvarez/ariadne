@@ -481,6 +481,18 @@ describe("task lists", () => {
     expect(row?.usage).toEqual(TASK.usage.total)
   })
 
+  it("names the model of a task with no workflow in its row, as the daemon does, and of no other", () => {
+    const client = new QueryClient()
+    client.setQueryData(qk.tasks.list("local"), list(TASK))
+    const agent = { id: "a1", step: "", skills: ["coding"], model: "codex-acp:o3", effort: "high" }
+
+    moved(client, { ...TASK, goal_id: null, agents: [agent] })
+    expect(rows(client)[0]?.agent).toEqual({ model: "codex-acp:o3", effort: "high" })
+
+    moved(client, { ...TASK, agents: [{ ...agent, step: "develop" }] })
+    expect(rows(client)[0]?.agent).toBeUndefined()
+  })
+
   /** Runs every pending promise step, as the gap between two events does. */
   async function betweenEvents(): Promise<void> {
     for (let step = 0; step < 20; step++) await Promise.resolve()
