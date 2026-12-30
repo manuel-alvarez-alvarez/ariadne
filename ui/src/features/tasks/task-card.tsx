@@ -41,7 +41,7 @@ import { GitPullRequestIcon } from "lucide-react"
 import { type ReactNode, useId } from "react"
 import { Link } from "react-router-dom"
 
-import type { Host, TaskDto, TaskRowDto } from "@/api"
+import type { Host, TaskDto, TaskRowDto, TokenUsage } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink, pullRequestNumber, pullRequestText } from "@/components/pr-link"
 import { StatusBadge } from "@/components/status-badge"
@@ -52,7 +52,7 @@ import {
   type SessionAttention,
   SessionAttentionBadge,
 } from "@/features/sessions/session-display"
-import { cn, formatTokens, plural } from "@/lib/format"
+import { cn, formatCost, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
 import { useLookedAtTask } from "./queries"
 import { useSourceHost } from "./source-host"
@@ -402,6 +402,14 @@ export function repeatsCard(attention: SessionAttention, state: CardState | null
   return state?.label === SESSION_ATTENTION_META[attention].label
 }
 
+/** A spend in words, for the link's description, with its cost where there is one. */
+function spendHint(usage: TokenUsage): string {
+  const spent = `${formatTokens(usage.input_tokens)} input, ${formatTokens(usage.output_tokens)} output`
+  const cost = formatCost(usage)
+  if (!cost) return spent
+  return `${spent}, ${usage.cost_estimated ? "estimated cost" : "cost"} ${cost}`
+}
+
 /**
  * Every hint on the card, in reading order — the whole of what the tooltips
  * say, since none of them can be focused: the state, the current step, the
@@ -458,13 +466,9 @@ export function cardHints(
     )
   for (const agent of whole?.usage.agents ?? []) {
     const staffed = whole?.agents.find((item) => item.id === agent.agent_id)
-    hints.push(
-      `${staffed?.step ?? agent.step ?? "Workflow"} usage: ${formatTokens(agent.usage.input_tokens)} input, ${formatTokens(agent.usage.output_tokens)} output`,
-    )
+    hints.push(`${staffed?.step ?? agent.step ?? "Workflow"} usage: ${spendHint(agent.usage)}`)
   }
-  hints.push(
-    `Task tokens: ${formatTokens(task.usage.input_tokens)} input, ${formatTokens(task.usage.output_tokens)} output`,
-  )
+  hints.push(`Task tokens: ${spendHint(task.usage)}`)
   if (task.host && task.host !== "local")
     hints.push(
       task.host_unreachable

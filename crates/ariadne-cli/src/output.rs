@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 
 use anstyle::Style;
 use ariadne_api::usage::TokenUsageDto;
+use ariadne_console::usage::cost;
 pub(crate) use ariadne_console::usage::{cached_share, tokens, usage_cell};
 use serde::Serialize;
 
@@ -439,6 +440,19 @@ pub(crate) fn duration(seconds: u64) -> String {
     }
 }
 
+/// A spend as a table cell with its cost beside it. An empty cost adds
+/// nothing to the cell.
+pub(crate) fn spend_cell(usage: &TokenUsageDto) -> String {
+    with_cost(usage_cell(usage), usage)
+}
+
+fn with_cost(figure: String, usage: &TokenUsageDto) -> String {
+    match cost(usage) {
+        Some(cost) => format!("{figure} {cost}"),
+        None => figure,
+    }
+}
+
 /// What one agent, task or goal spent, as an inspect block: the total, and
 /// then who spent it.
 ///
@@ -461,7 +475,7 @@ pub(crate) fn usage_block(
     breakdown: &[(String, TokenUsageDto)],
     indent: &str,
 ) -> String {
-    let counts = [
+    let mut counts = vec![
         (
             "input",
             tokens(total.input_tokens),
@@ -469,6 +483,9 @@ pub(crate) fn usage_block(
         ),
         ("output", tokens(total.output_tokens), None),
     ];
+    if let Some(cost) = cost(total) {
+        counts.push(("cost", cost, None));
+    }
     let label = counts
         .iter()
         .map(|(name, ..)| name.len())
@@ -491,10 +508,13 @@ pub(crate) fn usage_block(
         .max()
         .unwrap_or(0);
     lines.extend(breakdown.iter().map(|(name, usage)| {
-        format!(
-            "{name:<width$}  ↑{} ↓{}",
-            tokens(usage.input_tokens),
-            tokens(usage.output_tokens)
+        with_cost(
+            format!(
+                "{name:<width$}  ↑{} ↓{}",
+                tokens(usage.input_tokens),
+                tokens(usage.output_tokens)
+            ),
+            usage,
         )
     }));
     lines.join(indent)

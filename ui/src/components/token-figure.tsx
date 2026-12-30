@@ -1,8 +1,9 @@
 /**
  * What was spent, and by whom — the one way tokens are shown anywhere.
  *
- * A figure is always the pair: what went to the agent and what came back, as
- * `↑1.2M 89.1% ↓45k`. Two numbers rather than one because they are two different
+ * A figure is the pair, what went to the agent and what came back, and what
+ * that cost, as `↑1.2M 89.1% ↓45k $1.42`. The pair is always there; the cost
+ * only where the daemon has one. Two numbers rather than one because they are two different
  * costs and they move independently, and an arrow rather than a word because
  * this sits in a lane header, a table cell and a panel column, none of which
  * has room for "in" and "out" spelled out on every row. The arrows point the
@@ -31,7 +32,7 @@ import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 
 import type { GoalUsage, TaskUsage, TokenUsage } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { cachedShare, cn, formatTokens, shortId } from "@/lib/format"
+import { cachedShare, cn, formatCost, formatTokens, shortId } from "@/lib/format"
 
 /** One line of a total's breakdown: who spent it, and how much. */
 interface UsageRow {
@@ -108,7 +109,9 @@ export function TokenFigure({
  *
  * The arrows are decoration — the words they stand for are there for a screen
  * reader, so the element reads as "1.2M in, 89% cached, 45k out" and its text
- * comes out as that sentence rather than as three bare numbers.
+ * comes out as that sentence rather than as three bare numbers. The cost
+ * follows the pair, and its hidden words say what it is, and that it is an
+ * estimate where it is one.
  *
  * The share sits inside the input half's own group, dimmed to the arrow's
  * weight and closer to the count than the two halves are to each other. That
@@ -116,6 +119,7 @@ export function TokenFigure({
  * in a row, one of which happens to be a percentage of another.
  */
 export function TokenHalves({ usage }: { usage: TokenUsage }) {
+  const cost = formatCost(usage)
   return (
     <>
       <span className="inline-flex items-center gap-0.5">
@@ -130,6 +134,12 @@ export function TokenHalves({ usage }: { usage: TokenUsage }) {
         {formatTokens(usage.output_tokens)}
         <span className="sr-only">{" out"}</span>
       </span>
+      {cost && (
+        <span data-cost>
+          <span className="sr-only">{usage.cost_estimated ? ", estimated cost " : ", cost "}</span>
+          {cost}
+        </span>
+      )}
     </>
   )
 }
@@ -146,6 +156,7 @@ export function TokenHalves({ usage }: { usage: TokenUsage }) {
  * it is never given a label and never given a line.
  */
 function NamedHalves({ usage }: { usage: TokenUsage }) {
+  const cost = formatCost(usage)
   return (
     <div className="grid grid-cols-[auto_1fr_auto] gap-x-4 tabular-nums">
       <span>Input</span>
@@ -155,6 +166,13 @@ function NamedHalves({ usage }: { usage: TokenUsage }) {
       <span className="text-right">{formatTokens(usage.output_tokens)}</span>
       {/* The share's column, empty on the half that has none. */}
       <span />
+      {cost && (
+        <>
+          <span>Cost</span>
+          <span className="text-right">{cost}</span>
+          <span className="text-background/70">{usage.cost_estimated ? "estimate" : null}</span>
+        </>
+      )}
     </div>
   )
 }

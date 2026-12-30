@@ -1,5 +1,5 @@
-//! A spend of tokens as a person reads it, the one way every terminal of
-//! Ariadne writes it: the CLI's tables and blocks and the console's status rows.
+//! A spend of tokens and its cost as a person reads them, the one way every
+//! terminal of Ariadne writes them: the CLI's tables and blocks and the console's status rows.
 //! The same rule as the desktop app's `formatTokens` and `cachedShare` in
 //! `ui/src/lib/format.ts`, so a figure reads the same on every screen.
 
@@ -84,6 +84,29 @@ pub fn usage_cell(usage: &TokenUsageDto) -> String {
         cached_share(usage),
         tokens(usage.output_tokens)
     )
+}
+
+/// The cost of a spend as a person reads it: `$1.42`, or `~$1.42` where a
+/// part of it is an estimate. `None` where the daemon has no cost, so that
+/// an empty cost shows no figure and no zero.
+///
+/// Cents under a thousand dollars, then the units of [`tokens`]: `$1.2k`. A
+/// cost that rounds to no cent reads `<$0.01`. The same rule as the web's
+/// `formatCost` in `ui/src/lib/format.ts`, character for character.
+pub fn cost(usage: &TokenUsageDto) -> Option<String> {
+    let usd = usage.cost_usd?;
+    let cents = (usd * 100.0).round() as u64;
+    let figure = if cents == 0 && usd > 0.0 {
+        "<$0.01".to_string()
+    } else if cents < 100_000 {
+        format!("${}.{:02}", cents / 100, cents % 100)
+    } else {
+        format!("${}", tokens((cents + 50) / 100))
+    };
+    Some(match usage.cost_estimated {
+        true => format!("~{figure}"),
+        false => figure,
+    })
 }
 
 /// `count` over `unit` to a tenth, with a trailing `.0` dropped: `1.2k`, `2k`.
@@ -183,6 +206,41 @@ mod tests {
         assert_eq!(cached_share(&usage(100, 0, 0)), "0.0%");
         assert_eq!(cached_share(&usage(100, 100, 0)), "100.0%");
         assert_eq!(cached_share(&usage(100, 1_000, 0)), "100.0%");
+    }
+
+    fn costing(cost_usd: Option<f64>, cost_estimated: bool) -> TokenUsageDto {
+        TokenUsageDto {
+            cost_usd,
+            cost_estimated,
+            ..TokenUsageDto::default()
+        }
+    }
+
+    /// Cents under a thousand dollars, then the unit of a token count. A
+    /// cost under half a cent is not a zero, and an empty cost is nothing.
+    ///
+    /// The same cases the web's `formatCost` is held to, cost for cost.
+    #[test]
+    fn a_cost_is_spelled_the_way_the_web_spells_it() {
+        let spelled = |usd| cost(&costing(Some(usd), false)).unwrap();
+        assert_eq!(spelled(0.0), "$0.00");
+        assert_eq!(spelled(0.004), "<$0.01");
+        assert_eq!(spelled(0.005), "$0.01");
+        assert_eq!(spelled(0.42), "$0.42");
+        assert_eq!(spelled(1.425_1), "$1.43");
+        assert_eq!(spelled(12.5), "$12.50");
+        assert_eq!(spelled(999.99), "$999.99");
+        assert_eq!(spelled(999.996), "$1k");
+        assert_eq!(spelled(1_234.56), "$1.2k");
+        assert_eq!(spelled(45_300.0), "$45k");
+        assert_eq!(cost(&costing(None, false)), None);
+    }
+
+    #[test]
+    fn an_estimated_cost_carries_a_mark() {
+        assert_eq!(cost(&costing(Some(1.42), true)).unwrap(), "~$1.42");
+        assert_eq!(cost(&costing(Some(0.001), true)).unwrap(), "~<$0.01");
+        assert_eq!(cost(&costing(None, true)), None);
     }
 
     /// The cell is the input with its cached share, then the output, and a

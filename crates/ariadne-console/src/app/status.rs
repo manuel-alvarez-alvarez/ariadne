@@ -520,7 +520,7 @@ pub(super) fn state_row(
                 context_style(percent),
             ));
         }
-        if let Some(cost) = cost_of(session) {
+        if let Some(cost) = crate::usage::cost(&session.usage) {
             facts.push(Fact::new(1, cost, DIM));
         }
     }
@@ -534,18 +534,6 @@ fn context_share(session: &SessionStateDto) -> Option<u64> {
         .context
         .filter(|context| context.size > 0)
         .map(|context| context.used.saturating_mul(100) / context.size)
-}
-
-/// The cost the agent reported, never a sum the console makes: `$1.42`, or
-/// `1.42 EUR` in another currency.
-fn cost_of(session: &SessionStateDto) -> Option<String> {
-    session
-        .cost
-        .as_ref()
-        .map(|cost| match cost.currency.as_str() {
-            "USD" => format!("${:.2}", cost.amount),
-            currency => format!("{:.2} {currency}", cost.amount),
-        })
 }
 
 /// The name of the current mode of the session, else its id.
@@ -697,7 +685,7 @@ pub(super) fn session_row(
             DIM,
         ));
     }
-    if let Some(cost) = cost_of(session) {
+    if let Some(cost) = crate::usage::cost(&session.usage) {
         right.push(Piece::new(COST, sep, cost, DIM));
     }
     let used = |left: &[Piece], right: &[Piece]| {

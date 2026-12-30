@@ -157,7 +157,7 @@ async fn ingest_event_inner(
             .upsert_session_usage_of_event(&session.id, &source, report, &event.id)
             .await?
     {
-        crate::metrics::record_tokens(store, &session.id, moved).await;
+        crate::metrics::record_usage(store, &session.id, moved).await;
     }
 
     if superseded {

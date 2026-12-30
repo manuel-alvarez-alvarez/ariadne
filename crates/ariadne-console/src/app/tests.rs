@@ -3993,8 +3993,9 @@ fn in_state(status: &str, running_turn_id: Option<&str>, turns: Vec<Value>) -> A
             "category": "model", "current_value": "opus",
             "values": [{"value": "opus", "name": "Opus 5.5", "description": null}]}],
         "context": {"used": 90000, "size": 200000},
-        "usage": {"input_tokens": 12400, "cached_input_tokens": 0, "output_tokens": 3100},
-        "cost": {"amount": 0.42, "currency": "USD"}, "commands": []
+        "usage": {"input_tokens": 12400, "cached_input_tokens": 0, "output_tokens": 3100,
+            "cost_usd": 0.42},
+        "cost": {"amount": 7.0, "currency": "USD"}, "commands": []
     }))
     .unwrap();
     let mut app = App::new("s1");
@@ -10617,6 +10618,38 @@ fn row_1_alone_drops_the_cost_the_model_and_the_context_in_the_order_of_rule_57(
         "{cost} {model} {context} {keys}"
     );
     assert!(at(keys).contains("1 agent running"), "{}", at(keys));
+}
+
+/// Row 2 shows the cost of the session, not the total that its agent reports:
+/// an estimate carries its mark, and an empty cost shows no figure.
+#[test]
+fn row_2_shows_the_cost_of_the_session_and_nothing_for_an_empty_one() {
+    let second = |usage: Value| {
+        let mut app = App::new("s1");
+        let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
+        snapshot.session.usage = serde_json::from_value(usage).unwrap();
+        snapshot.session.cost =
+            serde_json::from_value(json!({"amount": 7.0, "currency": "USD"})).unwrap();
+        snapshot.session.context = None;
+        app.frame(Frame::Snapshot(Box::new(snapshot), None));
+        second_row(&draw_whole(&app, 100, HEIGHT)).unwrap()
+    };
+    let spent = |cost: Value, estimated: bool| {
+        json!({"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 5,
+            "cost_usd": cost, "cost_estimated": estimated})
+    };
+    assert_eq!(
+        second(spent(json!(1.42), false)).trim_start(),
+        "↑100 0.0% ↓5 · $1.42"
+    );
+    assert_eq!(
+        second(spent(json!(1.42), true)).trim_start(),
+        "↑100 0.0% ↓5 · ~$1.42"
+    );
+    assert_eq!(
+        second(spent(Value::Null, false)).trim_start(),
+        "↑100 0.0% ↓5"
+    );
 }
 
 #[test]

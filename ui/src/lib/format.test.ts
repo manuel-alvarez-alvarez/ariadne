@@ -8,6 +8,7 @@ import {
   folderName,
   formatAbsolute,
   formatAge,
+  formatCost,
   formatDuration,
   formatRelative,
   formatTokens,
@@ -114,6 +115,39 @@ describe("cachedShare", () => {
   it("clamps a count the daemon could only report by being wrong", () => {
     expect(share(1_000, 2_000)).toBe("100.0%")
     expect(share(1_000, -100)).toBe("0.0%")
+  })
+})
+
+describe("formatCost", () => {
+  const spelled = (cost_usd: number | null, cost_estimated = false) =>
+    formatCost(aTokenUsage({ cost_usd, cost_estimated }))
+
+  // The same cases the CLI's `cost` is held to, cost for cost.
+  it.each([
+    [0, "$0.00"],
+    [0.004, "<$0.01"],
+    [0.005, "$0.01"],
+    [0.42, "$0.42"],
+    [1.4251, "$1.43"],
+    [12.5, "$12.50"],
+    [999.99, "$999.99"],
+    [999.996, "$1k"],
+    [1234.56, "$1.2k"],
+    [45_300, "$45k"],
+  ])("spells %s the way the CLI spells it", (usd, expected) => {
+    expect(spelled(usd)).toBe(expected)
+  })
+
+  it("marks an estimate, and spells nothing for an empty cost", () => {
+    expect(spelled(1.42, true)).toBe("~$1.42")
+    expect(spelled(0.001, true)).toBe("~<$0.01")
+    expect(spelled(null)).toBeNull()
+    expect(spelled(null, true)).toBeNull()
+  })
+
+  it("spells nothing for a host whose daemon keeps no cost", () => {
+    const { cost_usd: _, ...older } = aTokenUsage()
+    expect(formatCost(older as ReturnType<typeof aTokenUsage>)).toBeNull()
   })
 })
 

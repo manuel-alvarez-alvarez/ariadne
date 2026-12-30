@@ -45,6 +45,7 @@ So `ariadne.tasks.ended` is `ariadne_tasks_ended_total`, and
 | `ariadne_sessions_ended_total` | counter | `status`, `seat`, `model`, `step`, `attention_reason` | agent runs that ended |
 | `ariadne_session_lifetime_seconds` | histogram | `seat`, `model`, `step` | how long a run lived |
 | `ariadne_tokens_total` | counter | `kind`, `model`, `seat`, `repo`, `step` | tokens spent: `input`, `cached_input` (part of `input`) and `output` |
+| `ariadne_cost_total` | counter | `model`, `seat`, `repo`, `step` | the cost of those tokens in USD |
 | `ariadne_switches_total` | counter | `reason`, `automatic`, `same_agent`, `from_model`, `to_model` | model switches |
 | `ariadne_permissions_total` | counter | `decided_by`, `answer`, `tool_name` | permission answers |
 | `ariadne_permission_wait_seconds` | histogram | `decided_by` | how long an agent waited for an answer |
@@ -52,8 +53,12 @@ So `ariadne.tasks.ended` is `ariadne_tasks_ended_total`, and
 | `ariadne_attention_cleared_total` | counter | `reason` | attention flags cleared |
 | `ariadne_attention_wait_seconds` | histogram | `reason` | how long a flag stayed up |
 
-The token counter moves while a turn runs, so spend shows before the turn
-ends.
+The token and cost counters move while a turn runs, so spend shows before the
+turn ends. A counter never goes down. An agent can report a total cost below
+the cost that Ariadne computed. The cost counter then stays above the
+[cost](configuration.md#where-the-cost-shows) that the session shows. It also
+holds no [estimate](configuration.md#an-estimate) for usage from before an
+upgrade.
 
 ### Live state
 
@@ -129,7 +134,8 @@ The desktop app shows the shipped `default` dashboard over these metrics
 tasks finished, success rate, median lead time, what needs you now, tokens,
 the prompt cache's share, goals completed and active tasks. Below it are
 sections for the work, the spend, agents and models, attention and
-permissions, and, folded away, the daemon's health and its warnings.
+permissions, and, folded away, the daemon's health and its warnings. The spend
+section shows the tokens and the cost in USD, over time and for each model.
 
 The Repository and Model pickers at the top narrow every panel whose metric
 carries that label, and Per sets the width of each bar over time: an hour,

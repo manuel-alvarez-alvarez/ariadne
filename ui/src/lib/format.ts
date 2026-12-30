@@ -140,6 +140,27 @@ export function cachedShare({ input_tokens, cached_input_tokens }: TokenUsage): 
   return `${(Math.min(1000, Math.max(0, tenths)) / 10).toFixed(1)}%`
 }
 
+/**
+ * A cost in USD: `$1.42`, or `~$1.42` where a part of it is an estimate. Null
+ * where the daemon has no cost, so that an empty cost shows no figure and no
+ * zero.
+ *
+ * Cents under a thousand dollars, then the units of {@link formatTokens}:
+ * `$1.2k`. A cost that rounds to no cent reads `<$0.01`. Character for
+ * character what the CLI's own `cost` prints (see
+ * `crates/ariadne-console/src/usage.rs`). The check is for a number, since a
+ * host on an earlier daemon sends no cost at all.
+ */
+export function formatCost({ cost_usd, cost_estimated }: TokenUsage): string | null {
+  if (typeof cost_usd !== "number") return null
+  const cents = Math.max(0, Math.round(cost_usd * 100))
+  let figure = "<$0.01"
+  if (cents >= 100_000) figure = `$${formatTokens(Math.floor((cents + 50) / 100))}`
+  else if (cents > 0 || cost_usd <= 0)
+    figure = `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`
+  return cost_estimated ? `~${figure}` : figure
+}
+
 // ── Identifiers ───────────────────────────────────────────────────────────
 
 /**

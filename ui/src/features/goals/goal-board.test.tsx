@@ -6,7 +6,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionListDto, GoalDto, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { aGoal, aSession, aSessionPage, aTask, aTaskPage, aWorkflow } from "@/test/fixtures"
+import {
+  aGoal,
+  aSession,
+  aSessionPage,
+  aTask,
+  aTaskPage,
+  aTokenUsage,
+  aWorkflow,
+} from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX as BOX_HOST, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { GoalBoard } from "./goal-board"
@@ -186,6 +194,36 @@ it("puts the token figures in one column, the goal's total over its rows', never
     expect(cell.className).not.toMatch(/truncate|overflow-hidden|max-w-/)
   const list = line.closest("[role=group]")?.parentElement as HTMLElement
   expect(list.className).toContain("max-content")
+})
+
+it("shows the cost beside the tokens of the goal line and of its task row, with no figure for an empty one", async () => {
+  const goal = aGoal({
+    title: GOAL_TITLE,
+    status: "active",
+    usage: {
+      total: aTokenUsage({ cost_usd: 3.5, cost_estimated: true }),
+      orchestrator: aTokenUsage(),
+      agents: [],
+    },
+  })
+  const task = (id: string, title: string, cost_usd: number | null) =>
+    aTask({
+      id,
+      title,
+      goal_id: goal.id,
+      status: "in_progress",
+      usage: { total: aTokenUsage({ cost_usd }), agents: [] },
+    })
+  stubDaemon([task("t1", "Spend", 1.42), task("t2", "Unpriced", null)])
+  board([goal])
+
+  const tokens = (node: Element | null) => node?.querySelector("[data-column=tokens]")?.textContent
+  const row = async (title: string) => (await screen.findByText(title)).closest("[data-task-row]")
+  expect(tokens(await row("Spend"))).toMatch(/out, cost \$1\.42$/)
+  expect(tokens(await row("Unpriced"))).toMatch(/out$/)
+  expect(tokens(document.querySelector("[data-goal-line]"))).toMatch(
+    /out, estimated cost ~\$3\.50$/,
+  )
 })
 
 it("keeps the state, the step dots and the tokens whole: only the title gives up its width", async () => {

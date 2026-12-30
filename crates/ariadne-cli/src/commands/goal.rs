@@ -21,7 +21,7 @@ use crate::cli::values::Spelling;
 use crate::output::listing::Listing;
 use crate::output::{
     Column, Format, Kv, UNCAPPED, age, col, dash, empty_state, moment, ok_id_line, print, print_kv,
-    status_line, usage_block, usage_cell, view,
+    spend_cell, status_line, usage_block, view,
 };
 
 /// Columns of `goal ls`. `tokens` is what every agent of the goal spent
@@ -370,6 +370,11 @@ fn usage_lines(g: &GoalDto) -> String {
             input_tokens: sum.input_tokens + agent.usage.input_tokens,
             cached_input_tokens: sum.cached_input_tokens + agent.usage.cached_input_tokens,
             output_tokens: sum.output_tokens + agent.usage.output_tokens,
+            cost_usd: match (sum.cost_usd, agent.usage.cost_usd) {
+                (Some(sum), Some(cost)) => Some(sum + cost),
+                (sum, cost) => sum.or(cost),
+            },
+            cost_estimated: sum.cost_estimated || agent.usage.cost_estimated,
             ..sum
         });
     let seats = [
@@ -455,7 +460,7 @@ pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) ->
                         .filter(|task| task.goal_id.as_ref() == Some(&g.id)),
                 )),
                 age(&g.created_at, now),
-                usage_cell(&g.usage.total),
+                spend_cell(&g.usage.total),
                 g.repos
                     .iter()
                     .map(|r| r.path.as_str())

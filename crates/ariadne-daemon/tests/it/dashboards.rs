@@ -235,6 +235,36 @@ async fn no_panel_query_in_the_shipped_dashboard_gives_nan_over_an_empty_range()
     }
 }
 
+/// The cost panels name the counter as the store exports it: `ariadne.cost` in
+/// USD answers as `ariadne_cost_total` (035).
+#[tokio::test]
+async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
+    let h = harness().await;
+    let labels = json!({"repo": "ariadne", "model": "claude-sonnet-5"});
+    let mut points = steady("ariadne.cost", Some("USD"), labels, 1.0);
+    points[1].value = 3.0;
+    h.telemetry_store.write_metrics(&points).await.unwrap();
+
+    let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
+    for name in ["cost-over-time", "cost-by-model"] {
+        let promql = dashboard.document["spec"]["panels"][name]["spec"]["queries"][0]["spec"]
+            ["plugin"]["spec"]["query"]
+            .as_str()
+            .expect("a query string")
+            .replace("${repo:regexliteral}", ".*")
+            .replace("${model:regexliteral}", ".*")
+            .replace("$__range", "5m")
+            .replace("$bucket", "5m");
+        let data = instant_query(&h, &promql, &Q.to_string()).await;
+        let cost: f64 = data["result"][0]["value"][1]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} read no series: {data}"))
+            .parse()
+            .unwrap();
+        assert!(cost > 0.0, "{name} read {cost}: {data}");
+    }
+}
+
 #[tokio::test]
 async fn every_named_series_of_the_shipped_dashboard_carries_the_host() {
     let h = harness().await;

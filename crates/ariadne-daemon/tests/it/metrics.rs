@@ -366,6 +366,31 @@ async fn racing_usage_reports_count_each_step_once() {
     );
 }
 
+/// Each usage write counts the cost it added, in USD, under the labels of the
+/// token counter; a total reported lower than the last counts nothing.
+#[tokio::test]
+async fn usage_writes_count_the_cost_they_add_and_never_go_down() {
+    let h = harness().await;
+    let (cast, session) = running_agent(&h).await;
+    for (input, usd) in [(100, 0.25), (200, 0.75), (300, 0.5)] {
+        let mut report = usage(LAUNCH, input, 0, 0);
+        report["ariadne_usage"]["reported"] = json!({"usd": usd});
+        h.ingest_from(&session, LAUNCH, "stop", report).await;
+    }
+
+    let repo = repo_label(&cast);
+    let labels = [
+        ("model", "stub:test-model"),
+        ("seat", "agent"),
+        ("repo", repo.as_str()),
+        ("step", "develop"),
+    ];
+    assert_eq!(h.metric("ariadne.cost", &labels).await, 0.75);
+    let series = h.telemetry_store.list_series(&[]).await.unwrap();
+    let cost = series.iter().find(|s| s.name == "ariadne.cost").unwrap();
+    assert_eq!(cost.unit.as_deref(), Some("USD"));
+}
+
 /// A run that ends counts one ending by status, seat, model and flag, and
 /// one lifetime by seat and model, however often its end is reported; the
 /// next launch of the same session ends on its own.

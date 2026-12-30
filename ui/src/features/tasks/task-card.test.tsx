@@ -143,6 +143,32 @@ it("shows the current staffed model and compact task token totals", () => {
   expect(screen.getByText("56")).toBeTruthy()
 })
 
+it("shows the cost beside the tokens of a card, and says it to the link's description", () => {
+  const spent = aTokenUsage({ input_tokens: 10, output_tokens: 5, cost_usd: 1.42 })
+  card({
+    status: "in_progress",
+    step: "build",
+    agents: [],
+    usage: {
+      total: { ...spent, cost_estimated: true },
+      agents: [{ agent_id: "a1", skills: [], step: "build", usage: spent }],
+    },
+  })
+  const link = screen.getByRole("link")
+  expect(screen.getByText("~$1.42")).toBeTruthy()
+  const description = document.getElementById(link.getAttribute("aria-describedby") ?? "")
+  expect(description?.textContent).toContain("build usage: 10 input, 5 output, cost $1.42")
+  expect(description?.textContent).toContain(
+    "Task tokens: 10 input, 5 output, estimated cost ~$1.42",
+  )
+})
+
+it("shows no cost figure on a card whose cost is empty", () => {
+  card({ status: "in_progress", step: "build" })
+  expect(screen.getByRole("link").parentElement?.textContent).not.toContain("$")
+  expect(screen.getByRole("link").parentElement?.textContent).not.toContain("cost")
+})
+
 it.each(["finished", "cancelled"] as const)(
   "shows token totals and the workflow without a model for %s tasks",
   (status) => {

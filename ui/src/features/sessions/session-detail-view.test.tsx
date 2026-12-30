@@ -164,6 +164,12 @@ it("follows the tokens of the trajectory in the open facts", () => {
   expect(tokens()).toContain("123k")
 })
 
+it("shows the cost beside the tokens of the session panel", () => {
+  renderPanel("local", { ...session, usage: aTokenUsage({ cost_usd: 1.42 }) })
+
+  expect(screen.getByText("Tokens").nextElementSibling?.textContent).toContain("out, cost $1.42")
+})
+
 it("shows no fact two times: the model, the context and the cost stay in the console row", () => {
   renderPanel()
   readFacts()

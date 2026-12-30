@@ -123,7 +123,8 @@ translation rules:
 - A dot becomes an underscore. An attribute becomes a label, under the same
   rule.
 - A unit adds its suffix: `s` adds `_seconds`, `ms` adds `_milliseconds`,
-  `By` adds `_bytes`. A unit in braces, such as `{token}`, adds nothing.
+  `By` adds `_bytes`. A unit in braces, such as `{token}`, adds nothing, and
+  so does `USD`.
 - A counter adds `_total` after the unit.
 - A histogram shows `_bucket` series with an `le` label, then `_sum` and
   `_count`, with the unit before that suffix.

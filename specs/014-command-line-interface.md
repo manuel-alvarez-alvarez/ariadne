@@ -1,13 +1,15 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
   - crates/ariadne-cli/src/commands/workflow.rs
   - crates/ariadne-cli/src/cli/tests.rs
   - crates/ariadne-cli/tests/ai_gateways.rs
+  - crates/ariadne-cli/tests/cost.rs
+  - crates/ariadne-console/src/usage.rs
   - crates/ariadne-cli/src/output.rs
   - crates/ariadne-cli/src/commands/models.rs
   - crates/ariadne-cli/src/commands/permissions.rs
@@ -267,7 +269,7 @@ same binary also serves (013).
       when the line is read, and only once. Any other line is a prompt.
 30. `session inspect` shows a reported context window as `<used> / <size>`
     with the compact token spelling. It shows no context line when the agent
-    has not reported one, and it never shows a cost.
+    has not reported one.
 30a. `session inspect` prints `continues`, the session replaced by a switch, or a dash.
 31a. `session switch` <id> --model AGENT:MODEL [--effort EFFORT]` switches
     the session to a new conversation on the requested pin, preserving its
@@ -596,6 +598,16 @@ same binary also serves (013).
     code `move_pending` prints that the move finishes by itself when the old
     host answers, then the daemon's reason, and exits with the conflict code.
     `--to` completes to `local` and the configured hosts, never `all`.
+68. The cost shows beside the tokens. `goal ls`, `task ls` and `session ls`
+    print it after the token cell, such as `↑1.2M 89.1% ↓45k $1.42`.
+    `goal inspect`, `task inspect` and `session inspect` print a `cost` line
+    in the usage block, and the cost on each breakdown line.
+    `ariadne_console::usage::cost` spells it as the desktop does (015 rule
+    31a): `$1.42`, `<$0.01` below one cent, and the units of the token counts
+    from $1000. An estimated cost starts with `~`. An empty cost prints
+    nothing: no line and no zero. The JSON output carries
+    `cache_write_input_tokens`, `cost_usd` and `cost_estimated` in each
+    `usage` object (012).
 
 ## Known gap
 
@@ -608,6 +620,16 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 
 ## Acceptance criteria
 
+- Each list and each block shows the cost beside the tokens, rule 68
+  (`crates/ariadne-cli/tests/cost.rs::each_list_shows_the_cost_beside_the_tokens`,
+  `::each_block_shows_the_cost_of_the_total_and_of_each_part`).
+- An empty cost shows no figure and no zero, rule 68
+  (`crates/ariadne-cli/tests/cost.rs::an_empty_cost_shows_no_figure_in_a_list_or_a_block`).
+- The JSON output carries the three usage fields, rule 68
+  (`crates/ariadne-cli/tests/cost.rs::the_json_of_each_command_carries_the_three_usage_fields`).
+- The cost has one spelling, and an estimate has its mark, rule 68
+  (`crates/ariadne-console/src/usage.rs::tests::a_cost_is_spelled_the_way_the_web_spells_it`,
+  `::an_estimated_cost_carries_a_mark`).
 - Rule 45, default decision model: `tests/ai_gateways.rs::default_reads_sets_and_clears_the_pair`
   and `::default_refuses_writes_to_other_hosts`. The output and model marker
   follow 042, rules 31 and 32.

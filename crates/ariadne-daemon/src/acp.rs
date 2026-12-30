@@ -3917,7 +3917,7 @@ impl EventSink {
                 tracing::warn!(session = %self.session_id, error = %e, "recording a transcript's usage failed");
             }
             Ok(Some(moved)) => {
-                crate::metrics::record_tokens(store, &self.session_id, moved).await;
+                crate::metrics::record_usage(store, &self.session_id, moved).await;
             }
             Ok(None) => {}
         }

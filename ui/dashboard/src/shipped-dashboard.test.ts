@@ -62,6 +62,7 @@ describe("the shipped default dashboard", () => {
     "goal-outcomes",
     "tokens-share",
     "tokens-by-seat",
+    "cost-by-model",
     "runs-by-seat",
     "permissions-by-decider",
     "permissions-by-answer",
@@ -77,6 +78,7 @@ describe("the shipped default dashboard", () => {
   const SUM_OVER_TIME = [
     "tasks-over-time",
     "tokens-over-time",
+    "cost-over-time",
     "turns-over-time",
     "attention-over-time",
   ]
@@ -84,6 +86,22 @@ describe("the shipped default dashboard", () => {
   it.each(SUM_OVER_TIME)("%s shows a table legend with the sum of each series", (panel) => {
     expect(legendOf(panel)).toMatchObject({ mode: "table", values: ["sum"] })
   })
+
+  it.each(["cost-over-time", "cost-by-model"])(
+    "%s draws the cost of each model in USD, under both variables",
+    (name) => {
+      const panel = shippedDefault.spec.panels[name]
+      const query = panel?.spec.queries?.[0]?.spec.plugin.spec as { query: string } | undefined
+      expect(query?.query).toContain("sum by (model) (increase(ariadne_cost_total{")
+      expect(query?.query).toMatch(/repo=~"\$\{repo:regexliteral\}"/)
+      expect(query?.query).toMatch(/model=~"\$\{model:regexliteral\}"/)
+      const spec = panel?.spec.plugin.spec as Record<string, unknown>
+      expect(spec.format ?? (spec.yAxis as { format: unknown }).format).toEqual({
+        unit: "usd",
+        decimalPlaces: 2,
+      })
+    },
+  )
 
   it("lead-time-trend shows a table legend with the mean and the max of each series", () => {
     expect(legendOf("lead-time-trend")).toMatchObject({ mode: "table", values: ["mean", "max"] })
