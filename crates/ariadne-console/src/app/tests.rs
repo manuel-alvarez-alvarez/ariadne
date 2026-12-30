@@ -10644,7 +10644,7 @@ fn row_2_shows_the_cost_of_the_session_and_nothing_for_an_empty_one() {
     );
     assert_eq!(
         second(spent(json!(1.42), true)).trim_start(),
-        "↑100 0.0% ↓5 · ~$1.42"
+        "↑100 0.0% ↓5 · ~$1.42 est."
     );
     assert_eq!(
         second(spent(Value::Null, false)).trim_start(),

@@ -86,27 +86,38 @@ pub fn usage_cell(usage: &TokenUsageDto) -> String {
     )
 }
 
-/// The cost of a spend as a person reads it: `$1.42`, or `~$1.42` where a
-/// part of it is an estimate. `None` where the daemon has no cost, so that
+/// The cost of a spend as a person reads it: `$1.42`, or `~$1.42 est.` where
+/// a part of it is an estimate. `None` where the daemon has no cost, so that
 /// an empty cost shows no figure and no zero.
 ///
-/// Cents under a thousand dollars, then the units of [`tokens`]: `$1.2k`. A
-/// cost that rounds to no cent reads `<$0.01`. The same rule as the web's
-/// `formatCost` in `ui/src/lib/format.ts`, character for character.
+/// The amount is spelled as the web's `formatCost` in `ui/src/lib/format.ts`
+/// spells it, character for character. The word after an estimate says what
+/// the web says in a hover, which a terminal does not have.
 pub fn cost(usage: &TokenUsageDto) -> Option<String> {
-    let usd = usage.cost_usd?;
-    let cents = (usd * 100.0).round() as u64;
-    let figure = if cents == 0 && usd > 0.0 {
-        "<$0.01".to_string()
-    } else if cents < 100_000 {
-        format!("${}.{:02}", cents / 100, cents % 100)
-    } else {
-        format!("${}", tokens((cents + 50) / 100))
-    };
+    let figure = amount(usage.cost_usd?);
     Some(match usage.cost_estimated {
-        true => format!("~{figure}"),
+        true => format!("~{figure} est."),
         false => figure,
     })
+}
+
+/// An amount of USD: `<$0.01` below one cent, cents under a thousand
+/// dollars, then the units of [`tokens`], `$1.2k`. Each finite amount has a
+/// spelling: from a thousand trillion it counts whole `T`, every digit.
+fn amount(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.01 {
+        return "<$0.01".to_string();
+    }
+    // Cents stay a float here: a large amount overflows an integer of them.
+    let cents = (usd * 100.0).round().max(0.0);
+    if cents < 100_000.0 {
+        let cents = cents as u32;
+        format!("${}.{:02}", cents / 100, cents % 100)
+    } else if usd < 1e15 {
+        format!("${}", tokens(usd.round() as u64))
+    } else {
+        format!("${:.0}T", (usd / 1e12).round())
+    }
 }
 
 /// `count` over `unit` to a tenth, with a trailing `.0` dropped: `1.2k`, `2k`.
@@ -225,7 +236,10 @@ mod tests {
         let spelled = |usd| cost(&costing(Some(usd), false)).unwrap();
         assert_eq!(spelled(0.0), "$0.00");
         assert_eq!(spelled(0.004), "<$0.01");
-        assert_eq!(spelled(0.005), "$0.01");
+        assert_eq!(spelled(0.005), "<$0.01");
+        assert_eq!(spelled(0.006), "<$0.01");
+        assert_eq!(spelled(0.009_999), "<$0.01");
+        assert_eq!(spelled(0.01), "$0.01");
         assert_eq!(spelled(0.42), "$0.42");
         assert_eq!(spelled(1.425_1), "$1.43");
         assert_eq!(spelled(12.5), "$12.50");
@@ -233,13 +247,19 @@ mod tests {
         assert_eq!(spelled(999.996), "$1k");
         assert_eq!(spelled(1_234.56), "$1.2k");
         assert_eq!(spelled(45_300.0), "$45k");
+        assert_eq!(spelled(999_999_999_999_999.0), "$1000T");
+        assert_eq!(spelled(1e15), "$1000T");
+        assert_eq!(spelled(1e18), "$1000000T");
+        assert_eq!(spelled(1e22), "$10000000000T");
+        let largest = spelled(f64::MAX);
+        assert!(largest.starts_with('$') && largest.ends_with('T'));
         assert_eq!(cost(&costing(None, false)), None);
     }
 
     #[test]
     fn an_estimated_cost_carries_a_mark() {
-        assert_eq!(cost(&costing(Some(1.42), true)).unwrap(), "~$1.42");
-        assert_eq!(cost(&costing(Some(0.001), true)).unwrap(), "~<$0.01");
+        assert_eq!(cost(&costing(Some(1.42), true)).unwrap(), "~$1.42 est.");
+        assert_eq!(cost(&costing(Some(0.001), true)).unwrap(), "~<$0.01 est.");
         assert_eq!(cost(&costing(None, true)), None);
     }
 

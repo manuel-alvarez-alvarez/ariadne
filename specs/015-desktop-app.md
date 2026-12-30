@@ -934,10 +934,11 @@ Out: the daemon endpoints themselves (012).
 31a. A cost shows beside the token figure: on the goal line, the task row,
     the task card, the task and goal panel facts, the session panel facts and
     the sessions table. It is the `cost_usd` of the `usage` object of the
-    figure (012). `formatCost` (`ui/src/lib/format.ts`) spells it as the CLI
-    does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the units of
-    the token counts from $1000, such as `$1.2k`. An estimated cost
-    (`cost_estimated`) starts with `~`, its accessible text says "estimated
+    figure (012). `formatCost` (`ui/src/lib/format.ts`) spells the amount as
+    the CLI does (014 rule 68): `$1.42`, `<$0.01` below one cent, and the
+    units of the token counts from $1000, such as `$1.2k`. From a thousand
+    trillion it counts whole `T`, so each finite amount has a spelling. An
+    estimated cost (`cost_estimated`) starts with `~`, its accessible text says "estimated
     cost", and the figure's hover marks its `Cost` row "estimate". An empty
     cost shows no figure and no zero.
 32. Every session outside a cancelled goal offers Switch beside its session
@@ -1320,8 +1321,10 @@ Out: the daemon endpoints themselves (012).
     stop) at the left, then, when the task has a `pr_url`, a compact PR link
     (icon and `#number`; a real anchor outside the card's link with no tab stop,
     and the hidden hints still name the request), then last activity at the
-    right end. A review or babysit task shows its goal's request through its `pr_url` (012 rule 3). The PR link and the time never overlap; the
-    token figure is cut first. The time shortens ("3 minutes ago" to "3m") and truncates as the card narrows. Last
+    right end. A review or babysit task shows its goal's request through its `pr_url` (012 rule 3). The PR link and the time never overlap. The
+    token figure gives way first: it goes onto a second line, with its cost,
+    before any part of the cost is cut. The link and the time stay on the
+    last line. The time shortens ("3 minutes ago" to "3m") and truncates as the card narrows. Last
     activity is the latest of the task's `updated_at` and the
     `last_activity_at` of every session of that task, previous ones included
     (read from the shared sessions query, which the event stream already
@@ -4837,6 +4840,11 @@ content blocks that are not text.
   `::shows no cost figure on a card whose cost is empty`;
   `ui/src/features/sessions/sessions-page.test.tsx::shows the cost beside the tokens of a session, and no figure for an empty one`;
   `ui/src/features/sessions/session-detail-view.test.tsx::shows the cost beside the tokens of the session panel`).
+- In a browser, a card from 16rem up, with a pull request link and the widest
+  figure, keeps the figure and its cost whole, and a wide card draws them on
+  one line (rules 31a and 39)
+  (`ui/src/features/tasks/task-card.browser.test.tsx::keeps the whole figure and cost of a %s card`,
+  `::draws the cost on the line of the tokens where the card has room`).
 - In a browser, a board of 33.9rem with the widest cost, a state badge and
   five steps keeps each figure whole and never scrolls sideways, and a wide
   board draws the cost on the line of the tokens (rules 31a and 39)

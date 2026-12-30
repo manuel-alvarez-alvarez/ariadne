@@ -313,8 +313,8 @@ that the agent uses, the tokens of the session and the cost. The tokens read
 as the desktop app and the tables of the CLI show them: what went in, the
 share of it that the prompt cache served, and what came out. They are what the
 agent reported. The cost is the
-[cost of the session](configuration.md#where-the-cost-shows), with `~` for an
-estimate. The share of the context and its bar show
+[cost of the session](configuration.md#where-the-cost-shows), such as
+`~$1.42 est.` for an [estimate](configuration.md#an-estimate). The share of the context and its bar show
 in yellow from 80% and in red from 95%. A session whose agent reports no
 context size shows no bar and no share, but still shows its tokens. A fact
 that the agent does not report does not show.

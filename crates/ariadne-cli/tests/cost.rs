@@ -199,7 +199,7 @@ async fn each_list_shows_the_cost_beside_the_tokens() {
         let stdout = read(spend(Some(1.42), false), &[command, "ls"]).await;
         line(&stdout, "↑100 0.0% ↓5 $1.42");
         let stdout = read(spend(Some(1.42), true), &[command, "ls"]).await;
-        line(&stdout, "↑100 0.0% ↓5 ~$1.42");
+        line(&stdout, "↑100 0.0% ↓5 ~$1.42 est.");
     }
 }
 
@@ -229,12 +229,9 @@ async fn each_block_shows_the_cost_of_the_total_and_of_each_part() {
         &["goal", "inspect", GOAL],
     )
     .await;
-    assert_eq!(
-        line(&stdout, "cost ").split_whitespace().last(),
-        Some("~$3.00")
-    );
+    assert!(line(&stdout, "cost ").ends_with("~$3.00 est."));
     assert!(line(&stdout, "orchestrator  ↑").ends_with("↑100 ↓5 $1.00"));
-    assert!(line(&stdout, "agents  ").ends_with("↑100 ↓5 ~$2.00"));
+    assert!(line(&stdout, "agents  ").ends_with("↑100 ↓5 ~$2.00 est."));
 
     let stdout = read(spend(Some(0.5), false), &["task", "inspect", TASK]).await;
     assert_eq!(

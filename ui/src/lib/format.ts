@@ -141,24 +141,29 @@ export function cachedShare({ input_tokens, cached_input_tokens }: TokenUsage): 
 }
 
 /**
- * A cost in USD: `$1.42`, or `~$1.42` where a part of it is an estimate. Null
- * where the daemon has no cost, so that an empty cost shows no figure and no
- * zero.
+ * The cost of a spend: `$1.42`, or `~$1.42` where a part of it is an
+ * estimate. `null` where the daemon has no cost, so that an empty cost shows
+ * no figure and no zero.
  *
- * Cents under a thousand dollars, then the units of {@link formatTokens}:
- * `$1.2k`. A cost that rounds to no cent reads `<$0.01`. Character for
- * character what the CLI's own `cost` prints (see
- * `crates/ariadne-console/src/usage.rs`). The check is for a number, since a
- * host on an earlier daemon sends no cost at all.
+ * `<$0.01` below one cent, cents under a thousand dollars, then the units of
+ * {@link formatTokens}: `$1.2k`. From a thousand trillion it counts whole
+ * `T`, every digit. Character for character what the CLI's own `cost` prints
+ * for the amount (see `crates/ariadne-console/src/usage.rs`). The check is for
+ * a number, since a host on an earlier daemon sends no cost at all.
  */
 export function formatCost({ cost_usd, cost_estimated }: TokenUsage): string | null {
   if (typeof cost_usd !== "number") return null
-  const cents = Math.max(0, Math.round(cost_usd * 100))
-  let figure = "<$0.01"
-  if (cents >= 100_000) figure = `$${formatTokens(Math.floor((cents + 50) / 100))}`
-  else if (cents > 0 || cost_usd <= 0)
-    figure = `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`
+  const figure = formatAmount(cost_usd)
   return cost_estimated ? `~${figure}` : figure
+}
+
+function formatAmount(usd: number): string {
+  if (usd > 0 && usd < 0.01) return "<$0.01"
+  const cents = Math.max(0, Math.round(usd * 100))
+  if (cents < 100_000) return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`
+  if (usd < 1e15) return `$${formatTokens(Math.round(usd))}`
+  // A `BigInt` keeps every digit, where a number this large turns to `1e+21`.
+  return `$${BigInt(Math.round(usd / TRILLION))}T`
 }
 
 // ── Identifiers ───────────────────────────────────────────────────────────

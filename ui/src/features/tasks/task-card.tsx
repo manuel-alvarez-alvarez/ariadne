@@ -273,7 +273,9 @@ export function TaskCard({
           </p>
         )}
 
-        <div className="mt-auto flex min-w-0 items-center gap-x-2 pt-1 text-xs whitespace-nowrap text-muted-foreground">
+        {/* Aligned at the bottom: a figure on two lines leaves the link and
+            the time on the last one, where the link is laid. */}
+        <div className="mt-auto flex min-w-0 items-end gap-x-2 pt-1 text-xs whitespace-nowrap text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">
             <TokenFigure
               usage={task.usage}
@@ -281,6 +283,7 @@ export function TaskCard({
                 looked.task && stepUsageRows(looked.task.usage, (step) => stepTitle(steps, step))
               }
               tabIndex={NOT_A_STOP}
+              className="flex flex-wrap gap-y-0"
             />
           </span>
           {/* Holds the PR link's place in this row, so the token figure is

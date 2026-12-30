@@ -13,6 +13,7 @@ use std::future::Future;
 use std::hash::{Hash, Hasher};
 
 use ariadne_core::id::new_id;
+use chrono::{DateTime, TimeDelta};
 use serde_json::Value;
 use sqlx::{QueryBuilder, Row, SqliteConnection};
 
@@ -173,6 +174,33 @@ impl TelemetryStore {
                 false => Export::New,
             };
             write_export(&mut tx, writer, ts, export, points).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Write a zero one millisecond before each of `firsts`: the first point
+    /// of a counter that its process starts. `increase()` reads the change
+    /// between two samples, so without the zero it never counts that first
+    /// value. Call it before [`Self::write_metrics`] writes the same points.
+    pub async fn start_counters(&self, firsts: &[MetricPoint]) -> Result<()> {
+        if firsts.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.w().begin().await?;
+        for point in firsts {
+            let id = series_id(&mut tx, point).await?;
+            let before = DateTime::parse_from_rfc3339(&normalize_timestamp(&point.timestamp)?)
+                .map_err(|error| StoreError::Invalid(error.to_string()))?
+                - TimeDelta::milliseconds(1);
+            let before = normalize_timestamp(&before.to_rfc3339())?;
+            insert_sample(&mut tx, &id, &before, 0.0, false).await?;
+            // The export then stores its value, also where the series held
+            // the same one before the restart of its writer.
+            sqlx::query("DELETE FROM metric_live WHERE series_id = ?")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(())

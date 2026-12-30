@@ -4,6 +4,8 @@
 //! store expects (`ariadne_store::telemetry`'s own doc comment), and
 //! counts the batch on `ariadne.telemetry.records`.
 
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -20,11 +22,40 @@ use super::convert::metric_labels_to_json;
 #[derive(Debug)]
 pub(super) struct StoreMetricExporter {
     store: TelemetryStore,
+    /// The counter series this process has exported.
+    started: Mutex<HashSet<SeriesKey>>,
+}
+
+/// A series by its name and its labels, in one order.
+type SeriesKey = (String, BTreeMap<String, String>);
+
+fn series_key(point: &MetricPoint) -> SeriesKey {
+    let labels = point.labels.as_object().into_iter().flatten();
+    let labels = labels
+        .map(|(key, value)| (key.clone(), value.to_string()))
+        .collect();
+    (point.name.clone(), labels)
 }
 
 impl StoreMetricExporter {
     pub(super) fn new(store: TelemetryStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            started: Mutex::default(),
+        }
+    }
+
+    /// The counter points of an export that this process exports for the
+    /// first time with a value. The counter was zero until now, and the store
+    /// is to hold that zero.
+    fn firsts(&self, points: &[MetricPoint]) -> Vec<MetricPoint> {
+        let started = self.started.lock().expect("started counters lock");
+        points
+            .iter()
+            .filter(|point| point.kind == MetricKind::Counter && point.value != 0.0)
+            .filter(|point| !started.contains(&series_key(point)))
+            .cloned()
+            .collect()
     }
 }
 
@@ -217,7 +248,16 @@ impl PushMetricExporter for StoreMetricExporter {
             stamp_service(&mut point.labels, service_name);
         }
         let store = self.store.clone();
-        super::export(store.write_metrics(&points))?;
+        let firsts = self.firsts(&points);
+        let started: Vec<SeriesKey> = firsts.iter().map(series_key).collect();
+        super::export(async move {
+            store.start_counters(&firsts).await?;
+            store.write_metrics(&points).await
+        })?;
+        self.started
+            .lock()
+            .expect("started counters lock")
+            .extend(started);
 
         super::record_pipeline_count("metric", service.as_deref().unwrap_or("ariadned"), count);
         Ok(())
@@ -298,14 +338,62 @@ mod tests {
 
         let mut times = std::collections::BTreeSet::new();
         for series in store.list_series(&[]).await.unwrap() {
-            let range = TimeRange {
-                since: "2000-01-01T00:00:00Z".into(),
-                until: "2999-01-01T00:00:00Z".into(),
-            };
-            for sample in store.read_samples(&series.id, range).await.unwrap() {
-                times.insert(sample.ts);
+            // The zero before a counter's first value is not of the export.
+            for (ts, value) in samples(&store, &series.id).await {
+                if value != 0.0 {
+                    times.insert(ts);
+                }
             }
         }
         assert_eq!(times.len(), 1, "{times:?}");
+    }
+
+    async fn samples(store: &TelemetryStore, series_id: &str) -> Vec<(String, f64)> {
+        let range = TimeRange {
+            since: "2000-01-01T00:00:00Z".into(),
+            until: "2999-01-01T00:00:00Z".into(),
+        };
+        let read = store.read_samples(series_id, range).await.unwrap();
+        read.into_iter()
+            .map(|sample| (sample.ts, sample.value))
+            .collect()
+    }
+
+    /// `increase()` reads the change between two samples, so a counter that
+    /// records once needs the zero it started from. A second exporter is a
+    /// restarted process: its counter starts from zero again, also where it
+    /// reaches the value the store holds.
+    #[tokio::test]
+    async fn a_counter_reads_zero_just_before_its_first_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TelemetryStore::open(dir.path().join("telemetry.db"))
+            .await
+            .unwrap();
+        for _process in 0..2 {
+            let reader = PeriodicReader::builder(StoreMetricExporter::new(store.clone())).build();
+            let provider = SdkMeterProvider::builder().with_reader(reader).build();
+            provider
+                .meter("test")
+                .f64_counter("spend")
+                .build()
+                .add(1.5, &[]);
+            tokio::task::spawn_blocking(move || {
+                provider.force_flush().unwrap();
+                provider.force_flush().unwrap();
+            })
+            .await
+            .unwrap();
+        }
+
+        let series = store.list_series(&[]).await.unwrap();
+        let spend = series.iter().find(|series| series.name == "spend").unwrap();
+        let samples = samples(&store, &spend.id).await;
+        let values: Vec<f64> = samples.iter().map(|(_, value)| *value).collect();
+        let zeros = values.iter().filter(|value| **value == 0.0).count();
+        assert_eq!(zeros, 2, "{samples:?}");
+        assert_eq!(values.first(), Some(&0.0), "{samples:?}");
+        assert!(values.windows(2).any(|pair| pair == [0.0, 1.5]));
+        assert_eq!(values.last(), Some(&1.5), "{samples:?}");
+        assert!(samples[0].0 < samples[1].0, "{samples:?}");
     }
 }

@@ -126,7 +126,10 @@ describe("formatCost", () => {
   it.each([
     [0, "$0.00"],
     [0.004, "<$0.01"],
-    [0.005, "$0.01"],
+    [0.005, "<$0.01"],
+    [0.006, "<$0.01"],
+    [0.009999, "<$0.01"],
+    [0.01, "$0.01"],
     [0.42, "$0.42"],
     [1.4251, "$1.43"],
     [12.5, "$12.50"],
@@ -134,8 +137,16 @@ describe("formatCost", () => {
     [999.996, "$1k"],
     [1234.56, "$1.2k"],
     [45_300, "$45k"],
+    [999_999_999_999_999, "$1000T"],
+    [1e15, "$1000T"],
+    [1e18, "$1000000T"],
+    [1e22, "$10000000000T"],
   ])("spells %s the way the CLI spells it", (usd, expected) => {
     expect(spelled(usd)).toBe(expected)
+  })
+
+  it("spells the largest amount in whole trillions", () => {
+    expect(spelled(Number.MAX_VALUE)).toMatch(/^\$\d+T$/)
   })
 
   it("marks an estimate, and spells nothing for an empty cost", () => {

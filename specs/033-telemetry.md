@@ -1,7 +1,7 @@
 ---
 id: telemetry
 status: current
-updated: 2026-12-29
+updated: 2026-12-30
 areas: [store, daemon, cli, ui, scripts]
 commits: []
 tests:
@@ -129,6 +129,10 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
     not change the value that the pass carries forward.
 3f. Samples from before change-only storage read as they are stored. The
     migration ends each series of that time, so no export repeats them.
+3g. A counter series that a process starts holds zero one millisecond before
+    its first value. The metric exporter writes that sample
+    (`TelemetryStore::start_counters`) before the export, so `increase()`
+    counts the first value, also where it is the only one.
 
 ### Retention
 
@@ -235,6 +239,9 @@ here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
   `ariadne-store::telemetry::metrics::tests::an_export_of_unchanged_series_stores_no_row`.
   All instruments of one collection have one time:
   `ariadne-daemon::telemetry::metrics_exporter::tests::every_instrument_of_one_export_has_the_same_time`.
+- A counter reads zero just before its first value, also after a restart of
+  its process (rule 3g)
+  (`ariadne-daemon::telemetry::metrics_exporter::tests::a_counter_reads_zero_just_before_its_first_export`).
 - A read gives each export its point, ends a series that an export does not
   hold, and keeps writers apart (rules 3c and 3d):
   `ariadne-store::telemetry::metrics::tests::an_unchanged_series_reads_a_point_at_every_export`,

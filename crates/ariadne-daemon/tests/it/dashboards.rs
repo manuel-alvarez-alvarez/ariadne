@@ -240,10 +240,30 @@ async fn no_panel_query_in_the_shipped_dashboard_gives_nan_over_an_empty_range()
 #[tokio::test]
 async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
     let h = harness().await;
+    // One spend: the model records it, and then nothing more.
     let labels = json!({"repo": "ariadne", "model": "claude-sonnet-5"});
-    let mut points = steady("ariadne.cost", Some("USD"), labels, 1.0);
-    points[1].value = 3.0;
-    h.telemetry_store.write_metrics(&points).await.unwrap();
+    let points: Vec<MetricPoint> = [-240, -180, -120, -60, 0]
+        .into_iter()
+        .map(|offset| MetricPoint {
+            name: "ariadne.cost".into(),
+            kind: MetricKind::Counter,
+            unit: Some("USD".into()),
+            description: None,
+            labels: labels.clone(),
+            timestamp: at(offset),
+            value: 1.0,
+        })
+        .collect();
+    h.telemetry_store
+        .start_counters(&points[..1])
+        .await
+        .unwrap();
+    for point in &points {
+        h.telemetry_store
+            .write_metrics(std::slice::from_ref(point))
+            .await
+            .unwrap();
+    }
 
     let dashboard: DashboardDto = h.json(get("/v1/dashboards/default"), StatusCode::OK).await;
     for name in ["cost-over-time", "cost-by-model"] {
@@ -261,7 +281,7 @@ async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
             .unwrap_or_else(|| panic!("{name} read no series: {data}"))
             .parse()
             .unwrap();
-        assert!(cost > 0.0, "{name} read {cost}: {data}");
+        assert!((cost - 1.0).abs() < 0.001, "{name} read {cost}: {data}");
     }
 }
 

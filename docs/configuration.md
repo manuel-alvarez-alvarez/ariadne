@@ -564,7 +564,8 @@ A cost below one cent reads `<$0.01`, and a cost from $1000 reads as `$1.2k`.
 
 ### An estimate
 
-A cost that starts with `~`, such as `~$1.42`, is an estimate. A part of it is
+A cost that starts with `~`, such as `~$1.42`, is an estimate. The CLI and the
+console also write `est.` after it: `~$1.42 est.`. A part of it is
 for usage from before Ariadne kept costs. The daemon computed that part one
 time, after the upgrade, from the stored tokens and the price of the session's
 model. `usage.cost_estimated` is true for such a cost.
