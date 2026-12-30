@@ -5,15 +5,8 @@ import { type Host, LOCAL_HOST, type TaskRowDto, useDaemonHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
-import { HostOption } from "@/components/host-option"
+import { HostSelect } from "@/components/host-select"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMoveTask } from "./queries"
 
@@ -33,17 +26,6 @@ export function MoveTaskDialog({
   const { hosts, isPending, error, refetch } = useDaemonHosts(host)
   const move = useMoveTask(host, task.id)
   const [target, setTarget] = useState(AUTOMATIC)
-  const options = [
-    AUTOMATIC,
-    ...hosts.filter((one) => one.status === "ready").map((one) => one.name),
-  ]
-  const body = (value: string) =>
-    value === AUTOMATIC ? (
-      "Automatic"
-    ) : (
-      <HostOption name={value} row={hosts.find((one) => one.name === value)} />
-    )
-
   return (
     <ConfirmDialog
       open
@@ -73,25 +55,16 @@ export function MoveTaskDialog({
         {isPending ? (
           <Skeleton aria-label="Loading hosts" className="h-9 w-full" />
         ) : (
-          <Select
+          <HostSelect
+            id={id}
+            first={[{ value: AUTOMATIC, label: "Automatic" }]}
+            hosts={hosts.filter((one) => one.status === "ready")}
             value={target}
-            onValueChange={(value) => {
-              setTarget(value ?? AUTOMATIC)
+            onChange={(value) => {
+              setTarget(value)
               move.reset()
             }}
-            items={options.map((value) => ({ value, label: body(value) }))}
-          >
-            <SelectTrigger id={id} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {body(value)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         )}
         <FieldDescription>
           Automatic lets the daemon pick the host.

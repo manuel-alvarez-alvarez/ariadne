@@ -29,9 +29,8 @@ import {
   submitOnChord,
 } from "@/components/form-dialog"
 import { ValueSelect } from "@/components/form-select"
-import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
-import { HostOption } from "@/components/host-option"
+import { HostSelect } from "@/components/host-select"
 import { MarkdownField } from "@/components/markdown-field"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -447,31 +446,15 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
         )}
 
         <Setting id="new-host" label="Host" loading={host === null ? "Loading hosts" : null}>
-          <ValueSelect
+          <HostSelect
             id="new-host"
+            hosts={offered}
             value={host ?? ""}
             invalid={form.hostDown !== null}
+            isDisabled={(one) => !usableHost(kind, one)}
             onChange={(next) =>
-              next &&
-              next !== host &&
-              onEdit((edits) => withHost(edits, kind, next, form.shownPicks))
+              next !== host && onEdit((edits) => withHost(edits, kind, next, form.shownPicks))
             }
-            options={offered.map((one) => ({
-              value: one.name,
-              label: one.name,
-              disabled: !usableHost(kind, one),
-            }))}
-            // One line: the load of a host is for the list.
-            renderValue={({ value }) => (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <HostDot host={value} />
-                <span className="truncate">{value}</span>
-              </span>
-            )}
-            renderOption={({ value }) => {
-              const row = hosts.find((one) => one.name === value)
-              return <HostOption name={value} row={row} reason={row?.unreachable} />
-            }}
           />
         </Setting>
       </div>

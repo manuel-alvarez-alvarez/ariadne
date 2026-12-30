@@ -538,6 +538,12 @@ accessible name give the host. `hostColor`
 (`lib/host-colors.ts`) the eight with their labels, and `--host-<name>` in
 `index.css` the tokens. Never print a bare host name.
 
+A list of hosts in a dialog, a drawer or a popover shows each host's load and
+hold in one format (spec 015, rule 119). Use `HostSelect`
+(`components/host-select.tsx`) for a select over hosts, and `HostOption`
+(`components/host-option.tsx`) for a list that is no select. Do not write a host
+row by hand.
+
 A row or a panel names its host with `HostLabel`, or with a dot in the Forge
 tables, and only where `useRowsShowHost()` or `usePanelShowsHost()`
 (`hooks/use-host-label.ts`) says so. Spec 015 rule 74 is the rule they hold.

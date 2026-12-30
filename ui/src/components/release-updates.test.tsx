@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it, vi } from "vitest"
 import { Toaster } from "@/components/ui/sonner"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { heldBox } from "@/test/hosts"
 import { ReleaseUpdateNotifications, ReleaseUpdates } from "./release-updates"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -30,7 +31,7 @@ beforeEach(() => {
   daemonFetch.mockResolvedValue(
     jsonResponse([
       { name: "local", kind: "local", status: "ready" },
-      { name: "lab", kind: "ssh", status: "ready", endpoint: "/tmp/lab.sock" },
+      { ...heldBox(), name: "lab", kind: "ssh", endpoint: "/tmp/lab.sock" },
     ]),
   )
 })
@@ -68,14 +69,22 @@ it("notifies at startup and installs a tagged release only after a click", async
   )
 })
 
-it("checks a named SSH host through the connected daemon", async () => {
+it("checks a named SSH host through the connected daemon, from a list with its load and that it is held", async () => {
   invoke.mockImplementation(async (_command, args) =>
     args.host ? { ...available, target: args.host } : available,
   )
   renderScreen(<ReleaseUpdates />)
-  await screen.findByRole("option", { name: "lab (SSH)" })
   const user = userEvent.setup({ delay: null })
-  await user.selectOptions(screen.getByLabelText("Update target"), "host:lab")
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Update target" }).hasAttribute("disabled")).toBe(
+      false,
+    ),
+  )
+  await user.click(screen.getByRole("combobox", { name: "Update target" }))
+  const lab = await screen.findByRole("option", { name: /lab/ })
+  expect(within(lab).getByText("Held")).toBeTruthy()
+  expect(within(lab).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  await user.click(lab)
   await user.click(screen.getByRole("button", { name: "Check for updates" }))
 
   await waitFor(() =>

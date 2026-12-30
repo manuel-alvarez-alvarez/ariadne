@@ -13,7 +13,6 @@
  * removes the row.
  */
 
-import type { ReactNode } from "react"
 import type { Control, FieldPath, FieldValues } from "react-hook-form"
 import { Controller } from "react-hook-form"
 
@@ -44,10 +43,6 @@ interface SelectFieldProps {
   disabled?: boolean
   invalid?: boolean
   className?: string
-  /** A richer item body than its label — a path in mono, a title beside its id. */
-  renderOption?: (option: SelectOption) => ReactNode
-  /** The body on the trigger, where it is not the item's own. */
-  renderValue?: (option: SelectOption) => ReactNode
 }
 
 /** The same select outside react-hook-form, for a form that holds its own values. */
@@ -61,8 +56,6 @@ export function ValueSelect({
   disabled,
   invalid,
   className,
-  renderOption,
-  renderValue = renderOption,
 }: SelectFieldProps & { value: string; onChange: (value: string | null) => void }) {
   return (
     <Select
@@ -76,11 +69,7 @@ export function ValueSelect({
       disabled={disabled}
       // Without this the trigger would show the stored value rather than
       // the option's label.
-      items={
-        renderValue
-          ? options.map((option) => ({ value: option.value, label: renderValue(option) }))
-          : options
-      }
+      items={options}
     >
       <SelectTrigger
         id={id}
@@ -93,7 +82,7 @@ export function ValueSelect({
       <SelectContent>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
-            {renderOption ? renderOption(option) : option.label}
+            {option.label}
           </SelectItem>
         ))}
       </SelectContent>

@@ -21,9 +21,8 @@
 import { PlugZapIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { type Host, hostBaseUrl, LOCAL_HOST, type LogLineDto, useHosts } from "@/api"
-import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
-import { hostStatus } from "@/components/host-picker"
+import { HostSelect } from "@/components/host-select"
 import { OverlayHeader } from "@/components/ui/overlay-header"
 import {
   Select,
@@ -164,35 +163,15 @@ export function DaemonLogsDrawer({
                 {isPending ? (
                   <Skeleton aria-label="Loading hosts" className="h-8 w-32" />
                 ) : named ? (
-                  <Select
+                  <HostSelect
+                    hosts={hosts}
                     value={host}
-                    onValueChange={(value) => setChoice(value ?? LOCAL_HOST)}
-                    items={hosts.map((row) => ({
-                      value: row.name,
-                      label: (
-                        <span className="flex items-center gap-2">
-                          <HostDot host={row.name} />
-                          {row.name}
-                        </span>
-                      ),
-                    }))}
-                  >
-                    <SelectTrigger size="sm" className="w-32" aria-label="Host">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="end">
-                      {hosts.map((row) => (
-                        <SelectItem key={row.name} value={row.name} disabled={row.url === null}>
-                          <span className="flex items-center gap-2">
-                            <HostDot host={row.name} />
-                            {row.url === null
-                              ? `${row.name} (${hostStatus(row).label}: ${row.unreachable ?? ""})`
-                              : row.name}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onChange={setChoice}
+                    ariaLabel="Host"
+                    size="sm"
+                    align="end"
+                    className="w-32"
+                  />
                 ) : null}
                 <Select
                   value={service}

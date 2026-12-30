@@ -7,6 +7,7 @@
  */
 
 import type { HostStatsDto, PressureLevel } from "@/api"
+import { Badge } from "@/components/ui/badge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { cn, formatAbsolute } from "@/lib/format"
 import {
@@ -137,7 +138,7 @@ export function HostLoadCell({ load }: { load: HostLoad }) {
 }
 
 /** One dot in the colour of a host's worst level; nothing for a host with no pressure. */
-export function PressureDot({ load, className }: { load: HostLoad; className?: string }) {
+function PressureDot({ load }: { load: HostLoad }) {
   const level = worstLevel(load)
   if (level === null) return null
   return (
@@ -145,44 +146,38 @@ export function PressureDot({ load, className }: { load: HostLoad; className?: s
       role="img"
       aria-label={`Load ${LEVEL_LABEL[level]}`}
       data-level={level}
-      className={cn("inline-block size-2 shrink-0 rounded-full", LEVEL_FILL[level], className)}
+      className={cn("inline-block size-2 shrink-0 rounded-full", LEVEL_FILL[level])}
     />
   )
 }
 
+/** The marks beside a host's name in a list of hosts: its pressure dot, and "Held" while it is held. */
+export function HostLoadMarks({ load }: { load: HostLoad }) {
+  return (
+    <>
+      <PressureDot load={load} />
+      {load.held ? <Badge variant="destructive">Held</Badge> : null}
+    </>
+  )
+}
+
 /**
- * What a selector says under a host's name: the summary line of its load, and
- * for a held host the note that its new work waits. Nothing for a host with
- * no stats that is not held. In a select's own trigger it is hidden, so the
- * trigger stays one line.
+ * What a list of hosts says under a host's name: the summary line of its load,
+ * and for a held host the note that its new work waits. Nothing for a host
+ * with no stats that is not held. A line wraps, and never inside one fact.
  */
-export function HostLoadLines({ load, className }: { load: HostLoad; className?: string }) {
+export function HostLoadLines({ load }: { load: HostLoad }) {
   const summary = loadSummary(load.stats)
   const note = heldNote(load)
-  if (!summary && !note) return null
   return (
     <>
       {summary ? (
-        <span
-          title={summary}
-          className={cn(
-            "truncate text-xs text-muted-foreground in-data-[slot=select-trigger]:hidden",
-            className,
-          )}
-        >
-          {summary}
+        <span className="text-xs leading-snug text-muted-foreground tabular-nums">
+          {summary.replaceAll(" ", "\u00a0").replaceAll("·\u00a0", "· ")}
         </span>
       ) : null}
       {note ? (
-        <span
-          title={note}
-          className={cn(
-            "truncate text-xs text-status-danger-fg in-data-[slot=select-trigger]:hidden",
-            className,
-          )}
-        >
-          {note}
-        </span>
+        <span className="text-xs leading-snug wrap-anywhere text-status-danger-fg">{note}</span>
       ) : null}
     </>
   )
