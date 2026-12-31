@@ -2010,7 +2010,9 @@ value `null` is the local host.
 
 ### Requirement: Characters of an `open_console` argument
 `open_console` SHALL refuse an empty `id` or `host`, and an `id` or `host` with
-a character outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
+a character outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. An `id` can also have
+`~`, because the session of a far task has the id `far~TASK~SESSION`
+([[hosts#105]]).
 
 #### Scenario: Characters that a shell reads
 - **WHEN** the `id` is `a;b`, `a$b` or `a b`
@@ -2024,17 +2026,6 @@ a character outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
 - **WHEN** the `id` is `Abc-1.x_9`
 - **THEN** `open_console` accepts it
 
-### Requirement: Error of a refused `open_console` argument
-The error of a refused argument SHALL name the bad argument.
-
-#### Scenario: A bad host
-- **WHEN** the app calls `open_console` with a correct `id` and the host `a/b`
-- **THEN** the error names `host`
-
-### Requirement: Tilde in a session id
-An `id` of `open_console` can also have `~`, and `open_console` SHALL accept it,
-because the session of a far task has the id `far~TASK~SESSION` ([[hosts#105]]).
-
 #### Scenario: The session of a far task
 - **WHEN** the `id` is
   `far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k`
@@ -2043,6 +2034,13 @@ because the session of a far task has the id `far~TASK~SESSION` ([[hosts#105]]).
 #### Scenario: A tilde in a host
 - **WHEN** the `host` is `far~box`
 - **THEN** `open_console` refuses the call, and the error names `host`
+
+### Requirement: Error of a refused `open_console` argument
+The error of a refused argument SHALL name the bad argument.
+
+#### Scenario: A bad host
+- **WHEN** the app calls `open_console` with a correct `id` and the host `a/b`
+- **THEN** the error names `host`
 
 ### Requirement: Attach arguments as process arguments
 `open_console` SHALL pass each argument as one process argument, and SHALL never
@@ -3357,8 +3355,8 @@ task.
 
 ### Requirement: Shared header of the panels
 The goal, task and session panels, and the session drill-downs in the goal panel
-and in the task panel, SHALL share one header. It has an optional breadcrumb
-row, the title row and a dense meta row, in this order. The title row has the
+and in the task panel, SHALL share one header component. It has an optional
+breadcrumb row, the title row and a dense meta row, in this order. The title row has the
 title first, and then its controls (see "Title row of a panel").
 
 #### Scenario: A task under a goal
@@ -7371,8 +7369,9 @@ The number inputs and the handles of the thresholds SHALL stay in step while one
 of them is dragged or typed into.
 
 #### Scenario: A drag of the allow handle
-- **GIVEN** an allow threshold of 0.3000 on a track of 200 pixels
-- **WHEN** the user drags the allow handle 2 pixels to the right
+- **GIVEN** an allow threshold of 0.3000, and a control with a fixed rectangle
+  200 pixels wide from x=0, and a fixed border and padding of 0
+- **WHEN** the user drags the allow handle from x=60 to x=62
 - **THEN** the allow input shows 0.3100
 
 ### Requirement: Four decimals of the threshold inputs
@@ -11784,6 +11783,19 @@ to 33.9rem.
 - **WHEN** the window has its smallest width
 - **THEN** nothing scrolls sideways, and each text is whole in its cell
 
+### Requirement: Typed client of a host
+The app SHALL call each host through the one typed client of that host.
+
+#### Scenario: A read of a ready named host
+- **GIVEN** the ready host `box` at `http://box.test:7676`, and `local`
+- **WHEN** the app reads the goals of `box`
+- **THEN** the client of `box` sends `GET http://box.test:7676/v1/goals`
+
+#### Scenario: A call to a host that the app cannot reach
+- **GIVEN** the host `box`, which is down with the error `ssh closed`
+- **WHEN** the app calls `box`
+- **THEN** the call fails as a network error with the reason `ssh closed`
+
 ### Requirement: Event stream URL of a host
 The app SHALL build the URL of the event stream of a host from the address of
 the host and the filters of the stream.
@@ -11841,7 +11853,8 @@ down thus leaves nothing stale.
 ### Requirement: Session event in the cached sessions lists
 `session_created` and `session_updated` SHALL patch the row into every cached
 sessions list that it belongs in, newest activity first, and refetch none of
-them.
+them, except a list whose read is still under way (see "Session event during a
+read of a sessions list").
 
 #### Scenario: A session that moves
 - **GIVEN** two cached lists with the sessions `a` and `b`, in that order
@@ -11873,7 +11886,8 @@ place of the patch.
 ### Requirement: Task event in the cached task lists
 `task_updated` SHALL write the short row of the task into each cached task list
 whose `goal`, `status` and `live` filters hold it, newest first, on the loaded
-page that its id belongs to.
+page that its id belongs to, except a list that is in a read or marked stale
+(see "Task list in a read or marked stale").
 
 #### Scenario: A task between two loaded pages
 - **GIVEN** a cached list with the pages `05`, `04` and `03`, `02`
@@ -12545,9 +12559,9 @@ to place a row.
 - **THEN** the row names the host `box`
 
 ### Requirement: Unknown run host
-Work whose `host_daemon_id` is absent or matches no configured host SHALL run on
-the `unknown host`. It shows, with that label, only under All, even when only
-`local` is configured.
+Work whose `host_daemon_id` is absent or matches no configured host SHALL show
+with the label `unknown host` as its run host, and only under All, even when
+only `local` is configured. No named pick shows it.
 
 #### Scenario: A task with the id of a stranger under All
 - **GIVEN** a task whose `host_daemon_id` is `stranger-daemon`, which no
@@ -14120,8 +14134,8 @@ result among those hosts.
 
 ### Requirement: Session links of a merged request
 The Ariadne work cell of a pull request SHALL have one link for each host for
-each session on the request (see "Ariadne work cell of a request row"), each to
-the session panel on that host.
+each session on the request ([[pull-requests#CLI and desktop]]), each to the
+session panel on that host.
 
 #### Scenario: A task session on each host
 - **GIVEN** a request with the task session `session-local` on `local` and
@@ -15214,7 +15228,7 @@ for other hosts.
 
 ### Requirement: Icon and name of a host
 The Hosts table, host pickers, host selects and errors SHALL show both the icon
-and the name of a host.
+and the name of a host, through the shared components.
 
 #### Scenario: An option of a host select
 - **WHEN** a host select shows the option of `box`
@@ -16169,7 +16183,8 @@ From top to bottom, at every width, the turn console SHALL have these regions:
 
 #### Scenario: The regions at three widths
 - **GIVEN** a session with subagents and an open plan
-- **WHEN** its console is 560, 360 and 240 CSS pixels wide
+- **WHEN** a real browser lays out its console at widths of 560, 360 and 240 CSS
+  pixels
 - **THEN** the six regions show in this order at each width
 
 ### Requirement: Regions of the turn console that cover each other
@@ -16185,16 +16200,6 @@ The last region of the turn console SHALL end inside the console.
 #### Scenario: The status rows of a low console
 - **WHEN** a console of 560 CSS pixels wide is 260 CSS pixels high
 - **THEN** the second status row ends inside the console
-
-### Requirement: Browser test of the regions of the turn console
-The browser test SHALL measure the regions of the turn console at widths of 560,
-360 and 240 CSS pixels, and in a console 260 CSS pixels high.
-
-#### Scenario: A region outside the console
-- **GIVEN** a change that puts the status rows below the end of a console 260
-  CSS pixels high
-- **WHEN** a contributor runs the browser test
-- **THEN** the test fails
 
 ### Requirement: One scroll box of the turn console
 Only the transcript of the turn console SHALL scroll. It is the one scroll box
@@ -18233,12 +18238,14 @@ and space) and touch.
 - **THEN** the follow stops
 
 #### Scenario: The scroll bar
-- **GIVEN** a view that follows
-- **WHEN** the reader moves the scroll bar up by one pixel
+- **GIVEN** a view that follows, in a headless browser, which draws no scroll bar
+- **WHEN** the real mouse is pressed on the edge of the box, the box moves up by
+  one pixel, and the mouse is released
 - **THEN** the follow stops, and the next output does not move the view
 
 #### Scenario: A touch
-- **GIVEN** a view that follows
+- **GIVEN** a view that follows, in Chromium alone, because only its driver gives
+  a native touch scroll
 - **WHEN** the reader scrolls the view up by touch
 - **THEN** the follow stops
 
@@ -18301,8 +18308,8 @@ The stop of the follow SHALL have no distance threshold: a move of the reader
 under 1 CSS pixel stops the follow too.
 
 #### Scenario: Half a pixel with the scroll bar
-- **GIVEN** a view that follows, in a browser that keeps a fractional scroll
-  offset
+- **GIVEN** a view that follows, in Chromium alone, because WebKit keeps a
+  whole-pixel offset
 - **WHEN** the reader moves the scroll bar up by less than one pixel
 - **THEN** the follow stops, and the next output does not move the view
 
@@ -18314,23 +18321,6 @@ After the follow stops, the view SHALL never return to the end by itself.
 - **WHEN** the agent writes on each of the next frames
 - **THEN** the view does not go to the end
 - **AND** `Jump to latest` still shows
-
-### Requirement: Scroll bar in the browser tests
-The headless browsers draw no scroll bar, so the scroll bar test SHALL press and
-release the real mouse on the edge of the box, and move the box between the two.
-
-#### Scenario: A drag of the scroll bar in a test
-- **WHEN** the test moves the scroll bar up by one pixel
-- **THEN** the real mouse is down on the edge of the box while the box moves
-
-### Requirement: Browser tests in Chromium alone
-The touch tests and the test of a move under 1 CSS pixel SHALL run in Chromium
-alone: only its driver gives a native touch scroll, and WebKit keeps a
-whole-pixel offset.
-
-#### Scenario: A run in WebKit
-- **WHEN** the browser tests run in headless WebKit
-- **THEN** the touch tests and the test of a move under 1 CSS pixel do not run
 
 ### Requirement: Causes that stop the follow
 Nothing SHALL stop the follow except a scroll up by the reader, an open or a
@@ -18805,7 +18795,18 @@ SHALL stop the follow. A click stops nothing.
 ### Requirement: Open step detail at the end of its step
 A step detail that the reader opened SHALL stay open, and in place, when its
 step ends. In an open run, the ended step stays where it was (see "Fold of a
-run").
+run"). This behavior and the others of the transcript view have this proof:
+
+```
+Views   the older turns, the follow, the hold, the send, the open and close,
+        Jump to latest, the selection, an open step detail, Find, and the place
+        that comes back
+Run     npm run test:browser, with real layout in headless Chromium and headless
+        WebKit (ui/AGENTS.md, "Browser tests")
+Input   real wheel, key and mouse input where the browser driver gives it
+Place   compared to 1 CSS pixel, as WebKit keeps a whole-pixel scroll offset
+        under rows laid out in fractions of a pixel
+```
 
 #### Scenario: A running call that ends
 - **GIVEN** an open run with a running call whose detail the reader opened
@@ -18821,37 +18822,6 @@ so a row that moves between lists keeps it.
 - **GIVEN** a step whose detail the reader opened
 - **WHEN** the row of the step moves to another list of the turn
 - **THEN** the detail is still open
-
-### Requirement: Browser proof of the transcript view
-The behavior of the transcript view SHALL have its proof with real layout in
-headless Chromium and headless WebKit, by `npm run test:browser`
-(`ui/AGENTS.md`, "Browser tests"): the older turns, the follow, the hold, the
-send, the open and close, `Jump to latest`, the selection, an open step detail,
-Find (see "Reveal of a match of Find") and the place that comes back (see
-"Return to a console").
-
-#### Scenario: A run of the browser tests
-- **WHEN** a contributor runs `npm run test:browser`
-- **THEN** the tests of the transcript view run in headless Chromium and in
-  headless WebKit
-
-### Requirement: Real input in the browser tests
-Each browser test of the transcript view SHALL move the view with real wheel,
-key and mouse input where the browser driver gives it.
-
-#### Scenario: A test of a wheel turn
-- **WHEN** a test stops the follow with the wheel
-- **THEN** the browser driver sends a real wheel turn to the page
-
-### Requirement: Tolerance of a place in the browser tests
-The browser tests SHALL compare a place to 1 CSS pixel, as WebKit keeps a
-whole-pixel scroll offset under rows laid out in fractions of a pixel.
-
-#### Scenario: A block that moved by a fraction of a pixel
-- **GIVEN** a held block whose offset is a fraction of a pixel from its offset
-  before
-- **WHEN** a browser test compares the two offsets
-- **THEN** the test accepts the place as the same
 
 ### Requirement: No fixed colour in the source of the turn console
 No source of the turn console SHALL name a fixed colour.
@@ -18898,6 +18868,17 @@ The data of the live state SHALL come from the session state, the plans, and the
 - **GIVEN** a console that shows the model `opus`
 - **WHEN** the stream brings a session state with the model `sonnet`
 - **THEN** the console shows `sonnet`, and not `opus`
+
+### Requirement: Mount points of the console header and the status rows
+The status rows and the find control of the turn console SHALL be named mount
+points, each in a file of its own.
+
+#### Scenario: A console that mounts both
+- **WHEN** the turn console mounts
+- **THEN** it mounts the status rows under the input (see "Status rows under the
+  input")
+- **AND** it mounts the find control apart from them, in its header row (see
+  "Find control of the console")
 
 ### Requirement: Plan line above the input
 While a plan has an open entry, one plan line SHALL show above the input, under
@@ -19008,7 +18989,7 @@ takes no more than half of the free height, and a longer text is cut there (see
 #### Scenario: A plan of twenty paragraphs
 - **GIVEN** a `markdown` plan of twenty paragraphs that is longer than half of
   the free height
-- **WHEN** the user opens it
+- **WHEN** the user opens it in a real browser
 - **THEN** the plan is half of the free height at most, and its last paragraph
   does not show
 - **AND** the transcript is the only scroll box
@@ -19022,13 +19003,6 @@ characters.
 - **WHEN** the user opens a `markdown` plan with a long paragraph
 - **THEN** the paragraph is in the prose font, and wraps at 100 characters at
   most
-
-### Requirement: Browser proof of an open markdown plan
-The layout of an open `markdown` plan SHALL have its proof in real browsers.
-
-#### Scenario: The browser test of a long plan
-- **WHEN** the browser tests open a `markdown` plan of twenty paragraphs
-- **THEN** a real browser measures its height, its font and its cut
 
 ### Requirement: Status rows under the input
 Two status rows SHALL show under the input, with the facts of
@@ -19345,7 +19319,8 @@ draw text over other text. Each row measures each fact at its whole width and
 drops facts until the rest fit.
 
 #### Scenario: A row that is one pixel too narrow for its facts
-- **GIVEN** a row 2 that has just the width of its facts
+- **GIVEN** a row 2 that has just the width of its facts, by the widths that the
+  test gives, as jsdom lays out nothing
 - **WHEN** the row becomes one pixel narrower
 - **THEN** one fact goes, and each other fact shows whole
 
@@ -19397,18 +19372,8 @@ the count of the subagents whole.
 - **WHEN** the row becomes one pixel narrower
 - **THEN** the count of the subagents does not show, and no part of it shows
 
-### Requirement: Widths in the tests of the narrow status rows
-The tests of the narrow status rows SHALL give the widths of the rows and the
-facts, as jsdom lays out nothing.
-
-#### Scenario: A test of the order of the facts
-- **WHEN** a test in jsdom checks which facts a narrow row drops
-- **THEN** the test sets the width of the row and of each fact
-
 ### Requirement: Status rows from 560 to 240 CSS pixels
-Both status rows SHALL show whole at widths from 560 to 240 CSS pixels. The
-browser test of the regions of the console proves it (see "Browser test of the
-regions of the turn console").
+Both status rows SHALL show whole at widths from 560 to 240 CSS pixels.
 
 #### Scenario: The narrowest width
 - **GIVEN** a session with each fact
@@ -20659,8 +20624,8 @@ The tabs of the agents screen SHALL show the own icon of each agent.
 - **AND** the tab of an agent with one model has the count named `1 model`
 
 ### Requirement: Status filter of the goals board as tabs
-The status filter of the goals board SHALL be tabs of the same form as the tabs
-of the panes.
+The status filter of the goals board SHALL be the same shared tabs component as
+the tabs of the panes.
 
 #### Scenario: A custom selection
 - **GIVEN** the route `/goals?status=completed,active`
@@ -20711,8 +20676,8 @@ A tab outside a pane SHALL never narrow.
 - **THEN** each tab still shows its word
 
 ### Requirement: Icon-only action button
-An action SHALL be an icon-only button with a tooltip, in one form for the whole
-app: an icon and a label.
+An action SHALL be an icon-only button with a tooltip, built from one shared
+component, which takes an icon and a label.
 
 #### Scenario: A Retry action
 - **WHEN** an action with the label `Retry` shows
@@ -22896,8 +22861,8 @@ before.
 
 ### Requirement: Worktree browser of a task and a pull request
 The Diff tab of the task panel and the Diff tab of the pull request panel SHALL
-have one and the same worktree browser, on a subject, a task or a pull request,
-with its host.
+mount one shared worktree browser component, on a subject, a task or a pull
+request, with its host.
 
 #### Scenario: The Diff tab of a pull request
 - **GIVEN** a pull request that a session works on
@@ -23785,7 +23750,8 @@ A `404` of `GET …/explanation` SHALL mean no explanation, and no notice shows.
 
 ### Requirement: Explanation event
 `explanation_updated` SHALL write the explanation of the event into the cache
-key of its subject with no refetch.
+key of its subject with no refetch, except where a read of the explanation is
+under way (see "Explanation event during a read").
 
 #### Scenario: A task and a pull request
 - **GIVEN** a task or a pull request whose explanation was read
@@ -26924,8 +26890,8 @@ A New dialog with no edit SHALL close with no question.
 - **THEN** the app asks `Discard changes?`
 
 ### Requirement: One layout and action model for each header
-Each header SHALL have one layout and one action model. One design draws the
-actions of:
+Each header SHALL have one layout and one action model. One shared component
+draws the actions of:
 
 - the goal, task, session and pull request panels
 - a gateway section
@@ -27052,7 +27018,7 @@ The tabs of a panel SHALL stay in view while the panel body scrolls.
 - **THEN** the tabs are at the top of the body, over the content
 
 ### Requirement: Header of each sheet and dialog
-Each sheet and each dialog SHALL have one design of header.
+One shared component SHALL draw the header of each sheet and each dialog.
 
 #### Scenario: Sheet and dialog
 - **WHEN** the user opens a sheet, and then a dialog
