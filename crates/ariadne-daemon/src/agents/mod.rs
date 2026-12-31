@@ -263,6 +263,10 @@ pub async fn sync_skills(store: &Store, skills_dir: &Path, native_home: &Path) -
 /// task's run directory (017 rule 7), but a native tool scanning these
 /// directories would offer it as an empty skill. A link it already has is
 /// cleared as one for a name the store no longer has.
+///
+/// Daemons that share `native_home` run this at once, so an entry can come or
+/// go between two calls here. A link that is gone already counts as removed,
+/// and one that is there already is judged as any other entry.
 fn sync_native_skills(
     skills: &[ariadne_store::Skill],
     skills_dir: &Path,
@@ -286,35 +290,54 @@ fn sync_native_skills(
             if !names.contains(entry.file_name().to_string_lossy().as_ref())
                 && is_ariadne_skill_link(&entry.path(), skills_dir)
             {
-                std::fs::remove_file(entry.path())
-                    .with_context(|| format!("removing {}", entry.path().display()))?;
+                remove_native_link(&entry.path())?;
             }
         }
 
         for skill in &skills {
             let link = native_dir.join(&skill.name);
             let target = skills_dir.join(&skill.name);
-            if let Ok(metadata) = std::fs::symlink_metadata(&link) {
-                if is_ariadne_skill_link(&link, skills_dir) {
-                    std::fs::remove_file(&link)
-                        .with_context(|| format!("removing {}", link.display()))?;
-                } else {
-                    tracing::error!(
-                        name = %skill.name,
-                        shared_path = %target.display(),
-                        native_path = %link.display(),
-                        entry_kind = entry_kind(&metadata),
-                        outcome = "left_untouched",
-                        "native skill path collides with a user entry",
-                    );
-                    continue;
+            if is_ariadne_skill_link(&link, skills_dir) {
+                remove_native_link(&link)?;
+            }
+            // The create is the check for an entry: a look before it would
+            // miss one that another daemon makes in between.
+            match link_native_skill(&target, &link) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let Ok(metadata) = std::fs::symlink_metadata(&link) else {
+                        continue;
+                    };
+                    if !is_ariadne_skill_link(&link, skills_dir) {
+                        tracing::error!(
+                            name = %skill.name,
+                            shared_path = %target.display(),
+                            native_path = %link.display(),
+                            entry_kind = entry_kind(&metadata),
+                            outcome = "left_untouched",
+                            "native skill path collides with a user entry",
+                        );
+                    }
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("linking {} to {}", link.display(), target.display())
+                    });
                 }
             }
-            link_native_skill(&target, &link)
-                .with_context(|| format!("linking {} to {}", link.display(), target.display()))?;
         }
     }
     Ok(())
+}
+
+/// Remove a native link. One that another daemon removed first is no failure.
+fn remove_native_link(link: &Path) -> Result<()> {
+    match std::fs::remove_file(link) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("removing {}", link.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The kind of entry a collision found at a native skill path, named for

@@ -64,10 +64,10 @@ it("places the Goals view controls inline and leaves the board clear", async () 
   const header = within(mountShell().header)
   const board = within(await screen.findByRole("region", { name: "Goals board" }))
   expect(await header.findByRole("combobox", { name: "Group" })).toBeVisible()
-  expect(await header.findByRole("switch", { name: "Tree" })).toBeVisible()
+  expect(await header.findByRole("button", { name: "Tree" })).toBeVisible()
   await expect.poll(() => header.queryByRole("button", { name: /Filters/ })).toBeNull()
   expect(board.queryByRole("combobox", { name: "Group" })).toBeNull()
-  expect(board.queryByRole("switch", { name: "Tree" })).toBeNull()
+  expect(board.queryByRole("button", { name: "Tree" })).toBeNull()
 })
 
 it("folds the controls by available width and counts active folded filters", async () => {
@@ -77,12 +77,12 @@ it("folds the controls by available width and counts active folded filters", asy
   expect(header.getByRole("button", { name: "New" })).toBeVisible()
   await userEvent.click(filters)
   const popup = within(await screen.findByRole("dialog", { name: "Filters" }))
-  await userEvent.click(await popup.findByRole("switch", { name: "Tree" }))
+  await userEvent.click(await popup.findByRole("button", { name: "Tree" }))
   expect(header.getByRole("button", { name: "Filters, 1 set" })).toBeVisible()
   await userEvent.keyboard("{Escape}")
   await page.viewport(1400, 800)
   await expect.poll(() => header.queryByRole("button", { name: /Filters/ })).toBeNull()
-  expect(header.getByRole("switch", { name: "Tree" })).toBeChecked()
+  expect(header.getByRole("button", { name: "Tree" })).toHaveAttribute("aria-pressed", "true")
 })
 
 /** The blockers the attention button counts. */

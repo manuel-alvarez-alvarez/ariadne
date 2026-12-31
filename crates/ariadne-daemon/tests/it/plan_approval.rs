@@ -515,6 +515,35 @@ async fn a_save_during_an_approval_refuses_it() {
     .await;
 }
 
+/// Another worker answers at the host than the one the draft was made for: the
+/// approval creates nothing, and the draft is revoked on the worker that has it.
+#[tokio::test]
+async fn a_draft_that_another_worker_took_is_revoked_there() {
+    let (p, goal) = far_goal(1).await;
+    // The daemon reads worker A at the endpoint. The draft reaches worker B.
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["daemon_id"] = json!("worker-a");
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+
+    let why = refused(&p.local, &goal.id, 1).await;
+
+    assert!(why.contains("another worker than worker-a"), "{why}");
+    let there = on_far(&p).await;
+    assert_eq!(there.len(), 1);
+
+    // The endpoint tells who it is, and so the revoke can go out.
+    *p.front.protocol_override.lock().unwrap() = None;
+    eventually(TIMEOUT, "the draft to be revoked", async || {
+        on_far(&p).await[0].status == TaskStatus::Cancelled
+    })
+    .await;
+    eventually(TIMEOUT, "each record of the draft to go", async || {
+        let kept = p.local.store.revoked_task_copies("far").await.unwrap();
+        kept.is_empty()
+    })
+    .await;
+}
+
 /// A lost answer of a worker is no refusal, as in a task creation: the plan
 /// starts, and the host gets the same draft again.
 #[tokio::test]

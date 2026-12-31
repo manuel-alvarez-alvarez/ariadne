@@ -421,7 +421,11 @@ written into the system prompt (006), and the lifecycle the seats sit in
     (`native_path`), the kind of entry found there — `file`, `directory` or
     `symlink` (`entry_kind`) — and the safe outcome (`outcome`, always
     `left_untouched`), leaves it untouched, and continues with the other
-    links. An invalid stored skill name or a failed document write is
+    links. Daemons that share a native home can sync at once, so an entry can
+    come or go during a sync. A link that another daemon removed first is no
+    failure. An entry that another daemon made first is judged as any other
+    entry, so the daemon still starts. An invalid stored skill name or a
+    failed document write is
     likewise logged with the skill's name (`name`) and the path it would
     have written (`path`). The daemon takes `native-home` from `HOME`,
     falling back to the platform account home as it does for other
@@ -705,6 +709,11 @@ written into the system prompt (006), and the lifecycle the seats sit in
   (`home_skills.rs::a_broken_native_skill_link_is_replaced_without_a_log`,
   `::a_native_skill_link_resolving_into_the_shared_folder_is_replaced_without_a_log`,
   `::a_working_unrelated_native_skill_link_is_logged_and_left_untouched`).
+- Syncs of several daemons that share a native home all succeed, with and
+  without broken links there, and each skill stays linked
+  (`home_skills.rs::daemons_that_share_a_native_home_sync_at_once`).
+- A daemon that a test starts links its skills into a temporary `HOME`
+  (`home_skills.rs::a_test_daemon_links_its_skills_into_a_home_of_its_own`).
 
 ## Sources
 

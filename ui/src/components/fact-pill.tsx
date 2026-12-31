@@ -1,6 +1,7 @@
 /**
  * One fact of a table row as a pill: a tint, an icon and the word of its value.
- * The Forge pull request table and the repositories table draw their facts with it.
+ * The Forge pull request table, the repositories table and the hosts table draw
+ * their facts with it.
  */
 
 import type { LucideIcon } from "lucide-react"

@@ -1975,6 +1975,11 @@ async fn the_events_listing_and_the_domain_stream_carry_no_chunk() {
     let listed: Vec<serde_json::Value> =
         t.h.get(&format!("/v1/events?session={}", t.session.id))
             .await;
+    let newest = |kind: &str| {
+        let event = listed.iter().rfind(|e| e["kind"] == kind);
+        event.expect("the turn stored it")["id"].clone()
+    };
+    let (prompt, stop) = (newest("user_prompt_submit"), newest("stop"));
     let listed = kinds(&listed);
     assert!(listed.iter().any(|k| k == "agent_message"), "{listed:?}");
     assert!(
@@ -1984,20 +1989,27 @@ async fn the_events_listing_and_the_domain_stream_carry_no_chunk() {
         "{listed:?}"
     );
 
+    // The session reads `idle` once the `stop` of its first turn is stored,
+    // and the bus publishes that `stop` a moment later: this stream can open
+    // in between and carry it. So the ids say where the streaming turn is.
     let mut streamed = Vec::new();
+    let mut turn = None;
     loop {
         let (name, payload) = parse_sse(&common::next_sse_message(&mut domain).await);
         if name != "agent_event" {
             continue;
         }
-        let kind = payload["kind"].as_str().unwrap().to_string();
-        streamed.push(kind.clone());
-        if kind == "stop" {
+        if payload["id"] == prompt {
+            turn = Some(streamed.len());
+        }
+        streamed.push(payload["kind"].as_str().unwrap().to_string());
+        if payload["id"] == stop {
             break;
         }
     }
+    let turn = turn.expect("the stream carries the prompt of the turn");
     assert!(
-        streamed.iter().any(|k| k == "agent_message"),
+        streamed[turn..].iter().any(|k| k == "agent_message"),
         "{streamed:?}"
     );
     assert!(

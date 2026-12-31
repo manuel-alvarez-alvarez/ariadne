@@ -3,7 +3,8 @@
  * such as `In sync · 2 min ago` or `Sync failed · 3 problems · next retry in
  * 40 s`, with one colour and one icon for each state, so no state depends on
  * its colour alone. The host picker's drop down shows it under each host's
- * name, and the Hosts screen beside each host.
+ * name. The Hosts table shows the same state as a pill (`HostSyncPill`): its
+ * word alone, with the time, the counts and the countdown in its hint.
  *
  * Healthy states are calm: a coloured icon beside muted words. A state that
  * needs the user draws its words in its own colour too. The line reads the
@@ -25,6 +26,7 @@ import {
 import { useEffect, useState } from "react"
 
 import { type HostView, LOCAL_HOST } from "@/api"
+import { FactPill } from "@/components/fact-pill"
 import { cn, plural } from "@/lib/format"
 
 /** Every state the line can say. */
@@ -101,6 +103,14 @@ export function ago(at: string, now: number): string {
   return seconds < 60 ? "just now" : `${span(seconds)} ago`
 }
 
+/** When a failed sync runs again: `next retry in 40 s`, or null with no retry ahead. */
+function retryLabel(host: HostView, now: number): string | null {
+  if (stateOf(host) !== "failed" || !host.sync.next_retry_at) return null
+  const wait = Math.ceil((Date.parse(host.sync.next_retry_at) - now) / 1000)
+  if (Number.isNaN(wait)) return null
+  return wait > 0 ? `next retry in ${span(wait)}` : "retrying now"
+}
+
 /** The words of a host's state line at `now`. */
 function syncStateLabel(host: HostView, now: number): string {
   const { sync } = host
@@ -123,11 +133,8 @@ function syncStateLabel(host: HostView, now: number): string {
       const parts = ["Sync failed"]
       const failures = failuresOf(host)
       if (failures > 0) parts.push(plural(failures, "problem"))
-      if (sync.next_retry_at) {
-        const wait = Math.ceil((Date.parse(sync.next_retry_at) - now) / 1000)
-        if (!Number.isNaN(wait))
-          parts.push(wait > 0 ? `next retry in ${span(wait)}` : "retrying now")
-      }
+      const retry = retryLabel(host, now)
+      if (retry) parts.push(retry)
       return parts.join(" · ")
     }
   }
@@ -148,11 +155,16 @@ export function useClock(period: number): number {
 const COUNTDOWN_MS = 1_000
 const RELATIVE_MS = 15_000
 
+/** The time now, as often as the words of `host` move. */
+function useSyncClock(host: HostView): number {
+  const counting = stateOf(host) === "failed" && Boolean(host.sync.next_retry_at)
+  return useClock(counting ? COUNTDOWN_MS : RELATIVE_MS)
+}
+
 /** One host's state line: its icon and its words, in the colour of its state. */
 export function HostSyncState({ host, className }: { host: HostView; className?: string }) {
   const state = stateOf(host)
-  const counting = state === "failed" && Boolean(host.sync.next_retry_at)
-  const now = useClock(counting ? COUNTDOWN_MS : RELATIVE_MS)
+  const now = useSyncClock(host)
   const { tone, icon: Icon } = STATE_META[state]
   return (
     <span
@@ -183,5 +195,58 @@ export function HostSyncIcon({ host }: { host: HostView }) {
     <span role="img" aria-label={label} title={label} data-tone={tone} className="flex">
       <Icon aria-hidden className={cn("size-3.5", TONE_CLASS[tone].icon)} />
     </span>
+  )
+}
+
+/** The state as one word or phrase, with no time and no count. */
+const STATE_WORD: Record<SyncStateKind, string> = {
+  source: "Source of settings",
+  in_sync: "In sync",
+  warnings: "Warnings",
+  syncing: "Syncing",
+  restart: "Restart pending",
+  waiting: "Waiting for host",
+  unreachable: "Not reachable",
+  failed: "Sync failed",
+}
+
+/** The tint of a pill in each tone. */
+const TONE_PILL: Record<SyncTone, string> = {
+  muted: "bg-muted text-foreground/75",
+  done: "bg-status-done-soft text-status-done-fg",
+  active: "bg-status-active-soft text-status-active-fg",
+  warn: "bg-status-warn-soft text-status-warn-fg",
+  danger: "bg-status-danger-soft text-status-danger-fg",
+}
+
+/** One host's sync state as a pill: the state word alone, and the rest in its hint. */
+export function HostSyncPill({ host }: { host: HostView }) {
+  const state = stateOf(host)
+  const { tone, icon } = STATE_META[state]
+  return (
+    <FactPill
+      fact="Sync"
+      mark={{ label: STATE_WORD[state], icon, tone: TONE_PILL[tone] }}
+      explanation={<SyncDetails host={host} />}
+    />
+  )
+}
+
+/** The hint of the pill. It mounts with the open hint, so its clock runs only then. */
+function SyncDetails({ host }: { host: HostView }) {
+  const now = useSyncClock(host)
+  const last = host.sync.last_in_sync_at
+  const failures = failuresOf(host)
+  const warnings = warningsOf(host)
+  const retry = retryLabel(host, now)
+  return (
+    <>
+      <span>{last ? `Last in sync ${ago(last, now)}` : "Never in sync"}</span>
+      {failures > 0 ? <span>{plural(failures, "problem")}</span> : null}
+      {warnings > 0 ? <span>{plural(warnings, "warning")}</span> : null}
+      {retry ? (
+        <span className="tabular-nums">{`${retry.charAt(0).toUpperCase()}${retry.slice(1)}`}</span>
+      ) : null}
+    </>
   )
 }

@@ -192,8 +192,10 @@ Brief: <text>
 51. A task that names a far host is a draft on its worker (037, rules 102 to 105).
     The daemon sends each draft before the write of rule 49, and records it before it
     sends it. A worker that refuses one refuses the approval. The daemon then revokes the
-    drafts of the approval, also after a stop (037, rule 138). A lost answer is no refusal:
-    the plan starts, and the follower of the host sends the same draft again.
+    drafts of the approval, also after a stop (037, rule 138). Where a worker answers that
+    the draft does not name, the approval is refused, and that worker gets the revoke. A
+    lost answer is no refusal: the plan starts, and the follower of the host sends the
+    same draft again.
 52. The approval is the only start of a plan (003, rule 10). The scheduler starts each
     task, and each live orchestrator session of the goal leaves plan mode (021, rule 22).
     A task that was in the goal before starts too. Where it has a column with no agent, the
@@ -205,7 +207,8 @@ Brief: <text>
     each task beside its key. With no live orchestrator, the news waits for the next one.
 55. The Plan tab has an Approve button while the goal is in planning, also in edit mode.
     It approves the revision on screen. It is off while the tab holds an unsaved draft,
-    and while the revision has problems. A refusal shows its reason.
+    and while the revision has problems. A refusal shows its reason. The tab of one goal
+    shows nothing of the approval of another.
 56. After the approval the tab shows the approved revision, marked Approved, with no
     Edit and no Approve. An open draft with no edit closes. One with edits stays
     readable until the user discards it (rule 43).
@@ -308,6 +311,7 @@ Brief: <text>
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_far_task_is_what_a_task_creation_makes_on_that_host`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_plan_that_a_worker_refuses_creates_nothing`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_save_during_an_approval_refuses_it`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_draft_that_another_worker_took_is_revoked_there`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_lost_answer_of_a_worker_starts_the_plan`.
 - The approval starts the tasks and ends plan mode (rule 52):
   `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_starts_the_tasks_and_tells_the_orchestrator`,
@@ -325,7 +329,8 @@ Brief: <text>
   `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval of a revision with problems`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval while the tab holds an unsaved draft`,
-  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused an approval, until a new revision comes`.
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused an approval, until a new revision comes`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::keeps %s approval of one goal out of the tab of another`.
 - The approved revision is a record, and a draft with edits stays readable (rule 56):
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no edit once the goal has left planning, and keeps a draft readable`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,

@@ -18,6 +18,7 @@ import { useHostFilter } from "@/hooks/use-host-filter"
 import { useSettingsStore } from "@/stores/settings"
 import { useHostStreamStore, useStreamStore } from "@/stores/stream"
 import { errorResponse, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { hostRow } from "@/test/host-row"
 import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts as stubHostAnswers } from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
 import { daemonFetch } from "@/test/setup"
@@ -48,16 +49,26 @@ afterEach(() => {
   forgetHosts()
 })
 
-/** The cells of the Hosts table's row for one host, in column order. */
-function hostRow(name: string): string[] {
-  const table = screen.getByRole("table")
-  const row = within(table)
-    .getAllByRole("row")
-    .find((one) => within(one).queryAllByRole("cell")[0]?.textContent === name)
-  if (!row) throw new Error(`no row for ${name}`)
-  return within(row)
-    .getAllByRole("cell")
-    .map((cell) => cell.textContent ?? "")
+/** The cells of the Hosts table's row for one host. */
+function cellsOf(name: string) {
+  const [host, state, load, daemon, problem] = within(hostRow(name)).getAllByRole("cell")
+  return { host, state, load, daemon, problem } as Record<
+    "host" | "state" | "load" | "daemon" | "problem",
+    HTMLElement
+  >
+}
+
+/** The accessible names of a host's pills, in order. */
+function pillsOf(name: string): (string | null)[] {
+  return within(cellsOf(name).state)
+    .getAllByRole("group")
+    .map((pill) => pill.getAttribute("aria-label"))
+}
+
+/** The value of a cell without the word that only the folded layout draws. */
+function textOf(cell: HTMLElement): string {
+  const word = cell.querySelector("[data-pill-word]")?.textContent ?? ""
+  return (cell.textContent ?? "").slice(word.length)
 }
 
 it("lists every host with its name, kind, status, endpoint and error, live through host_updated", async () => {
@@ -65,41 +76,42 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
   stubHosts({ local: { "/v1/forge/tunnel": { enabled: false, state: "off" } } }, hosts)
   const { queryClient } = renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(hostRow("local")[0]).toBe("local"))
+  await waitFor(() => expect(hostRow("local")).toBeTruthy())
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4))
-  expect(hostRow("local")).toEqual([
-    "local",
-    "local",
-    "ready",
-    "-",
-    "No data",
-    "http://127.0.0.1:7676",
-    "-",
-    "-",
-    "",
+  expect(screen.getAllByRole("columnheader").map((head) => head.textContent)).toEqual([
+    "Host",
+    "State",
+    "Load",
+    "Daemon",
+    "Problem",
+    "Actions",
   ])
-  expect(hostRow("box")).toEqual([
-    "box",
-    "direct",
-    "ready",
-    "In sync",
+  const facts = (name: string) => {
+    const { host, load, daemon, problem } = cellsOf(name)
+    return [host.textContent, pillsOf(name), textOf(load), textOf(daemon), problem.textContent]
+  }
+  expect(facts("local")).toEqual([
+    "locallocal · http://127.0.0.1:7676",
+    ["Status: ready"],
     "No data",
-    "http://box.test:7676",
     "-",
     "-",
-    "",
   ])
-  expect(hostRow("far")).toEqual([
-    "far",
-    "ssh",
-    "not reachable",
-    "Not reachable",
+  expect(facts("box")).toEqual([
+    "boxdirect · http://box.test:7676",
+    ["Status: ready", "Sync: In sync"],
+    "No data",
+    "-",
+    "-",
+  ])
+  expect(facts("far")).toEqual([
+    "farssh",
+    ["Status: down", "Sync: Not reachable"],
     "No data",
     "-",
     "ssh forward not started",
-    "-",
-    "",
   ])
+  expect(within(cellsOf("box").problem).getByText("-").className).toContain("text-muted-foreground")
 
   // The daemon's own row moves first, as it does in production — the event
   // only ever follows a change the GET would already answer the same way.
@@ -110,18 +122,43 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
   })
 
   await waitFor(() =>
-    expect(hostRow("far")).toEqual([
-      "far",
-      "ssh",
-      "ready",
-      "In sync",
+    expect(facts("far")).toEqual([
+      "farssh · http://127.0.0.1:7701",
+      ["Status: ready", "Sync: In sync"],
       "No data",
-      "http://127.0.0.1:7701",
       "-",
       "-",
-      "",
     ]),
   )
+})
+
+it("shows a Status pill for each host, each state with its own tint and icon", async () => {
+  const at = (name: string, status: "ready" | "connecting" | "down") => ({ ...BOX, name, status })
+  stubHosts({}, [
+    LOCAL,
+    at("up", "ready"),
+    at("soon", "connecting"),
+    at("gone", "down"),
+    // The app reaches no socket path, whatever the status says.
+    { ...at("socket", "ready"), endpoint: "/run/ariadned.sock" },
+  ])
+  renderScreen(<HostsPage />)
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(6))
+
+  const pill = (name: string) =>
+    within(cellsOf(name).state).getByRole("group", { name: /^Status: / })
+  const names = ["up", "soon", "gone", "socket"]
+  expect(names.map((name) => pill(name).textContent)).toEqual([
+    "ready",
+    "connecting",
+    "down",
+    "not reachable",
+  ])
+  const tints = names.map((name) => pill(name).className.match(/\bbg-[\w-]+/)?.[0])
+  const icons = names.map((name) => pill(name).querySelector("svg")?.innerHTML)
+  expect(new Set(tints).size).toBe(4)
+  expect(new Set(icons).size).toBe(4)
+  expect(pillsOf("local")).toEqual(["Status: ready"])
 })
 
 /** What `useHostFilter` says, beside the picker. */
@@ -171,13 +208,11 @@ it("shows the reach of a socket-path host and its reason in the words of the pic
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
-  expect(hostRow("far").slice(2, 7)).toEqual([
-    "not reachable",
-    "Not reachable",
-    "No data",
-    "/run/ariadned.sock",
+  expect(pillsOf("far")).toEqual(["Status: not reachable", "Sync: Not reachable"])
+  expect(cellsOf("far").host.textContent).toBe("farssh · /run/ariadned.sock")
+  expect(cellsOf("far").problem.textContent).toBe(
     "/run/ariadned.sock is not an http:// or https:// endpoint",
-  ])
+  )
 })
 
 it("shows the daemon version and uptime of each reachable host, from its stream's heartbeat", async () => {
@@ -186,7 +221,7 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
   stubHosts({}, [LOCAL, BOX, FAR])
   try {
     renderScreen(<HostsPage />)
-    await waitFor(() => expect(hostRow("local")[0]).toBe("local"))
+    await waitFor(() => expect(hostRow("local")).toBeTruthy())
     await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4))
     act(() => {
       useStreamStore
@@ -200,9 +235,9 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
       hostStreams.markHeartbeat("far", { version: "0.7.0", started_at: "2026-01-01T00:00:00Z" })
     })
 
-    await waitFor(() => expect(hostRow("box")[7]).toBe("0.8.1 · up 1h"))
-    expect(hostRow("local")[7]).toBe("0.9.0 · up 1h")
-    expect(hostRow("far")[7]).toBe("-")
+    await waitFor(() => expect(textOf(cellsOf("box").daemon)).toBe("0.8.1 · up 1h"))
+    expect(textOf(cellsOf("local").daemon)).toBe("0.9.0 · up 1h")
+    expect(textOf(cellsOf("far").daemon)).toBe("-")
   } finally {
     vi.useRealTimers()
     useHostStreamStore.setState({ streams: {} })
@@ -224,7 +259,7 @@ it("reconnects a host from its Hosts row, disabled while it runs, and shows the 
     hosts,
   )
   const { queryClient } = renderScreen(<HostsPage />)
-  await waitFor(() => expect(hostRow("local")[0]).toBe("local"))
+  await waitFor(() => expect(hostRow("local")).toBeTruthy())
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4))
 
   await user.click((await openRowMenu("far")).getByRole("menuitem", { name: "Reconnect" }))
@@ -237,7 +272,7 @@ it("reconnects a host from its Hosts row, disabled while it runs, and shows the 
   act(() => {
     dispatchDomainEvent(queryClient, "local", { event: "host_updated", data: up })
   })
-  await waitFor(() => expect(hostRow("far")[2]).toBe("ready"))
+  await waitFor(() => expect(pillsOf("far")[0]).toBe("Status: ready"))
 })
 
 it("shows the error of a reconnect that fails", async () => {
@@ -314,44 +349,98 @@ it("shows the hosts of local whatever the host picker selects", async () => {
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
-  expect(hostRow("local")[0]).toBe("local")
-  expect(hostRow("box")[0]).toBe("box")
+  expect(hostRow("local")).toBeTruthy()
+  expect(hostRow("box")).toBeTruthy()
 })
 
-it("shows the sync state line of each named host in its Sync column, and none for local", async () => {
-  const failed = {
+type Sync = (typeof BOX)["sync"]
+type Problem = NonNullable<Sync["problems"]>[number]
+
+/** One problem of a host's sync. */
+function aProblem(kind: Problem["kind"], item: string): Problem {
+  return { kind, item, message: "connection reset", at: "2026-01-01T00:00:00Z", attempts: 1 }
+}
+
+it("shows the sync state of each named host as a pill with the state word alone, and none for local", async () => {
+  const at = (name: string, sync: Partial<Sync>, rest = {}) => ({
     ...BOX,
-    sync: {
-      ...BOX.sync,
-      state: "failed" as const,
-      problems: [
-        {
-          kind: "failure" as const,
-          item: "skill coding",
-          message: "connection reset",
-          at: "2026-01-01T00:00:00Z",
-          attempts: 1,
-        },
-      ],
-    },
-  }
-  const hosts = [LOCAL, failed]
+    name,
+    ...rest,
+    sync: { ...BOX.sync, ...sync },
+  })
+  const off = { status: "down" as const, endpoint: null }
+  const problems = [aProblem("failure", "skill coding")]
+  const hosts = [
+    LOCAL,
+    at("synced", { last_in_sync_at: "2026-01-01T00:00:00Z" }),
+    at("warned", { problems: [aProblem("warning", "agent py")] }),
+    at("pushing", { state: "pending" }),
+    at("restarting", { state: "pending_restart" }),
+    at("waiting", { state: "pending" }, off),
+    at("away", {}, off),
+    at("broken", { state: "failed", problems, next_retry_at: "2099-01-01T00:00:00Z" }),
+  ]
   stubHosts({}, hosts)
   const { queryClient } = renderScreen(<HostsPage />)
-  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(9))
 
-  const column = within(screen.getByRole("table"))
-    .getAllByRole("columnheader")
-    .findIndex((head) => head.textContent === "Sync")
-  expect(hostRow("box")[column]).toBe("Sync failed · 1 problem")
-  expect(hostRow("local")[column]).toBe("-")
+  const pill = (name: string) => within(cellsOf(name).state).getByRole("group", { name: /^Sync: / })
+  for (const [name, word] of [
+    ["synced", "In sync"],
+    ["warned", "Warnings"],
+    ["pushing", "Syncing"],
+    ["restarting", "Restart pending"],
+    ["waiting", "Waiting for host"],
+    ["away", "Not reachable"],
+    ["broken", "Sync failed"],
+  ] as const) {
+    expect(pill(name).textContent).toBe(word)
+    expect(pill(name).getAttribute("aria-label")).toBe(`Sync: ${word}`)
+  }
+  expect(pillsOf("local")).toEqual(["Status: ready"])
 
-  const pending = { ...BOX, sync: { ...BOX.sync, state: "pending" as const } }
-  hosts[1] = pending
+  const pending = at("broken", { state: "pending" })
+  hosts[7] = pending
   act(() => {
     dispatchDomainEvent(queryClient, "local", { event: "host_updated", data: pending })
   })
-  await waitFor(() => expect(hostRow("box")[column]).toBe("Syncing…"))
+  await waitFor(() => expect(pill("broken").textContent).toBe("Syncing"))
+})
+
+it("adds the last sync, the counts and a current retry countdown to the hint of the Sync pill", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  vi.setSystemTime(new Date("2026-01-01T00:02:00Z"))
+  try {
+    stubHosts({}, [
+      LOCAL,
+      {
+        ...BOX,
+        sync: {
+          ...BOX.sync,
+          state: "failed",
+          last_in_sync_at: "2026-01-01T00:00:00Z",
+          next_retry_at: "2026-01-01T00:02:40Z",
+          problems: [
+            aProblem("failure", "skill coding"),
+            aProblem("failure", "skill merge"),
+            aProblem("warning", "agent py"),
+          ],
+        },
+      },
+    ])
+    renderScreen(<HostsPage />)
+    const pill = await screen.findByRole("group", { name: "Sync: Sync failed" })
+    act(() => pill.focus())
+    const retry = await screen.findByText("Next retry in 40 s")
+    const hint = retry.closest("[data-slot=tooltip-content]") as HTMLElement
+    for (const line of ["Sync: Sync failed", "Last in sync 2 min ago", "2 problems", "1 warning"])
+      expect(within(hint).getByText(line)).toBeTruthy()
+
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(within(hint).getByText("Next retry in 35 s")).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 const SYNC_NOW = (name: string) => `/v1/hosts/${name}/sync`
@@ -448,11 +537,11 @@ it("shows the agents that a host is blocked on, failed to install or cannot take
   ])
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(hostRow("warned")[6]).toBe(blocked))
-  expect(hostRow("warned")[3]).toBe("In sync · 1 warning")
-  expect(hostRow("broken")[3]).toBe("Sync failed · 1 problem")
-  expect(hostRow("broken")[6]).toBe(failed)
-  expect(hostRow("older")[6]).toBe(older)
+  await waitFor(() => expect(cellsOf("warned").problem.textContent).toBe(blocked))
+  expect(pillsOf("warned")).toContain("Sync: Warnings")
+  expect(pillsOf("broken")).toContain("Sync: Sync failed")
+  expect(cellsOf("broken").problem.textContent).toBe(failed)
+  expect(cellsOf("older").problem.textContent).toBe(older)
 })
 
 it("says the hosts did not load after a failed first read, and keeps local and the saved setups usable", async () => {
@@ -495,7 +584,7 @@ it("says the hosts did not load after a failed first read, and keeps local and t
 
   down = false
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
-  await waitFor(() => expect(hostRow("box")[0]).toBe("box"))
+  await waitFor(() => expect(hostRow("box")).toBeTruthy())
   expect(screen.queryByRole("alert")).toBeNull()
 })
 
@@ -510,7 +599,7 @@ it("keeps the hosts it read under a warning when a refresh fails", async () => {
     },
   })
   const { queryClient } = renderScreen(<HostsPage />)
-  await waitFor(() => expect(hostRow("box")[0]).toBe("box"))
+  await waitFor(() => expect(hostRow("box")).toBeTruthy())
 
   down = true
   await act(() => queryClient.refetchQueries({ queryKey: qk.hosts.list("local") }))
@@ -519,5 +608,5 @@ it("keeps the hosts it read under a warning when a refresh fails", async () => {
   expect(alert.textContent).toContain("Could not refresh the hosts")
   expect(alert.textContent).toContain("may be outdated")
   expect(alert.textContent).toContain("the registry is locked")
-  expect(hostRow("box")[0]).toBe("box")
+  expect(hostRow("box")).toBeTruthy()
 })

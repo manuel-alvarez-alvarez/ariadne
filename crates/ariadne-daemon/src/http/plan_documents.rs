@@ -381,7 +381,7 @@ async fn send_drafts(state: &AppState, plan: &[PlannedTask]) -> ApiResult<Vec<Op
             continue;
         };
         let answer = match state.store.record_move_draft(&copy_of(draft)).await {
-            Ok(()) => sent(draft).await,
+            Ok(()) => sent(state, draft).await,
             Err(error) => Err(error.into()),
         };
         match answer {
@@ -397,20 +397,21 @@ async fn send_drafts(state: &AppState, plan: &[PlannedTask]) -> ApiResult<Vec<Op
 
 /// The task that its worker made of `draft`, or none where the answer was
 /// lost.
-async fn sent(draft: &Draft) -> ApiResult<Option<TaskDto>> {
+async fn sent(state: &AppState, draft: &Draft) -> ApiResult<Option<TaskDto>> {
     let (host, worker) = (&draft.reference.host, &draft.reference.worker_id);
     match draft.send().await {
-        Ok(task)
-            if task
-                .execution_context
-                .as_ref()
-                .is_some_and(|context| context.execution_owner == *worker) =>
-        {
-            Ok(Some(task))
+        Ok(task) => {
+            let owner = task.execution_context.as_ref().map(|c| &c.execution_owner);
+            if owner == Some(worker) {
+                return Ok(Some(task));
+            }
+            if let Some(owner) = owner {
+                give_up_misplaced(state, draft, owner).await?;
+            }
+            Err(ApiError::conflict(format!(
+                "another worker than {worker} answered for host {host}; approve the plan again"
+            )))
         }
-        Ok(_) => Err(ApiError::conflict(format!(
-            "another worker than {worker} answered for host {host}; approve the plan again"
-        ))),
         Err(error) if source_tasks::refused(&error) => Err(far_error(host, error)),
         Err(_) => Ok(None),
     }
@@ -421,6 +422,18 @@ async fn give_up_drafts(state: &AppState, plan: &[PlannedTask]) {
     for draft in plan.iter().filter_map(PlannedTask::draft) {
         moves::abandon(state, &copy_of(draft)).await;
     }
+}
+
+/// Worker `owner` took `draft` in the place of the worker that the draft
+/// names. A revoke reaches only the worker that its record names, so the
+/// record goes over to `owner`.
+async fn give_up_misplaced(state: &AppState, draft: &Draft, owner: &str) -> ApiResult<()> {
+    let named = copy_of(draft);
+    let held = RevokedTaskCopy::new(&named.task_id, &named.host, owner, &named.move_id);
+    state.store.record_move_draft(&held).await?;
+    moves::abandon(state, &held).await;
+    state.store.remove_revoked_task_copy(&named).await?;
+    Ok(())
 }
 
 fn copy_of(draft: &Draft) -> RevokedTaskCopy {

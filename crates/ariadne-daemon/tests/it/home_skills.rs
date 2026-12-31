@@ -9,7 +9,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use ariadne_api::logs::LogSnapshotResponse;
 use ariadne_api::skills::SkillDto;
 
-use common::{TIMEOUT, delete, eventually, get, harness, post, post_json, put_json};
+use common::daemon::Daemon;
+use common::{TIMEOUT, delete, eventually, get, harness, post, post_json, put_json, store_copy};
 
 /// The home copy begins as the store's catalog, follows every document
 /// mutation, and clears a folder the store no longer names.
@@ -342,4 +343,79 @@ async fn a_working_unrelated_native_skill_link_is_logged_and_left_untouched() {
         })
     })
     .await;
+}
+
+/// Each daemon of one user links its skills into the same native home as it
+/// starts. A link that another daemon makes or removes during that step does
+/// not stop the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn daemons_that_share_a_native_home_sync_at_once() {
+    let h = harness().await;
+    let root = h.launcher.cfg.root.join("daemons");
+    let mut names: Vec<_> = h.store.list_skills().await.unwrap();
+    let names: Vec<_> = names.drain(..).map(|skill| skill.name).collect();
+    let native_dirs = [".claude/skills", ".agents/skills"];
+
+    for round in 0..40 {
+        let native_home = root.join(format!("native-{round}"));
+        // Every other round finds the broken links of a daemon that is gone,
+        // one of them for a skill that no store holds.
+        if round % 2 == 1 {
+            for dir in native_dirs.map(|dir| native_home.join(dir)) {
+                std::fs::create_dir_all(&dir).unwrap();
+                for name in names.iter().map(String::as_str).chain(["retired"]) {
+                    std::os::unix::fs::symlink(root.join("gone").join(name), dir.join(name))
+                        .unwrap();
+                }
+            }
+        }
+
+        let syncs: Vec<_> = (0..8)
+            .map(|daemon| {
+                let store = h.store.clone();
+                let skills_dir = root.join(format!("skills-{daemon}"));
+                let native_home = native_home.clone();
+                tokio::spawn(async move {
+                    ariadne_daemon::agents::sync_skills(&store, &skills_dir, &native_home).await
+                })
+            })
+            .collect();
+        for sync in syncs {
+            sync.await.unwrap().expect("a sync beside another daemon");
+        }
+
+        for dir in native_dirs.map(|dir| native_home.join(dir)) {
+            for name in &names {
+                assert!(dir.join(name).join("SKILL.md").exists(), "{name} is linked");
+            }
+            assert!(
+                std::fs::symlink_metadata(dir.join("retired")).is_err(),
+                "the link for no skill is cleared"
+            );
+        }
+    }
+}
+
+/// A daemon that a test starts has a `HOME` of its own, so it reads and links
+/// no skill of the user who runs the tests.
+#[tokio::test]
+async fn a_test_daemon_links_its_skills_into_a_home_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    store_copy(&home.join("ariadne.db")).await;
+    std::fs::write(home.join("config.toml"), "prevent_sleep = false\n").unwrap();
+    let daemon = Daemon::spawn(&home, &[]);
+    let client = ariadne_client::Client::for_home(Some(home.clone()));
+    eventually(TIMEOUT, "the daemon to answer", || async {
+        client.health().await.is_ok()
+    })
+    .await;
+
+    for native in [".claude/skills", ".agents/skills"] {
+        assert_eq!(
+            std::fs::canonicalize(daemon.user_home.path().join(native).join("coding")).unwrap(),
+            std::fs::canonicalize(home.join("skills/coding")).unwrap(),
+        );
+    }
 }
