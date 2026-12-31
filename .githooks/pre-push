@@ -26,10 +26,13 @@ else
 fi
 
 main_head=""
+# The commits that git pushes to other branches. A run by hand has none.
+outgoing=()
 run_rust=0
 run_ui=0
 run_dashboard=0
 run_tauri=0
+run_openspec=0
 
 mark_area() {
     case "$1" in
@@ -37,6 +40,7 @@ mark_area() {
         ui) run_ui=1 ;;
         dashboard) run_dashboard=1 ;;
         tauri) run_tauri=1 ;;
+        openspec) run_openspec=1 ;;
     esac
 }
 
@@ -74,6 +78,7 @@ if [ "$all" = 1 ]; then
     run_ui=1
     run_dashboard=1
     run_tauri=1
+    run_openspec=1
 else
     diff_paths_file="$(mktemp)"
 
@@ -130,8 +135,10 @@ else
             run_ui=1
             run_dashboard=1
             run_tauri=1
+            run_openspec=1
             continue
         fi
+        outgoing+=("$local_sha")
         if [ "$remote_sha" = "$ZERO_SHA" ]; then
             if ! start="$(git merge-base "$local_sha" "$remote_name/main" 2>/dev/null)"; then
                 run_all=1
@@ -140,7 +147,8 @@ else
         else
             start="$remote_sha"
         fi
-        if ! git diff --name-only -z "$start".."$local_sha" > "$diff_paths_file" 2>/dev/null; then
+        # --no-renames: a file that moves changes its old area too.
+        if ! git diff --no-renames --name-only -z "$start".."$local_sha" > "$diff_paths_file" 2>/dev/null; then
             run_all=1
             continue
         fi
@@ -154,13 +162,13 @@ else
     # it left main, uncommitted and untracked files included, as its push would.
     if [ "$had_line" = 0 ]; then
         if start="$(git merge-base HEAD "$remote_name/main" 2>/dev/null)" &&
-            git diff --name-only -z "$start" > "$diff_paths_file" 2>/dev/null &&
+            git diff --no-renames --name-only -z "$start" > "$diff_paths_file" 2>/dev/null &&
             git ls-files --others --exclude-standard -z >> "$diff_paths_file"; then
             while IFS= read -r -d '' path; do
                 [ -z "$path" ] && continue
                 mark_area "$(githooks_area_for "$path")"
             done < "$diff_paths_file"
-            if [ "$run_rust$run_ui$run_dashboard$run_tauri" = 0000 ]; then
+            if [ "$run_rust$run_ui$run_dashboard$run_tauri$run_openspec" = 00000 ]; then
                 printf 'No checked area changed since %s/main.\n' "$remote_name"
             fi
         else
@@ -173,6 +181,7 @@ else
         run_ui=1
         run_dashboard=1
         run_tauri=1
+        run_openspec=1
     fi
 fi
 
@@ -221,6 +230,40 @@ check_tauri() {
     (cd ui/src-tauri && githooks_run cargo check)
 }
 
+# A branch push validates the tree of each outgoing commit, because the working
+# copy can differ from it. A run by hand validates the working copy, and so does
+# a main push, whose worktree is the outgoing commit.
+check_openspec() {
+    local sha tree entry path
+    if [ -n "$main_head" ] || [ "${#outgoing[@]}" = 0 ]; then
+        githooks_run scripts/openspec.sh validate --all --strict
+    fi
+    for sha in "${outgoing[@]+"${outgoing[@]}"}"; do
+        # A commit from before the OpenSpec tree has neither the tree nor the
+        # script, and nothing to validate.
+        git cat-file -e "$sha:openspec" 2>/dev/null ||
+            git cat-file -e "$sha:scripts/openspec.sh" 2>/dev/null || continue
+        tree="$log_dir/openspec-$sha"
+        # Two refs can push one commit.
+        [ -d "$tree" ] && continue
+        mkdir "$tree"
+        # Copy each committed file as it is, with its mode: a link stays a link,
+        # and only an executable file gets the bit. `git archive` and a checkout
+        # would both apply attributes, which can drop a file or change its text.
+        git ls-tree -r -z "$sha" -- openspec scripts/openspec.sh |
+            while IFS= read -r -d '' entry; do
+                path="${entry#*$'\t'}"
+                mkdir -p "$tree/$(dirname "$path")"
+                case "$entry" in
+                    120000*) ln -s "$(git cat-file blob "$sha:$path")" "$tree/$path" ;;
+                    *) git cat-file blob "$sha:$path" > "$tree/$path" ;;
+                esac
+                case "$entry" in 100755*) chmod +x "$tree/$path" ;; esac
+            done
+        (cd "$tree" && githooks_run scripts/openspec.sh validate --all --strict)
+    done
+}
+
 # What more than one area needs runs once, before the areas start.
 if [ "$run_rust" = 1 ] || [ "$run_tauri" = 1 ]; then
     githooks_run cargo machete .
@@ -237,12 +280,13 @@ fi
 # output reads as if they ran one after another.
 log_dir="$(mktemp -d)"
 areas=()
-for area in rust ui dashboard tauri; do
+for area in rust ui dashboard tauri openspec; do
     case "$area" in
         rust) selected="$run_rust" ;;
         ui) selected="$run_ui" ;;
         dashboard) selected="$run_dashboard" ;;
         tauri) selected="$run_tauri" ;;
+        openspec) selected="$run_openspec" ;;
     esac
     [ "$selected" = 1 ] || continue
     ("check_$area") > "$log_dir/$area" 2>&1 &

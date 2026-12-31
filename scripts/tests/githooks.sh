@@ -18,10 +18,14 @@ for tool in cargo npm npx shellcheck; do
 done
 export PATH="$TEST_ROOT/bin:$PATH"
 
+# What the OpenSpec area runs, as the stand-in npx logs it.
+OPENSPEC_VERSION="$(sed -n 's/^OPENSPEC_VERSION="\(.*\)"$/\1/p' "$REPO_DIR/scripts/openspec.sh")"
+OPENSPEC_CHECK="npx --yes @fission-ai/openspec@$OPENSPEC_VERSION validate --all --strict"
+
 # A synthetic repository with one file per area, and the hooks under test
 # copied in from the real repository.
 setup_repo() {
-    mkdir -p "$TEST_ROOT/repo"/{.githooks,scripts/tests,crates/ariadne-core/src,ui/src,ui/src-tauri,ui/dashboard,docs,ui/node_modules}
+    mkdir -p "$TEST_ROOT/repo"/{.githooks,scripts/tests,crates/ariadne-core/src,ui/src,ui/src-tauri,ui/dashboard,docs,openspec/specs/seeded,ui/node_modules}
     git -C "$TEST_ROOT/repo" init -q -b main
     git -C "$TEST_ROOT/repo" config user.email test@example.com
     git -C "$TEST_ROOT/repo" config user.name "Test"
@@ -42,6 +46,11 @@ setup_repo() {
     printf 'fn seeded() {}\n' > "$TEST_ROOT/repo/ui/src-tauri/seeded.rs"
     printf 'dashboard\n' > "$TEST_ROOT/repo/ui/dashboard/package.json"
     printf '# seeded\n' > "$TEST_ROOT/repo/docs/seeded.md"
+    printf '# seeded\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+    printf 'schema: spec-driven\n' > "$TEST_ROOT/repo/openspec/config.yaml"
+    # The real wrapper: the stand-in npx logs the version it pins.
+    cp "$REPO_DIR/scripts/openspec.sh" "$TEST_ROOT/repo/scripts/openspec.sh"
+    chmod 755 "$TEST_ROOT/repo/scripts/openspec.sh"
     cat > "$TEST_ROOT/repo/release-please-config.json" <<'EOF'
 {"changelog-sections":[{"type":"perf","section":"⚡ Performance","hidden":false},{"type":"ci","section":"Continuous integration","hidden":true}]}
 EOF
@@ -87,7 +96,9 @@ assert_commands() {
 assert_push_commands() {
     diff <(printf '%s\n' "$@" | sort) <(sort "$TEST_ROOT/commands")
     diff <(printf '%s\n' "$@") \
-        <(sed -n 's/^+ //p' "$TEST_ROOT/output" | sed 's#^scripts/##')
+        <(sed -n 's/^+ //p' "$TEST_ROOT/output" \
+            | sed -e "s#^scripts/openspec.sh validate --all --strict\$#$OPENSPEC_CHECK#" \
+                -e 's#^scripts/##')
 }
 
 case "$test_case" in
@@ -198,7 +209,7 @@ case "$test_case" in
             'npm run build' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm test' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' "$OPENSPEC_CHECK"
         grep -Fx 'cargo nextest run --workspace --profile ci' "$TEST_ROOT/commands"
         [ "$(grep -c '^npm test$' "$TEST_ROOT/commands")" = 2 ]
         # The ui build also builds the dashboard: the worktree has neither
@@ -377,7 +388,7 @@ case "$test_case" in
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' "$OPENSPEC_CHECK"
         ;;
     ui-push)
         setup_repo
@@ -404,6 +415,157 @@ case "$test_case" in
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
         assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
         ;;
+    openspec-push|openspec-pin-push|openspec-move-push|openspec-fail)
+        # A change of a spec or of the script that pins the CLI, or a file that
+        # leaves openspec/, runs the validator and no other check. A failed
+        # validation fails the hook.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        changed=openspec/specs/seeded/spec.md
+        [ "$test_case" = openspec-pin-push ] && changed=scripts/openspec.sh
+        if [ "$test_case" = openspec-move-push ]; then
+            git -C "$TEST_ROOT/repo" mv "$changed" docs/moved.md
+        else
+            printf '\n# changed\n' >> "$TEST_ROOT/repo/$changed"
+        fi
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        rm -f "$TEST_ROOT/commands"
+        [ "$test_case" = openspec-fail ] && export TEST_FAIL="$OPENSPEC_CHECK"
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            [ "$test_case" != openspec-fail ]
+            assert_push_commands "$OPENSPEC_CHECK"
+        else
+            [ "$test_case" = openspec-fail ]
+            grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        fi
+        ;;
+    openspec-outgoing)
+        # The stand-in validator refuses a tree whose spec says INVALID.
+        setup_repo
+        spec="$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        printf '#!/bin/sh\n! grep -r INVALID openspec\n' > "$TEST_ROOT/bin/npx"
+        push_spec() {
+            printf 'refs/heads/topic %s refs/heads/topic %s\n' \
+                "$(git -C "$TEST_ROOT/repo" rev-parse HEAD)" \
+                "$(git -C "$TEST_ROOT/repo" rev-parse "$1")" \
+                | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        }
+        valid="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'INVALID\n' > "$spec"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): break the spec"
+        invalid="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        # A valid working copy does not cover an invalid outgoing commit.
+        printf '# fixed\n' > "$spec"
+        if push_spec "$valid"; then false; fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        # An invalid working copy does not stop a valid outgoing commit.
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): fix the spec"
+        printf 'INVALID\n' > "$spec"
+        push_spec "$invalid"
+        # An archive attribute does not hide an invalid outgoing spec.
+        git -C "$TEST_ROOT/repo" checkout -q -- openspec
+        mkdir "$TEST_ROOT/repo/openspec/specs/hidden"
+        printf 'INVALID\n' > "$TEST_ROOT/repo/openspec/specs/hidden/spec.md"
+        printf 'openspec/specs/hidden export-ignore\n' > "$TEST_ROOT/repo/.gitattributes"
+        git -C "$TEST_ROOT/repo" add -A
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): hide a spec from archives"
+        if push_spec HEAD~1; then false; fi
+        grep -F 'specs/hidden/spec.md:INVALID' "$TEST_ROOT/output"
+        git -C "$TEST_ROOT/repo" revert --no-edit HEAD > /dev/null
+        # A run by hand reads the working copy.
+        printf 'INVALID\n' > "$spec"
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        if "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1; then
+            false
+        fi
+        ;;
+    openspec-refs)
+        # Two refs on one commit give one validation. A ref on another commit
+        # gives one more.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '# one\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change one"
+        one="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '# two\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change two"
+        two="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        rm -f "$TEST_ROOT/commands"
+        printf 'refs/heads/%s %s refs/heads/%s %s\n' a "$one" a "$base" b "$one" b "$base" \
+            c "$two" c "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        assert_push_commands "$OPENSPEC_CHECK" "$OPENSPEC_CHECK"
+        ;;
+    openspec-attributes)
+        # The stand-in validator needs the committed text. An attribute of the
+        # worktree does not change what the hook reads from the commit.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'committed text\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'openspec/** working-tree-encoding=UTF-16LE\n' > "$TEST_ROOT/repo/.gitattributes"
+        printf '#!/bin/sh\ngrep -x "committed text" openspec/specs/seeded/spec.md\n' \
+            > "$TEST_ROOT/bin/npx"
+        printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        ;;
+    openspec-mode)
+        # A commit that takes the executable bit off the script fails, as in CI,
+        # also when the working copy still has the bit.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        git -C "$TEST_ROOT/repo" update-index --chmod=-x scripts/openspec.sh
+        git -C "$TEST_ROOT/repo" commit -q -m "chore(scripts): drop the executable bit"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        [ -x "$TEST_ROOT/repo/scripts/openspec.sh" ]
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | LC_ALL=C "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            false
+        fi
+        grep -F 'Permission denied' "$TEST_ROOT/output"
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        ;;
+    openspec-delete)
+        # A commit that removes openspec/ and keeps the script fails, as in CI.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        git -C "$TEST_ROOT/repo" rm -q -r openspec
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): remove the tree"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '#!/bin/sh\ntest -d openspec\n' > "$TEST_ROOT/bin/npx"
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            false
+        fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        ;;
+    openspec-link)
+        # A spec that is a relative link inside openspec/ gives the linked text.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'linked text\n' > "$TEST_ROOT/repo/openspec/shared.md"
+        ln -sf ../../shared.md "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" add -A
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): link a spec"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '#!/bin/sh\ngrep -x "linked text" openspec/specs/seeded/spec.md\n' \
+            > "$TEST_ROOT/bin/npx"
+        printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        ;;
+    openspec-telemetry)
+        # The wrapper turns the telemetry off, also where the caller has it on.
+        # It needs npx alone: no openspec is on PATH.
+        # shellcheck disable=SC2016
+        printf '#!/bin/sh\nprintf "%%s\\n" "$OPENSPEC_TELEMETRY" "$@"\n' > "$TEST_ROOT/bin/npx"
+        OPENSPEC_TELEMETRY=1 PATH="$TEST_ROOT/bin:/usr/bin:/bin" \
+            "$REPO_DIR/scripts/openspec.sh" validate --all > "$TEST_ROOT/output"
+        diff <(printf '%s\n' 0 --yes "@fission-ai/openspec@$OPENSPEC_VERSION" validate --all) \
+            "$TEST_ROOT/output"
+        ;;
     unicode-push)
         setup_repo
         base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
@@ -428,7 +590,7 @@ case "$test_case" in
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' "$OPENSPEC_CHECK"
         ;;
     hand-run|hand-run-unchanged)
         setup_repo
@@ -497,7 +659,7 @@ PYTHON
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' "$OPENSPEC_CHECK"
         ;;
     full)
         setup_repo
@@ -509,6 +671,7 @@ PYTHON
         [ "$(grep -c '^npm test$' "$TEST_ROOT/commands")" = 2 ]
         grep -Fx 'npm run test:browser' "$TEST_ROOT/commands"
         grep -Fx 'npm run build' "$TEST_ROOT/commands"
+        grep -Fx "$OPENSPEC_CHECK" "$TEST_ROOT/commands"
         [ -f "$TEST_ROOT/repo/untracked" ]
         grep -F 'keep change' "$TEST_ROOT/repo/docs/seeded.md"
         ;;

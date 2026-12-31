@@ -1,7 +1,7 @@
 ---
 id: install-service-and-release
 status: current
-updated: 2026-12-28
+updated: 2026-12-31
 areas: [cli, daemon, install, scripts, store, workflows]
 commits: [affda30b, 7ac6b2e3, 60905e41, b0ab8333, 1bbd6251, d5d971a5, 03f9c8b7]
 tests:
@@ -279,6 +279,13 @@ Out: what the daemon does once running (009, 012).
     `GET /v1/health` carries the answering process's `pid`.
     On exit the daemon removes the socket file only while it is still the file it bound, and the pidfile only while it still holds its own pid.
     A daemon started after this one closed its listeners keeps both files.
+25. `scripts/openspec.sh validate --all --strict` validates the tree under `openspec/`.
+    The pre-push hook runs it for a push that changes that tree or the script, for each main push and with `--all`.
+    A path that moves out of that tree counts as a change. For a push, the hook validates the tree of the outgoing
+    commit. By hand, it validates the working copy.
+    CI runs it on each pull request and on each push to `main`.
+    The script pins the version of the OpenSpec CLI and runs it through `npx`, so a host needs Node and no global install.
+    It turns the telemetry of the CLI off on each call.
 
 ### Verified release updates
 
@@ -408,6 +415,15 @@ Out: what the daemon does once running (009, 012).
   commit types from release notes. The pre-commit hook runs its section test
   when the config changes (`scripts/tests/release-please-config.sh`,
   `scripts/tests/githooks.sh`: `release-please-config-commit`).
+- A push that changes `openspec/` or `scripts/openspec.sh` and no other area runs
+  the OpenSpec validator and no other check, also when a file moves out of
+  `openspec/`. A failed validation fails the hook. The hook reads the outgoing
+  commit and not the working copy. The script calls `npx` with the pinned
+  version and the telemetry off (`scripts/tests/githooks.sh`: `openspec-push`,
+  `openspec-pin-push`, `openspec-move-push`, `openspec-fail`,
+  `openspec-outgoing`, `openspec-refs`, `openspec-attributes`,
+  `openspec-mode`, `openspec-delete`, `openspec-link`, `openspec-telemetry`). A main push and `--all` run the
+  validator too (`main-push`, `all`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates
   the ruleset when missing (`scripts/tests/github-settings.sh`).
@@ -453,6 +469,7 @@ fails the service step`).
 `scripts/install.sh`, `scripts/lib.sh`, `scripts/uninstall.sh`,
 `scripts/make-signing-cert.sh`, `scripts/release-notes.sh`,
 `scripts/check-migrations.sh`, `scripts/tests/check-migrations.sh`,
+`scripts/openspec.sh`,
 `scripts/tests/release-please-config.sh`,
 `scripts/github-settings.sh`, `scripts/tests/github-settings.sh`,
 `.github/settings/`, `.github/workflows/pr-title.yml`,

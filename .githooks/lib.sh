@@ -2,11 +2,13 @@
 # Shared helpers for the hooks in this directory. Sourced, never executed.
 
 # Pick the area of a repository-relative path by one rule, checked in order:
-# docs/, specs/, assets/, bench/, .github/ and *.md are no area wherever they
-# are, ui/src-tauri/ is Tauri, ui/dashboard/ is its own package (dashboard),
-# other ui/ is UI, and everything else is Rust.
+# openspec/ and the script that pins its CLI are OpenSpec, docs/, specs/,
+# assets/, bench/, .github/ and *.md are no area wherever they are,
+# ui/src-tauri/ is Tauri, ui/dashboard/ is its own package (dashboard), other
+# ui/ is UI, and everything else is Rust.
 githooks_area_for() {
     case "$1" in
+        openspec/*|scripts/openspec.sh) echo openspec ;;
         docs/*|specs/*|assets/*|bench/*|.github/*|*.md) echo none ;;
         ui/src-tauri/*) echo tauri ;;
         ui/dashboard/*) echo dashboard ;;
