@@ -1,5 +1,5 @@
-//! The plan document of a goal (046): one Markdown text with fixed headings
-//! that holds the decisions of a plan and one section for each task.
+//! The plan document of a goal (plan-documents): one Markdown text with fixed
+//! headings that holds the decisions of a plan and one section for each task.
 //!
 //! [`parse`] reads a whole document and reports every problem it finds with
 //! its line, in place of ending at the first one: a document that has
@@ -648,7 +648,7 @@ fn cycle_of<'k>(key: &'k str, edges: &HashMap<&'k str, &'k [String]>) -> Option<
     None
 }
 
-/// Read a plan document, as `specs/046-plan-documents.md` states its format:
+/// Read a plan document, as `plan-documents` states its format:
 /// what the text holds, and each problem in the order of its lines.
 pub fn parse(text: &str) -> (PlanDocument, Vec<PlanProblem>) {
     let mut parser = Parser::default();

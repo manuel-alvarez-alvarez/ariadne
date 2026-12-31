@@ -1,5 +1,5 @@
 //! The coding models of an AI gateway: the selection, the catalog rows, and
-//! the sessions of Claude Code on them (042).
+//! the sessions of Claude Code on them (ai-gateways).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

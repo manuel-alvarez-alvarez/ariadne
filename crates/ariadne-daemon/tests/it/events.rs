@@ -1437,8 +1437,9 @@ async fn a_malformed_report_is_dropped_and_its_event_still_lands() {
 
 /// A running call's stored progress and the end the daemon stores for a
 /// call a turn left open are no word from the agent's turn: neither stamps
-/// the activity clock, moves the status or clears attention (021, rule 7).
-/// A tool call's opening still stamps it.
+/// the activity clock, moves the status or clears attention (acp-runtime, "No
+/// activity stamp from progress or abandonment"). A tool call's opening still
+/// stamps it.
 #[tokio::test]
 async fn stored_tool_progress_and_an_abandoned_call_leave_the_activity_clock() {
     let h = harness().await;

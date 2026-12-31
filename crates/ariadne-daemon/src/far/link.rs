@@ -1,4 +1,4 @@
-//! The link of a host that lists `link-stream-v1` (041, part A).
+//! The link of a host that lists `link-stream-v1` (daemon-link, part A).
 //!
 //! The worker follows one filtered stream that resumes from its cursor, and
 //! reads the open tasks of the host in one batched request where the stream
@@ -8,8 +8,9 @@
 //!
 //! Two loops share the follower: the reader takes every frame of the stream
 //! as it comes, so the stream answers for the host also while a request is
-//! under way (rule 14), and the actor sends the actions. The actor starts
-//! once the reader has caught up with the host (rules 11 and 21).
+//! under way (daemon-link, "Frame as an answer"), and the actor sends the
+//! actions. The actor starts once the reader has caught up with the host
+//! (daemon-link, "Pass at each open of the link stream").
 
 use std::collections::HashMap;
 
@@ -32,10 +33,12 @@ use crate::hosts::LinkGuard;
 use crate::link::parse;
 
 /// What a worker acts on, and what a request that was not answered is tried
-/// again for: its own task or goal alone (rule 21).
+/// again for: its own task or goal alone (daemon-link, "Retry of an unanswered
+/// request").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
-    /// A local event of a task: the task and its dependents (rule 15).
+    /// A local event of a task: the task and its dependents (daemon-link,
+    /// "Dispatch of a task event").
     Task(String),
     /// The task alone: a request of its own to try again.
     Only(String),
@@ -99,7 +102,8 @@ impl Follower<'_> {
                 return Lost::Stream;
             }
         };
-        // From here, the frames answer for the host (rules 13 and 14).
+        // From here, the frames answer for the host (daemon-link, "Frame as an
+        // answer").
         let Some(guard) = self.ctx.hosts.open_link(self.host) else {
             return Lost::Closed;
         };
@@ -147,10 +151,11 @@ impl Follower<'_> {
     }
 
     /// The frames up to `link`, the batched read where the stream did not
-    /// resume, and the frames that came during the read (rules 8, 10 and
-    /// 11). Each is written as the host sent it, but no task is fresh, and
-    /// the cursor does not move, until all of them are written: a drop on
-    /// the way leaves both as they were.
+    /// resume, and the frames that came during the read (daemon-link, "Link
+    /// frame of a resume", "Batched read when not resumed", "Frames during the
+    /// batched read"). Each is written as the host sent it, but no task is
+    /// fresh, and the cursor does not move, until all of them are written: a
+    /// drop on the way leaves both as they were.
     async fn catch_up(&self, stream: &mut SseStream, guard: &LinkGuard) -> Result<(), Lost> {
         // The cursor stays before a held frame, so this connection sends it
         // again. This connection is the replay a hold waited for. The hold
@@ -171,7 +176,8 @@ impl Follower<'_> {
         // A stream that did not resume sends no held frame again: the
         // position of the hold is of no use any more. A frame that comes
         // during the batched read and finds no task holds anew, at its own
-        // position (rules 10 and 11).
+        // position (daemon-link, "Frames during the batched read", "Holds from
+        // frames during the batched read").
         if !link.resumed
             && let Some(hold) = self.ctx.holds.lock().unwrap().get_mut(self.host)
         {
@@ -216,7 +222,7 @@ impl Follower<'_> {
         // and with none left it goes. The replay wrote the held frames to the
         // tasks those sends recorded, or the batched read read them. The
         // sends still under way keep their tasks stale until they end
-        // (rule 11).
+        // (daemon-link, "Send under way at a failed resume").
         {
             let sending = self.ctx.sending.lock().unwrap();
             let mut holds = self.ctx.holds.lock().unwrap();
@@ -254,7 +260,8 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Move the cursor past a frame that is written (rule 11).
+    /// Move the cursor past a frame that is written (daemon-link, "Cursor after
+    /// an applied frame").
     fn pass_frame(&self, frame: &SseEvent) {
         if frame.event == "heartbeat" {
             if let Ok(beat) = serde_json::from_str::<HeartbeatDto>(&frame.data)
@@ -267,8 +274,9 @@ impl Follower<'_> {
         }
     }
 
-    /// Write what one frame says. No frame causes a read (rule 6). A write
-    /// that fails ends the stream, so the cursor stays before the frame.
+    /// Write what one frame says. No frame causes a read (daemon-link, "No task
+    /// read for a frame"). A write that fails ends the stream, so the cursor
+    /// stays before the frame.
     async fn apply(&self, frame: &SseEvent, guard: &LinkGuard, fresh: bool) -> Result<(), Lost> {
         let applied = match frame.event.as_str() {
             "task_created" => match serde_json::from_str::<TaskDto>(&frame.data) {
@@ -304,7 +312,8 @@ impl Follower<'_> {
                 Err(error) => Err(error.into()),
             },
             // The stream lost frames and closes: open it again from the
-            // cursor (012 rule 5, 041 rule 7).
+            // cursor (http-api-event-stream-and-usage, "Resync of a client that
+            // lags", daemon-link, "Cursor of the source").
             "resync" => return Err(Lost::Resync),
             _ => Ok(()),
         };
@@ -318,7 +327,8 @@ impl Follower<'_> {
     /// from the batched read. A frame of a task that no far task names
     /// yet, while a send to the host is under way, may be of the task the
     /// send makes: it is held, and the cursor stays before it until the
-    /// send is over and the replay brings it again (rules 7 and 11).
+    /// send is over and the replay brings it again (daemon-link, "Holds from
+    /// frames during the batched read").
     async fn write_task(
         &self,
         far: &TaskDto,
@@ -454,8 +464,9 @@ impl Follower<'_> {
     }
 
     /// Read each far task and source reference of the host whose state is
-    /// not final here, 500 ids for each request (rule 10), and write each
-    /// one, not fresh yet. `false` where the host left this `ready`.
+    /// not final here, 500 ids for each request (daemon-link, "Size of the
+    /// batched read"), and write each one, not fresh yet. `false` where the
+    /// host left this `ready`.
     async fn read_open_tasks(&self) -> Result<bool, ClientError> {
         let store = &self.ctx.store;
         let mut ids: Vec<String> = Vec::new();
@@ -514,8 +525,9 @@ impl Follower<'_> {
         self.ctx.cursors.lock().unwrap().get(self.host).cloned()
     }
 
-    /// Move the cursor of this host to `to`, where it is further (rule 11).
-    /// The `link` frame may also move it to another boot.
+    /// Move the cursor of this host to `to`, where it is further (daemon-link,
+    /// "Cursor that only grows"). The `link` frame may also move it to another
+    /// boot.
     fn advance(&self, to: &str, link: bool) {
         let Some((boot, mut seq)) = parse(to) else {
             return;
@@ -603,7 +615,8 @@ impl Follower<'_> {
     }
 
     /// Whether the sends of a hold are over: the stream opens again, and
-    /// the replay writes the held frames (rules 7 and 8).
+    /// the replay writes the held frames (daemon-link, "Replay after a
+    /// resume").
     fn reopen(&self) -> bool {
         self.ctx.reopen.lock().unwrap().remove(self.host)
     }
@@ -626,8 +639,8 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// One pass over every far task and source reference of the host (rule
-    /// 21).
+    /// One pass over every far task and source reference of the host
+    /// (daemon-link, "Pass at each open of the link stream").
     async fn pass(&self, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
         let (tasks, references, sent) = match (
@@ -667,7 +680,7 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Revoke the copies that the source does not own on this host (037).
+    /// Revoke the copies that the source does not own on this host (hosts).
     /// A record that stays is tried again after `far_retry`.
     async fn revoke_copies(&self, again: &mut Again) -> Result<(), Left> {
         match self.revoked_copies().await {
@@ -684,7 +697,7 @@ impl Follower<'_> {
 
     /// Act on each source reference of this host that still has a request,
     /// and revoke the copies that the source does not own here: a recorded
-    /// copy wakes this act (037).
+    /// copy wakes this act (hosts).
     async fn act_on_reserved(&self, again: &mut Again) -> Result<(), Left> {
         self.revoke_copies(again).await?;
         let Ok(references) = self.ctx.store.source_task_references(self.host).await else {
@@ -698,7 +711,8 @@ impl Follower<'_> {
     }
 
     /// A local task changed: act on it where it is on this host, and on
-    /// each task of this host that depends on it (rule 15).
+    /// each task of this host that depends on it (daemon-link, "Dispatch of a
+    /// task event").
     async fn act_on_task(&self, id: &str, again: &mut Again) -> Result<(), Left> {
         self.act_on_one(id, again).await?;
         let Ok(dependents) = self.ctx.store.far_dependents(id).await else {
@@ -719,7 +733,7 @@ impl Follower<'_> {
         let store = &self.ctx.store;
         let retry = |again: &mut Again| again.push(Target::Only(id.to_string()));
         match store.source_task_reference(id).await {
-            // A move that waits for this host is settled first (037).
+            // A move that waits for this host is settled first (hosts).
             Ok(Some(reference)) if reference.host == self.host && reference.move_waits != 0 => {
                 match self.settle_moves(Some(id)).await {
                     Ok(false) => {}
@@ -787,7 +801,8 @@ impl Follower<'_> {
         self.end_linked_goals(id, again).await
     }
 
-    /// Send a legacy far task that is free to start (037 rule 97).
+    /// Send a legacy far task that is free to start (hosts, "Free legacy far
+    /// task").
     async fn act_on_far_task(&self, task: &Task, again: &mut Again) -> Result<(), Left> {
         // Cancelled here, while the host's own status has not ended: the
         // cancel is due, also one made here while the send was under way.
@@ -841,7 +856,8 @@ impl Follower<'_> {
     /// was cancelled here. The task is found by its own id. A cancelled task
     /// gets its cancel, and its linked goal and the other tasks stay. A
     /// linked goal of an ended goal with no task is ended by the id its
-    /// answer gave (rules 17, 18 and 20).
+    /// answer gave (daemon-link, "End of a legacy linked goal", "Ended linked
+    /// goal and its end action").
     async fn recover_sends(&self, sends: Sends<'_>, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
         let sending: Vec<(String, Option<String>)> = self
@@ -942,7 +958,8 @@ impl Follower<'_> {
     }
 
     /// End each linked goal of local goal `goal_id` on the host, where the
-    /// local goal ended (rules 18 and 20).
+    /// local goal ended (daemon-link, "End of a legacy linked goal", "Ended
+    /// linked goal and its end action").
     async fn end_linked_goals(&self, goal_id: &str, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
         let retry = |again: &mut Again| again.push(Target::Goal(goal_id.to_string()));
@@ -995,8 +1012,8 @@ impl Follower<'_> {
             .ok_or(Left)?
         {
             Ok(_) => true,
-            // Rule 20: the goal alone, by its id. An answer that was lost
-            // ended it all the same.
+            // `daemon-link`, "Conflict reads one object": the goal alone, by
+            // its id. An answer that was lost ended it all the same.
             Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
                 match self
                     .fenced(self.client.get_json::<GoalDto>(&path))
@@ -1019,7 +1036,8 @@ impl Follower<'_> {
     }
 
     /// Do what is due for one source reference, decided from the store and
-    /// its cached worker task alone (rules 17 and 20).
+    /// its cached worker task alone (daemon-link, "Decision from the source
+    /// store").
     async fn act_on_reference(
         &self,
         reference: &SourceTaskReference,
@@ -1039,8 +1057,8 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Rule 20: the one task of an action that answered `409`, read by its
-    /// id.
+    /// `daemon-link`, "Conflict reads one object": the one task of an action
+    /// that answered `409`, read by its id.
     async fn read_one(&self, id: &str) -> Result<TaskDto, Unsent> {
         Ok(self
             .fenced(self.client.get_json(&format!("/v1/tasks/{id}")))

@@ -1,7 +1,7 @@
-//! The tabs of the console (008, rule 53): `main`, the session's own
-//! transcript, and one tab for each subagent of the session, in start order.
-//! The strip of links on the top row opens the tabs of the subagents that
-//! run now and of the newest turn.
+//! The tabs of the console (sessions-terminals-and-logs, "Subagent tab"):
+//! `main`, the session's own transcript, and one tab for each subagent of the
+//! session, in start order. The strip of links on the top row opens the tabs of
+//! the subagents that run now and of the newest turn.
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -123,7 +123,8 @@ impl App {
     }
 
     /// The id of the subagent of the tab on the screen, where it runs now
-    /// and permits cancel (008, rule 70). `None` in `main`.
+    /// and permits cancel (sessions-terminals-and-logs, "Subagent cancel by
+    /// Ctrl-X"). `None` in `main`.
     pub(super) fn cancellable_subagent(&self) -> Option<String> {
         self.shown_subagent()
             .filter(|subagent| subagent.can_cancel && runs(subagent))

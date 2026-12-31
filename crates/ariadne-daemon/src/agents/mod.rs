@@ -33,10 +33,10 @@ pub struct SpawnCtx {
     pub goal_id: Option<String>,
     pub task_id: Option<String>,
     /// The pull request a pull request session watches (becomes
-    /// ARIADNE_PULL_REQUEST_ID, 026).
+    /// ARIADNE_PULL_REQUEST_ID, pull-requests).
     pub pull_request_id: Option<String>,
     /// The explanation an explainer session writes (env
-    /// ARIADNE_EXPLANATION_ID, 044).
+    /// ARIADNE_EXPLANATION_ID, explanations).
     pub explanation_id: Option<String>,
     pub seat: Seat,
     /// Per-session directory for generated files (`~/.ariadne/run/<id>/`).
@@ -51,10 +51,12 @@ pub struct SpawnCtx {
     /// skills it loads.
     pub system_prompt: String,
     /// The index of the skills it loads, alone: the MCP server puts it in
-    /// its instructions after the seat text (006). Empty for no skill.
+    /// its instructions after the seat text
+    /// (prompts-and-simplified-technical-english). Empty for no skill.
     pub skill_index: String,
     /// The supplement of each skill it loads, for its seat: the MCP server
-    /// puts it between the seat text and the index (006). Empty for none.
+    /// puts it between the seat text and the index
+    /// (prompts-and-simplified-technical-english). Empty for none.
     pub skill_supplements: String,
     /// Where this agent's skill documents are, one `<name>/SKILL.md` under it.
     /// The launcher links it to the shared home copy ([`link_skills`]) before
@@ -79,7 +81,8 @@ pub struct SpawnCtx {
     /// travels in the launch file instead.
     pub extra_flags: Vec<String>,
     /// Whether this launch runs the agent in its `plan` mode: the
-    /// orchestrator of a goal in planning (021 rule 22).
+    /// orchestrator of a goal in planning (acp-runtime, "Launches with plan
+    /// mode").
     pub plan_mode: bool,
 }
 
@@ -260,9 +263,10 @@ pub async fn sync_skills(store: &Store, skills_dir: &Path, native_home: &Path) -
 ///
 /// A skill with no document, shipped or written, is never linked: a dropped
 /// built-in an old staffing still names keeps its shared folder for that
-/// task's run directory (017 rule 7), but a native tool scanning these
-/// directories would offer it as an empty skill. A link it already has is
-/// cleared as one for a name the store no longer has.
+/// task's run directory (skills-and-staffed-agents, "Dropped row that an open
+/// goal loads"), but a native tool scanning these directories would offer it as
+/// an empty skill. A link it already has is cleared as one for a name the store
+/// no longer has.
 ///
 /// Daemons that share `native_home` run this at once, so an entry can come or
 /// go between two calls here. A link that is gone already counts as removed,

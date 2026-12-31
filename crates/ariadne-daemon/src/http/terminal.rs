@@ -64,7 +64,7 @@ use crate::http::convert::session_dto_of;
 use crate::trajectory::step_id;
 
 /// The query pair the source of a far task adds where an agent opens the
-/// terminal (037): the call here carries no session header, and it must not
+/// terminal (hosts): the call here carries no session header, and it must not
 /// pass as the user's.
 pub(super) const FOR_AGENT: &str = "for_agent=true";
 

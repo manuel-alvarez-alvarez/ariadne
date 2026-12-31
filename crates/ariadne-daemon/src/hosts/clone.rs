@@ -1,6 +1,7 @@
 //! The clone of a repository from its Git remote onto a host: the clone that
-//! host setup runs over SSH (037 rule 63), and the clone a host runs for the
-//! sync of a repository it has no checkout of (037 rule 119).
+//! host setup runs over SSH (hosts, "Content of a setup clone"), and the clone
+//! a host runs for the sync of a repository it has no checkout of (hosts,
+//! "Content of a setup clone", "Clone of a missing repository").
 //!
 //! Both clone from the Git remote, so the checkout takes the remote's history
 //! and no local edit or untracked file. Both copy the `known_hosts` lines that

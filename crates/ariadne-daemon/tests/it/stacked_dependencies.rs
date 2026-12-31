@@ -1,8 +1,9 @@
-//! A task whose upstreams keep a request starts on their branches (001 rule
-//! 10): once every upstream has passed its review, before any of their
-//! requests merges. Its own request column waits until every upstream
-//! request merged, then takes the base branch in, so the request shows only
-//! the task's own change (026, 030).
+//! A task whose upstreams keep a request starts on their branches
+//! (goal-and-task-lifecycle, "Start on the upstream branches"): once every
+//! upstream has passed its review, before any of their requests merges. Its own
+//! request column waits until every upstream request merged, then takes the
+//! base branch in, so the request shows only the task's own change
+//! (pull-requests, workflows).
 
 use crate::common;
 

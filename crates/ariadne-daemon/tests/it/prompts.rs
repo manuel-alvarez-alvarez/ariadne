@@ -269,7 +269,8 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
     );
     // The stub keeps no MCP instructions anyone proved, so the first prompt
     // of a launch carries the seat text and the skill index ahead of the
-    // briefing (006); the briefing is what ends it.
+    // briefing (prompts-and-simplified-technical-english); the briefing is what
+    // ends it.
     let prompts = h.prompts_to(&session);
     let first = prompts.first().map(String::as_str).unwrap_or_default();
     assert!(
@@ -337,7 +338,8 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
 
 /// A review column's agent loads `code-review`, so its launch carries the
 /// supplement of that skill for the agent seat between the seat text and the
-/// skill index, and hands the same text to its MCP server (006 rule 21).
+/// skill index, and hands the same text to its MCP server
+/// (prompts-and-simplified-technical-english, "Supplements of the MCP server").
 #[tokio::test]
 async fn a_review_columns_agent_is_launched_with_the_code_review_supplement() {
     let h = harness().scheduler().await;
@@ -447,7 +449,8 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
 
 /// The orchestrator's own brief for a column's agent is the orchestrator's
 /// own planning, read the same as the user's: it reaches the agent in
-/// plain text, with no fence around it (006 rule 18).
+/// plain text, with no fence around it
+/// (prompts-and-simplified-technical-english, "Plain goal text").
 #[tokio::test]
 async fn an_agents_brief_reaches_it_in_plain_text() {
     let h = harness().scheduler().await;

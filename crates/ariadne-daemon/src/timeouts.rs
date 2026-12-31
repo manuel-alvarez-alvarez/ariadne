@@ -10,28 +10,30 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     /// How long a stopping daemon lets its open requests finish once its
-    /// listeners are closed and its event streams ended (016). A connection
-    /// still open then is left behind.
+    /// listeners are closed and its event streams ended
+    /// (install-service-and-release). A connection still open then is left
+    /// behind.
     pub shutdown_drain: Duration,
     /// Fallback interval for repositories without a working webhook.
     pub forge_poll: Duration,
-    /// How long one tunnel connection attempt may take (027).
+    /// How long one tunnel connection attempt may take (webhooks-and-tunnel).
     pub tunnel_connect: Duration,
     /// How long an up tunnel may hear nothing from the server, not even its
-    /// ping, before it counts as down (027). smee.io pings every 30 seconds.
+    /// ping, before it counts as down (webhooks-and-tunnel). smee.io pings
+    /// every 30 seconds.
     pub tunnel_idle: Duration,
     /// The first wait before the tunnel reconnects. Each failed attempt
     /// doubles it, up to 60 seconds.
     pub tunnel_retry: Duration,
     /// The first wait before an `ssh://` host's forward is started again
-    /// (037). Each exit doubles it, up to 60 seconds; a forward that came up
+    /// (hosts). Each exit doubles it, up to 60 seconds; a forward that came up
     /// resets it.
     pub ssh_retry: Duration,
     /// How long the call that asks an `ssh://` host without a `remote` for
-    /// its user's `$HOME` may take before its forward starts (037).
+    /// its user's `$HOME` may take before its forward starts (hosts).
     pub ssh_home: Duration,
     /// How long one probe of a forward's port may take: a request through
-    /// the forward to the far daemon (037).
+    /// the forward to the far daemon (hosts).
     pub ssh_probe: Duration,
     /// Bound each cleanup attempt for an SSH forward's process group.
     pub ssh_forward_end: Duration,
@@ -40,53 +42,55 @@ pub struct Timeouts {
     /// Bound each SSH setup command, including release verification.
     pub worker_setup_command: Duration,
     /// Bound the clone a host runs for the sync of a repository it has no
-    /// checkout of (037, rule 119). The sync waits this long and a minute
-    /// more for the answer.
+    /// checkout of (hosts, "Clone request"). The sync waits this long and a
+    /// minute more for the answer.
     pub repository_clone: Duration,
     /// How long the processes of a clone that ended, ran out or was cut off
-    /// may take to end once killed (037, rule 119).
+    /// may take to end once killed (hosts, "End of the clone group").
     pub repository_clone_end: Duration,
     /// Bound the Rust installation and the release build of a source build
-    /// on a worker (037, rule 46).
+    /// on a worker (hosts, "Bound of a source build").
     pub worker_source_build: Duration,
     /// Bound each download and install of Node.js or uv into the worker
-    /// user's home (037, rule 47).
+    /// user's home (hosts, "Bound of a runtime install").
     pub worker_runtime_install: Duration,
     /// The wait between two probes of a forward that has not answered yet
-    /// (037).
+    /// (hosts).
     pub ssh_probe_interval: Duration,
     /// The wait between two health checks of a `ready` host, and of a
-    /// `direct` host that is `down` (037).
+    /// `direct` host that is `down` (hosts).
     pub host_check: Duration,
     /// How long a `connecting` host may take to give its first good health
-    /// answer before it is `down` (037).
+    /// answer before it is `down` (hosts).
     pub host_connect: Duration,
     /// How long a `ready` host may give no good health answer, since its
-    /// last one, before it is `down` (037).
+    /// last one, before it is `down` (hosts).
     pub host_unanswered: Duration,
     /// How long a host metric at `hold` must stay below its hold level
-    /// before it leaves `hold` (037).
+    /// before it leaves `hold` (hosts).
     pub host_hold_settle: Duration,
     /// How long the daemon waits after it starts an agent for a task or a
-    /// request before it starts the next one (009, rule 53). A newer load
-    /// sample must be in too.
+    /// request before it starts the next one
+    /// (scheduler-attention-and-watchdogs, "Starts that are paced"). A newer
+    /// load sample must be in too.
     pub agent_start_settle: Duration,
-    /// The first wait before a failed push to a host is tried again (037).
+    /// The first wait before a failed push to a host is tried again (hosts).
     /// Each failure doubles it, up to 60 seconds; a push that succeeds
     /// resets it.
     pub host_sync_retry: Duration,
     /// The wait between two reads of the sync digest of a `ready` host
-    /// (041, rule 37).
+    /// (daemon-link, "Timed digest read").
     pub sync_digest_interval: Duration,
     /// The shortest wait between two fleet pushes to one host, and between
-    /// two reads of what the fleet state holds (041, rule 48).
+    /// two reads of what the fleet state holds (daemon-link, "One push for each
+    /// settle").
     pub fleet_settle: Duration,
     /// The wait before the goal's daemon opens a lost event stream of a
     /// `ready` host again, or sends again a far task that the host did not
-    /// answer (037).
+    /// answer (hosts).
     pub far_retry: Duration,
     /// How long one call of the goal's daemon to a host waits for the headers
-    /// of its answer, for far tasks (037).
+    /// of its answer, for far tasks (hosts).
     pub far_call: Duration,
     /// Check whether worker maintenance has drained its admitted tasks.
     pub worker_maintenance: Duration,
@@ -97,10 +101,11 @@ pub struct Timeouts {
     /// several times over.
     pub branch_debounce: Duration,
     /// How long one detail fetch of a pull request may take: its comments,
-    /// checks and base, read off the forge after a repository fetch (026).
+    /// checks and base, read off the forge after a repository fetch
+    /// (pull-requests).
     pub forge_details: Duration,
     /// How long the reads of a pull request reuse one fetch of its base
-    /// branch, a failed one too (026).
+    /// branch, a failed one too (pull-requests).
     pub base_fetch_reuse: Duration,
     /// How long a repository's poll worker pauses once a fetch answers that
     /// the forge's rate limit was hit, where the forge's own reset time
@@ -135,13 +140,13 @@ pub struct Timeouts {
     /// runs out, whichever comes first.
     pub turn_end_grace: Duration,
     /// How long a turn that ended waits for the agent to answer a message
-    /// sent into it (021, rule 28). An agent that never answers would
-    /// otherwise hold every later prompt.
+    /// sent into it (acp-runtime, "Steering request with no answer"). An agent
+    /// that never answers would otherwise hold every later prompt.
     pub steering_answer: Duration,
     /// How long the start of an explanation waits for its agent to take the
-    /// picked model and effort (044). The start of an agent that needs longer
-    /// is refused, so this leaves room for a slow first start. The source of a
-    /// far task waits this long and `far_call` more.
+    /// picked model and effort (explanations). The start of an agent that needs
+    /// longer is refused, so this leaves room for a slow first start. The
+    /// source of a far task waits this long and `far_call` more.
     pub explainer_setup: Duration,
     /// How long one discovery ACP exchange and its OpenCode delete may each
     /// take.
@@ -149,7 +154,7 @@ pub struct Timeouts {
     /// How long a registry download may take, including its response body.
     pub registry_download: Duration,
     /// How long after a fetch of the model prices the daemon fetches them
-    /// again (045).
+    /// again (model-prices).
     pub price_interval: Duration,
     /// How often the daemon reads the clock to see if a price fetch is due.
     /// A sleep of the machine does not count on the timer, so one long wait
@@ -157,33 +162,37 @@ pub struct Timeouts {
     pub price_check: Duration,
     /// How long a fetch of the model prices may take, including its body.
     pub price_download: Duration,
-    /// How long the download of an agent archive may get no byte (043, rule
-    /// 13). A dead connection must not hold the operation.
+    /// How long the download of an agent archive may get no byte
+    /// (agent-install, "Stalled download"). A dead connection must not hold the
+    /// operation.
     pub agent_download_stall: Duration,
-    /// How long npm or uv may take to install the package of an agent (043,
-    /// rule 22).
+    /// How long npm or uv may take to install the package of an agent
+    /// (agent-install, "Time limit of a runner").
     pub agent_package_install: Duration,
-    /// How long the probe that ends an install or an upgrade may take (043,
-    /// rule 31). The first start of a program can unpack files.
+    /// How long the probe that ends an install or an upgrade may take
+    /// (agent-install, "Probe at the end of an install"). The first start of a
+    /// program can unpack files.
     pub agent_install_probe: Duration,
     /// The shortest wait between two events for the bytes of one download
-    /// (043, rule 43).
+    /// (agent-install, "Rate of download progress events").
     pub agent_download_progress: Duration,
     /// How long after a source read the digest of this daemon or sent it a
-    /// set of agents the source still manages it (043, rule 60).
+    /// set of agents the source still manages it (agent-install, "Managed
+    /// host").
     pub agent_managed: Duration,
     /// How long one permission decision may take at the gateway model.
     pub ai_permissions_decision: Duration,
-    /// How long an AI gateway may take to list its models (042).
+    /// How long an AI gateway may take to list its models (ai-gateways).
     pub ai_gateway_models: Duration,
     /// How long the ranking after a refresh waits for the models of the ready
-    /// hosts (011).
+    /// hosts (models-effort-and-pins).
     pub model_ranking_hosts: Duration,
-    /// How long the default decision model may take to rank one model (011).
-    /// No request waits for it, so a slow local model gets the time it needs.
+    /// How long the default decision model may take to rank one model
+    /// (models-effort-and-pins). No request waits for it, so a slow local model
+    /// gets the time it needs.
     pub model_ranking_question: Duration,
     /// How long one advisory failure-diagnosis request may take at the
-    /// gateway model (024). The request is bounded by
+    /// gateway model (advisory-failure-diagnosis). The request is bounded by
     /// this alone: nothing an ACP driver or the scheduler waits for ever
     /// waits on it.
     pub failure_diagnosis_decision: Duration,
@@ -191,10 +200,10 @@ pub struct Timeouts {
     /// launch has spent, so a long turn's figure moves before it ends.
     pub transcript_poll: Duration,
     /// The shortest gap between two stored events of one running tool call
-    /// (021, rule 7): its opening `pre_tool_use` or a stored
-    /// `tool_call_update`. Every update still goes live to the console; this
-    /// only keeps a call that reports many times a second from waking the
-    /// scheduler and the activity feed for each report.
+    /// (acp-runtime, "One stored update for each interval"): its opening
+    /// `pre_tool_use` or a stored `tool_call_update`. Every update still goes
+    /// live to the console; this only keeps a call that reports many times a
+    /// second from waking the scheduler and the activity feed for each report.
     pub tool_progress: Duration,
     /// How long one session's wakes are folded together before the scheduler
     /// reconciles the task behind them again (`crate::scheduler::coalesce`).
@@ -222,8 +231,9 @@ pub struct Timeouts {
     pub full_reconcile: Duration,
     /// How long the daemon waits before it sends "Every task is done" to an
     /// idle orchestrator again, at most three times, while the goal stays
-    /// active (009, rule 30). One more interval after the third repeat, the
-    /// goal gets a needs-attention item (031).
+    /// active (scheduler-attention-and-watchdogs, "Repeat of the done
+    /// message"). One more interval after the third repeat, the goal gets a
+    /// needs-attention item (needs-attention).
     pub goal_done_repeat: Duration,
     /// How often the write-ahead log is folded back into the database
     /// (`crate::checkpoint`). Nothing waits on it: it is the period of a
@@ -247,7 +257,8 @@ pub struct Timeouts {
     /// stays in one place.
     pub dead_launch_patience: Duration,
     /// The wait before each of the three automatic retries of a task that
-    /// failed for a rate limit or a quiet agent (009 rule 50).
+    /// failed for a rate limit or a quiet agent
+    /// (scheduler-attention-and-watchdogs, "Times of the automatic retries").
     pub auto_retry_delays: [Duration; 3],
     /// How long a test may wait for one round trip through the telemetry
     /// pipeline: a captured log line reaching the store, or a log stream's

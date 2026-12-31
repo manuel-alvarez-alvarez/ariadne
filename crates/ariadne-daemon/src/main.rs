@@ -125,7 +125,7 @@ async fn main() -> Result<()> {
     let config = Config::load(args.home)?;
     // Before either database is opened: a daemon that already serves this
     // home keeps running on them, so this one must not migrate them under
-    // it (016).
+    // it (install-service-and-release).
     refuse_a_running_daemon(&config.socket_path).await?;
 
     // Opened, and its OpenTelemetry pipeline built, before the subscriber:
@@ -181,7 +181,8 @@ async fn main() -> Result<()> {
         &path,
     )
     .with_events(events.clone());
-    // Fed from the first event on, so a link stream resumes across them (041).
+    // Fed from the first event on, so a link stream resumes across them
+    // (daemon-link).
     let link = ariadne_daemon::link::Ring::start(store.clone(), &events);
 
     let prices = ariadne_daemon::prices::Prices::load(&store, agent_registry.clone()).await;
@@ -241,13 +242,15 @@ async fn main() -> Result<()> {
         warn!(error = %e, "cannot follow the branches of the tasks already in flight");
     }
     // A remote that changed while no daemon ran is read once, off the request
-    // path: a forge CLI asked about an unknown host may take its time (025).
+    // path: a forge CLI asked about an unknown host may take its time
+    // (forge-integration).
     tokio::spawn({
         let (store, config) = (store.clone(), config.clone());
         async move { ariadne_daemon::forge::detect_all(&store, &config).await }
     });
     // An earlier daemon kept the processed relay output of ended sessions
-    // (008). Deleted once, off the start: a large backlog takes a while.
+    // (sessions-terminals-and-logs). Deleted once, off the start: a large
+    // backlog takes a while.
     tokio::spawn({
         let store = store.clone();
         async move {
@@ -257,7 +260,8 @@ async fn main() -> Result<()> {
         }
     });
 
-    // A test that starts a daemon turns it off (045, rule 15).
+    // A test that starts a daemon turns it off (model-prices, "Price fetch off
+    // in tests").
     if std::env::var_os("ARIADNE_PRICE_FETCH").is_none_or(|value| value != "off") {
         ariadne_daemon::prices::start(
             prices.clone(),
@@ -346,11 +350,12 @@ async fn main() -> Result<()> {
         model_ranking: Default::default(),
     };
     // A task move that the last stop ended never finishes: its mark goes,
-    // and the draft it sent is cancelled (037).
+    // and the draft it sent is cancelled (hosts).
     state.store.end_unfinished_moves().await?;
-    // What an explanation cut before the last stop, and no longer reads (044).
+    // What an explanation cut before the last stop, and no longer reads
+    // (explanations).
     state.launcher.remove_stale_explanation_cuts().await?;
-    // Far tasks follow the hosts' status from the event bus (037).
+    // Far tasks follow the hosts' status from the event bus (hosts).
     let far = ariadne_daemon::far::start(&state, ariadne_daemon::timeouts::Timeouts::default());
     let placer = http::placer::start(&state);
     let acp_shutdown = state.launcher.acp.clone();
@@ -399,7 +404,7 @@ async fn main() -> Result<()> {
         .ok();
     telemetry_store.close().await;
     // Only while they are still this daemon's: one started after these
-    // listeners closed owns the paths now (016).
+    // listeners closed owns the paths now (install-service-and-release).
     if socket_file.is_some() && file_identity(&config.socket_path) == socket_file {
         let _ = std::fs::remove_file(&config.socket_path);
     }

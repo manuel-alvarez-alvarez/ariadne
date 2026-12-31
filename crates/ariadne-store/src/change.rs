@@ -21,7 +21,7 @@ pub enum Change {
     GoalCreated(Goal),
     GoalUpdated(Goal),
     GoalDeleted(String),
-    /// A new revision of a goal's plan document (046).
+    /// A new revision of a goal's plan document (plan-documents).
     PlanDocumentUpdated(PlanDocument),
     TaskCreated(Task),
     /// Any task write; `transition` is set when it was a status change.
@@ -32,7 +32,7 @@ pub enum Change {
     SessionCreated(AgentSession),
     SessionUpdated(AgentSession),
     AgentEventCreated(AgentEvent),
-    /// An explanation started or ended (044).
+    /// An explanation started or ended (explanations).
     ExplanationUpdated(Explanation),
     SkillCreated(Skill),
     SkillUpdated(Skill),

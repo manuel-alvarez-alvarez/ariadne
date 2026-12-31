@@ -336,18 +336,17 @@ fn required_action_for(reason: &str) -> String {
 /// Every task the daemon will never retry on its own, and whose
 /// orchestrator has already had its say: `failed` is terminal — nothing in
 /// the scheduler starts a failed task's agent again — but the orchestrator
-/// is told of the failure (009 rule 4) and may retry it itself
-/// (`http::tasks::retry`), which moves the task off `failed` entirely and
-/// so off this list, before a human ever needs to. While the orchestrator
-/// might still be answering that telling — mid-turn, or not yet idle since
-/// the failure — the task is left out, the same "automatic recovery still
-/// trying" rule every other cause here follows
+/// is told of the failure (scheduler-attention-and-watchdogs, "Orchestrator of
+/// decisions") and may retry it itself (`http::tasks::retry`), which moves the
+/// task off `failed` entirely and so off this list, before a human ever needs
+/// to. While the orchestrator might still be answering that telling — mid-turn,
+/// or not yet idle since the failure — the task is left out, the same
+/// "automatic recovery still trying" rule every other cause here follows
 /// (`orchestrator_has_answered_for`). One failed on the daemon's own
-/// descriptor-limit words groups with every other one on it: one machine,
-/// one shortage. Every other one is its own `unknown` item, naming that
-/// task alone, rather than guessed into a group with no reliable evidence
-/// it shares a cause with another (009, "unknown causes remain
-/// separate").
+/// descriptor-limit words groups with every other one on it: one machine, one
+/// shortage. Every other one is its own `unknown` item, naming that task alone,
+/// rather than guessed into a group with no reliable evidence it shares a cause
+/// with another (needs-attention, "Unknown items stay apart").
 async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let tasks = store
         .list_tasks(TaskFilter {
@@ -359,7 +358,9 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut descriptor_affected = Vec::new();
     let mut unknown = Vec::new();
     for task in tasks {
-        // A retry is scheduled: the daemon is still trying (009 rule 50).
+        // A retry is scheduled: the daemon is still trying
+        // (scheduler-attention-and-watchdogs, "Silence during a scheduled
+        // retry").
         if store.auto_retry_due_at(&task.id).await?.is_some() {
             continue;
         }

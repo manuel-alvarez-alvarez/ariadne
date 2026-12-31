@@ -447,7 +447,9 @@ fn recorder(seen: &Arc<Mutex<Vec<String>>>) -> Router {
     })
 }
 
-/// Each command takes the hosts its declared kind allows (spec 014, rules 44 to 48).
+/// Each command takes the hosts its declared kind allows
+/// (command-line-interface, "Endpoint of local" to "Synced flags on a named
+/// host").
 #[tokio::test]
 async fn each_command_takes_the_hosts_of_its_kind() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -881,7 +883,7 @@ async fn daemon_status_and_logs_on_a_named_host_show_only_that_host() {
 
 /// The pid is the answering daemon's own, not the pidfile's: the pidfile
 /// names the last daemon that started, which a worker update must tell
-/// from the one that holds the socket (037, rule 49).
+/// from the one that holds the socket (hosts, "Pid of the health answer").
 #[tokio::test]
 async fn daemon_status_gives_the_pid_of_the_daemon_that_answered() {
     let home = tempfile::tempdir().unwrap();
@@ -1065,7 +1067,8 @@ async fn reconnect_all_with_only_local_says_no_named_host_is_configured() {
     assert!(posts.lock().unwrap().is_empty());
 }
 
-/// A stream on `--host all` reaches stdout while the stream is still open (spec 014, rule 46).
+/// A stream on `--host all` reaches stdout while the stream is still open
+/// (command-line-interface, "Followers on all hosts").
 #[tokio::test]
 async fn all_forwards_a_stream_before_it_ends() {
     use tokio::io::AsyncBufReadExt;
@@ -1175,7 +1178,8 @@ async fn run_all(endpoint: &str, args: &[&str]) -> (i32, String, String) {
     )
 }
 
-/// `--host all` draws one list of every ready host (spec 014, rules 46 and 46a).
+/// `--host all` draws one list of every ready host (command-line-interface,
+/// "List on all hosts", "Form of a list on all hosts").
 #[tokio::test]
 async fn all_draws_one_list_of_every_ready_host() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1683,7 +1687,7 @@ fn named_dashboards(dashboards: Vec<serde_json::Value>) -> Router {
 
 /// A read of one ID with `--host all` names the one host that has it, says
 /// the true error of each host that fails, and refuses an ID on two hosts
-/// (spec 014, rule 46b).
+/// (command-line-interface, "Read of one ID on all hosts").
 #[tokio::test]
 async fn all_reads_one_id_on_the_host_that_has_it() {
     let registry = Arc::new(Mutex::new(json!([])));
@@ -1796,8 +1800,9 @@ fn answering_daemon(name: &'static str) -> Router {
 }
 
 /// A read that every host answers prints one block for each ready host,
-/// headed by its name, or a JSON array with a `host` on each item (spec 014,
-/// rule 46b). `daemon logs` leads each line with its host.
+/// headed by its name, or a JSON array with a `host` on each item
+/// (command-line-interface, "Blocks of a read that every host answers").
+/// `daemon logs` leads each line with its host.
 #[tokio::test]
 async fn all_reads_each_host_in_one_block_per_host() {
     let registry = Arc::new(Mutex::new(json!([])));
@@ -1864,7 +1869,8 @@ async fn all_reads_each_host_in_one_block_per_host() {
 }
 
 /// A document piped to `workflow check --host all` reaches every ready host,
-/// not only the first one (spec 014, rule 46b).
+/// not only the first one (command-line-interface, "Single reads on all
+/// hosts").
 #[tokio::test]
 async fn all_reads_each_host_gives_a_piped_document_to_each_host() {
     fn parser() -> Router {
@@ -2075,7 +2081,8 @@ fn task_daemon(id: &'static str) -> Router {
 }
 
 /// `attach --host all` warns for each host that is not ready, and refuses a
-/// prefix that matches on two hosts (spec 014, rule 46b).
+/// prefix that matches on two hosts (command-line-interface, "Attach on all
+/// hosts").
 #[tokio::test]
 async fn all_attach_refuses_a_prefix_on_two_hosts() {
     let registry = Arc::new(Mutex::new(json!([])));
@@ -2102,8 +2109,8 @@ async fn all_attach_refuses_a_prefix_on_two_hosts() {
 }
 
 /// With only `local` in the registry, the reads of every host keep their
-/// form: the `host:` line, the heading and the `host` field (spec 014, rule
-/// 46b).
+/// form: the `host:` line, the heading and the `host` field
+/// (command-line-interface, "Single reads with local alone").
 #[tokio::test]
 async fn all_reads_with_local_alone_keep_the_host() {
     let registry = Arc::new(Mutex::new(json!([])));
@@ -2370,7 +2377,7 @@ async fn writes_registry() -> (String, Seen) {
     (endpoint, seen)
 }
 
-/// Spec 014, rule 52.
+/// `command-line-interface`, "Host add".
 #[tokio::test]
 async fn host_add_posts_the_host_and_prints_its_row() {
     let (endpoint, seen) = writes_registry().await;
@@ -2400,7 +2407,7 @@ async fn host_add_posts_the_host_and_prints_its_row() {
     assert_eq!(seen[0].2["icon"], "cloud");
 }
 
-/// Spec 014, rule 53.
+/// `command-line-interface`, "Host edit".
 #[tokio::test]
 async fn host_edit_patches_only_the_given_fields_and_null_clears() {
     let (endpoint, seen) = writes_registry().await;
@@ -2438,7 +2445,7 @@ async fn host_edit_patches_only_the_given_fields_and_null_clears() {
     );
 }
 
-/// Spec 014, rule 53.
+/// `command-line-interface`, "Host edit".
 #[tokio::test]
 async fn host_edit_with_no_flag_is_refused_before_any_request() {
     let (endpoint, seen) = writes_registry().await;
@@ -2448,7 +2455,7 @@ async fn host_edit_with_no_flag_is_refused_before_any_request() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
-/// Spec 014, rule 54.
+/// `command-line-interface`, "Colors of a host".
 #[tokio::test]
 async fn host_flags_refuse_a_colour_outside_the_eight_and_a_clashing_pair() {
     let (endpoint, seen) = writes_registry().await;
@@ -2477,7 +2484,7 @@ async fn host_flags_refuse_a_colour_outside_the_eight_and_a_clashing_pair() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
-/// Spec 014, rule 55.
+/// `command-line-interface`, "Host removal".
 #[tokio::test]
 async fn host_rm_deletes_the_host_and_prints_its_name() {
     let (endpoint, seen) = writes_registry().await;
@@ -2491,7 +2498,7 @@ async fn host_rm_deletes_the_host_and_prints_its_name() {
     );
 }
 
-/// Spec 014, rule 56.
+/// `command-line-interface`, "Daemon errors of host commands".
 #[tokio::test]
 async fn host_writes_print_the_daemon_error_and_json_prints_the_dto() {
     let (endpoint, _) = writes_registry().await;
@@ -2543,7 +2550,8 @@ async fn host_writes_print_the_daemon_error_and_json_prints_the_dto() {
     assert_eq!(host.color, Some(ariadne_api::hosts::HostColor::Teal));
 }
 
-/// Spec 014, rule 57: `--host` does not move a registry write off `local`.
+/// `command-line-interface`, "Daemon of host writes": `--host` does not move a
+/// registry write off `local`.
 #[tokio::test]
 async fn host_writes_refuse_host_all_and_run_on_local_for_host_local() {
     let (endpoint, seen) = writes_registry().await;

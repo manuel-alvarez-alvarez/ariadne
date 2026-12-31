@@ -1,5 +1,5 @@
 //! Which host can take a task that names none, and which one is the best
-//! (037). [`super::placer`] chooses it when the task can start.
+//! (hosts). [`super::placer`] chooses it when the task can start.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

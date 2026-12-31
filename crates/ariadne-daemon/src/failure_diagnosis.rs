@@ -1,13 +1,14 @@
-//! An optional, local, advisory diagnosis of a failed ACP session (024).
+//! An optional, local, advisory diagnosis of a failed ACP session
+//! (advisory-failure-diagnosis).
 //!
 //! `acp.rs` already decides whether a failure is exhausted, from the
 //! protocol's own fields and the configured text patterns
 //! (`acp.rs::exhausted_reason`) — that decision, and the switch it may
 //! start, is never touched here. What this adds is a second, finer opinion,
-//! read from the gateway model of the `ai` permission mode (022) once the
-//! session's error is already recorded and published, run as its own
-//! bounded task so that nothing waiting on the ACP driver or the scheduler
-//! ever waits on it.
+//! read from the gateway model of the `ai` permission mode
+//! (the-ai-permission-mode) once the session's error is already recorded and
+//! published, run as its own bounded task so that nothing waiting on the ACP
+//! driver or the scheduler ever waits on it.
 //!
 //! It never asks whether the model is there, and never queues more than
 //! the one request already in flight: a diagnosis that cannot run now — the
@@ -69,7 +70,7 @@ pub struct FailureDiagnosis {
 }
 
 struct Inner {
-    /// Read live: a pushed portable configuration moves it (037).
+    /// Read live: a pushed portable configuration moves it (hosts).
     config: Arc<crate::config::Config>,
     ai_permissions: AiPermissions,
     store: Store,
@@ -184,9 +185,9 @@ impl FailureDiagnosis {
             }
         });
         // A permission decision that needs the same model aborts this
-        // handle before it asks the model itself (024); registered right
-        // after the spawn, so there is no window in which this request
-        // cannot be preempted.
+        // handle before it asks the model itself (advisory-failure-diagnosis);
+        // registered right after the spawn, so there is no window in which this
+        // request cannot be preempted.
         self.inner
             .ai_permissions
             .register_diagnosis_request(handle.abort_handle());

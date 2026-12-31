@@ -1,4 +1,4 @@
-//! A question the agent asked with its own tool (021), as the form that
+//! A question the agent asked with its own tool (acp-runtime), as the form that
 //! answers it: one field at a time, inside its transcript message.
 //!
 //! Its fields are read off the question the host lists ([`crate::fields`]),
@@ -131,8 +131,9 @@ pub(super) fn choice_count(field: &FormField) -> usize {
 /// labelled `question`, or, in a form of several questions, with the title,
 /// the position and the answer marks of the question being answered. Under
 /// it are the text of that question where it differs from the message, its
-/// choices and the own-answer entry: the transcript shows the agent's message (008, rule 41).
-/// Each line comes with the index of the choice it draws, which a click on it picks.
+/// choices and the own-answer entry: the transcript shows the agent's message
+/// (sessions-terminals-and-logs, "Form picker of the live question"). Each line
+/// comes with the index of the choice it draws, which a click on it picks.
 fn draw(
     memo: &Memo,
     message: &str,
@@ -303,7 +304,8 @@ fn choice_lines(
     let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
         // The tag follows the last row of the label where it fits, as in
-        // the transcript (008, rule 41), else it takes a row of its own.
+        // the transcript (sessions-terminals-and-logs, "Place of the
+        // recommended tag"), else it takes a row of its own.
         const TAG: &str = "recommended";
         match lines.last_mut() {
             Some(last) if last.width() + 1 + TAG.len() <= width => {

@@ -1,4 +1,4 @@
-//! The link stream and the dispatch of spec 041, part A: the goal's daemon
+//! The link stream and the dispatch of `daemon-link`, part A: the goal's daemon
 //! follows each host on one filtered stream that resumes from a cursor, and
 //! sends a host only the requests that are due.
 //!
@@ -136,7 +136,7 @@ fn seq(position: &str) -> u64 {
 }
 
 /// The far daemon as its own `local` host, with `error` as a mark: an event
-/// that every link stream carries (rule 3).
+/// that every link stream carries (daemon-link, "Frames of a link stream").
 async fn far_itself(p: &Pair, mark: &str) -> HostDto {
     let hosts: Vec<HostDto> = p.far.get("/v1/hosts").await;
     let mut local = hosts.into_iter().find(|h| h.name == "local").unwrap();
@@ -239,9 +239,9 @@ async fn until_status(p: &Pair, id: &str, status: TaskStatus) {
 }
 
 /// Every request of the far task worker that the far daemon got since
-/// `from`, by kind. The settings sync of 037 (`other`), its digest reads, the health checks
-/// and the fleet pusher of part C, which reads the protocol before each
-/// push, run on their own, and are left out.
+/// `from`, by kind. The settings sync of `hosts` (`other`), its digest reads,
+/// the health checks and the fleet pusher of part C, which reads the protocol
+/// before each push, run on their own, and are left out.
 fn requests_since(p: &Pair, from: usize) -> Vec<&'static str> {
     p.front.seen.lock().unwrap()[from..]
         .iter()

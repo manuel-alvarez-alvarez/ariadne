@@ -349,7 +349,7 @@ const RESUME: &str = "Not a new request: continue \"task\" at Develop. Check if 
 // -- the timeline -----------------------------------------------------------
 
 /// Planning turns never receive automatic nudges or stalled flags.
-/// The separate planning producer can request console input (031).
+/// The separate planning producer can request console input (needs-attention).
 #[tokio::test]
 async fn an_idle_planning_orchestrator_is_never_nudged_or_flagged_stalled() {
     let h = harness().await;
@@ -576,8 +576,8 @@ async fn an_agent_in_the_middle_of_a_turn_is_not_nudged() {
     );
 }
 
-/// An agent waiting on its own question (021) waits on a person: however
-/// long it is silent, no watchdog nudges it, flags it or relaunches it.
+/// An agent waiting on its own question (acp-runtime) waits on a person:
+/// however long it is silent, no watchdog nudges it, flags it or relaunches it.
 #[tokio::test]
 async fn an_agent_waiting_on_its_question_is_left_alone() {
     let w = World::active().await;
@@ -720,7 +720,7 @@ async fn a_vanished_agent_with_work_still_active_is_flagged_disconnected() {
     // launch, because an agent that had been working and lost its process is
     // what this is about: one that came up and was never heard from at all is
     // a death on arrival, which the goal reads as a launch of its own that
-    // failed (rule 27).
+    // failed (scheduler-attention-and-watchdogs, "Death on arrival").
     let session = h.orchestrator_session(&goal).await;
     h.launched_ago(&session, 60).await;
     h.store.touch_session(&session.id).await.unwrap();
@@ -2208,7 +2208,8 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
     assert_eq!(w.launcher.acp.reconnect_relays().await.unwrap(), 1);
     // The driver takes a pin switch only once the replayed setup is
     // through. The agent refuses this one, so it starts no turn: a switch
-    // that lands sends an idle orchestrator its resume (021, rule 4).
+    // that lands sends an idle orchestrator its resume (acp-runtime, "Resume
+    // after a same-agent switch").
     let refused = w
         .error(
             common::post_json(
@@ -2687,7 +2688,8 @@ async fn a_retried_task_gets_its_relaunches_back() {
     w.wedge_until_failed(&sched, &session).await;
     // The agent had spoken after its last launch, as a live one answers its
     // nudges, so the retry resumes this row rather than spawning afresh
-    // (009 rule 23): the row whose relaunches were spent.
+    // (scheduler-attention-and-watchdogs, "Resume of a column agent"): the row
+    // whose relaunches were spent.
     w.backdate(&["last_activity_at"], &session, RELAUNCH_SECS)
         .await;
 
@@ -2886,11 +2888,11 @@ async fn a_wedged_agent_flagged_for_the_user_keeps_the_flag_and_is_relaunched() 
 /// A task with a request open raises no attention, and a resumed author
 /// carries none either, while nothing reported the request ready.
 ///
-/// The `pr` column's agent keeps the request until a human merges it (030):
-/// the open request alone is no stretch where the user is owed anything. A
-/// task on that column whose agent went away is read as a disconnect the way
-/// any other is, and the resume that answers it puts the agent back on the
-/// task with nothing carried forward.
+/// The `pr` column's agent keeps the request until a human merges it
+/// (workflows): the open request alone is no stretch where the user is owed
+/// anything. A task on that column whose agent went away is read as a
+/// disconnect the way any other is, and the resume that answers it puts the
+/// agent back on the task with nothing carried forward.
 #[tokio::test]
 async fn an_open_pull_request_raises_no_attention() {
     let w = World::on_pull_requests().await;
@@ -2976,10 +2978,10 @@ async fn on_the_pr_column_with_a_kept_request(w: &World) -> (AgentSession, Strin
 }
 
 /// A `pr` agent whose open request last read ready to merge raises no
-/// `waiting_user` of its own when its agent comes back (031): the bare
-/// `ready` flag says nothing of a current approval, an open comment, a
-/// failing check or an unconfirmed mergeability, and no attention item
-/// says that a request is ready (031 rule 15).
+/// `waiting_user` of its own when its agent comes back (needs-attention): the
+/// bare `ready` flag says nothing of a current approval, an open comment, a
+/// failing check or an unconfirmed mergeability, and no attention item says
+/// that a request is ready (needs-attention, "Request that is ready to merge").
 #[tokio::test]
 async fn a_pr_agent_whose_open_request_reads_ready_raises_no_waiting_user_on_its_restart() {
     let w = World::on_pull_requests().await;
@@ -2996,8 +2998,9 @@ async fn a_pr_agent_whose_open_request_reads_ready_raises_no_waiting_user_on_its
     assert_eq!(w.attention(&session).await, None);
 }
 
-/// An idle `pr` agent whose request is open waits on the forge (030 rule 10,
-/// 009 rule 41): however long it sits idle it is never nudged and never
+/// An idle `pr` agent whose request is open waits on the forge (workflows,
+/// "Quiet wait on the forge", scheduler-attention-and-watchdogs, "Idle agent of
+/// an open request"): however long it sits idle it is never nudged and never
 /// relaunched.
 #[tokio::test]
 async fn an_idle_pr_agent_keeping_its_open_request_is_never_nudged() {
@@ -3551,7 +3554,8 @@ async fn a_window_still_ends_under_a_stream_of_wakes_that_never_pauses() {
 
 /// A pull request that asks for my review and was asked for one directly on
 /// its own row, and a review session on it with the stub agent running, as
-/// the launcher leaves one (029). `number` tells two of them apart.
+/// the launcher leaves one (reviewing-a-request). `number` tells two of them
+/// apart.
 async fn pull_request_session(h: &Harness, number: i64) -> AgentSession {
     let repo = match h.store.list_repositories().await.unwrap().pop() {
         Some(repo) => repo,
@@ -3836,8 +3840,8 @@ async fn a_silent_reviewer_keeps_its_give_up_attention_across_later_passes() {
 
 /// A head branch git itself refuses as a ref name (a space, here) starts
 /// no reviewer session and no worktree: the refusal is recorded on the
-/// row the same way an exhausted spawn-retry budget already is (026 rule
-/// 26).
+/// row the same way an exhausted spawn-retry budget already is (pull-requests,
+/// "Record of a refused branch").
 #[tokio::test]
 async fn a_reviewer_session_refuses_to_start_on_a_head_branch_git_refuses_as_a_ref() {
     let h = harness().await;
@@ -3915,8 +3919,9 @@ async fn a_reviewer_session_refuses_to_start_on_a_head_branch_git_refuses_as_a_r
     );
 }
 
-/// The same refusal holds for a keeper session asked for by hand (032).
-/// Its own recovery mark records the failure without affecting a reviewer.
+/// The same refusal holds for a keeper session asked for by hand
+/// (babysitting-a-request-by-hand). Its own recovery mark records the failure
+/// without affecting a reviewer.
 #[tokio::test]
 async fn a_keeper_session_refuses_to_start_on_a_head_branch_git_refuses_as_a_ref() {
     let h = harness().await;
@@ -4289,9 +4294,9 @@ async fn a_keeper_recovery_keeps_a_reviewers_give_up_mark() {
 ///
 /// The periodic reconcile is pushed out of the way: without the guard, one
 /// failed relaunch merely spends a turn of the ordinary spawn-retry budget
-/// (026), and enough periodic passes eventually reach the same give-up
-/// this test looks for regardless, hiding the very bypass it proves. One
-/// explicit pass is every chance the scheduler gets here, so the give-up
+/// (pull-requests), and enough periodic passes eventually reach the same
+/// give-up this test looks for regardless, hiding the very bypass it proves.
+/// One explicit pass is every chance the scheduler gets here, so the give-up
 /// this test waits for can only be the guard's own, on sight.
 #[tokio::test]
 async fn a_reviewer_session_refuses_to_restart_on_a_head_branch_that_turned_invalid() {
@@ -4412,10 +4417,10 @@ async fn a_reviewer_session_refuses_to_restart_on_a_head_branch_that_turned_inva
 }
 
 /// An idle pull request session is waiting on the forge, as an idle
-/// planning orchestrator waits on the user (009 rule 41): however long it
-/// sits idle it is never nudged, never flagged and never relaunched. A
-/// second one stuck mid-turn just as long is relaunched, which is also what
-/// says the pass over the first ran.
+/// planning orchestrator waits on the user (scheduler-attention-and-watchdogs,
+/// "Idle agent of an open request"): however long it sits idle it is never
+/// nudged, never flagged and never relaunched. A second one stuck mid-turn just
+/// as long is relaunched, which is also what says the pass over the first ran.
 #[tokio::test]
 async fn an_idle_pull_request_session_is_waiting_on_the_forge_and_a_wedged_one_is_relaunched() {
     let h = harness().await;
@@ -4566,14 +4571,13 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
     // An ordinary prompt, queued only now and carrying no delivery of its
     // own, so nothing before it can be mistaken for it. The driver answers
     // every prompt on one session in the order it was queued behind
-    // (021), so a wrongly queued duplicate of the attention prompt — which
-    // would have been queued by the flush above, ahead of this one — has
-    // already reached the stub and run its own turn to completion by the
-    // moment this marker does. Settling for that reason rather than for
-    // the session going idle: idle is also true in the narrow gap between
-    // the first turn's own stop and a duplicate's start, which this marker
-    // cannot be confused for, since nothing queues it until after this
-    // point.
+    // (acp-runtime), so a wrongly queued duplicate of the attention prompt —
+    // which would have been queued by the flush above, ahead of this one — has
+    // already reached the stub and run its own turn to completion by the moment
+    // this marker does. Settling for that reason rather than for the session
+    // going idle: idle is also true in the narrow gap between the first turn's
+    // own stop and a duplicate's start, which this marker cannot be confused
+    // for, since nothing queues it until after this point.
     const SETTLE_MARKER: &str = "the-pass-raced-the-confirmation-marker";
     w.launcher
         .acp

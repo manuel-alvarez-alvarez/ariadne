@@ -291,7 +291,8 @@ impl Client {
 }
 
 /// A message typed behind a running turn is the daemon's once the console
-/// sends it: closing the socket loses nothing (021 rule 30).
+/// sends it: closing the socket loses nothing (acp-runtime, "Queued messages
+/// held by the daemon").
 #[tokio::test]
 async fn a_queued_message_outlives_its_terminal_and_shows_on_the_next() {
     let dir = tempfile::tempdir().unwrap();
@@ -1089,7 +1090,8 @@ async fn the_terminal_endpoint_and_its_messages_are_in_the_openapi_document() {
 }
 
 /// Ctrl-x in a subagent tab of the terminal console cancels that subagent
-/// with its own session id, and the session stays alive (008, rule 70).
+/// with its own session id, and the session stays alive
+/// (sessions-terminals-and-logs, "Subagent cancel by Ctrl-X").
 #[tokio::test]
 async fn ctrl_x_in_a_subagent_tab_cancels_that_subagent_over_the_terminal() {
     let mut scripted = script();
@@ -1181,7 +1183,8 @@ async fn the_terminal_logs_the_agent_in_with_the_picked_method() {
 }
 
 /// An agent that opens the terminal of its own session cannot change its mode
-/// with the keys of the picker: only the user may (021, rule 27).
+/// with the keys of the picker: only the user may (acp-runtime, "Only the user
+/// changes a setting").
 #[tokio::test]
 async fn an_agent_cannot_choose_a_mode_through_the_terminal() {
     let agent_dir = tempfile::tempdir().unwrap();

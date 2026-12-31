@@ -1,8 +1,9 @@
-//! A selection of the transcript (008, rule 68): a left drag selects its
-//! text, drawn reversed, and the release puts the text on the clipboard
-//! through the host. A drag at the top or the bottom edge scrolls the
-//! transcript. A row that a wrap split joins the row above it in the copy,
-//! and the copy holds the text alone, with no trailing space.
+//! A selection of the transcript (sessions-terminals-and-logs, "Drag
+//! selection"): a left drag selects its text, drawn reversed, and the release
+//! puts the text on the clipboard through the host. A drag at the top or the
+//! bottom edge scrolls the transcript. A row that a wrap split joins the row
+//! above it in the copy, and the copy holds the text alone, with no trailing
+//! space.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

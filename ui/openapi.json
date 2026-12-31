@@ -92,7 +92,7 @@
           "acp-agents"
         ],
         "summary": "Download the index, and probe every installed and configured agent\nagain. It installs nothing: an agent with a newer version in the index\ngets an `upgrade_version`.",
-        "description": "With a default decision model, `local` then starts to give each\nunranked model of its own and of its ready hosts a rank (011). The\nanswer does not wait for it: `GET /v1/models/ranking` and the event\n`model_ranking_updated` say how far it is.",
+        "description": "With a default decision model, `local` then starts to give each\nunranked model of its own and of its ready hosts a rank\n(models-effort-and-pins). The answer does not wait for it:\n`GET /v1/models/ranking` and the event `model_ranking_updated` say how\nfar it is.",
         "operationId": "refresh",
         "responses": {
           "200": {
@@ -296,7 +296,7 @@
           "agents"
         ],
         "summary": "Replace a registry agent's flags.",
-        "description": "The agent may be one only a `ready` host's `GET /v1/acp-agents`\nlists: the flags are stored here and pushed to the hosts (037).\n\nThe list is replaced whole, and an empty one is a legitimate answer.\nRestoring the defaults is this same call with the `default_flags` the\nGET hands out — nothing else to learn, and nothing that can drift from\nthem.",
+        "description": "The agent may be one only a `ready` host's `GET /v1/acp-agents`\nlists: the flags are stored here and pushed to the hosts (hosts).\n\nThe list is replaced whole, and an empty one is a legitimate answer.\nRestoring the defaults is this same call with the `default_flags` the\nGET hands out — nothing else to learn, and nothing that can drift from\nthem.",
         "operationId": "update",
         "parameters": [
           {
@@ -1118,7 +1118,7 @@
           "events"
         ],
         "summary": "Subscribe to the live domain-event stream.",
-        "description": "Every state change in the daemon — from HTTP calls, from the scheduler and\nfrom agent activity alike — is published here. Each message carries a fresh\nULID `id`, the event kind as its `event` name, and the full updated DTO as\n`data`, so clients patch their state without refetching.\n\nNot every event is a database write. `task_branch_updated` is published by\nthe daemon's watch on each live task's branch ref, so a commit an agent\nmakes in its worktree — which changes nothing in the store — still says\nthat the task's diff (`GET /v1/tasks/{id}/diff`) is no longer the one you\nhold. It carries the branch and the full sha of its new head.\n\nThere is **no replay or backfill**: the `id` is informational and\n`Last-Event-ID` is ignored. On (re)connect, refetch the REST state you care\nabout and then follow the stream.\n\nBesides the domain events there is a `heartbeat` event (a `HeartbeatDto`:\nthe daemon's `version` and its `started_at`), sent as the connection opens\nand every 15 s an idle connection goes without one. It is a named event\nrather than the SSE comment other streams keep alive with, because a\nbrowser's `EventSource` never surfaces a comment: a client watches it to\ntell a live daemon from a dead one, and a changed `started_at` to tell a\nrestarted daemon from the one it was talking to.\n\nA source daemon names itself with `source`, its persistent daemon ID.\nIts stream then also carries `source_post` frames (`SourcePostDto`): the\nposts of worker agents to the orchestrator of that source (039). A post\ngoes on the newest open stream of the source alone, at once, and no stream\ngets it again.\n\nA source daemon that sends `link=v1` opens a link stream (041). It\ncarries only the task, branch and session frames of the source's tasks,\n`host_updated` and `host_deleted` of `local`, and the posts. Each such\nframe has its ring position as `id`. With `after`, a position of the\ncurrent ring, the stream sends each later frame again. A `link` frame\n(`LinkDto`) then says whether it did, and an idle stream sends a\n`heartbeat` with its `cursor` at each host check.\n\nA client that falls too far behind loses events. It is never left silently\nstale: the daemon sends a final `resync` event (`{\"missed\": n}`) and closes\nthe connection, so an `EventSource` reconnects and takes the refetch path\nabove.",
+        "description": "Every state change in the daemon — from HTTP calls, from the scheduler and\nfrom agent activity alike — is published here. Each message carries a fresh\nULID `id`, the event kind as its `event` name, and the full updated DTO as\n`data`, so clients patch their state without refetching.\n\nNot every event is a database write. `task_branch_updated` is published by\nthe daemon's watch on each live task's branch ref, so a commit an agent\nmakes in its worktree — which changes nothing in the store — still says\nthat the task's diff (`GET /v1/tasks/{id}/diff`) is no longer the one you\nhold. It carries the branch and the full sha of its new head.\n\nThere is **no replay or backfill**: the `id` is informational and\n`Last-Event-ID` is ignored. On (re)connect, refetch the REST state you care\nabout and then follow the stream.\n\nBesides the domain events there is a `heartbeat` event (a `HeartbeatDto`:\nthe daemon's `version` and its `started_at`), sent as the connection opens\nand every 15 s an idle connection goes without one. It is a named event\nrather than the SSE comment other streams keep alive with, because a\nbrowser's `EventSource` never surfaces a comment: a client watches it to\ntell a live daemon from a dead one, and a changed `started_at` to tell a\nrestarted daemon from the one it was talking to.\n\nA source daemon names itself with `source`, its persistent daemon ID.\nIts stream then also carries `source_post` frames (`SourcePostDto`): the\nposts of worker agents to the orchestrator of that source\n(posts-to-a-session). A post goes on the newest open stream of the source\nalone, at once, and no stream gets it again.\n\nA source daemon that sends `link=v1` opens a link stream (daemon-link). It\ncarries only the task, branch and session frames of the source's tasks,\n`host_updated` and `host_deleted` of `local`, and the posts. Each such\nframe has its ring position as `id`. With `after`, a position of the\ncurrent ring, the stream sends each later frame again. A `link` frame\n(`LinkDto`) then says whether it did, and an idle stream sends a\n`heartbeat` with its `cursor` at each host check.\n\nA client that falls too far behind loses events. It is never left silently\nstale: the daemon sends a final `resync` event (`{\"missed\": n}`) and closes\nthe connection, so an `EventSource` reconnects and takes the refetch path\nabove.",
         "operationId": "stream",
         "parameters": [
           {
@@ -1160,7 +1160,7 @@
           {
             "name": "link",
             "in": "query",
-            "description": "`v1` opens a link stream (041): only the frames of the source's\ntasks, each with its ring position as `id`, then a `link` frame.",
+            "description": "`v1` opens a link stream (daemon-link): only the frames of the source's\ntasks, each with its ring position as `id`, then a `link` frame.",
             "required": false,
             "schema": {
               "type": [
@@ -1806,7 +1806,7 @@
         "tags": [
           "goals"
         ],
-        "summary": "Send the last revision of a goal's plan document back to its live\norchestrator for review (046). The call is the user's alone.",
+        "summary": "Send the last revision of a goal's plan document back to its live\norchestrator for review (plan-documents). The call is the user's alone.",
         "description": "The daemon hands the orchestrator the last revision and its difference from\nthe orchestrator's own last revision. While the review turn runs, the user\ncannot save or approve; the state ends when the turn ends, fails, or the\nsession stops.",
         "operationId": "review",
         "parameters": [
@@ -3867,7 +3867,7 @@
         "tags": [
           "models"
         ],
-        "summary": "How far the ranking that a refresh started is, or how the last one\nended (011). A daemon start begins with no ranking.",
+        "summary": "How far the ranking that a refresh started is, or how the last one\nended (models-effort-and-pins). A daemon start begins with no ranking.",
         "operationId": "ranking",
         "responses": {
           "200": {
@@ -3887,7 +3887,7 @@
         "tags": [
           "models"
         ],
-        "summary": "Store the ranks and disabled flags another daemon pushes (037).",
+        "summary": "Store the ranks and disabled flags another daemon pushes (hosts).",
         "description": "An id that no catalog entry carries is stored all the same: the\ncatalog lists only what discovery found, so the entry has no effect\nuntil the model appears, and the list stays as it was. The last model\nof the catalog left on still cannot be turned off.",
         "operationId": "sync",
         "requestBody": {
@@ -4040,7 +4040,7 @@
         "tags": [
           "permissions"
         ],
-        "summary": "Write one learned row whole: what another daemon pushes when it syncs\nthis one (037). A row with the same repository, tool name, level and key\nkeeps its id and `created_at`.",
+        "summary": "Write one learned row whole: what another daemon pushes when it syncs\nthis one (hosts). A row with the same repository, tool name, level and key\nkeeps its id and `created_at`.",
         "operationId": "record_learned",
         "requestBody": {
           "content": {
@@ -4182,7 +4182,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "The open requests of the enabled repositories, answered from the last\nfetch of each (026): every one, or with `role` and `requested` the\nuser's own or the ones that ask for their review, each with what Ariadne\nkeeps of it where it works on it. A repository with no fetch yet answers\nnone of its requests. With `task`, the request a task opened, which its\nauthor keeps (005). `q` narrows every held request before the list is\ncut into pages of [`PULL_REQUEST_PAGE_SIZE`], the most recently updated\nfirst; `cursor` names the page after the one that sent it.",
+        "summary": "The open requests of the enabled repositories, answered from the last\nfetch of each (pull-requests): every one, or with `role` and `requested` the\nuser's own or the ones that ask for their review, each with what Ariadne\nkeeps of it where it works on it. A repository with no fetch yet answers\nnone of its requests. With `task`, the request a task opened, which its\nauthor keeps (workflows). `q` narrows every held request before the list is\ncut into pages of [`PULL_REQUEST_PAGE_SIZE`], the most recently updated\nfirst; `cursor` names the page after the one that sent it.",
         "operationId": "list",
         "parameters": [
           {
@@ -4223,7 +4223,7 @@
           {
             "name": "requested",
             "in": "query",
-            "description": "True for the requests that ask for the user's review (029), false\nfor the ones that do not.",
+            "description": "True for the requests that ask for the user's review\n(reviewing-a-request), false for the ones that do not.",
             "required": false,
             "schema": {
               "type": [
@@ -4302,7 +4302,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "A request Ariadne works on, as the last fetch found it, or read off the\nforge now where nothing has read it yet (026).",
+        "summary": "A request Ariadne works on, as the last fetch found it, or read off the\nforge now where nothing has read it yet (pull-requests).",
         "operationId": "get",
         "parameters": [
           {
@@ -4423,7 +4423,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Escalate the thread of one comment to a human (026): the keeping agent\nand the reviewer disagree, and a person settles it on the forge. The\nrequest's keeping agent escalates any comment: the current column agent\nof the task that opened it (`Seat::Agent`), or the keeper of a request\nkept by hand (`Seat::Keeper`, 032). Its review session (`Seat::Reviewer`,\n029) escalates only a comment the review posted alone: a `from_review`\ncomment of the integration login. The daemon marks the comment and\nraises a `pull_request` attention item for its thread (031), the same\nwhichever seat escalated. It calls no forge and posts nothing: the\ncomment is looked up in the last read alone.",
+        "summary": "Escalate the thread of one comment to a human (pull-requests): the keeping\nagent and the reviewer disagree, and a person settles it on the forge. The\nrequest's keeping agent escalates any comment: the current column agent of\nthe task that opened it (`Seat::Agent`), or the keeper of a request kept by\nhand (`Seat::Keeper`, babysitting-a-request-by-hand). Its review session\n(`Seat::Reviewer`, reviewing-a-request) escalates only a comment the review\nposted alone: a `from_review` comment of the integration login. The daemon\nmarks the comment and raises a `pull_request` attention item for its thread\n(needs-attention), the same whichever seat escalated. It calls no forge and\nposts nothing: the comment is looked up in the last read alone.",
         "operationId": "escalate",
         "parameters": [
           {
@@ -4474,7 +4474,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Reply to one comment. The daemon posts the reply through the forge CLI,\nmarks it the review's where a review session posts it (029), and reads\nthe request again.",
+        "summary": "Reply to one comment. The daemon posts the reply through the forge CLI,\nmarks it the review's where a review session posts it (reviewing-a-request),\nand reads the request again.",
         "operationId": "reply",
         "parameters": [
           {
@@ -4526,7 +4526,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Resolve the thread of one comment, once a push fixed what it found\n(029). Only a review session resolves, and only a thread it opened under\nthe integration login: the threads of anyone else stay open for the\nperson who wrote them.",
+        "summary": "Resolve the thread of one comment, once a push fixed what it found\n(reviewing-a-request). Only a review session resolves, and only a thread it\nopened under the integration login: the threads of anyone else stay open for\nthe person who wrote them.",
         "operationId": "resolve",
         "parameters": [
           {
@@ -4568,7 +4568,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "The change of the request (029): `git diff <base>...<head>`, or\n`git diff <since>..<head>` where `since` is given, read where\n[`read_change`] finds it. The base is the remote's copy of the base branch\nwhere the checkout holds one, else the local branch. The request's\nexplainer reads the whole change as its explanation started on it (044).",
+        "summary": "The change of the request (reviewing-a-request): `git diff <base>...<head>`,\nor `git diff <since>..<head>` where `since` is given, read where\n[`read_change`] finds it. The base is the remote's copy of the base branch\nwhere the checkout holds one, else the local branch. The request's explainer\nreads the whole change as its explanation started on it (explanations).",
         "operationId": "diff",
         "parameters": [
           {
@@ -4783,7 +4783,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Post one round of a review of a request, in the user's name (029): only\nits new findings, as one review of inline comments, each led by its\npriority. There is no summary of any kind. A round with an empty body and\nno finding is quiet: it records the reviewed revision and posts nothing. `request_changes` stands on a P0 or P1 finding, new or\nstill open. Any other event is refused, an approval above all: the user\ngives every approval. What it posted is marked as the review's.",
+        "summary": "Post one round of a review of a request, in the user's name\n(reviewing-a-request): only its new findings, as one review of inline\ncomments, each led by its priority. There is no summary of any kind. A round\nwith an empty body and no finding is quiet: it records the reviewed revision\nand posts nothing. `request_changes` stands on a P0 or P1 finding, new or\nstill open. Any other event is refused, an approval above all: the user\ngives every approval. What it posted is marked as the review's.",
         "operationId": "submit_review",
         "parameters": [
           {
@@ -4885,7 +4885,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Read many tasks in one request: what a source reads again after a link\nstream that did not resume (041, rule 10). The answer keeps the order of\n`ids`. An id that names no task is in `missing`. A request takes 500 ids\nat most.",
+        "summary": "Read many tasks in one request: what a source reads again after a link\nstream that did not resume (daemon-link, \"Batched read when not resumed\").\nThe answer keeps the order of `ids`. An id that names no task is in\n`missing`. A request takes 500 ids at most.",
         "operationId": "read",
         "requestBody": {
           "content": {
@@ -5135,7 +5135,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Revoke the copy of a task that a move made (037): the source moved the\ntask to another host. A copy that has not started is cancelled in one\nwrite, so it never starts. A later copy is left as it is, and so,\nwithout `force`, is a copy that started or has a running agent.",
+        "summary": "Revoke the copy of a task that a move made (hosts): the source moved the\ntask to another host. A copy that has not started is cancelled in one\nwrite, so it never starts. A later copy is left as it is, and so,\nwithout `force`, is a copy that started or has a running agent.",
         "operationId": "revoke",
         "parameters": [
           {
@@ -5234,7 +5234,7 @@
           "repositories"
         ],
         "summary": "Clone a forge repository into `~/workspace/<name>` and register it.",
-        "description": "A checkout of the same forge repository that is already at the\ndestination is registered, and nothing is cloned. Any other content there\nrefuses the request and stays as it is (037, rule 119).",
+        "description": "A checkout of the same forge repository that is already at the\ndestination is registered, and nothing is cloned. Any other content there\nrefuses the request and stays as it is (hosts, \"Other content at the\ndestination\").",
         "operationId": "clone",
         "requestBody": {
           "content": {
@@ -5508,7 +5508,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "One open request of a repository (026): its own read, its checks and its\ncomments, with what Ariadne keeps of it where it works on it. What the\ndesktop's panel shows. Where the daemon holds a read of the request, the\nroute answers it at once and reads the forge behind the answer, and\n`pull_requests_changed` says that the read found a change. With no held\nread, and for a session, the route reads the forge before it answers.",
+        "summary": "One open request of a repository (pull-requests): its own read, its checks\nand its comments, with what Ariadne keeps of it where it works on it. What\nthe desktop's panel shows. Where the daemon holds a read of the request, the\nroute answers it at once and reads the forge behind the answer, and\n`pull_requests_changed` says that the read found a change. With no held\nread, and for a session, the route reads the forge before it answers.",
         "operationId": "get_by_number",
         "parameters": [
           {
@@ -5549,7 +5549,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Ask Ariadne to keep any open request by hand on the model the user\npicks, or stop asking (032), regardless of its author. Asking starts one\nstaffed task for the babysit, with no goal and no orchestrator, in one\n`babysit` column that Ariadne fixes: the model must be ranked inside that\ncolumn's band, else 400. Asking again keeps the open task and moves its\npin and skills. A request a task already keeps is refused to avoid\ncompeting keepers. The task finishes when the request merges and fails on close.\nStopping cancels the task and ends only the keeper session,\npreserving an asked review. Pushes use the head repository and remain\nsubject to its permissions.",
+        "summary": "Ask Ariadne to keep any open request by hand on the model the user\npicks, or stop asking (babysitting-a-request-by-hand), regardless of its\nauthor. Asking starts one staffed task for the babysit, with no goal and no\norchestrator, in one `babysit` column that Ariadne fixes: the model must be\nranked inside that column's band, else 400. Asking again keeps the open task\nand moves its pin and skills. A request a task already keeps is refused to\navoid competing keepers. The task finishes when the request merges and fails\non close. Stopping cancels the task and ends only the keeper session,\npreserving an asked review. Pushes use the head repository and remain\nsubject to its permissions.",
         "operationId": "ask_babysit",
         "parameters": [
           {
@@ -5602,7 +5602,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Ask Ariadne to review any open request on the model the user picks,\nor stop asking (029). Authorship and GitHub review assignments do not\nrestrict the ask. Asking starts one staffed task for the review, with no\ngoal and no orchestrator, in one `review` column that Ariadne fixes: the\nmodel must be ranked inside that column's band, else 400. Asking again\nkeeps the open task and moves its pin and skills. The session waits while\nthe request is a draft. A review of the user's own request posts as a\ncomment; other reviews may request changes. The task finishes when the\nrequest merges, and fails if the request closes. Stopping cancels the task and ends\nonly the reviewer session, keeping any task or keeper that also works on\nthe request.",
+        "summary": "Ask Ariadne to review any open request on the model the user picks,\nor stop asking (reviewing-a-request). Authorship and GitHub review\nassignments do not restrict the ask. Asking starts one staffed task for the\nreview, with no goal and no orchestrator, in one `review` column that\nAriadne fixes: the model must be ranked inside that column's band, else 400.\nAsking again keeps the open task and moves its pin and skills. The session\nwaits while the request is a draft. A review of the user's own request posts\nas a comment; other reviews may request changes. The task finishes when the\nrequest merges, and fails if the request closes. Stopping cancels the task\nand ends only the reviewer session, keeping any task or keeper that also\nworks on the request.",
         "operationId": "ask_review",
         "parameters": [
           {
@@ -5718,7 +5718,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "List Ariadne sessions, newest activity first. A goal or task filter\nadds the worker sessions of its far tasks, under their `far~` ids (037).",
+        "summary": "List Ariadne sessions, newest activity first. A goal or task filter\nadds the worker sessions of its far tasks, under their `far~` ids (hosts).",
         "operationId": "list",
         "parameters": [
           {
@@ -5990,7 +5990,7 @@
           "sessions"
         ],
         "summary": "Cancel the turn a session is running, or one subagent of it.",
-        "description": "With no body, or a body naming no `subagent_id`, sends ACP\n`session/cancel` for the session's own turn while its `session/prompt` is\nstill in flight. The turn then ends as any other does — the text so far\nstored, then a `stop` whose `stop_reason` is `cancelled`. A session that\nis not live, one whose agent process is gone, and one between turns all\nhave nothing to cancel, and say so with `409`.\n\nNaming a `subagent_id` (021) sends `session/cancel` with that child's own\nsession id instead, and leaves the session's own turn as it is. It is\nrefused with `409` where the child is unknown, has already ended, or\nnever advertised the capability in its announcement.",
+        "description": "With no body, or a body naming no `subagent_id`, sends ACP\n`session/cancel` for the session's own turn while its `session/prompt` is\nstill in flight. The turn then ends as any other does — the text so far\nstored, then a `stop` whose `stop_reason` is `cancelled`. A session that\nis not live, one whose agent process is gone, and one between turns all\nhave nothing to cancel, and say so with `409`.\n\nNaming a `subagent_id` (acp-runtime) sends `session/cancel` with that\nchild's own session id instead, and leaves the session's own turn as it is.\nIt is refused with `409` where the child is unknown, has already ended, or\nnever advertised the capability in its announcement.",
         "operationId": "console_cancel",
         "parameters": [
           {
@@ -6079,7 +6079,7 @@
           "sessions"
         ],
         "summary": "Type into a session.",
-        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends. With `delivery: \"now\"`, a turn that\nruns takes the text at once where the agent steers; elsewhere the turn is\ncancelled and the text goes out before each queued prompt (021, rule 28).\n\n`attachments` go with the text, wherever it goes (021, rule 29). A\npending permission request takes none, so it refuses the input.\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
+        "description": "While a permission request is pending, the text selects that request's\noption; otherwise it becomes a fresh `session/prompt` — sent at once if\nthe agent is between turns, or queued, in order, behind whichever one is\nrunning and sent the moment it ends. With `delivery: \"now\"`, a turn that\nruns takes the text at once where the agent steers; elsewhere the turn is\ncancelled and the text goes out before each queued prompt (acp-runtime,\n\"Agent without steering\").\n\n`attachments` go with the text, wherever it goes (acp-runtime, \"Attachments\nof console input\"). A pending permission request takes none, so it refuses\nthe input.\n\nBoth halves of \"live\" matter: the row's status, because a finished\nsession takes no more input, and the runtime itself, which has no agent to\nhand a prompt to for a session whose process is gone.\n\nAnd it is the user acting on the session, so whatever it was flagged for\ncomes down with the input: a permission answered, a question typed back,\na message read. An agent still blocked raises its own again with its next\nevent. The scheduler hears about it as it does about an ingested event, so\nthe quiet clock and the stream follow.",
         "operationId": "console_input",
         "parameters": [
           {
@@ -6156,7 +6156,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Take a queued console message back: the agent never gets it (021, rule\n31). The answer holds its text, for a client that edits it.",
+        "summary": "Take a queued console message back: the agent never gets it (acp-runtime,\n\"Removal of a queued message\"). The answer holds its text, for a client that\nedits it.",
         "operationId": "console_queue_remove",
         "parameters": [
           {
@@ -6200,7 +6200,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Move a queued console message among the queued ones (021, rule 31).",
+        "summary": "Move a queued console message among the queued ones (acp-runtime, \"Move of a\nqueued message\").",
         "operationId": "console_queue_move",
         "parameters": [
           {
@@ -6246,7 +6246,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "Send one queued console message now (021, rules 28 and 31).",
+        "summary": "Send one queued console message now (acp-runtime, \"Send of a queued\nmessage\", \"Input sent now during a turn\").",
         "operationId": "console_queue_send",
         "parameters": [
           {
@@ -6969,7 +6969,7 @@
         "tags": [
           "hosts"
         ],
-        "summary": "What this daemon holds of each setting a source syncs to it (041 rule\n32). The `ETag` is the digest of the whole, and an equal `If-None-Match`\ngets `304`.",
+        "summary": "What this daemon holds of each setting a source syncs to it (daemon-link,\n\"Digest route\"). The `ETag` is the digest of the whole, and an equal\n`If-None-Match` gets `304`.",
         "operationId": "digest",
         "responses": {
           "200": {
@@ -7042,7 +7042,7 @@
           {
             "name": "origin_task_id",
             "in": "query",
-            "description": "The task that runs this far task of another daemon (037), in whatever\ngoal and status: one task at most.",
+            "description": "The task that runs this far task of another daemon (hosts), in whatever\ngoal and status: one task at most.",
             "required": false,
             "schema": {
               "type": [
@@ -8989,7 +8989,7 @@
       },
       "AskBabysitRequest": {
         "type": "object",
-        "description": "Body of\n`PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:\nwhether Ariadne keeps a request by hand (032), the\nsame shape as [`AskReviewRequest`].",
+        "description": "Body of\n`PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:\nwhether Ariadne keeps a request by hand (babysitting-a-request-by-hand), the\nsame shape as [`AskReviewRequest`].",
         "required": [
           "asked"
         ],
@@ -9023,7 +9023,7 @@
       },
       "AskReviewRequest": {
         "type": "object",
-        "description": "Body of `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review`:\nwhether Ariadne reviews a request (029), regardless of its author.",
+        "description": "Body of `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review`:\nwhether Ariadne reviews a request (reviewing-a-request), regardless of its\nauthor.",
         "required": [
           "asked"
         ],
@@ -9057,7 +9057,7 @@
       },
       "AttentionCause": {
         "type": "string",
-        "description": "What kind of blocker an item is, in the one vocabulary every producer\nshares. `Unknown` is for a blocker a producer raises without reliable\nevidence of which of the other four it is — it is never grouped with\nanother item, unknown or not (009, \"Unknown causes remain separate\").",
+        "description": "What kind of blocker an item is, in the one vocabulary every producer\nshares. `Unknown` is for a blocker a producer raises without reliable\nevidence of which of the other four it is — it is never grouped with\nanother item, unknown or not (needs-attention, \"Unknown items stay apart\").",
         "enum": [
           "access",
           "quota",
@@ -9085,7 +9085,7 @@
             "items": {
               "$ref": "#/components/schemas/AttentionSubjectDto"
             },
-            "description": "Every entity this blocker's affected work names. A grouped item\n(009, \"A shared access or resource failure produces one grouped\nitem\") lists every one of them here rather than splitting into an\nitem per entity."
+            "description": "Every entity this blocker's affected work names. A grouped item\n(needs-attention, \"Grouping on a reliable cause\") lists every one of\nthem here rather than splitting into an item per entity."
           },
           "id": {
             "type": "string",
@@ -9304,7 +9304,7 @@
               "string",
               "null"
             ],
-            "description": "The move that made the copy the source authorizes (037). A worker\nrefuses the authorization of another copy."
+            "description": "The move that made the copy the source authorizes (hosts). A worker\nrefuses the authorization of another copy."
           },
           "revision": {
             "type": "integer",
@@ -9485,7 +9485,7 @@
       },
       "CloneRepositoryRequest": {
         "type": "object",
-        "description": "A clone of a forge repository into `~/workspace/<name>` of the daemon's\nuser, and its registration. A host takes it from the sync of a\nrepository it has no checkout of (037, rule 119).",
+        "description": "A clone of a forge repository into `~/workspace/<name>` of the daemon's\nuser, and its registration. A host takes it from the sync of a\nrepository it has no checkout of (hosts, \"Clone of a missing repository\").",
         "required": [
           "url",
           "base_branch",
@@ -9638,7 +9638,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "status": {
@@ -9778,7 +9778,7 @@
       },
       "ConsoleCancelRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/sessions/{id}/console/cancel`. Omitted, or omitting\n`subagent_id`, cancels the session's own running turn, as before (021).\nNaming a child cancels that child's turn instead, and is refused with\n`409` where the child is unknown, has already ended, or never advertised\nthe capability.",
+        "description": "Body of `POST /v1/sessions/{id}/console/cancel`. Omitted, or omitting\n`subagent_id`, cancels the session's own running turn, as before\n(acp-runtime). Naming a child cancels that child's turn instead, and is\nrefused with `409` where the child is unknown, has already ended, or never\nadvertised the capability.",
         "properties": {
           "subagent_id": {
             "type": [
@@ -10204,7 +10204,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RemoteTaskMove",
-                "description": "Set where the source moved the task here from another host (037).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
+                "description": "Set where the source moved the task here from another host (hosts).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
               },
               {
                 "type": "null"
@@ -10747,7 +10747,7 @@
           },
           {
             "type": "object",
-            "description": "A new revision of a goal's plan document was saved (046).",
+            "description": "A new revision of a goal's plan document was saved (plan-documents).",
             "required": [
               "data",
               "event"
@@ -10755,7 +10755,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/PlanDocumentDto",
-                "description": "A new revision of a goal's plan document was saved (046)."
+                "description": "A new revision of a goal's plan document was saved (plan-documents)."
               },
               "event": {
                 "type": "string",
@@ -11099,7 +11099,7 @@
           },
           {
             "type": "object",
-            "description": "The AI permission settings or the state of its install moved (022).",
+            "description": "The AI permission settings or the state of its install moved\n(the-ai-permission-mode).",
             "required": [
               "data",
               "event"
@@ -11107,7 +11107,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/AiPermissionsStatusDto",
-                "description": "The AI permission settings or the state of its install moved (022)."
+                "description": "The AI permission settings or the state of its install moved\n(the-ai-permission-mode)."
               },
               "event": {
                 "type": "string",
@@ -11173,7 +11173,7 @@
           },
           {
             "type": "object",
-            "description": "The forge settings or the tunnel state moved (027).",
+            "description": "The forge settings or the tunnel state moved (webhooks-and-tunnel).",
             "required": [
               "data",
               "event"
@@ -11181,7 +11181,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/ForgeTunnelDto",
-                "description": "The forge settings or the tunnel state moved (027)."
+                "description": "The forge settings or the tunnel state moved (webhooks-and-tunnel)."
               },
               "event": {
                 "type": "string",
@@ -11193,7 +11193,7 @@
           },
           {
             "type": "object",
-            "description": "The open issues of one repository moved on its forge (028): read them\nagain from `GET /v1/repositories/{id}/issues`.",
+            "description": "The open issues of one repository moved on its forge (issues-and-goals):\nread them again from `GET /v1/repositories/{id}/issues`.",
             "required": [
               "data",
               "event"
@@ -11201,7 +11201,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/IssuesChangedDto",
-                "description": "The open issues of one repository moved on its forge (028): read them\nagain from `GET /v1/repositories/{id}/issues`."
+                "description": "The open issues of one repository moved on its forge (issues-and-goals):\nread them again from `GET /v1/repositories/{id}/issues`."
               },
               "event": {
                 "type": "string",
@@ -11213,7 +11213,7 @@
           },
           {
             "type": "object",
-            "description": "The requests of one repository moved: on its forge, or in what\nAriadne keeps of them (026). Read them again; they are the forge's.",
+            "description": "The requests of one repository moved: on its forge, or in what\nAriadne keeps of them (pull-requests). Read them again; they are the\nforge's.",
             "required": [
               "data",
               "event"
@@ -11221,7 +11221,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/PullRequestsChangedDto",
-                "description": "The requests of one repository moved: on its forge, or in what\nAriadne keeps of them (026). Read them again; they are the forge's."
+                "description": "The requests of one repository moved: on its forge, or in what\nAriadne keeps of them (pull-requests). Read them again; they are the\nforge's."
               },
               "event": {
                 "type": "string",
@@ -11233,7 +11233,7 @@
           },
           {
             "type": "object",
-            "description": "A host's status, endpoint or error changed (037).",
+            "description": "A host's status, endpoint or error changed (hosts).",
             "required": [
               "data",
               "event"
@@ -11241,7 +11241,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/HostDto",
-                "description": "A host's status, endpoint or error changed (037)."
+                "description": "A host's status, endpoint or error changed (hosts)."
               },
               "event": {
                 "type": "string",
@@ -11253,7 +11253,7 @@
           },
           {
             "type": "object",
-            "description": "A host was removed from the settings database (037).",
+            "description": "A host was removed from the settings database (hosts).",
             "required": [
               "data",
               "event"
@@ -11261,7 +11261,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/HostDto",
-                "description": "A host was removed from the settings database (037)."
+                "description": "A host was removed from the settings database (hosts)."
               },
               "event": {
                 "type": "string",
@@ -11273,7 +11273,7 @@
           },
           {
             "type": "object",
-            "description": "An AI gateway was added or changed (042).",
+            "description": "An AI gateway was added or changed (ai-gateways).",
             "required": [
               "data",
               "event"
@@ -11281,7 +11281,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/AiGatewayDto",
-                "description": "An AI gateway was added or changed (042)."
+                "description": "An AI gateway was added or changed (ai-gateways)."
               },
               "event": {
                 "type": "string",
@@ -11311,7 +11311,7 @@
           },
           {
             "type": "object",
-            "description": "An AI gateway was removed (042): the row that is gone.",
+            "description": "An AI gateway was removed (ai-gateways): the row that is gone.",
             "required": [
               "data",
               "event"
@@ -11319,7 +11319,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/AiGatewayDto",
-                "description": "An AI gateway was removed (042): the row that is gone."
+                "description": "An AI gateway was removed (ai-gateways): the row that is gone."
               },
               "event": {
                 "type": "string",
@@ -11331,7 +11331,7 @@
           },
           {
             "type": "object",
-            "description": "A source daemon pushed a new fleet state to this host (041).",
+            "description": "A source daemon pushed a new fleet state to this host (daemon-link).",
             "required": [
               "data",
               "event"
@@ -11339,7 +11339,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/FleetStateDto",
-                "description": "A source daemon pushed a new fleet state to this host (041)."
+                "description": "A source daemon pushed a new fleet state to this host (daemon-link)."
               },
               "event": {
                 "type": "string",
@@ -11351,7 +11351,7 @@
           },
           {
             "type": "object",
-            "description": "An operation, the installed version or the newer version of an agent\nchanged (043).",
+            "description": "An operation, the installed version or the newer version of an agent\nchanged (agent-install).",
             "required": [
               "data",
               "event"
@@ -11359,7 +11359,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/AcpAgentDto",
-                "description": "An operation, the installed version or the newer version of an agent\nchanged (043)."
+                "description": "An operation, the installed version or the newer version of an agent\nchanged (agent-install)."
               },
               "event": {
                 "type": "string",
@@ -11371,7 +11371,7 @@
           },
           {
             "type": "object",
-            "description": "An explanation of a change started or ended (044).",
+            "description": "An explanation of a change started or ended (explanations).",
             "required": [
               "data",
               "event"
@@ -11379,7 +11379,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/ExplanationDto",
-                "description": "An explanation of a change started or ended (044)."
+                "description": "An explanation of a change started or ended (explanations)."
               },
               "event": {
                 "type": "string",
@@ -11391,7 +11391,7 @@
           },
           {
             "type": "object",
-            "description": "The ranking of the unranked models started, got an answer or ended\n(011).",
+            "description": "The ranking of the unranked models started, got an answer or ended\n(models-effort-and-pins).",
             "required": [
               "data",
               "event"
@@ -11399,7 +11399,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/ModelRankingDto",
-                "description": "The ranking of the unranked models started, got an answer or ended\n(011)."
+                "description": "The ranking of the unranked models started, got an answer or ended\n(models-effort-and-pins)."
               },
               "event": {
                 "type": "string",
@@ -11488,7 +11488,7 @@
               "string",
               "null"
             ],
-            "description": "The advisory diagnosis of the error (024), once one arrived."
+            "description": "The advisory diagnosis of the error (advisory-failure-diagnosis), once\none arrived."
           },
           "id": {
             "type": "string"
@@ -11502,7 +11502,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "text": {
@@ -12084,14 +12084,14 @@
       },
       "ForgeKind": {
         "type": "string",
-        "description": "The forge a repository's remote is on (025): which CLI speaks to it. An\nenum, rather than an open string, so that a later forge is added as a new\nvariant every match arm must answer for, not a string a caller could\nmistype.",
+        "description": "The forge a repository's remote is on (forge-integration): which CLI speaks\nto it. An enum, rather than an open string, so that a later forge is added\nas a new variant every match arm must answer for, not a string a caller\ncould mistype.",
         "enum": [
           "github"
         ]
       },
       "ForgeTunnelDto": {
         "type": "object",
-        "description": "The forge settings and the tunnel state, as `GET /v1/forge/tunnel` and\n`forge_settings_updated` carry them (027).",
+        "description": "The forge settings and the tunnel state, as `GET /v1/forge/tunnel` and\n`forge_settings_updated` carry them (webhooks-and-tunnel).",
         "required": [
           "enabled",
           "state",
@@ -12327,7 +12327,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The process that answered. A daemon from before this field sends\nnone: a worker update tells by it whether the service's own process\nanswers (037).",
+            "description": "The process that answered. A daemon from before this field sends\nnone: a worker update tells by it whether the service's own process\nanswers (hosts).",
             "minimum": 0
           },
           "pressure": {
@@ -12345,7 +12345,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/HostStatsDto",
-                "description": "The latest sample of the daemon's machine (037). Null before the\nfirst sample, and from a daemon from before this field."
+                "description": "The latest sample of the daemon's machine (hosts). Null before the\nfirst sample, and from a daemon from before this field."
               },
               {
                 "type": "null"
@@ -12378,7 +12378,7 @@
               "string",
               "null"
             ],
-            "description": "On a link stream (041), an idle heartbeat after the `link` frame\ncarries the newest position that the host sent or left out for this\nstream. Absent on every other heartbeat."
+            "description": "On a link stream (daemon-link), an idle heartbeat after the `link` frame\ncarries the newest position that the host sent or left out for this\nstream. Absent on every other heartbeat."
           },
           "started_at": {
             "type": "string",
@@ -12533,7 +12533,7 @@
       },
       "HostLimitsDto": {
         "type": "object",
-        "description": "The one global set of host limits (037), in the `host_limits` section of\nthe settings file. A metric that is not given keeps its default levels.",
+        "description": "The one global set of host limits (hosts), in the `host_limits` section of\nthe settings file. A metric that is not given keeps its default levels.",
         "properties": {
           "cpu_percent": {
             "$ref": "#/components/schemas/HostLimitDto",
@@ -12580,7 +12580,7 @@
       },
       "HostPressureDto": {
         "type": "object",
-        "description": "The level of each metric of a host's stats, and the worst of them (037).",
+        "description": "The level of each metric of a host's stats, and the worst of them (hosts).",
         "required": [
           "level",
           "cpu",
@@ -12654,7 +12654,7 @@
       },
       "HostStatsDto": {
         "type": "object",
-        "description": "One sample of a host's machine (037).",
+        "description": "One sample of a host's machine (hosts).",
         "required": [
           "sampled_at",
           "cpu_percent",
@@ -12732,7 +12732,7 @@
       },
       "HostSyncDto": {
         "type": "object",
-        "description": "The sync of one host (037).",
+        "description": "The sync of one host (hosts).",
         "required": [
           "state",
           "missing_repositories",
@@ -12864,7 +12864,7 @@
       },
       "InspectedAgent": {
         "type": "object",
-        "description": "One agent that setup can prepare the inspected machine for (043). Setup\ninstalls what the agent needs there, and the sync installs the agent.",
+        "description": "One agent that setup can prepare the inspected machine for (agent-install).\nSetup installs what the agent needs there, and the sync installs the agent.",
         "required": [
           "id",
           "name",
@@ -13194,7 +13194,7 @@
       },
       "LinkDto": {
         "type": "object",
-        "description": "Payload of the `link` control event of a link stream (041, rule 8).\n\nSent once, after the opening `heartbeat` and after the replay, if any.",
+        "description": "Payload of the `link` control event of a link stream (daemon-link, \"Link\nframe of a resume\").\n\nSent once, after the opening `heartbeat` and after the replay, if any.",
         "required": [
           "resumed",
           "cursor"
@@ -13423,7 +13423,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "source": {
@@ -13431,7 +13431,7 @@
               "string",
               "null"
             ],
-            "description": "`console` for a message the user sent into the running turn (021,\nrule 28). None for the agent's own text."
+            "description": "`console` for a message the user sent into the running turn\n(acp-runtime, \"Store of a steered message\"). None for the agent's own\ntext."
           },
           "streaming": {
             "type": "boolean",
@@ -13541,7 +13541,7 @@
               "string",
               "null"
             ],
-            "description": "The AI gateway that serves the model (042). Absent on every other row."
+            "description": "The AI gateway that serves the model (ai-gateways). Absent on every\nother row."
           },
           "id": {
             "type": "string",
@@ -13665,7 +13665,7 @@
       },
       "MoveTaskRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent\nmoves to (037).",
+        "description": "Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent\nmoves to (hosts).",
         "properties": {
           "host": {
             "type": [
@@ -13717,7 +13717,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "severity": {
@@ -14063,7 +14063,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "question": {
@@ -14365,7 +14365,7 @@
       },
       "PlanReviewDto": {
         "type": "object",
-        "description": "A review of the plan document that the orchestrator runs now (046).",
+        "description": "A review of the plan document that the orchestrator runs now\n(plan-documents).",
         "required": [
           "revision",
           "session_id"
@@ -14457,7 +14457,7 @@
           },
           "ai_failure_diagnosis": {
             "type": "boolean",
-            "description": "Whether a failed session gets an advisory diagnosis (024)."
+            "description": "Whether a failed session gets an advisory diagnosis\n(advisory-failure-diagnosis)."
           },
           "auto_switch": {
             "type": "boolean"
@@ -14516,7 +14516,7 @@
       },
       "PostReceiptDto": {
         "type": "object",
-        "description": "Answer of `POST /v1/tasks/{id}/posts` and of\n`POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its\nrecipient at the moment the daemon queued it (039 rule 21).",
+        "description": "Answer of `POST /v1/tasks/{id}/posts` and of\n`POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its\nrecipient at the moment the daemon queued it (posts-to-a-session, \"arrives\nof a receipt\").",
         "required": [
           "arrives",
           "note"
@@ -14570,7 +14570,7 @@
       },
       "PrOperation": {
         "type": "string",
-        "description": "The work Ariadne does on one pull request as a goal of its own: one active\ngoal per request and operation, staffed by one task whose single column\nAriadne fixes for that operation, on no workflow of the catalog (029, 030).",
+        "description": "The work Ariadne does on one pull request as a goal of its own: one active\ngoal per request and operation, staffed by one task whose single column\nAriadne fixes for that operation, on no workflow of the catalog\n(reviewing-a-request, workflows).",
         "enum": [
           "review",
           "babysit"
@@ -14682,7 +14682,7 @@
       },
       "PullRequestCommentDto": {
         "type": "object",
-        "description": "One comment on a request, as the forge holds it now, read live (026),\nwith the marks Ariadne keeps of it.",
+        "description": "One comment on a request, as the forge holds it now, read live\n(pull-requests), with the marks Ariadne keeps of it.",
         "required": [
           "id",
           "pull_request_id",
@@ -14714,7 +14714,7 @@
           },
           "from_review": {
             "type": "boolean",
-            "description": "An Ariadne review session posted it (029)."
+            "description": "An Ariadne review session posted it (reviewing-a-request)."
           },
           "id": {
             "type": "string",
@@ -14780,7 +14780,7 @@
       },
       "PullRequestDto": {
         "type": "object",
-        "description": "A pull request as the forge holds it now, read live (026), with what\nAriadne keeps of it where Ariadne works on it: the request a task opened,\none that asks for the user's review, or one of the user's they asked\nAriadne to review.",
+        "description": "A pull request as the forge holds it now, read live (pull-requests), with\nwhat Ariadne keeps of it where Ariadne works on it: the request a task\nopened, one that asks for the user's review, or one of the user's they asked\nAriadne to review.",
         "required": [
           "repository_id",
           "number",
@@ -14811,7 +14811,7 @@
           },
           "babysit_asked": {
             "type": "boolean",
-            "description": "Whether the user asked Ariadne to keep this request of their own by\nhand (032)."
+            "description": "Whether the user asked Ariadne to keep this request of their own by\nhand (babysitting-a-request-by-hand)."
           },
           "babysit_effort": {
             "type": [
@@ -14831,7 +14831,7 @@
               "string",
               "null"
             ],
-            "description": "The session of the babysit that runs now on this request, while the\nuser asks Ariadne to babysit it (032); null otherwise, and null while\na new babysit waits for its session."
+            "description": "The session of the babysit that runs now on this request, while the\nuser asks Ariadne to babysit it (babysitting-a-request-by-hand); null\notherwise, and null while a new babysit waits for its session."
           },
           "babysit_skills": {
             "type": "array",
@@ -14900,21 +14900,21 @@
             "items": {
               "$ref": "#/components/schemas/PullRequestOperationRefDto"
             },
-            "description": "The open tasks of Ariadne's operations on this request, one per\noperation (029, 032): what Forge reads to link the task."
+            "description": "The open tasks of Ariadne's operations on this request, one per\noperation (reviewing-a-request, babysitting-a-request-by-hand): what\nForge reads to link the task."
           },
           "origin_task_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The task that opened the request: its author keeps it (005)."
+            "description": "The task that opened the request: its author keeps it (workflows)."
           },
           "repository_id": {
             "type": "string"
           },
           "review_asked": {
             "type": "boolean",
-            "description": "Whether the user asked Ariadne to review this request of their own\n(029)."
+            "description": "Whether the user asked Ariadne to review this request of their own\n(reviewing-a-request)."
           },
           "review_decision": {
             "type": "string"
@@ -14934,14 +14934,14 @@
           },
           "review_requested": {
             "type": "boolean",
-            "description": "Whether the request asks for the user's review (029)."
+            "description": "Whether the request asks for the user's review (reviewing-a-request)."
           },
           "review_session_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The session of the review that runs now on this request, while the\nuser asks Ariadne to review it (029); null otherwise, and null while\na new review waits for its session."
+            "description": "The session of the review that runs now on this request, while the\nuser asks Ariadne to review it (reviewing-a-request); null otherwise,\nand null while a new review waits for its session."
           },
           "review_skills": {
             "type": "array",
@@ -14959,7 +14959,7 @@
               "string",
               "null"
             ],
-            "description": "The newest session on this request, if any: its review or keeper\nsession (029, 032), or the author of the task that opened it (005)."
+            "description": "The newest session on this request, if any: its review or keeper\nsession (reviewing-a-request, babysitting-a-request-by-hand), or the\nauthor of the task that opened it (workflows)."
           },
           "state": {
             "type": "string",
@@ -15073,7 +15073,7 @@
       },
       "QuestionDto": {
         "type": "object",
-        "description": "One open question an agent asks with ACP `elicitation/create` in form\nmode, as `GET /v1/sessions/{id}/questions` lists it (021).",
+        "description": "One open question an agent asks with ACP `elicitation/create` in form\nmode, as `GET /v1/sessions/{id}/questions` lists it (acp-runtime).",
         "required": [
           "id",
           "session_id",
@@ -15134,7 +15134,7 @@
       },
       "QuestionStepDto": {
         "type": "object",
-        "description": "A question the agent asked through an ACP form elicitation (021).",
+        "description": "A question the agent asked through an ACP form elicitation (acp-runtime).",
         "required": [
           "id",
           "turn_id",
@@ -15184,7 +15184,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "question": {
@@ -15306,7 +15306,7 @@
       },
       "RecordLearnedPermissionRequest": {
         "type": "object",
-        "description": "One learned permission to write whole, as another daemon pushes it (037).\nA row with the same repository, tool name, level and key keeps its id and\n`created_at`, and takes everything else from the request.",
+        "description": "One learned permission to write whole, as another daemon pushes it (hosts).\nA row with the same repository, tool name, level and key keeps its id and\n`created_at`, and takes everything else from the request.",
         "required": [
           "repository_id",
           "tool_name",
@@ -15494,7 +15494,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ForgeDto",
-                "description": "The forge its remote is on, or null where the checkout has no usable\nremote (025)."
+                "description": "The forge its remote is on, or null where the checkout has no usable\nremote (forge-integration)."
               },
               {
                 "type": "null"
@@ -15552,7 +15552,7 @@
       },
       "ReviewCommentRequest": {
         "type": "object",
-        "description": "One inline comment of a review (029).",
+        "description": "One inline comment of a review (reviewing-a-request).",
         "required": [
           "path",
           "line",
@@ -15613,7 +15613,7 @@
       },
       "RevokeRemoteTaskRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns\nthe copy that move `move_id` made (037).",
+        "description": "Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns\nthe copy that move `move_id` made (hosts).",
         "properties": {
           "by": {
             "type": "string",
@@ -15780,7 +15780,7 @@
       },
       "Seat": {
         "type": "string",
-        "description": "Where an agent sits: the orchestrator of a goal, the agent of one workflow\ncolumn of a task, the reviewer or keeper of a pull request (029, 032), or\nthe explainer of a change (044).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
+        "description": "Where an agent sits: the orchestrator of a goal, the agent of one workflow\ncolumn of a task, the reviewer or keeper of a pull request\n(reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a\nchange (explanations).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
         "enum": [
           "orchestrator",
           "agent",
@@ -15929,7 +15929,7 @@
               "string",
               "null"
             ],
-            "description": "The pull request this session watches (026); null for every other\nsession."
+            "description": "The pull request this session watches (pull-requests); null for every\nother session."
           },
           "seat": {
             "oneOf": [
@@ -17204,7 +17204,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "started_at": {
@@ -17253,7 +17253,7 @@
       },
       "SubmitReviewRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/pull-requests/{id}/reviews` (029): one review, posted\nin the name of the integration login.",
+        "description": "Body of `POST /v1/pull-requests/{id}/reviews` (reviewing-a-request): one\nreview, posted in the name of the integration login.",
         "required": [
           "event"
         ],
@@ -17313,7 +17313,7 @@
       },
       "SyncDigestDto": {
         "type": "object",
-        "description": "What a daemon holds of each setting a source syncs to it: a digest for\neach item key, and one for the whole (041 rules 32 and 33).",
+        "description": "What a daemon holds of each setting a source syncs to it: a digest for\neach item key, and one for the whole (daemon-link, \"Digest route\", \"Digest\nof all items\").",
         "required": [
           "format",
           "digest",
@@ -17375,7 +17375,7 @@
       },
       "SyncModelsRequest": {
         "type": "object",
-        "description": "Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon\npushes (037). Unlike the two routes above, it takes an id that this\ndaemon's catalog does not carry: the entry waits for the model to appear.",
+        "description": "Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon\npushes (hosts). Unlike the two routes above, it takes an id that this\ndaemon's catalog does not carry: the entry waits for the model to appear.",
         "required": [
           "models"
         ],
@@ -17391,7 +17391,7 @@
       },
       "SyncProblemDto": {
         "type": "object",
-        "description": "One problem of the sync of a host (037).",
+        "description": "One problem of the sync of a host (hosts).",
         "required": [
           "kind",
           "item",
@@ -17615,7 +17615,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PrOperation",
-                "description": "The pull request operation the task runs (029, 032), or null for an\nordinary task. Such a task belongs to no goal."
+                "description": "The pull request operation the task runs (reviewing-a-request,\nbabysitting-a-request-by-hand), or null for an ordinary task. Such a\ntask belongs to no goal."
               },
               {
                 "type": "null"
@@ -17634,7 +17634,7 @@
               "string",
               "null"
             ],
-            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (037). Null otherwise, and for an ending nobody gave a reason\nfor."
+            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (hosts). Null otherwise, and for an ending nobody gave a reason\nfor."
           },
           "repo_id": {
             "type": "string",
@@ -17645,7 +17645,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Ids of the dependencies the task started on, before they finished\n(001 rule 10), that have not finished yet. Empty for every other\ntask, and once every one of them has finished."
+            "description": "Ids of the dependencies the task started on, before they finished\n(goal-and-task-lifecycle, \"Stacked upstreams of a task\"), that have not\nfinished yet. Empty for every other task, and once every one of them has\nfinished."
           },
           "stalled": {
             "type": "boolean",
@@ -17732,7 +17732,7 @@
           },
           "move_id": {
             "type": "string",
-            "description": "The move that made this copy, empty where no move made it (037)."
+            "description": "The move that made this copy, empty where no move made it (hosts)."
           },
           "revision": {
             "type": "integer",
@@ -18585,7 +18585,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "streaming": {
@@ -18793,7 +18793,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The place of the step in its turn (040, rule 59).",
+            "description": "The place of the step in its turn (trajectory, \"Place of a step\").",
             "minimum": 0
           },
           "preview": {
@@ -19288,7 +19288,7 @@
       },
       "TunnelState": {
         "type": "string",
-        "description": "Where the webhook tunnel stands (027).",
+        "description": "Where the webhook tunnel stands (webhooks-and-tunnel).",
         "enum": [
           "up",
           "down",

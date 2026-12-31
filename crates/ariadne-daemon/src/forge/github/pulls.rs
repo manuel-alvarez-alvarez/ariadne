@@ -28,7 +28,7 @@ struct Pull {
     /// `statusCheckRollup` field, taken through `--json`, always carries
     /// every check's own context too, which grows with the request's own
     /// check count and is what overruns a large rollup with a GraphQL
-    /// request too large to answer (026).
+    /// request too large to answer (pull-requests).
     #[serde(skip)]
     check_state: Option<String>,
     review_decision: Option<String>,
@@ -232,8 +232,8 @@ impl Github {
     /// (https://docs.github.com/en/graphql/reference/enums#statuscheckrollupstate),
     /// never the context list behind it, which grows with the request's
     /// own check count and is what overruns a large rollup with a GraphQL
-    /// request too large to answer (026). `None` of a number stands for no
-    /// rollup at all: nothing has ever run on that head.
+    /// request too large to answer (pull-requests). `None` of a number stands
+    /// for no rollup at all: nothing has ever run on that head.
     async fn check_states(
         &self,
         repo: &str,

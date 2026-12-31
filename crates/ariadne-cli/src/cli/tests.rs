@@ -2297,8 +2297,8 @@ fn attention_supports_listing_watch_and_individual_dismissal() {
     );
 }
 
-/// Spec 014, rule 54: the colour flag takes the eight `HostColor` values and
-/// offers them to shell completion.
+/// `command-line-interface`, "Colors of a host": the colour flag takes the
+/// eight `HostColor` values and offers them to shell completion.
 #[test]
 fn the_host_colour_flag_offers_exactly_the_eight_host_colours() {
     let cmd = built();

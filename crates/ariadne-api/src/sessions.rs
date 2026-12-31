@@ -50,8 +50,8 @@ pub struct SessionDto {
     /// The session this one replaced on its seat, when a switch started it
     /// (`POST /v1/sessions/{id}/switch`); null otherwise.
     pub switched_from: Option<String>,
-    /// The pull request this session watches (026); null for every other
-    /// session.
+    /// The pull request this session watches (pull-requests); null for every
+    /// other session.
     pub pull_request_id: Option<String>,
     /// The host the session runs on: `local` for this daemon, else the name
     /// of the host (`GET /v1/hosts`) that runs the far task of the session.
@@ -304,7 +304,7 @@ pub struct ConsoleLoginRequest {
 }
 
 /// One open question an agent asks with ACP `elicitation/create` in form
-/// mode, as `GET /v1/sessions/{id}/questions` lists it (021).
+/// mode, as `GET /v1/sessions/{id}/questions` lists it (acp-runtime).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct QuestionDto {
     pub id: String,
@@ -352,10 +352,10 @@ pub struct AnswerQuestionRequest {
 }
 
 /// Body of `POST /v1/sessions/{id}/console/cancel`. Omitted, or omitting
-/// `subagent_id`, cancels the session's own running turn, as before (021).
-/// Naming a child cancels that child's turn instead, and is refused with
-/// `409` where the child is unknown, has already ended, or never advertised
-/// the capability.
+/// `subagent_id`, cancels the session's own running turn, as before
+/// (acp-runtime). Naming a child cancels that child's turn instead, and is
+/// refused with `409` where the child is unknown, has already ended, or never
+/// advertised the capability.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConsoleCancelRequest {

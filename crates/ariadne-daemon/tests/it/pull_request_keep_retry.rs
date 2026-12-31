@@ -1,7 +1,7 @@
 //! An open author request with no live task can still be kept by manual
-//! review or babysit asks (029, 032). Its `keep_pass` probe of the forge waits
-//! `CLEANUP_RETRY` between reads (026), while a request change bypasses that
-//! tick-only wait.
+//! review or babysit asks (reviewing-a-request, babysitting-a-request-by-hand).
+//! Its `keep_pass` probe of the forge waits `CLEANUP_RETRY` between reads
+//! (pull-requests), while a request change bypasses that tick-only wait.
 
 use std::time::{Duration, Instant};
 

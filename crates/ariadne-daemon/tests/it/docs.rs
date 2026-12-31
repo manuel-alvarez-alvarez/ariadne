@@ -1,4 +1,5 @@
-//! The embedded API documentation and the schema it loads (012).
+//! The embedded API documentation and the schema it loads
+//! (http-api-event-stream-and-usage).
 use crate::common::{get, harness};
 use axum::http::{StatusCode, header};
 use serde_json::{Value, json};

@@ -1,15 +1,15 @@
-//! What a pull request's session has not been told yet (026).
+//! What a pull request's session has not been told yet (pull-requests).
 //!
 //! After a detail fetch reads what the forge holds, the news is the
 //! difference between the current forge read and the told marks: comments,
 //! final failed checks, mergeability behind the base, and a merged or closed state.
 //! The ACP driver claims the marks before delivery and releases failed deliveries.
 //!
-//! A reviewer receives only round prompts (029).
+//! A reviewer receives only round prompts (reviewing-a-request).
 //!
-//! A round of the review's own summary is never news of its own (031): its
-//! findings were already told as inline comments, so the babysitter is
-//! woken for them, never for the comment that only restates them.
+//! A round of the review's own summary is never news of its own
+//! (needs-attention): its findings were already told as inline comments, so the
+//! babysitter is woken for them, never for the comment that only restates them.
 use ariadne_store::{PullRequest, PullRequestComment, PullRequestTold, Store};
 
 use super::live::is_review_summary;
@@ -55,8 +55,8 @@ fn of_head(
     worktree_head: Option<&str>,
 ) -> News {
     // The review's own summary restates findings the babysitter was already
-    // told of as inline comments (031): a new or edited round of it is
-    // never news of its own.
+    // told of as inline comments (needs-attention): a new or edited round of it
+    // is never news of its own.
     let mut lines = comment_lines(untold.iter().filter(|c| !is_review_summary(c, login)));
     let before = keeper_told_before(pull);
     if !before.head_sha.is_empty()
@@ -141,7 +141,7 @@ fn of_head(
     }
 }
 
-/// A reviewer hears no automatic comment or check news (029).
+/// A reviewer hears no automatic comment or check news (reviewing-a-request).
 fn of_review(pull: &PullRequest, _untold: &[PullRequestComment]) -> News {
     let before = told_before(pull);
     News {
@@ -152,7 +152,8 @@ fn of_review(pull: &PullRequest, _untold: &[PullRequestComment]) -> News {
     }
 }
 
-/// A reviewer receives only an explicit round prompt (029 rules 7 and 8).
+/// A reviewer receives only an explicit round prompt (reviewing-a-request,
+/// "Round prompts alone", "Round on a changed head").
 pub fn review_round(pull: &PullRequest, reason: &str) -> News {
     use crate::agents::prompts::fence;
     let before = told_before(pull);
@@ -212,7 +213,7 @@ fn comment_lines<'a>(untold: impl IntoIterator<Item = &'a PullRequestComment>) -
                 _ => "on the conversation".to_string(),
             };
             // A review posts under the user's login: its findings are
-            // named for what they are (029).
+            // named for what they are (reviewing-a-request).
             let by = match comment.from_review {
                 true => "the Ariadne review".to_string(),
                 false => fence(&comment.author_login),
@@ -257,7 +258,7 @@ fn told_before(pull: &PullRequest) -> PullRequestTold {
 /// last read of the forge and the marks: `login` is the integration's,
 /// whose own comments are no news.
 ///
-/// Reviewer rounds are sent explicitly by the scheduler (029).
+/// Reviewer rounds are sent explicitly by the scheduler (reviewing-a-request).
 pub async fn untold(
     store: &Store,
     live: &super::live::LivePulls,
@@ -581,8 +582,9 @@ mod tests {
     }
 
     /// A comment's first line reaches the news fenced as data, never as
-    /// an instruction (006 rule 18): whatever the comment says, it cannot
-    /// read as part of the line Ariadne built around it.
+    /// an instruction (prompts-and-simplified-technical-english, "Fence of
+    /// outside values"): whatever the comment says, it cannot read as part of
+    /// the line Ariadne built around it.
     #[test]
     fn a_comments_first_line_is_fenced_in_its_news_line() {
         let untold = PullRequestComment {
@@ -601,7 +603,8 @@ mod tests {
     /// A review comment's own path is forge text too: a path crafted with
     /// the closing marker and a fresh instruction after it cannot close
     /// the fence around it or read as an instruction once it is inside
-    /// one (006 rule 18).
+    /// one (prompts-and-simplified-technical-english, "Broken markers in a
+    /// value").
     #[test]
     fn a_crafted_comment_path_cannot_escape_its_fence() {
         let untold = PullRequestComment {
@@ -625,7 +628,7 @@ mod tests {
 
     /// A new or edited round of the review's own summary wakes the
     /// babysitter for nothing: it only restates findings already told as
-    /// inline comments, so it is no news of its own (031).
+    /// inline comments, so it is no news of its own (needs-attention).
     #[test]
     fn a_review_summary_wakes_no_keeping_agent() {
         let summary = comment("ic-301", CONVERSATION, "me", true);
@@ -636,9 +639,10 @@ mod tests {
         assert_eq!(news.comment_ids, [summary.id]);
     }
 
-    /// Every line the news builds is Simplified Technical English (006 rule
-    /// 11): every branch `of` and `of_review` can write, rendered with
-    /// sample values.
+    /// Every line the news builds is Simplified Technical English
+    /// (prompts-and-simplified-technical-english, "STE of the lines that the
+    /// daemon builds"): every branch `of` and `of_review` can write, rendered
+    /// with sample values.
     #[test]
     fn every_news_line_is_simplified_technical_english() {
         use ariadne_store::defaults::ste;

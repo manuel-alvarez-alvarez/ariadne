@@ -183,8 +183,9 @@ pub fn check_transition(
         (S::InProgress, S::Finished) => &[A::Agent, A::Daemon],
         // Retrying is the same judgement as cancelling, made the other way:
         // the user's, and the orchestrator's, which the daemon wakes when a
-        // task fails. The daemon's own automatic retry (009 rule 50) is the
-        // same move.
+        // task fails. The daemon's own automatic retry
+        // (scheduler-attention-and-watchdogs, "Automatic retry") is the same
+        // move.
         (S::Failed, S::Ready) => &[A::User, A::Orchestrator, A::Daemon],
         _ => return Err(TransitionError::IllegalTransition { from, to }),
     };

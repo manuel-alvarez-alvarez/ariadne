@@ -12,9 +12,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The mark a row that a wrap split carries where its text goes on, so a
-/// copy of a selection joins it to the row above (008, rule 68): `space`
-/// where a space stood at the cut. It draws no cell. It is the colour of the
-/// underline of an empty span, which no text has.
+/// copy of a selection joins it to the row above (sessions-terminals-and-logs,
+/// "Joined rows of a copy"): `space` where a space stood at the cut. It draws
+/// no cell. It is the colour of the underline of an empty span, which no text
+/// has.
 pub(crate) fn joined(space: bool) -> Span<'static> {
     Span::styled(
         "",

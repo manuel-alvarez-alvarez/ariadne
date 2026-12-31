@@ -129,10 +129,11 @@ impl ClientError {
                  ariadne daemon start only starts a local one, on a socket"
             )),
             Self::Unreachable { .. } => Some("is it running? try: ariadne daemon start".into()),
-            // The model (022): the daemon's message already says what is wrong,
-            // and this is the one thing to do about it — on `permissions
-            // ai test` and on `repo add|update --permission-mode ai` alike,
-            // since both refuse the same way.
+            // The model (the-ai-permission-mode): the daemon's message already
+            // says what is wrong, and this is the one thing to do about it — on
+            // `permissions ai test` and on
+            // `repo add|update --permission-mode ai` alike, since both refuse
+            // the same way.
             Self::Api { code, .. } if code == "ai_disabled" => {
                 Some("run ariadne permissions ai enable".into())
             }
@@ -332,7 +333,7 @@ impl Client {
         self.get_json("/v1/acp-agents").await
     }
 
-    /// Start the install of an agent of the index (043).
+    /// Start the install of an agent of the index (agent-install).
     pub async fn install_agent(&self, id: &str) -> Result<AcpAgentDto, ClientError> {
         self.post_empty(&format!("/v1/acp-agents/{id}/install"))
             .await
@@ -400,7 +401,8 @@ impl Client {
             .collect()
     }
 
-    /// The AI permission settings, and whether the model can answer now (022).
+    /// The AI permission settings, and whether the model can answer now
+    /// (the-ai-permission-mode).
     pub async fn ai_permissions_status(&self) -> Result<AiPermissionsStatusDto, ClientError> {
         self.get_json("/v1/permissions/ai").await
     }
@@ -480,7 +482,8 @@ impl Client {
     }
 
     /// A session's trajectory: its newest turns, or with `before` a page of
-    /// the whole turns older than one (040, rules 41 to 43).
+    /// the whole turns older than one (trajectory, "Snapshot route", "Page of
+    /// older turns", "Subagent query of the trajectory").
     pub async fn trajectory(
         &self,
         session_id: &str,
@@ -493,7 +496,8 @@ impl Client {
         .await
     }
 
-    /// One page of the steps of a turn, oldest first (040, rule 44).
+    /// One page of the steps of a turn, oldest first (trajectory, "Page of a
+    /// turn's steps").
     pub async fn trajectory_steps(
         &self,
         session_id: &str,
@@ -508,7 +512,7 @@ impl Client {
     }
 
     /// The typed detail of one tool call step, with its raw input and raw
-    /// output where `query` asks for them (040).
+    /// output where `query` asks for them (trajectory).
     pub async fn trajectory_item(
         &self,
         session_id: &str,
@@ -524,7 +528,8 @@ impl Client {
 
     /// Follow a session's trajectory: one `snapshot` frame, then an `update`
     /// frame for each revision, or a `resync` for a follower that fell
-    /// behind (040, rules 45 and 46).
+    /// behind (trajectory, "Frames of the trajectory stream", "Resync of a
+    /// subscriber that falls behind").
     pub async fn trajectory_stream(
         &self,
         session_id: &str,
@@ -777,7 +782,7 @@ impl Client {
     }
 
     /// A whole response body, however many frames it arrived in.
-    /// A `gzip` body is decoded (041 rule 25).
+    /// A `gzip` body is decoded (daemon-link, "Decoding of a gzip answer").
     async fn collect(&self, response: Response<Incoming>) -> Result<Bytes, ClientError> {
         let gzip = response
             .headers()
@@ -1169,9 +1174,11 @@ mod tests {
         assert_eq!(err.code(), "not_found");
     }
 
-    /// The two AI permission model refusals (022) each carry the one command that answers
-    /// them, on `permissions ai enable|refresh|set` and on `repo
-    /// add|update --permission-mode ai` alike, since both send the same code.
+    /// The two AI permission model refusals (the-ai-permission-mode) each carry
+    /// the one command that answers them, on
+    /// `permissions ai enable|refresh|set` and on
+    /// `repo add|update --permission-mode ai` alike, since both send the same
+    /// code.
     #[test]
     fn an_ai_refusal_carries_the_command_that_answers_it() {
         let disabled = ClientError::Api {
@@ -1375,7 +1382,8 @@ mod tests {
         );
     }
 
-    /// A client asks for `gzip` (041 rule 25) and decodes the answer.
+    /// A client asks for `gzip` (daemon-link, "Accept-Encoding of clients") and
+    /// decodes the answer.
     #[tokio::test]
     async fn a_gzip_answer_is_decoded() {
         use std::io::Write;

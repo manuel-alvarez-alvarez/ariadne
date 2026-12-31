@@ -1,4 +1,5 @@
-//! The token prices of the models of claude, codex and antigravity (045).
+//! The token prices of the models of claude, codex and antigravity
+//! (model-prices).
 //!
 //! The daemon ships a snapshot of models.dev under `models-dev/` and fetches
 //! the same document once a day. Both are reduced to the fields of a price,
@@ -309,9 +310,10 @@ impl Prices {
         })
     }
 
-    /// Give the usage from before there were costs one cost each (012): what
-    /// its tokens cost now, at the price of its session's model. A failure
-    /// records a warning, and the next start does what is left.
+    /// Give the usage from before there were costs one cost each
+    /// (http-api-event-stream-and-usage): what its tokens cost now, at the
+    /// price of its session's model. A failure records a warning, and the next
+    /// start does what is left.
     ///
     /// A model with no price settles its usage without a cost. An alias of an
     /// agent that did not answer this start is such a model: it names none.

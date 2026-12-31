@@ -61,7 +61,7 @@ pub(super) async fn open_pull_request(
         return Ok(Json(task_dto_of(&state.store, task).await?));
     }
     // A task started on its upstream branches opens its request once every
-    // upstream request merged, so it shows only its own change (026).
+    // upstream request merged, so it shows only its own change (pull-requests).
     if let Some(upstream) = state
         .store
         .task_dependencies_unfinished(&task.id)
@@ -116,8 +116,8 @@ pub(super) async fn open_pull_request(
         ));
     };
     // The `pr` column keeps the request it opens, and the integration is
-    // what reads the forge and tells it the request's news (026, 030): with
-    // it off, nobody would.
+    // what reads the forge and tells it the request's news (pull-requests,
+    // workflows): with it off, nobody would.
     if !state
         .store
         .forge_integration(&task.repo_id)
@@ -204,7 +204,7 @@ async fn record_opened_pull_request(state: &AppState, task: &Task, url: &str) ->
     Ok(())
 }
 
-/// The request a task opened at `url`, read off the forge now (030): its
+/// The request a task opened at `url`, read off the forge now (workflows): its
 /// state (`open`, `merged` or `closed`), and the merge and head commits a
 /// gate that confirms the merge records against the task.
 pub(super) async fn request(

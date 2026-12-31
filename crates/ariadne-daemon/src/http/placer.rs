@@ -1,4 +1,4 @@
-//! The host of each task that names none (037): chosen when the task can
+//! The host of each task that names none (hosts): chosen when the task can
 //! start, never before.
 //!
 //! The scheduler asks for a host once such a task is `ready`. One worker
@@ -132,7 +132,7 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         .map(|agent| agent.model)
         .collect();
     // A task that starts on the branches of its upstreams starts where those
-    // branches are (001 rule 10).
+    // branches are (goal-and-task-lifecycle, "Start on the upstream branches").
     let mut exclude: Vec<String> = if state.store.task_dependencies_merged(id).await? {
         Vec::new()
     } else if stacked_upstreams(&state.store, &task).await?.is_none() {

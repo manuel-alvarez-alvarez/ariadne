@@ -1,4 +1,5 @@
-//! The approval of a plan document (046): `POST /v1/goals/{id}/plan/approve`.
+//! The approval of a plan document (plan-documents):
+//! `POST /v1/goals/{id}/plan/approve`.
 //!
 //! One approval creates every task of the document and starts the goal, or it
 //! changes nothing. A task that it creates is what `POST

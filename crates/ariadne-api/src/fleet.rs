@@ -1,5 +1,5 @@
 //! The fleet state: what a source daemon tells each host about its hosts,
-//! goals and tasks (041, part C).
+//! goals and tasks (daemon-link, part C).
 use ariadne_core::{GoalStatus, TaskStatus};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

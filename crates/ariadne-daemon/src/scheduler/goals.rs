@@ -125,12 +125,13 @@ impl super::Scheduler {
             // A task's own worktree is removed the same way a cancelled
             // goal's is: a task failed or cancelled on its own while this
             // goal was still active kept its worktree for a retry that is no
-            // longer coming, now the goal it belonged to is over (rule 10).
-            // A finished task has usually lost its worktree already, to the
-            // per-task cleanup `reconcile_steps` ran on it (030); the check
-            // below is what catches one a daemon restart raced past that,
-            // and what stops a goal settled long ago from paying a worktree
-            // and a session query, every task, every tick, for ever.
+            // longer coming, now the goal it belonged to is over
+            // (repositories-branches-and-worktrees, "Removal at the end of a
+            // goal"). A finished task has usually lost its worktree already, to
+            // the per-task cleanup `reconcile_steps` ran on it (workflows); the
+            // check below is what catches one a daemon restart raced past that,
+            // and what stops a goal settled long ago from paying a worktree and
+            // a session query, every task, every tick, for ever.
             GoalStatus::Completed => {
                 let tasks = self
                     .store
@@ -171,11 +172,12 @@ impl super::Scheduler {
 
     /// Take a task's worktree down now the goal that owns it is over,
     /// whatever the task's own status is — never its branch, which
-    /// `delete_merged_branches` only ever reaches through a merge (rule 10
-    /// of `002-repositories-branches-and-worktrees.md`). Idempotent, like
-    /// [`crate::launcher::Launcher::cleanup_task`] itself: a goal that stays
-    /// `cancelled` or `completed` calls this on a task again only while that
-    /// task still has a worktree or a live session to account for.
+    /// `delete_merged_branches` only ever reaches through a merge
+    /// (repositories-branches-and-worktrees, "Removal at the end of a goal").
+    /// Idempotent, like [`crate::launcher::Launcher::cleanup_task`] itself: a
+    /// goal that stays `cancelled` or `completed` calls this on a task again
+    /// only while that task still has a worktree or a live session to account
+    /// for.
     async fn remove_tasks_worktree(&self, task_id: &str) {
         let _ = self
             .launcher
@@ -273,12 +275,13 @@ impl super::Scheduler {
     /// the liveness sweep to find: what the user has to see is an orchestrator
     /// that will not start, once, not a line per attempt. Two kinds of row are
     /// that same attempt — one that never launched, and one that came up and
-    /// died without a word (rule 27) — and the second of them is the sweep's
-    /// as much as this pass's, since a dead agent is retired wherever the
-    /// scheduler notices it first. So a sweep landing between two deaths
-    /// raises an alarm of its own on a row this goal has already given up on,
-    /// and it is taken down here. A session that was heard from and then lost
-    /// its agent is news of its own, and the sweep's to tell.
+    /// died without a word (scheduler-attention-and-watchdogs, "Death on
+    /// arrival") — and the second of them is the sweep's as much as this
+    /// pass's, since a dead agent is retired wherever the scheduler notices it
+    /// first. So a sweep landing between two deaths raises an alarm of its own
+    /// on a row this goal has already given up on, and it is taken down here. A
+    /// session that was heard from and then lost its agent is news of its own,
+    /// and the sweep's to tell.
     async fn one_alarm_between_them(&self, orchestrators: &[AgentSession]) -> Option<String> {
         let alarm = alarm_row(orchestrators).map(|s| s.id.clone())?;
         for session in orchestrators
@@ -412,7 +415,7 @@ impl super::Scheduler {
     }
 
     /// Hand the live orchestrator the news that the user approved the plan
-    /// (046), once. With no live one, the news waits for the next.
+    /// (plan-documents), once. With no live one, the news waits for the next.
     async fn tell_plan_started(&mut self, goal: &Goal) -> anyhow::Result<()> {
         let Some(notice) = self.store.due_plan_notice(&goal.id).await? else {
             return Ok(());
@@ -459,7 +462,8 @@ impl super::Scheduler {
             self.launcher.acp.clear_goal_done_open(&goal.id);
         }
         // A failed task that waits for an automatic retry is not news: the
-        // orchestrator has its notice (009 rule 50).
+        // orchestrator has its notice (scheduler-attention-and-watchdogs,
+        // "Notices of a retry").
         let mut waiting = std::collections::HashSet::new();
         for task in tasks.iter().filter(|t| t.status() == TaskStatus::Failed) {
             if self.store.auto_retry_due_at(&task.id).await?.is_some() {
@@ -765,7 +769,8 @@ mod tests {
     }
 
     /// Every line `goal_attention` writes is Simplified Technical English
-    /// (006 rule 11).
+    /// (prompts-and-simplified-technical-english, "STE of the lines that the
+    /// daemon builds").
     #[test]
     fn goal_attention_lines_are_simplified_technical_english() {
         use ariadne_store::defaults::ste;

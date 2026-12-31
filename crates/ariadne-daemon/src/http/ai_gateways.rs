@@ -1,4 +1,4 @@
-//! AI gateway endpoints (042).
+//! AI gateway endpoints (ai-gateways).
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use ariadne_api::ai_gateways::{
@@ -292,11 +292,12 @@ pub(super) async fn set_default_model(
             ));
         }
     };
-    // One turn with the settings changes, which check the default (022).
+    // One turn with the settings changes, which check the default
+    // (the-ai-permission-mode).
     let _change = s.ai_permissions.change().await;
     s.store.set_default_decision_model(pair).await?;
     s.events.decision_model_updated(body.clone());
-    // The AI permission mode can use the default (022).
+    // The AI permission mode can use the default (the-ai-permission-mode).
     s.ai_permissions.default_changed().await?;
     Ok(Json(body))
 }

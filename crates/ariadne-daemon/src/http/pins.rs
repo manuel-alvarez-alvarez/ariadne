@@ -22,7 +22,7 @@
 //!
 //! The store keeps the pin whole, so the string a request wrote is the string
 //! every response carries back, and the launcher splits it again at the
-//! launch (021).
+//! launch (acp-runtime).
 
 use ariadne_core::models::{ModelRef, effort_error};
 use ariadne_store::{AgentPin, Store};

@@ -1,15 +1,16 @@
-//! The ring of a host's link streams (041, part A).
+//! The ring of a host's link streams (daemon-link, part A).
 //!
 //! The ring keeps the last [`RING`] bus events of this daemon, each at a
 //! position `<boot>-<seq>`, so a source that reconnects with the position of
 //! the last frame it applied gets the frames it missed. Agent events never go
 //! in: they are the transcript, and no source follows it on a link stream.
 //!
-//! Each entry records what the filter of a link stream needs (rules 3 to 5):
-//! the source of the task an event is about, or that it is this daemon's own
-//! host. A session event of a source task is followed by a `task_updated`
-//! entry of that task, as the store holds it then (rule 6), so the source
-//! never reads the task for a session frame.
+//! Each entry records what the filter of a link stream needs (daemon-link,
+//! "Frames of a link stream" to "Tasks of other sources on a link stream"): the
+//! source of the task an event is about, or that it is this daemon's own host.
+//! A session event of a source task is followed by a `task_updated` entry of
+//! that task, as the store holds it then (daemon-link, "Task entry after a
+//! session event"), so the source never reads the task for a session frame.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -25,10 +26,12 @@ use crate::bus::{BusEvent, EventBus};
 use crate::http::convert::task_dto_of;
 
 /// How many entries the ring keeps. Reason: twice the bus capacity of 1024
-/// (012), so a stream that lags off the bus can still resume (rule 8).
+/// (http-api-event-stream-and-usage), so a stream that lags off the bus can
+/// still resume (daemon-link, "Host ring").
 pub(crate) const RING: usize = 2048;
 
-/// Whom a task belongs to, for the filter of a link stream (rule 4).
+/// Whom a task belongs to, for the filter of a link stream (daemon-link,
+/// "Source task").
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
     /// A task of no source daemon: on no link stream.
@@ -52,11 +55,13 @@ impl Source {
 /// What the filter of a link stream sees of an entry.
 #[derive(Debug, Clone)]
 enum Scope {
-    /// A task or session event of a task of this source (rule 3).
+    /// A task or session event of a task of this source (daemon-link, "Frames
+    /// of a link stream").
     Task(Source),
     /// `host_updated` or `host_deleted` of `local`: this daemon itself.
     Host,
-    /// Any other event: on no link stream (rule 5).
+    /// Any other event: on no link stream (daemon-link, "Events that a link
+    /// stream does not send").
     Never,
 }
 
@@ -96,7 +101,8 @@ impl Snapshot {
     }
 
     /// The sequence number after which to replay, where `after` names this
-    /// boot and the ring still holds each entry after it (rule 8).
+    /// boot and the ring still holds each entry after it (daemon-link, "Replay
+    /// after a resume").
     pub(crate) fn resume_from(&self, after: Option<&str>) -> Option<u64> {
         let (boot, seq) = parse(after?)?;
         if boot != self.boot || seq > self.newest {
@@ -153,7 +159,8 @@ impl Ring {
     }
 
     /// The ring now, and each later entry: taken under one lock, so no entry
-    /// is in both and none falls between (rule 8).
+    /// is in both and none falls between (daemon-link, "No gap between replay
+    /// and live").
     pub(crate) fn follow(&self) -> (Snapshot, broadcast::Receiver<Arc<Entry>>) {
         let state = self.0.state.lock().unwrap();
         let live = self.0.live.subscribe();
@@ -220,7 +227,8 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
             _ => None,
         };
         ring.push(event.event, scope);
-        // Rule 6: the task as the store holds it now, after its session.
+        // `daemon-link`, "Task entry after a session event": the task as the
+        // store holds it now, after its session.
         if let Some((id, source)) = follow {
             let task = match store.get_task(&id).await {
                 Ok(task) => task_dto_of(&store, task).await,
@@ -240,7 +248,7 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
     }
 }
 
-/// The source of task `id` (rule 4).
+/// The source of task `id` (daemon-link, "Source task").
 async fn source_of(store: &Store, sources: &mut HashMap<String, Source>, id: &str) -> Source {
     if let Some(source) = sources.get(id) {
         return source.clone();

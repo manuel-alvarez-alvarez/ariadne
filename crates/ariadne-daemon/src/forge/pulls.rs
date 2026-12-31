@@ -52,9 +52,9 @@ pub(crate) fn strip_trailers(text: &str) -> String {
 }
 
 /// What a detail fetch reads of one request beyond the list fetch's
-/// fields (026): the request as `pull_request` reads it, every comment with
-/// its thread, the checks that failed on the head, and whether the head is
-/// behind its base.
+/// fields (pull-requests): the request as `pull_request` reads it, every
+/// comment with its thread, the checks that failed on the head, and whether the
+/// head is behind its base.
 #[derive(Debug, Clone)]
 pub struct ForgeDetails {
     pub pull: ForgePullRequest,
@@ -73,7 +73,7 @@ pub struct FailedCheck {
 }
 
 /// One review a reviewer session posts in the name of the integration
-/// login (029): its round body and inline findings.
+/// login (reviewing-a-request): its round body and inline findings.
 /// The user gives every forge approval.
 #[derive(Debug, Clone)]
 pub struct ReviewDraft {
@@ -95,11 +95,11 @@ pub struct DraftComment {
     pub body: String,
 }
 
-/// The lines a unified diff shows on its new side, by path (029): every
-/// line of a hunk that is added or kept, numbered as the new file numbers
-/// it, and none of the removed ones, which have no number there. A forge
-/// takes an inline comment on these lines alone: GitHub refuses any other
-/// outright, so a finding is checked here before it goes.
+/// The lines a unified diff shows on its new side, by path
+/// (reviewing-a-request): every line of a hunk that is added or kept, numbered
+/// as the new file numbers it, and none of the removed ones, which have no
+/// number there. A forge takes an inline comment on these lines alone: GitHub
+/// refuses any other outright, so a finding is checked here before it goes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ShownLines {
     /// Each path's hunks as `(first, last)` on the new side, inclusive.
@@ -297,11 +297,11 @@ fn diff_git_path(rest: &str) -> Option<String> {
 /// any of them answers the conversation.
 pub(crate) const CONVERSATION: &str = "conversation";
 
-/// What every comment an Ariadne review posts ends on (029): an HTML
-/// comment, which the forge renders as nothing. It is what tells the
-/// review's comments from the user's own, which share the login, and it
-/// lives on the forge with the comment: a review stopped and started again,
-/// whose row went in between, still knows its own findings.
+/// What every comment an Ariadne review posts ends on (reviewing-a-request): an
+/// HTML comment, which the forge renders as nothing. It is what tells the
+/// review's comments from the user's own, which share the login, and it lives
+/// on the forge with the comment: a review stopped and started again, whose row
+/// went in between, still knows its own findings.
 pub(crate) const REVIEW_MARK: &str = "<!-- ariadne:review -->";
 
 /// What the review's one summary comment ends on beside [`REVIEW_MARK`]: how
@@ -391,9 +391,9 @@ pub struct ForgePullRequest {
     pub base_branch: String,
     pub checks: String,
     pub review_decision: String,
-    /// The forge's own mergeability of the head now (029): `clean`,
-    /// `blocked`, `dirty` or `unknown` where the forge has not finished
-    /// computing it. Read from the forge's own evidence alone, never
+    /// The forge's own mergeability of the head now (reviewing-a-request):
+    /// `clean`, `blocked`, `dirty` or `unknown` where the forge has not
+    /// finished computing it. Read from the forge's own evidence alone, never
     /// derived from `checks` or `review_decision`.
     pub mergeable: String,
     pub opened_at: String,
@@ -404,7 +404,7 @@ pub struct ForgePullRequest {
 }
 
 /// What a repository fetch lists: every open request, and the numbers of
-/// the ones that ask for the user's review (029).
+/// the ones that ask for the user's review (reviewing-a-request).
 #[derive(Debug, Clone, Default)]
 pub struct Listed {
     pub open: Vec<ForgePullRequest>,
@@ -424,9 +424,9 @@ pub(crate) fn role(author: &str, integration: &ForgeIntegration) -> &'static str
 }
 
 /// Start to work on `pull`, a request of `integration`'s repository: the
-/// row that keeps Ariadne's bookkeeping of it, created where none is (026),
-/// with the task that opened it where one did. Answers the row, and whether
-/// it is new.
+/// row that keeps Ariadne's bookkeeping of it, created where none is
+/// (pull-requests), with the task that opened it where one did. Answers the
+/// row, and whether it is new.
 pub(crate) async fn start_work(
     store: &Store,
     integration: &ForgeIntegration,
@@ -641,9 +641,9 @@ diff --git a/f.txt b/f.txt
         assert!(summary.review && summary.summary);
     }
 
-    /// Only the trailing marks `signed` writes sign a body (029): a reply
-    /// that quotes a mark, mid-text or in a code span it ends on, is signed
-    /// by nobody and keeps its text whole.
+    /// Only the trailing marks `signed` writes sign a body
+    /// (reviewing-a-request): a reply that quotes a mark, mid-text or in a code
+    /// span it ends on, is signed by nobody and keeps its text whole.
     #[test]
     fn a_quoted_mark_signs_nothing_and_keeps_its_text() {
         for body in [
@@ -661,7 +661,7 @@ diff --git a/f.txt b/f.txt
     /// The retry a refused review takes carries the mark alone, no blank
     /// line before it: it still reads back as the review's, with no text
     /// of its own, rather than as an unsigned reply that quotes the mark
-    /// (029).
+    /// (reviewing-a-request).
     #[test]
     fn the_review_mark_alone_reads_back_as_signed_with_no_text() {
         let read = signature(REVIEW_MARK);

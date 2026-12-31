@@ -1,10 +1,10 @@
 //! A list as one host answers it, held until it is printed.
 //!
 //! Each `ls` builds a [`Listing`] and prints it. `--host all` reads the same
-//! list from each ready host and prints them as one list (spec 014): one
-//! table fitted across every host and led by `HOST`, one summary line, and
-//! one empty note. A host's own hint and incomplete-read note keep their
-//! host's name.
+//! list from each ready host and prints them as one list
+//! (command-line-interface): one table fitted across every host and led by
+//! `HOST`, one summary line, and one empty note. A host's own hint and
+//! incomplete-read note keep their host's name.
 
 use anyhow::Result;
 use ariadne_api::tasks::LOCAL_HOST;

@@ -1,4 +1,5 @@
-//! Signed deliveries and hook lifecycle through the dedicated listener (027).
+//! Signed deliveries and hook lifecycle through the dedicated listener
+//! (webhooks-and-tunnel).
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
 use crate::common::{
     QUIET, TIMEOUT, assert_quiet, eventually, harness, post_json, put_json, sh, store_copy,

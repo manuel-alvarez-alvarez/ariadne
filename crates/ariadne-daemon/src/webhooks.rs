@@ -1,4 +1,5 @@
-//! The public ingress has a separate port and only two authenticated routes (027).
+//! The public ingress has a separate port and only two authenticated routes
+//! (webhooks-and-tunnel).
 use crate::{config::Config, forge::poll::ForgePoll};
 use ariadne_store::Store;
 use axum::{
@@ -30,7 +31,8 @@ pub(crate) enum Route {
     #[default]
     Path,
     /// In the `route` query parameter: a smee.io channel serves its own path
-    /// only, and hands the query to the tunnel with each delivery (027).
+    /// only, and hands the query to the tunnel with each delivery
+    /// (webhooks-and-tunnel).
     Query,
 }
 impl Public {

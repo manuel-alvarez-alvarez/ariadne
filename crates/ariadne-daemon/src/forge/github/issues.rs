@@ -1,5 +1,5 @@
-//! GitHub issues through `gh api` (028): every page of the open ones, on the
-//! integration's own host.
+//! GitHub issues through `gh api` (issues-and-goals): every page of the open
+//! ones, on the integration's own host.
 
 use ariadne_api::issues::IssueDto;
 use serde::Deserialize;

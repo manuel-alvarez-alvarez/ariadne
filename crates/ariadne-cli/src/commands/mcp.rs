@@ -22,16 +22,17 @@ pub(crate) enum McpSeat {
     Orchestrator,
     /// The agent of one workflow column of a task.
     Agent,
-    /// The reviewer seat of a pull request session (029): a session with
-    /// `ARIADNE_PULL_REQUEST_ID` set and seat `reviewer`, which reviews a
-    /// request that asks for the user's review. It sits on no task, and the
-    /// seat word exists only beside a request.
+    /// The reviewer seat of a pull request session (reviewing-a-request): a
+    /// session with `ARIADNE_PULL_REQUEST_ID` set and seat `reviewer`, which
+    /// reviews a request that asks for the user's review. It sits on no task,
+    /// and the seat word exists only beside a request.
     PullRequestReviewer,
-    /// The keeper seat of a pull request session (032): a session with
-    /// `ARIADNE_PULL_REQUEST_ID` set and seat `keeper`, which keeps a
-    /// request of the user's own asked for by hand. It sits on no task.
+    /// The keeper seat of a pull request session
+    /// (babysitting-a-request-by-hand): a session with
+    /// `ARIADNE_PULL_REQUEST_ID` set and seat `keeper`, which keeps a request
+    /// of the user's own asked for by hand. It sits on no task.
     PullRequestKeeper,
-    /// The explainer of one change (044): a session with
+    /// The explainer of one change (explanations): a session with
     /// `ARIADNE_EXPLANATION_ID` set, of a task or of a pull request.
     Explainer,
 }
@@ -71,8 +72,8 @@ impl McpSeat {
             ],
             // The current column's agent moves the task with the two step
             // tools, and the `pr` column keeps the request its task opens
-            // until a human merges it (005): the request's tools are its own
-            // too. None of them resolves a thread: the reviewer that opened
+            // until a human merges it (workflows): the request's tools are its
+            // own too. None of them resolves a thread: the reviewer that opened
             // it does.
             McpSeat::Agent => &[
                 "get_task",
@@ -93,7 +94,7 @@ impl McpSeat {
             // session through its console. It resolves only a thread it
             // opened, once a push fixed it, and escalates only a thread it
             // opened, when the keeping agent disputes it. No tool approves:
-            // the user gives every approval (029).
+            // the user gives every approval (reviewing-a-request).
             McpSeat::PullRequestReviewer => &[
                 "get_pull_request",
                 "get_diff",
@@ -106,7 +107,8 @@ impl McpSeat {
             ],
             // No task tool and no message tool: the user reaches the
             // session through its console. It resolves no thread and
-            // submits no review: those are a review session's own (029).
+            // submits no review: those are a review session's own
+            // (reviewing-a-request).
             McpSeat::PullRequestKeeper => &[
                 "get_pull_request",
                 "get_diff",
@@ -116,7 +118,7 @@ impl McpSeat {
                 "escalate_comment",
             ],
             // It reads one change and submits once: nothing it is listed
-            // moves a task or answers on a request (044).
+            // moves a task or answers on a request (explanations).
             McpSeat::Explainer => &["get_diff", "submit_explanation"],
         }
     }
@@ -131,13 +133,14 @@ pub(crate) struct AriadneMcp {
     goal_id: Option<String>,
     task_id: Option<String>,
     /// The request a review session reviews. A column's agent finds the
-    /// request its task opened through the daemon instead (005).
+    /// request its task opened through the daemon instead (workflows).
     pull_request_id: Option<String>,
     /// The explanation an explainer session submits.
     explanation_id: Option<String>,
     /// The id of the request this task opened, kept after the first lookup
     /// that finds it. A lookup that finds none keeps nothing. The server
-    /// keeps the id only: every read of the request stays live (013).
+    /// keeps the id only: every read of the request stays live
+    /// (mcp-tool-surface).
     found_pull_request_id: std::sync::Arc<std::sync::OnceLock<String>>,
     /// The index of the skills this session loads, as the launcher renders
     /// it (`ARIADNE_SKILL_INDEX`). None where the session loads no skill.
@@ -187,13 +190,13 @@ impl AriadneMcp {
             .ok_or_else(|| McpError::invalid_params("this session works for no goal", None))
     }
 
-    /// The plan document of this session's goal (046).
+    /// The plan document of this session's goal (plan-documents).
     fn plan_path(&self) -> Result<String, McpError> {
         Ok(format!("/v1/goals/{}/plan", self.goal()?))
     }
 
     /// An endpoint under the request this session answers for: the one a
-    /// review session reviews, or the one this agent's task opened (005).
+    /// review session reviews, or the one this agent's task opened (workflows).
     async fn pull_request_path(&self, tail: &str) -> Result<String, McpError> {
         let id = match &self.pull_request_id {
             Some(id) => id.clone(),
@@ -327,7 +330,7 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
 /// seat asked, and the seat's own playbook says how it reaches another agent.
 ///
 /// The explainer asks nothing: nobody waits in its console, and a turn that
-/// ends on a question ends its explanation (044).
+/// ends on a question ends its explanation (explanations).
 ///
 /// Only the opening differs by seat: whether the seat asks at all, asks
 /// only where its work cannot go on, or asks every question with the tool.
@@ -354,18 +357,21 @@ fn ask_rule(seat: &McpSeat) -> String {
 const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label with \"(Recommended)\". Give the reason in its description.";
 
 /// How a seat that may keep or review a pull or merge request learns of its
-/// news: never by checking itself (026, 030). The orchestrator works no
-/// request, and an explainer gets no news of one, so neither gets a line.
+/// news: never by checking itself (pull-requests, workflows). The orchestrator
+/// works no request, and an explainer gets no news of one, so neither gets a
+/// line.
 ///
 /// This used to be the `pr-babysit` skill's own rule, repeated nowhere else
 /// it held: a review session needs it too, and a skill only a workflow
 /// column stages could never say it for both. It is the session rules'
-/// instead, the one layer every seat with a request reads (006 rule 5).
+/// instead, the one layer every seat with a request reads
+/// (prompts-and-simplified-technical-english, "One owner for each shared
+/// rule").
 ///
 /// The `agent` seat also runs a column with no request at all, such as
-/// `coding` or `review` (013): the line holds there too, so it names the
-/// request as something the session may or may not keep, rather than one
-/// it has.
+/// `coding` or `review` (mcp-tool-surface): the line holds there too, so it
+/// names the request as something the session may or may not keep, rather than
+/// one it has.
 fn request_news_rule(seat: &McpSeat) -> &'static str {
     match seat {
         McpSeat::Orchestrator | McpSeat::Explainer => "",
@@ -378,7 +384,7 @@ fn request_news_rule(seat: &McpSeat) -> &'static str {
 /// The seat a session's environment names: `ARIADNE_SEAT`, read as a seat
 /// of a pull request where `ARIADNE_PULL_REQUEST_ID` is set. A `reviewer`
 /// and a `keeper` exist only beside a request: no task has either. An
-/// `explainer` reads a task or a request (044).
+/// `explainer` reads a task or a request (explanations).
 fn mcp_seat(seat: &str, pull_request: bool) -> Result<McpSeat> {
     Ok(match (seat, pull_request) {
         ("reviewer", true) => McpSeat::PullRequestReviewer,
@@ -447,13 +453,14 @@ Write no trailer anywhere: no `Co-Authored-By`, no "Generated with", no tool nam
 }
 
 /// What the plain words of a shipped skill stand for in a session of a
-/// request (006 rule 21). The reviewer and the keeper load their own skill
-/// and any task skill the user picks (029, 032), so either seat can read
-/// every plain word. One block, written once here, gives both the meanings
-/// they share. Only the end of work differs: the reviewer ends it with the
-/// call that submits the round, and the keeper, which has no such call,
-/// with the result in its turn text. The orchestrator and the agent have
-/// the ties in their own seat texts.
+/// request (prompts-and-simplified-technical-english, "Plain words of a shipped
+/// skill"). The reviewer and the keeper load their own skill and any task skill
+/// the user picks (reviewing-a-request, babysitting-a-request-by-hand), so
+/// either seat can read every plain word. One block, written once here, gives
+/// both the meanings they share. Only the end of work differs: the reviewer
+/// ends it with the call that submits the round, and the keeper, which has no
+/// such call, with the result in its turn text. The orchestrator and the agent
+/// have the ties in their own seat texts.
 fn request_words_rule(seat: &McpSeat) -> String {
     let end = match seat {
         McpSeat::Orchestrator | McpSeat::Agent | McpSeat::Explainer => return String::new(),
@@ -485,8 +492,9 @@ fn check_rule(seat: &McpSeat) -> &'static str {
 }
 
 /// What this seat owes, from its first read to the call that ends its turn:
-/// the store's seat text, picked by the seat (006). A review session's is
-/// the pull request reviewer's own (029).
+/// the store's seat text, picked by the seat
+/// (prompts-and-simplified-technical-english). A review session's is the pull
+/// request reviewer's own (reviewing-a-request).
 fn seat_text(seat: &McpSeat) -> &'static str {
     use ariadne_store::defaults::{
         default_system_prompt, pull_request_keeper_system_prompt, pull_request_system_prompt,
@@ -511,9 +519,9 @@ impl ServerHandler for AriadneMcp {
     /// edit: what Ariadne *is* should not be something an edit can delete.
     ///
     /// After the rules come the seat text, the supplements of the skills and
-    /// the skill index (006). No adapter is proven to keep these in its
-    /// system prompt, so the runtime sends them in a turn too, after a launch
-    /// and after a model switch.
+    /// the skill index (prompts-and-simplified-technical-english). No adapter
+    /// is proven to keep these in its system prompt, so the runtime sends them
+    /// in a turn too, after a launch and after a model switch.
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::default();
         let mut instructions = format!(
@@ -632,10 +640,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// No tool carries a read-only hint, for any seat (003 rule 18). To skip
-    /// plan mode's permission request, the hint would have to mark tools that
-    /// change Ariadne's state, such as `create_task`. An agent reads its tool
-    /// list once, so the hint would stay after the plan is approved.
+    /// No tool carries a read-only hint, for any seat (planning-a-goal, "No
+    /// read-only hint"). To skip plan mode's permission request, the hint would
+    /// have to mark tools that change Ariadne's state, such as `create_task`.
+    /// An agent reads its tool list once, so the hint would stay after the plan
+    /// is approved.
     #[test]
     fn no_tool_is_listed_read_only() {
         for seat in SEATS {
@@ -778,9 +787,9 @@ pub(crate) mod tests {
 
     /// The agent of a column is listed its twelve tools: the task, the
     /// two step calls, the failure, the diff, the request its task opens and
-    /// the request's six tools (013), and the two message tools. No seat
-    /// word of the old pipeline names a seat, and no seat of a session with
-    /// a request in its environment is a column's agent. Nothing it is
+    /// the request's six tools (mcp-tool-surface), and the two message tools.
+    /// No seat word of the old pipeline names a seat, and no seat of a session
+    /// with a request in its environment is a column's agent. Nothing it is
     /// listed resolves a thread.
     #[test]
     fn the_agent_seat_lists_its_step_tools_and_nothing_of_a_review() {
@@ -824,11 +833,11 @@ pub(crate) mod tests {
         assert!(!instructions.contains("01TASK"), "{instructions}");
     }
 
-    /// A reviewer pull request session (029) is listed eleven tools: the
-    /// request, its diff, its comments, one comment, a reply, the three
-    /// pending-edit tools (013 rule 13), the escalation and the resolve of a
-    /// thread it opened, one review and the report. It has no task tool and
-    /// no message tool, and nothing it is listed approves or merges.
+    /// A reviewer pull request session (reviewing-a-request) is listed eight
+    /// tools: the request, its diff, its comments, one comment, a reply, the
+    /// escalation and the resolve of a thread it opened, and one review. It has
+    /// no task tool and no message tool, and nothing it is listed approves or
+    /// merges.
     #[test]
     fn the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool() {
         assert_eq!(
@@ -873,11 +882,12 @@ pub(crate) mod tests {
         assert!(!instructions.contains("01PR"), "{instructions}");
     }
 
-    /// A keeper pull request session (032) is listed ten tools:
-    /// eight tools of its own — the request, its diff, its comments, one comment, a reply, the
-    /// escalation of a thread, the mark ready and the report. It has no task
-    /// tool, no message tool, and nothing it is listed resolves a thread
-    /// or submits a review: those are the reviewer seat's alone.
+    /// A keeper pull request session (babysitting-a-request-by-hand) is listed
+    /// ten tools: eight tools of its own — the request, its diff, its comments,
+    /// one comment, a reply, the escalation of a thread, the mark ready and the
+    /// report. It has no task tool, no message tool, and nothing it is listed
+    /// resolves a thread or submits a review: those are the reviewer seat's
+    /// alone.
     #[test]
     fn the_pull_request_keeper_seat_lists_its_tools_and_no_task_or_message_tool() {
         assert_eq!(
@@ -932,8 +942,8 @@ pub(crate) mod tests {
         assert!(!instructions.contains("01PR"), "{instructions}");
     }
 
-    /// An explainer (044) is one seat whether it reads a task or a request,
-    /// and its instructions name no check, no request and no question.
+    /// An explainer (explanations) is one seat whether it reads a task or a
+    /// request, and its instructions name no check, no request and no question.
     #[test]
     fn the_explainer_seat_reads_a_task_or_a_request_and_is_told_to_ask_nothing() {
         for pull_request in [false, true] {
@@ -1026,7 +1036,7 @@ pub(crate) mod tests {
     }
 
     /// The header names the seat and no id, and only the seats that run a
-    /// check are told how to run one (013 rule 2).
+    /// check are told how to run one (mcp-tool-surface, "Check block").
     #[test]
     fn the_header_names_no_id_and_only_checking_seats_get_the_check_block() {
         for seat in SEATS {
@@ -1051,8 +1061,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The tool descriptions and parameter docs read as 013 rule 5 words
-    /// them.
+    /// The tool descriptions and parameter docs read as `mcp-tool-surface`,
+    /// "STE of refusals" words them.
     #[test]
     fn the_tool_texts_read_as_the_spec_words_them() {
         let tools = AriadneMcp::tool_router().list_all();
@@ -1172,7 +1182,8 @@ pub(crate) mod tests {
     }
 
     /// No shipped text names a tool that left the server, and a call to one
-    /// is refused by name (013 rule 5).
+    /// is refused by name (mcp-tool-surface, "Refusal of a tool outside the
+    /// seat").
     #[test]
     fn no_session_text_names_a_tool_that_left_and_a_call_to_it_is_refused() {
         const GONE: [&str; 4] = [
@@ -1287,7 +1298,8 @@ pub(crate) mod tests {
 
     /// Each plain word a shipped skill says for something of Ariadne, as the
     /// skill says it: the plain words of the word list, and the two of the
-    /// call that passes the work (006 rule 21).
+    /// call that passes the work (prompts-and-simplified-technical-english,
+    /// "Plain words of a shipped skill").
     const PLAIN_WORDS: [&str; 9] = [
         "requester",
         "stage",
@@ -1313,9 +1325,10 @@ pub(crate) mod tests {
     }
 
     /// The skill a seat loads on every session, named in code: the
-    /// orchestrator's playbook, the review session's `pr-reviewer` (029), the
-    /// keeper's `pr-babysit` (032) and the explainer's `explainer` (044). A
-    /// task agent loads only its staffing.
+    /// orchestrator's playbook, the review session's `pr-reviewer`
+    /// (reviewing-a-request), the keeper's `pr-babysit`
+    /// (babysitting-a-request-by-hand) and the explainer's `explainer`
+    /// (explanations). A task agent loads only its staffing.
     fn fixed_skill(seat: &McpSeat) -> Option<&'static str> {
         use ariadne_store::defaults::{
             EXPLAINER_SKILL, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL,
@@ -1331,8 +1344,10 @@ pub(crate) mod tests {
 
     /// Every shipped skill a seat can load: its fixed skill, and each task
     /// skill its staffing allows. `pr-babysit` is a task skill, so a
-    /// task agent stages it (030). A review or keeper session takes any task skill the user picks
-    /// (029, 032), which the API checks by `SkillSeat::Task`.
+    /// task agent stages it (workflows). A review or keeper session takes any
+    /// task skill the user picks (reviewing-a-request,
+    /// babysitting-a-request-by-hand), which the API checks by
+    /// `SkillSeat::Task`.
     fn skills_of(seat: &McpSeat) -> Vec<&'static str> {
         use ariadne_store::SkillSeat;
         use ariadne_store::defaults::{BUILTIN_SKILLS, PR_BABYSIT_SKILL};
@@ -1432,9 +1447,10 @@ pub(crate) mod tests {
     }
 
     /// The Ariadne meaning that the plain word `plain` has in `seat`, as
-    /// 006 rule 21 states it: a backticked call, or the words a tie says
-    /// after "is" or "are". `None` is a word the seat has no meaning for, so
-    /// a skill of the seat that says it fails the test.
+    /// `prompts-and-simplified-technical-english`, "Plain words of a shipped
+    /// skill", states it: a backticked call, or the words a tie says after "is"
+    /// or "are". `None` is a word the seat has no meaning for, so a skill of
+    /// the seat that says it fails the test.
     fn meaning_of(seat: &McpSeat, plain: &str) -> Option<&'static str> {
         Some(match (seat, plain) {
             (McpSeat::Orchestrator, "stage") => "a column",
@@ -1525,12 +1541,12 @@ pub(crate) mod tests {
             })
     }
 
-    /// Each seat ties every plain word that a skill it can load says (006
-    /// rule 21). The tie is in the session rules, the seat text, the
-    /// supplement of the seat's fixed skill, or that skill's own
-    /// supplement: the text a session of that seat reads with the skill.
-    /// A word no text of the seat ties reaches the model with no Ariadne
-    /// meaning.
+    /// Each seat ties every plain word that a skill it can load says
+    /// (prompts-and-simplified-technical-english, "Every plain word tied"). The
+    /// tie is in the session rules, the seat text, the supplement of the seat's
+    /// fixed skill, or that skill's own supplement: the text a session of that
+    /// seat reads with the skill. A word no text of the seat ties reaches the
+    /// model with no Ariadne meaning.
     #[test]
     fn each_seat_ties_every_plain_word_its_skills_use() {
         use ariadne_store::defaults::{default_skill_document, skill_supplement};
@@ -1646,7 +1662,7 @@ pub(crate) mod tests {
     }
 
     /// The reviewer and the keeper read one block of ties, and no other seat
-    /// reads it (006 rule 21).
+    /// reads it (prompts-and-simplified-technical-english, "Place of a tie").
     #[test]
     fn the_request_seats_share_one_block_of_ties() {
         for seat in SEATS {
@@ -1663,7 +1679,7 @@ pub(crate) mod tests {
     }
 
     /// Each session's instructions hold its seat text and its skill index,
-    /// after the session rules (006).
+    /// after the session rules (prompts-and-simplified-technical-english).
     #[test]
     fn each_seat_is_told_its_seat_text_and_its_skill_index_after_the_rules() {
         use ariadne_store::defaults::{
@@ -1737,11 +1753,12 @@ pub(crate) mod tests {
         assert!(!instructions.contains(SKILL_INDEX_HEADER), "{instructions}");
     }
 
-    /// Each rule that every seat shares is written in its owner alone (006):
-    /// asking the user in the session rules, the end of a turn in the descriptions of the calls that
-    /// end one, the check block and the trailer rule in the session rules,
-    /// and never polling a request in the session rules of the `agent`,
-    /// `reviewer` and `keeper` seats alone. Every default text and shipped skill is read
+    /// Each rule that every seat shares is written in its owner alone
+    /// (prompts-and-simplified-technical-english): asking the user in the
+    /// session rules, the end of a turn in the descriptions of the calls that
+    /// end one, the check block and the trailer rule in the session rules, and
+    /// never polling a request in the session rules of the `agent`, `reviewer`
+    /// and `keeper` seats alone. Every default text and shipped skill is read
     /// beside them.
     #[test]
     fn each_shared_rule_is_written_in_its_owner_alone() {

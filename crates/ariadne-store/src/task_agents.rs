@@ -233,7 +233,7 @@ impl Store {
         skills: &[String],
     ) -> Result<()> {
         // The task of a review operation staffs `pr-reviewer` on its one
-        // agent (029); no other task does.
+        // agent (reviewing-a-request); no other task does.
         let operation: Option<String> = sqlx::query_scalar(
             "SELECT p.operation FROM task_agents a
                JOIN task_pull_requests p ON p.task_id = a.task_id
@@ -245,7 +245,7 @@ impl Store {
         .flatten();
         for (ordinal, name) in skills.iter().enumerate() {
             // `pr-reviewer` is the daemon's own, loaded onto a review
-            // session (029).
+            // session (reviewing-a-request).
             let reviews = name == crate::defaults::PR_REVIEWER_SKILL
                 && operation.as_deref() == Some("review");
             if !reviews && let Some(why) = skill_seat_refusal(name) {

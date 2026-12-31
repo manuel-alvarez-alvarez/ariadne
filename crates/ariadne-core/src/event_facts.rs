@@ -1,5 +1,5 @@
 //! The facts of an agent event that a trajectory read needs without its
-//! payload (spec 040).
+//! payload (trajectory).
 //!
 //! A payload is stored deflated, so no query can look inside it. The store
 //! keeps these few fields beside it, in plain text, so that a read can count

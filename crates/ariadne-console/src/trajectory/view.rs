@@ -335,7 +335,7 @@ fn waits(step: &StepDto) -> bool {
 }
 
 /// Streamed text joins the last text block, as the daemon joins adjacent
-/// text blocks (040, rule 28).
+/// text blocks (trajectory, "Adjacent text blocks").
 fn append(content: &mut Vec<ContentBlockDto>, more: &str) {
     match content.last_mut() {
         Some(ContentBlockDto::Text { text }) => text.push_str(more),

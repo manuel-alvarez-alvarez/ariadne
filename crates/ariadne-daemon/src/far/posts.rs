@@ -1,4 +1,4 @@
-//! Posts of worker agents to the source orchestrator (039).
+//! Posts of worker agents to the source orchestrator (posts-to-a-session).
 //!
 //! The worker sends each one as a `source_post` frame on the event stream
 //! that this daemon holds open on it. The follower puts it into the live
@@ -37,7 +37,8 @@ impl Follower<'_> {
         // The worker that holds the stream, by its persistent ID, must own the
         // task. A host name may point to a replacement daemon, or share a
         // worker with an alias.
-        // A link stream read the ID once for this `ready` (041, rule 1).
+        // A link stream read the ID once for this `ready` (daemon-link, "One
+        // read of the protocol for each ready").
         let worker_id = match &self.worker_id {
             Some(id) => id.clone(),
             None => {
@@ -59,8 +60,9 @@ impl Follower<'_> {
             warn!(host = self.host, task = %post.task_id, "a post names a task of another worker");
             return Ok(());
         }
-        // The title as the source goal knows it: the projection of 037 rule
-        // 105 takes it from the cached worker task.
+        // The title as the source goal knows it: the projection of `hosts`,
+        // "Fields that a projection replaces", takes it from the cached worker
+        // task.
         let title = serde_json::from_str::<TaskDto>(&reference.cache)
             .map(|task| task.title)
             .unwrap_or_default();

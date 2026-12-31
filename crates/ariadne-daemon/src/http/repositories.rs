@@ -78,7 +78,8 @@ async fn register(
 ///
 /// A checkout of the same forge repository that is already at the
 /// destination is registered, and nothing is cloned. Any other content there
-/// refuses the request and stays as it is (037, rule 119).
+/// refuses the request and stays as it is (hosts, "Other content at the
+/// destination").
 #[utoipa::path(post, path = "/v1/repositories/clone", tag = "repositories",
     request_body = CloneRepositoryRequest,
     responses(
@@ -256,7 +257,7 @@ pub(super) async fn update(
     )
     .await;
     // A disabled integration ends the work on its requests: the fetch's
-    // sync wakes the scheduler for each (026).
+    // sync wakes the scheduler for each (pull-requests).
     state.forge_poll.changed(&id).await;
     Ok(Json(repository_dto(repository)))
 }

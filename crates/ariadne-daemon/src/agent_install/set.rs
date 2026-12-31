@@ -1,5 +1,6 @@
 //! The set of agents that a source sends to this host, and the work that
-//! makes the agents of the host equal to it (043, rules 53 to 60a).
+//! makes the agents of the host equal to it (agent-install, "Set route of a
+//! host" to "Source versions after a local change").
 //!
 //! The work holds no plan. [`AgentRegistry::converge`] compares the saved set
 //! with the records and starts what is missing, each time something changed
@@ -345,7 +346,7 @@ impl AgentRegistry {
     }
 
     /// Whether a source manages this host: it read the digest or pushed a
-    /// set within `Timeouts::agent_managed` (043, rule 60).
+    /// set within `Timeouts::agent_managed` (agent-install, "Managed host").
     pub(crate) fn source_manages(&self) -> bool {
         let managed = self.timeouts.agent_managed;
         self.contact().is_some_and(|at| at.elapsed() < managed)

@@ -1,7 +1,7 @@
 //! What the daemon stores of a turn, whole: each message with its content
 //! blocks and identity, a running tool call's progress, a finished call's
-//! input and raw output, and the end of each call a turn leaves open (021,
-//! rules 6 and 7).
+//! input and raw output, and the end of each call a turn leaves open
+//! (acp-runtime, "Runs of a turn's text", "Merge of tool call updates").
 //!
 //! The agent is the scriptable stub (`common::acp`). A held turn waits on
 //! its `wait_for` file, so a test can read the daemon while a call is open.
@@ -299,7 +299,8 @@ async fn a_content_block_over_one_megabyte_is_stored_as_a_placeholder() {
 /// stored event has passed, and `GET /v1/events` lists it with the call
 /// merged so far.
 /// A terminal reports its output in pieces and its exit at the end, each in
-/// an update of its own: the call keeps the whole (021, rule 7).
+/// an update of its own: the call keeps the whole (acp-runtime, "Terminal
+/// output of a tool call").
 #[tokio::test]
 async fn a_calls_terminal_output_is_kept_across_its_updates() {
     let update = |meta: Value| json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-9", "_meta": meta});
@@ -332,7 +333,7 @@ async fn a_calls_terminal_output_is_kept_across_its_updates() {
 }
 
 /// A command keeps what its terminal printed beside the text of its content
-/// (040, rule 50).
+/// (trajectory, "Command output from a terminal and content").
 #[tokio::test]
 async fn a_command_with_a_text_block_keeps_its_terminal_output() {
     let t = Turned::start(
@@ -353,7 +354,8 @@ async fn a_command_with_a_text_block_keeps_its_terminal_output() {
     assert_eq!(detail["detail"]["output"], "built\na note");
 }
 
-/// An empty terminal output is none: `rawOutput` stands (040, rule 50).
+/// An empty terminal output is none: `rawOutput` stands (trajectory, "Output of
+/// a terminal").
 async fn an_empty_terminal_output_leaves_the_raw_output(kind: &str, pointer: &str) {
     let t = Turned::start(
         json!([
@@ -382,7 +384,7 @@ async fn an_edit_with_an_empty_terminal_output_gives_its_raw_output() {
 }
 
 /// An edit or a read that runs in a terminal gives its own detail, and its
-/// terminal beside it (040, rule 50).
+/// terminal beside it (trajectory, "Call that runs in a terminal").
 async fn a_call_gives_its_detail_and_its_terminal(kind: &str, content: Value, own: Value) {
     let mut entries = vec![json!({"type": "terminal", "terminalId": "t-1"})];
     entries.push(content);
@@ -431,7 +433,7 @@ async fn a_read_in_a_terminal_gives_its_file_and_its_terminal() {
 }
 
 /// A call that opens with more output than the block limit is stored cut
-/// (021, rule 7).
+/// (acp-runtime, "Limit of the output that a call opens with").
 #[tokio::test]
 async fn a_call_that_opens_with_output_over_one_megabyte_is_stored_cut() {
     let t = Turned::start(
@@ -460,7 +462,7 @@ async fn a_call_that_opens_with_output_over_one_megabyte_is_stored_cut() {
 }
 
 /// Output over the block limit keeps its end, and says that it was cut
-/// (021, rule 7).
+/// (acp-runtime, "Cut mark of a terminal output").
 #[tokio::test]
 async fn terminal_output_over_one_megabyte_keeps_its_end() {
     let piece = |text: String| {

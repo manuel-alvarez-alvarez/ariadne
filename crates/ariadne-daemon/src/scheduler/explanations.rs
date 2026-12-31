@@ -1,4 +1,5 @@
-//! What is left of an explainer session once its one turn is over (044).
+//! What is left of an explainer session once its one turn is over
+//! (explanations).
 //!
 //! An explainer runs once. Where its turn ended, or its agent died, with
 //! nothing submitted, its explanation fails with the reason; nothing here

@@ -176,11 +176,11 @@ fn waiting(view: &View) -> bool {
         })
 }
 
-/// The state of the session as the web console derives it (015, rule 99b):
-/// `waiting for you` while a person has to answer; while a turn runs,
-/// `running <N tools · title>`: how many calls of the turn have not ended and
-/// the title of the newest, else `thinking`; else the status of the session.
-/// The calls of the running turn that failed count apart.
+/// The state of the session as the web console derives it (desktop-app, "State
+/// words of status row 1"): `waiting for you` while a person has to answer;
+/// while a turn runs, `running <N tools · title>`: how many calls of the turn
+/// have not ended and the title of the newest, else `thinking`; else the status
+/// of the session. The calls of the running turn that failed count apart.
 fn state_of(view: &View) -> State {
     let session = view.session();
     // Once a snapshot came, a turn runs only where the trajectory names it.

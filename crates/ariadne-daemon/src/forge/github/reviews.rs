@@ -1,6 +1,6 @@
-//! Posting one review of a pull request, through `gh api` (029). The event
-//! is `REQUEST_CHANGES` or `COMMENT`: there is no call here that approves,
-//! since the user gives every approval.
+//! Posting one review of a pull request, through `gh api`
+//! (reviewing-a-request). The event is `REQUEST_CHANGES` or `COMMENT`: there is
+//! no call here that approves, since the user gives every approval.
 use serde::Deserialize;
 
 use super::Github;
@@ -139,11 +139,11 @@ impl Github {
     }
 
     /// Whether request `number` still asks for the review of `login`, read
-    /// off its timeline (029). GitHub stops listing a request as asking for a
-    /// review once the reviewer reviewed it, and writes no removal event for
-    /// that, so the list cannot say it. The last request or removed request
-    /// for `login` decides. A review decides nothing: a review posted after a
-    /// withdrawal does not ask again.
+    /// off its timeline (reviewing-a-request). GitHub stops listing a request
+    /// as asking for a review once the reviewer reviewed it, and writes no
+    /// removal event for that, so the list cannot say it. The last request or
+    /// removed request for `login` decides. A review decides nothing: a review
+    /// posted after a withdrawal does not ask again.
     pub(crate) async fn review_still_requested(
         &self,
         repo: &str,
@@ -241,8 +241,8 @@ sys.stdout.write('{"id": 77, "submitted_at": "2026-10-02T00:00:00Z"}')
     }
 
     /// The retry a review refused for its body takes posts no visible text
-    /// (031): its body is the hidden review mark alone, never a line a
-    /// reader would see pointing at the summary comment too.
+    /// (needs-attention): its body is the hidden review mark alone, never a
+    /// line a reader would see pointing at the summary comment too.
     #[tokio::test]
     async fn a_review_refused_for_its_body_is_retried_with_no_visible_text() {
         let dir = tempfile::tempdir().unwrap();

@@ -129,8 +129,9 @@ impl FromStr for ModelRef {
 /// reads: the tokens written to the prompt cache. `output_tokens` counts
 /// completion tokens, thinking and reasoning included.
 ///
-/// The cost is what the store keeps beside the counters (012): a reader of a
-/// transcript knows none, so neither cost field is serialized.
+/// The cost is what the store keeps beside the counters
+/// (http-api-event-stream-and-usage): a reader of a transcript knows none, so
+/// neither cost field is serialized.
 ///
 /// Addition is how a session, a task and a goal are totalled from the
 /// transcripts under them, and it saturates: a counter no arithmetic here can
@@ -196,7 +197,7 @@ impl<'a> Sum<&'a TokenUsage> for TokenUsage {
     }
 }
 
-/// The price of a model, in USD for each million tokens (045).
+/// The price of a model, in USD for each million tokens (model-prices).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Price {
     pub input: f64,

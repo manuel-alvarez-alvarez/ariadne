@@ -1,4 +1,4 @@
-//! The query routes of a host and of every host (037): the local daemon runs
+//! The query routes of a host and of every host (hosts): the local daemon runs
 //! a request on a configured host's daemon, or on all of them, and merges. A
 //! PromQL query on all of them runs once, over the series of every host.
 //! The far daemon is a second harness served on a loopback port.
@@ -812,8 +812,9 @@ async fn all_reads_the_samples_before_the_epoch_and_no_later_one() {
 
 /// The shipped dashboard on every host: a panel of work, spend or traffic
 /// answers one series for all the hosts, and a panel of a daemon's own
-/// resources answers one series for each host (036, rule 16). On one host the
-/// same queries read that daemon alone.
+/// resources answers one series for each host (dashboards, "Global totals on
+/// all hosts", "Series of each host"). On one host the same queries read that
+/// daemon alone.
 #[tokio::test]
 async fn the_shipped_dashboard_totals_work_and_keeps_daemon_resources_per_host() {
     let (local, far, _dir) = pair().await;

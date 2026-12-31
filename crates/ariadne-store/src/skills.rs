@@ -121,9 +121,9 @@ impl Store {
 
     /// Move a skill of the user's own off the name `explainer`, in any case:
     /// a shipped skill has that name now, and only an explainer session loads
-    /// it (044). The text moves whole but for its own `name` line, and each
-    /// staffing, workflow, column and request that named the skill names it
-    /// by the new name, so a task runs on the text it was staffed on.
+    /// it (explanations). The text moves whole but for its own `name` line, and
+    /// each staffing, workflow, column and request that named the skill names
+    /// it by the new name, so a task runs on the text it was staffed on.
     async fn set_aside_own_explainer(
         &self,
         tx: &mut sqlx::SqliteConnection,
@@ -297,10 +297,11 @@ impl Store {
         }
         adopted.execute(&mut *tx).await?;
 
-        // A task whose goal ended never staffs again (rule 9), so its
-        // staffing on a dropped skill holds the row for a record alone, and
-        // lets it go here rather than keep it, and its shared folder, for
-        // good. A goal still open keeps its staffing until it ends.
+        // A task whose goal ended never staffs again
+        // (skills-and-staffed-agents, "Staffing of an ended goal on a dropped
+        // skill"), so its staffing on a dropped skill holds the row for a
+        // record alone, and lets it go here rather than keep it, and its shared
+        // folder, for good. A goal still open keeps its staffing until it ends.
         let mut ended = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM task_agent_skills
              WHERE skill_name IN (

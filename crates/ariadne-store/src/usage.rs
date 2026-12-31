@@ -8,7 +8,8 @@
 //! nothing has reported for sums to zero rather than to nothing.
 //!
 //! A row's cost does not follow its counters: it grows by the price of what
-//! each write added, so a price that changes later leaves it as it is (012).
+//! each write added, so a price that changes later leaves it as it is
+//! (http-api-event-stream-and-usage).
 
 use std::collections::{BTreeMap, HashMap};
 

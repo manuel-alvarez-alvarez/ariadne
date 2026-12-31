@@ -1,5 +1,5 @@
 //! A post puts the text of one agent into the live session of another, and
-//! writes no row (spec 039).
+//! writes no row (posts-to-a-session).
 
 use crate::common;
 

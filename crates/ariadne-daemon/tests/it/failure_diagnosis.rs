@@ -1,7 +1,7 @@
-//! The optional advisory diagnosis of a failed ACP session (024): a stub
-//! gateway model answers beside a stub ACP failure, and the original error, the
-//! session's end, and the daemon's switching behavior never wait on it or
-//! change because of it.
+//! The optional advisory diagnosis of a failed ACP session
+//! (advisory-failure-diagnosis): a stub gateway model answers beside a stub ACP
+//! failure, and the original error, the session's end, and the daemon's
+//! switching behavior never wait on it or change because of it.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -46,7 +46,7 @@ enum Answer {
     Gated(Arc<tokio::sync::Notify>, Value),
     /// Hangs on a `diagnosis` question, answers a `decision` question at
     /// once — one worker a diagnosis in flight occupies until a permission
-    /// decision preempts it (024).
+    /// decision preempts it (advisory-failure-diagnosis).
     DiagnosisHangsDecisionAnswers(Value),
 }
 

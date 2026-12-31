@@ -1,4 +1,5 @@
-//! `GET /v1/tasks` reads the parts of all its tasks in groups (012).
+//! `GET /v1/tasks` reads the parts of all its tasks in groups
+//! (http-api-event-stream-and-usage).
 //!
 //! The list holds tasks of each kind that reads a different part, so that a
 //! part read for one task and given to another shows, and so that the query

@@ -1,8 +1,9 @@
 //! What the database keeps of the comments of a request Ariadne works on
-//! (026): a mark per comment, and nothing the forge holds. A mark says the
-//! request's session was told of the comment, or that an Ariadne review
-//! posted it (029). The comment itself — its text, its author, its thread —
-//! is read off the forge on every fetch, and its identity is the forge's id.
+//! (pull-requests): a mark per comment, and nothing the forge holds. A mark
+//! says the request's session was told of the comment, or that an Ariadne
+//! review posted it (reviewing-a-request). The comment itself — its text, its
+//! author, its thread — is read off the forge on every fetch, and its identity
+//! is the forge's id.
 use crate::{CommentMark, CommentSide, PullRequestTold, Result, Store, now};
 
 /// One comment as the forge reports it, read on every fetch and never
@@ -26,8 +27,8 @@ pub struct NewPullRequestComment {
     pub in_reply_to: Option<String>,
     pub created_at: String,
     pub resolved: bool,
-    /// Posted by an Ariadne review session (029): the daemon's mark, read
-    /// beside what the forge reports.
+    /// Posted by an Ariadne review session (reviewing-a-request): the daemon's
+    /// mark, read beside what the forge reports.
     pub from_review: bool,
 }
 
@@ -78,9 +79,9 @@ impl Store {
         Ok(())
     }
 
-    /// Mark comments an Ariadne review session posted (029): under the
-    /// user's login, yet the review's, so on a request of the user's own
-    /// the task's author answers them.
+    /// Mark comments an Ariadne review session posted (reviewing-a-request):
+    /// under the user's login, yet the review's, so on a request of the user's
+    /// own the task's author answers them.
     pub async fn mark_review_comments(
         &self,
         pull_request_id: &str,
@@ -102,17 +103,18 @@ impl Store {
         Ok(())
     }
 
-    /// Escalate the thread of one comment to a human (026): the comment's
-    /// mark records when and why. A later escalation of the same comment
-    /// stamps it again, which moves its attention revision (031). Publishes
-    /// `attention_changed`, since the thread's item appears.
+    /// Escalate the thread of one comment to a human (pull-requests): the
+    /// comment's mark records when and why. A later escalation of the same
+    /// comment stamps it again, which moves its attention revision
+    /// (needs-attention). Publishes `attention_changed`, since the thread's
+    /// item appears.
     ///
     /// `after` is the forge time of the newest comment of the thread now.
     ///
     /// Each escalation of a request is stamped later than every one before
     /// it, by a millisecond where the clock has not moved: the latest
-    /// escalation of a thread names its one item (031), so two calls in the
-    /// same millisecond must still have an order.
+    /// escalation of a thread names its one item (needs-attention), so two
+    /// calls in the same millisecond must still have an order.
     pub async fn escalate_comment(
         &self,
         pull_request_id: &str,
@@ -159,8 +161,8 @@ impl Store {
     }
 
     /// Claim a pull request's news, right before the prompt that tells it
-    /// goes out (026): its comments are marked told, and the row takes the
-    /// told mark the news leaves and the time it was told.
+    /// goes out (pull-requests): its comments are marked told, and the row
+    /// takes the told mark the news leaves and the time it was told.
     ///
     /// A compare and set, in one transaction: the claim holds only while the
     /// row still carries `before`, the mark the news was computed from, and

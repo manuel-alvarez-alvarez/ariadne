@@ -1,4 +1,5 @@
-//! The token prices of the models of claude, codex and antigravity (045).
+//! The token prices of the models of claude, codex and antigravity
+//! (model-prices).
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};

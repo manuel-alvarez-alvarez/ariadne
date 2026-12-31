@@ -1,5 +1,5 @@
-//! Plan document repository (046): every saved revision of the one plan
-//! document of a goal, and the approval of one that creates its tasks.
+//! Plan document repository (plan-documents): every saved revision of the one
+//! plan document of a goal, and the approval of one that creates its tasks.
 
 use ariadne_core::GoalStatus;
 use ariadne_core::plan_document::{ApprovedPlanTask, PlanDocumentAuthor, PlanProblem};
@@ -43,9 +43,9 @@ pub struct NewPlanTask {
 /// Who holds the task that an approval creates.
 #[derive(Debug, Clone)]
 pub enum PlanTaskWork {
-    /// This daemon. Where `unplaced`, it chooses the host at the start (037).
+    /// This daemon. Where `unplaced`, it chooses the host at the start (hosts).
     Here { task: NewTask, unplaced: bool },
-    /// The worker that has the draft of the task (037).
+    /// The worker that has the draft of the task (hosts).
     Worker(Box<SourceTaskReference>),
 }
 

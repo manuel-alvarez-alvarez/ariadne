@@ -445,9 +445,9 @@ fn selectors<'a>(expr: &'a Expr, out: &mut Vec<(&'a VectorSelector, Duration)>) 
 
 // ---- data ----
 
-/// How a sample value crosses to another daemon (037, rule 18). JSON has no
-/// infinity and no `NaN`, so these are the strings Prometheus writes; every
-/// other value is a number.
+/// How a sample value crosses to another daemon (hosts, "Values of the series
+/// data"). JSON has no infinity and no `NaN`, so these are the strings
+/// Prometheus writes; every other value is a number.
 mod wire {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
@@ -542,8 +542,8 @@ fn is_an_hour(width: &i64) -> bool {
 pub(super) struct Rollup {
     pub(super) start: i64,
     /// An hour, or a quarter of one in [`Series::quartered`]. An hour is left
-    /// out between daemons (037, rule 18), as one with no quarter rows sends
-    /// it.
+    /// out between daemons (hosts, "No quarter rows"), as one with no quarter
+    /// rows sends it.
     #[serde(default = "an_hour", skip_serializing_if = "is_an_hour")]
     pub(super) width: i64,
     #[serde(with = "wire")]

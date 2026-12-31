@@ -20,8 +20,9 @@ pub struct TaskDto {
     pub workflow: Option<String>,
     #[serde(default)]
     pub steps: Vec<crate::workflows::WorkflowStepDto>,
-    /// The pull request operation the task runs (029, 032), or null for an
-    /// ordinary task. Such a task belongs to no goal.
+    /// The pull request operation the task runs (reviewing-a-request,
+    /// babysitting-a-request-by-hand), or null for an ordinary task. Such a
+    /// task belongs to no goal.
     #[serde(default)]
     pub operation: Option<ariadne_core::workflow::PrOperation>,
     /// Id of the repository the task works in, one of its goal's.
@@ -42,8 +43,9 @@ pub struct TaskDto {
     /// Ids of tasks that must finish before this one starts.
     pub depends_on: Vec<String>,
     /// Ids of the dependencies the task started on, before they finished
-    /// (001 rule 10), that have not finished yet. Empty for every other
-    /// task, and once every one of them has finished.
+    /// (goal-and-task-lifecycle, "Stacked upstreams of a task"), that have not
+    /// finished yet. Empty for every other task, and once every one of them has
+    /// finished.
     #[serde(default)]
     pub stacked_on: Vec<String>,
     /// The branch every column works on, in the one worktree the task has.
@@ -62,7 +64,7 @@ pub struct TaskDto {
     /// reason, a dependency that never landed, a cancelled goal. For a task
     /// that has not ended, why it waits to start or to start its next
     /// column, for example "Waiting: host malvarez is over capacity (memory
-    /// 92 %)" (037). Null otherwise, and for an ending nobody gave a reason
+    /// 92 %)" (hosts). Null otherwise, and for an ending nobody gave a reason
     /// for.
     pub reason: Option<String>,
     /// What the agents of this task have spent between them.
@@ -247,7 +249,7 @@ pub struct CreateTaskRequest {
 }
 
 /// Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
-/// moves to (037).
+/// moves to (hosts).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MoveTaskRequest {
@@ -323,7 +325,7 @@ pub struct TaskListQuery {
     pub goal: Option<String>,
     /// Filter by status.
     pub status: Option<TaskStatus>,
-    /// The task that runs this far task of another daemon (037), in whatever
+    /// The task that runs this far task of another daemon (hosts), in whatever
     /// goal and status: one task at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_task_id: Option<String>,
@@ -579,7 +581,7 @@ pub struct TaskExecutionContext {
     pub authorized: bool,
     /// The source-authorized revision. It remains stable through task retries.
     pub authorized_revision: Option<i64>,
-    /// The move that made this copy, empty where no move made it (037).
+    /// The move that made this copy, empty where no move made it (hosts).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub move_id: String,
 }
@@ -604,7 +606,7 @@ pub struct CreateRemoteTaskRequest {
     pub source_daemon_id: Option<String>,
     pub workflow: TaskWorkflowContext,
     pub agents: Vec<AgentAssignment>,
-    /// Set where the source moved the task here from another host (037).
+    /// Set where the source moved the task here from another host (hosts).
     /// It replaces a copy of the same task that this worker cancelled, or
     /// that it never got authorization for. Needs `task-moves-v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -632,7 +634,7 @@ pub struct RemoteTaskMove {
 }
 
 /// Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
-/// the copy that move `move_id` made (037).
+/// the copy that move `move_id` made (hosts).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevokeRemoteTaskRequest {
@@ -690,7 +692,7 @@ pub struct RevokeRemoteTaskResponse {
 #[serde(deny_unknown_fields)]
 pub struct AuthorizeRemoteTaskRequest {
     pub revision: i64,
-    /// The move that made the copy the source authorizes (037). A worker
+    /// The move that made the copy the source authorizes (hosts). A worker
     /// refuses the authorization of another copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_id: Option<String>,
@@ -727,16 +729,18 @@ pub struct RetryRemoteDependencyRequest {
 pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
 
 /// A worker takes a moved task, `CreateRemoteTaskRequest.moved`, and revokes
-/// a copy with `POST /v1/remote-tasks/{id}/revoke` (037).
+/// a copy with `POST /v1/remote-tasks/{id}/revoke` (hosts).
 pub const TASK_MOVES: &str = "task-moves-v1";
 
 /// The worker accepts title provenance for standalone tasks.
 pub const TASK_TITLES: &str = "task-titles-v1";
 
-/// The filtered, resumable event stream and the batched read (041, part A).
+/// The filtered, resumable event stream and the batched read (daemon-link, part
+/// A).
 pub const LINK_STREAM: &str = "link-stream-v1";
 
-/// The most ids that one `POST /v1/remote-tasks/read` takes (041, rule 10).
+/// The most ids that one `POST /v1/remote-tasks/read` takes (daemon-link, "Size
+/// of the batched read").
 pub const READ_BATCH: usize = 500;
 
 /// Body of `POST /v1/remote-tasks/read`: the tasks a source reads again.

@@ -1,5 +1,5 @@
-//! The panel route (026): it answers the held read at once, reads the forge
-//! behind the answer, and identical forge reads share one.
+//! The panel route (pull-requests): it answers the held read at once, reads the
+//! forge behind the answer, and identical forge reads share one.
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
 use crate::common::{
     Harness, QUIET, TIMEOUT, drain_events, eventually, harness, next_event, post_json, sh,
@@ -245,7 +245,7 @@ async fn simultaneous_panel_reads_with_no_held_read_run_one_forge_read() {
 
 /// The refresh that runs when a session asks began before the session's call,
 /// so the session does not get it: it gets the next read, and the sessions
-/// that wait with it share that one (026).
+/// that wait with it share that one (pull-requests).
 #[tokio::test]
 async fn a_session_read_never_joins_a_forge_read_that_began_before_it() {
     let p = panel(true).await;

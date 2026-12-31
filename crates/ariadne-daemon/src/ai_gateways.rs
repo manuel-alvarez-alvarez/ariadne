@@ -1,4 +1,5 @@
-//! The daemon's calls to the user's OpenAI-compatible AI gateways (042).
+//! The daemon's calls to the user's OpenAI-compatible AI gateways
+//! (ai-gateways).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};

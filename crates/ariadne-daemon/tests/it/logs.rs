@@ -1,5 +1,5 @@
 //! Integration tests for `GET /v1/logs` and `GET /v1/logs/stream`, now read
-//! off the telemetry store (033) rather than an in-memory ring.
+//! off the telemetry store (telemetry) rather than an in-memory ring.
 //!
 //! Events are emitted through a thread-default subscriber carrying the
 //! daemon's real OpenTelemetry bridge — exactly how the daemon wires it,
@@ -292,9 +292,10 @@ flaky_test! {
         );
     }
 
-    /// Rule 5: the pipeline counts what it exports on `ariadne.telemetry.records`,
-    /// a counter with `signal` and `service` — proof the metrics half of the
-    /// pipeline, not only the logs half, is wired end to end.
+    /// `telemetry`, "Metric of the pipeline": the pipeline counts what it
+    /// exports on `ariadne.telemetry.records`, a counter with `signal` and
+    /// `service` — proof the metrics half of the pipeline, not only the logs
+    /// half, is wired end to end.
     #[tokio::test]
     async fn the_pipeline_counts_exported_log_records_on_its_own_metric() {
         let h = harness().await;
@@ -322,7 +323,7 @@ flaky_test! {
         .await;
         assert_eq!(log_series.labels["service"], "ariadned");
         // The exporter puts the resource's service name on every point too,
-        // under the key the query routes read it from (034).
+        // under the key the query routes read it from (telemetry-query-apis).
         assert_eq!(log_series.labels["__resource_service_name__"], "ariadned");
 
         let samples = h

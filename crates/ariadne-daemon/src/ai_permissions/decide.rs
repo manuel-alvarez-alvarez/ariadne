@@ -1,4 +1,5 @@
-//! One permission decision made by the selected gateway model (022, Decisions).
+//! One permission decision made by the selected gateway model
+//! (the-ai-permission-mode, Decisions).
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -96,7 +97,7 @@ pub(crate) fn prepare(tool_call: &Value, options: &Value, workspace: Option<&str
     }
 }
 
-/// Ask the model, and record the verdict and its latency (035).
+/// Ask the model, and record the verdict and its latency (metrics).
 pub(crate) async fn decide(
     live: &AiPermissionsLive,
     prepared: &Prepared,

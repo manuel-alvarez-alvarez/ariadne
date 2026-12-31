@@ -1,5 +1,5 @@
 //! Subagents: child sessions an agent announces on its own session and runs
-//! under their own session ids, on the same connection (021).
+//! under their own session ids, on the same connection (acp-runtime).
 //!
 //! The agent is the scriptable stub from test support (`common::acp`), which
 //! sends an update under a child's session id where the update names

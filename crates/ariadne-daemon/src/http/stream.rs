@@ -46,11 +46,11 @@ use ariadne_api::stream::{DomainEvent, EventStreamQuery, HeartbeatDto, LinkDto, 
 ///
 /// A source daemon names itself with `source`, its persistent daemon ID.
 /// Its stream then also carries `source_post` frames (`SourcePostDto`): the
-/// posts of worker agents to the orchestrator of that source (039). A post
-/// goes on the newest open stream of the source alone, at once, and no stream
-/// gets it again.
+/// posts of worker agents to the orchestrator of that source
+/// (posts-to-a-session). A post goes on the newest open stream of the source
+/// alone, at once, and no stream gets it again.
 ///
-/// A source daemon that sends `link=v1` opens a link stream (041). It
+/// A source daemon that sends `link=v1` opens a link stream (daemon-link). It
 /// carries only the task, branch and session frames of the source's tasks,
 /// `host_updated` and `host_deleted` of `local`, and the posts. Each such
 /// frame has its ring position as `id`. With `after`, a position of the
@@ -142,10 +142,12 @@ pub(super) async fn stream(
     sse::respond_alive(hello.chain(merged), beat)
 }
 
-/// The frames of a link stream after its opening `heartbeat` (041, rules 3
-/// to 8 and 14): the replay from `after` where the ring still holds it, the
-/// `link` frame, then each newer entry that the filter of `source` passes.
-/// An idle stream sends a `heartbeat` with its cursor each `host_check`.
+/// The frames of a link stream after its opening `heartbeat` (daemon-link,
+/// "Frames of a link stream" to "No cursor on the opening heartbeat",
+/// "Heartbeat of a link stream"): the replay from `after` where the ring still
+/// holds it, the `link` frame, then each newer entry that the filter of
+/// `source` passes. An idle stream sends a `heartbeat` with its cursor each
+/// `host_check`.
 fn link_frames(
     state: &AppState,
     source: Option<String>,

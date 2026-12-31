@@ -1,6 +1,6 @@
 //! Integration tests for a goal in planning: it takes no task but the ones of
-//! its plan document (046), nothing of it runs, and its orchestrator stays
-//! up after the user approved the plan.
+//! its plan document (plan-documents), nothing of it runs, and its orchestrator
+//! stays up after the user approved the plan.
 //!
 //! Mostly no agent is started — the rows are seeded through the store and
 //! the endpoints are exercised — except for the tests about what the

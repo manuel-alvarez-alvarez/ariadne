@@ -41,7 +41,7 @@ pub(crate) enum Switch {
     Off,
 }
 
-/// The forge integration of a repository (025): the switch.
+/// The forge integration of a repository (forge-integration): the switch.
 #[derive(Args, Debug, Default)]
 pub(crate) struct ForgeArgs {
     /// Work with the forge the repository's remote is on: on needs `gh`
@@ -156,7 +156,8 @@ pub(crate) enum RepoCommand {
 }
 
 /// The first flag of `cmd` that names a setting `local` syncs to every host
-/// (spec 037, rule 26), and what the command takes on a named host instead.
+/// (hosts, "Refused synced-setting commands on a host"), and what the command
+/// takes on a named host instead.
 pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static str)> {
     let (branch, description, permission_mode, workflow, auto_merge, forge, takes) = match cmd {
         RepoCommand::Add {
@@ -493,7 +494,7 @@ mod tests {
 
     /// `--webhook`, `--poll-interval` and `--reset-poll-interval` reach the
     /// request: the reset sends a null interval, and an interval outside 1 to
-    /// 60 never leaves the command line (027).
+    /// 60 never leaves the command line (webhooks-and-tunnel).
     #[test]
     fn repo_update_sets_the_webhook_switch_and_the_poll_interval_or_resets_it() {
         #[derive(clap::Parser)]
@@ -569,7 +570,7 @@ mod tests {
 
     /// `--forge` reaches the request; `--review-model` and `--review-effort`
     /// are no flags of `add` or `update` any more, since every review now
-    /// starts manually, through `PUT .../ariadne-review` (029).
+    /// starts manually, through `PUT .../ariadne-review` (reviewing-a-request).
     #[test]
     fn repo_add_and_update_take_the_forge_flag_and_reject_the_review_pin_flags() {
         #[derive(clap::Parser)]

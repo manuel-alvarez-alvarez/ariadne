@@ -1,6 +1,6 @@
-//! Pull requests from each repository's last fetch (026), and the requests
-//! Ariadne works on: fetched lists and reads stay in daemon memory alone, and
-//! routes join them to what Ariadne keeps of a request it works on.
+//! Pull requests from each repository's last fetch (pull-requests), and the
+//! requests Ariadne works on: fetched lists and reads stay in daemon memory
+//! alone, and routes join them to what Ariadne keeps of a request it works on.
 use super::{
     AppState,
     browse::Subject,
@@ -107,8 +107,8 @@ async fn publish_change(state: &AppState, row: &PullRequestRow, before: Option<u
 }
 
 /// Read a request Ariadne works on off the forge now, and leave the read
-/// where the fetch leaves its own (026): what a session asks for is never an
-/// earlier read.
+/// where the fetch leaves its own (pull-requests): what a session asks for is
+/// never an earlier read.
 async fn read_now(state: &AppState, row: PullRequestRow) -> ApiResult<PullRequest> {
     // Captured before this read's own, slower network calls, so the
     // merge below knows which local addition, if any, is newer than this
@@ -119,7 +119,7 @@ async fn read_now(state: &AppState, row: PullRequestRow) -> ApiResult<PullReques
 }
 
 /// The details of request `number` off the forge, shared with each identical
-/// read that runs at the same time (026).
+/// read that runs at the same time (pull-requests).
 async fn read_details(
     state: &AppState,
     forge: &ForgeIntegration,
@@ -187,7 +187,8 @@ async fn read_since(
     };
     // A detail read says nothing of whether the request still asks for my
     // review: preserve the last fetch's word. With no cached read, keep a
-    // reviewer row asking until a fetch checks the list and timeline (029).
+    // reviewer row asking until a fetch checks the list and timeline
+    // (reviewing-a-request).
     let review_requested = state
         .launcher
         .live
@@ -224,11 +225,11 @@ pub(crate) async fn read_held(state: &AppState, row: PullRequestRow) -> ApiResul
 }
 
 /// The open requests of the enabled repositories, answered from the last
-/// fetch of each (026): every one, or with `role` and `requested` the
+/// fetch of each (pull-requests): every one, or with `role` and `requested` the
 /// user's own or the ones that ask for their review, each with what Ariadne
 /// keeps of it where it works on it. A repository with no fetch yet answers
 /// none of its requests. With `task`, the request a task opened, which its
-/// author keeps (005). `q` narrows every held request before the list is
+/// author keeps (workflows). `q` narrows every held request before the list is
 /// cut into pages of [`PULL_REQUEST_PAGE_SIZE`], the most recently updated
 /// first; `cursor` names the page after the one that sent it.
 #[utoipa::path(get, path = "/v1/pull-requests", tag = "pull-requests", params(PullRequestListQuery), responses((status = 200, body = PullRequestPageDto), (status = 400), (status = 409)))]
@@ -294,7 +295,7 @@ pub(super) async fn list(
     let mut held = Vec::new();
     for (index, forge) in forges.iter().enumerate() {
         // A repository with no fetch yet holds no list: its requests are
-        // empty rather than read live (026).
+        // empty rather than read live (pull-requests).
         let pulls::Listed { open, requested } = state
             .launcher
             .live
@@ -434,7 +435,7 @@ fn page<T>(
 }
 
 /// A request Ariadne works on, as the last fetch found it, or read off the
-/// forge now where nothing has read it yet (026).
+/// forge now where nothing has read it yet (pull-requests).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}", tag = "pull-requests", params(("id" = String, Path)), responses((status = 200, body = PullRequestDto), (status = 404), (status = 502)))]
 pub(super) async fn get(
     State(state): State<AppState>,
@@ -447,9 +448,9 @@ pub(super) async fn get(
     Ok(Json(pull_request_dto_of(&state.store, pull).await?))
 }
 
-/// Read a request again behind the answer that gave its held read (026). The
-/// read announces what it changed; a failure marks the held evidence, as
-/// every failed read does.
+/// Read a request again behind the answer that gave its held read
+/// (pull-requests). The read announces what it changed; a failure marks the
+/// held evidence, as every failed read does.
 fn refresh_behind(state: &AppState, row: PullRequestRow, wanted: Wanted) {
     let since = state.launcher.live.generation(&row.id);
     let state = state.clone();
@@ -462,9 +463,9 @@ fn refresh_behind(state: &AppState, row: PullRequestRow, wanted: Wanted) {
     });
 }
 
-/// One open request of a repository (026): its own read, its checks and its
-/// comments, with what Ariadne keeps of it where it works on it. What the
-/// desktop's panel shows. Where the daemon holds a read of the request, the
+/// One open request of a repository (pull-requests): its own read, its checks
+/// and its comments, with what Ariadne keeps of it where it works on it. What
+/// the desktop's panel shows. Where the daemon holds a read of the request, the
 /// route answers it at once and reads the forge behind the answer, and
 /// `pull_requests_changed` says that the read found a change. With no held
 /// read, and for a session, the route reads the forge before it answers.
@@ -558,8 +559,8 @@ pub(super) async fn search(
             ..Default::default()
         })
         .await?;
-    // Answered from the last fetch's own open list (026): a repository with
-    // no fetch yet matches nothing.
+    // Answered from the last fetch's own open list (pull-requests): a
+    // repository with no fetch yet matches nothing.
     let open = state
         .launcher
         .live
@@ -598,15 +599,15 @@ pub(super) async fn search(
 
 /// The session a call came from, refused unless it is the request's own: a
 /// request is answered for by the review session the daemon started on it
-/// (029), or, for a request a task opened, by the agent of that task's
-/// current column, which keeps it (030).
+/// (reviewing-a-request), or, for a request a task opened, by the agent of that
+/// task's current column, which keeps it (workflows).
 async fn own_session(
     state: &AppState,
     headers: &HeaderMap,
     row: &PullRequestRow,
 ) -> ApiResult<AgentSession> {
     let ctx = call_ctx(&state.store, headers).await?;
-    // An explainer reads the change and answers for nothing (044).
+    // An explainer reads the change and answers for nothing (explanations).
     if let Some(session) = &ctx.session
         && session.seat() == Some(Seat::Explainer)
     {
@@ -725,8 +726,8 @@ async fn find_comment(
 }
 
 /// Reply to one comment. The daemon posts the reply through the forge CLI,
-/// marks it the review's where a review session posts it (029), and reads
-/// the request again.
+/// marks it the review's where a review session posts it (reviewing-a-request),
+/// and reads the request again.
 #[utoipa::path(post, path = "/v1/pull-requests/{id}/comments/{comment_id}/reply", tag = "pull-requests",
     params(("id" = String, Path), ("comment_id" = String, Path)),
     request_body = ReplyCommentRequest,
@@ -764,9 +765,10 @@ pub(super) async fn reply(
     // `from_review` comment, the review's own summary, counts as its own
     // side's. It never answers a comment the login's own side already
     // answered there. The seat check is the same one `report`'s `ready`
-    // claim requires (`Seat::Agent`, never a reviewer session, per 031), or
-    // the keeper a request opened by hand carries instead (032): a review
-    // session alone keeps its wider reach, under its own name (029).
+    // claim requires (`Seat::Agent`, never a reviewer session, per
+    // needs-attention), or the keeper a request opened by hand carries instead
+    // (babysitting-a-request-by-hand): a review session alone keeps its wider
+    // reach, under its own name (reviewing-a-request).
     if !from_review && comment.kind != "review_comment" {
         let keeping_agent = session.seat() == Some(ariadne_core::Seat::Keeper)
             || (pull.origin_task_id.is_some() && session.seat() == Some(Seat::Agent));
@@ -780,7 +782,7 @@ pub(super) async fn reply(
             ));
         }
     }
-    // A review's reply is signed as the review's (029).
+    // A review's reply is signed as the review's (reviewing-a-request).
     let sent = match from_review {
         true => pulls::signed(&body, false),
         false => body.clone(),
@@ -854,9 +856,9 @@ pub(super) async fn reply(
     state.forge_poll.wake(&pull.repository_id);
     // A review's reply wakes the scheduler as it stands. Any other reply
     // wakes it on a fresh read, so a push the poll has not read yet is never
-    // judged on the stale head (029 rule 8a). Where that read fails the poll
-    // woken above reads the request itself, and the scheduler hears of it
-    // from there.
+    // judged on the stale head (reviewing-a-request, "Wakes after a reply
+    // read"). Where that read fails the poll woken above reads the request
+    // itself, and the scheduler hears of it from there.
     let wanted = state.launcher.live.reads.later();
     if from_review || read_since(&state, row, since, wanted).await.is_ok() {
         state.notify_scheduler_pull_request(&pull.id);
@@ -868,9 +870,9 @@ pub(super) async fn reply(
 }
 
 /// Resolve the thread of one comment, once a push fixed what it found
-/// (029). Only a review session resolves, and only a thread it opened under
-/// the integration login: the threads of anyone else stay open for the
-/// person who wrote them.
+/// (reviewing-a-request). Only a review session resolves, and only a thread it
+/// opened under the integration login: the threads of anyone else stay open for
+/// the person who wrote them.
 #[utoipa::path(post, path = "/v1/pull-requests/{id}/comments/{comment_id}/resolve", tag = "pull-requests",
     params(("id" = String, Path), ("comment_id" = String, Path)),
     responses((status = 200, body = PullRequestCommentDto), (status = 403), (status = 404), (status = 409), (status = 502)))]
@@ -912,7 +914,7 @@ pub(super) async fn resolve(
     // The thread reads resolved now, and stays resolved across a poll that
     // began before this call. What it holds, a reply that poll read
     // included, is told: no `thread reply` round follows on a thread the
-    // review closed (029).
+    // review closed (reviewing-a-request).
     state
         .launcher
         .live
@@ -938,16 +940,16 @@ pub(super) async fn resolve(
     ))
 }
 
-/// Escalate the thread of one comment to a human (026): the keeping agent
-/// and the reviewer disagree, and a person settles it on the forge. The
-/// request's keeping agent escalates any comment: the current column agent
-/// of the task that opened it (`Seat::Agent`), or the keeper of a request
-/// kept by hand (`Seat::Keeper`, 032). Its review session (`Seat::Reviewer`,
-/// 029) escalates only a comment the review posted alone: a `from_review`
-/// comment of the integration login. The daemon marks the comment and
-/// raises a `pull_request` attention item for its thread (031), the same
-/// whichever seat escalated. It calls no forge and posts nothing: the
-/// comment is looked up in the last read alone.
+/// Escalate the thread of one comment to a human (pull-requests): the keeping
+/// agent and the reviewer disagree, and a person settles it on the forge. The
+/// request's keeping agent escalates any comment: the current column agent of
+/// the task that opened it (`Seat::Agent`), or the keeper of a request kept by
+/// hand (`Seat::Keeper`, babysitting-a-request-by-hand). Its review session
+/// (`Seat::Reviewer`, reviewing-a-request) escalates only a comment the review
+/// posted alone: a `from_review` comment of the integration login. The daemon
+/// marks the comment and raises a `pull_request` attention item for its thread
+/// (needs-attention), the same whichever seat escalated. It calls no forge and
+/// posts nothing: the comment is looked up in the last read alone.
 #[utoipa::path(post, path = "/v1/pull-requests/{id}/comments/{comment_id}/escalate", tag = "pull-requests",
     params(("id" = String, Path), ("comment_id" = String, Path)),
     request_body = EscalateCommentRequest,
@@ -1030,11 +1032,11 @@ fn is_sha(text: &str) -> bool {
     (4..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The change of the request (029): `git diff <base>...<head>`, or
-/// `git diff <since>..<head>` where `since` is given, read where
+/// The change of the request (reviewing-a-request): `git diff <base>...<head>`,
+/// or `git diff <since>..<head>` where `since` is given, read where
 /// [`read_change`] finds it. The base is the remote's copy of the base branch
-/// where the checkout holds one, else the local branch. The request's
-/// explainer reads the whole change as its explanation started on it (044).
+/// where the checkout holds one, else the local branch. The request's explainer
+/// reads the whole change as its explanation started on it (explanations).
 #[utoipa::path(get, path = "/v1/pull-requests/{id}/diff", tag = "pull-requests",
     params(("id" = String, Path), PullRequestDiffQuery),
     responses((status = 200, content_type = "text/plain", body = String), (status = 400), (status = 403), (status = 404), (status = 409), (status = 502)))]
@@ -1130,7 +1132,8 @@ impl ReadAt {
 }
 
 /// The commit range of a request cannot be told, though the request is there
-/// to read: no conflict, which says that no commit of it is held (029).
+/// to read: no conflict, which says that no commit of it is held
+/// (reviewing-a-request).
 fn range_unknown(row: &PullRequestRow, why: &str) -> ApiError {
     range_unknown_of(&row.id, why)
 }
@@ -1179,11 +1182,12 @@ async fn common_commit(
         })
 }
 
-/// Where the request's change is read (029). A session that names the request
-/// reads its own worktree, and a session of another request is refused. A
-/// call with no session reads the worktree of the live reviewer, else of the
-/// live keeper, else one that an ended session left on disk. With no such
-/// worktree the commits of the request are read in the repository itself.
+/// Where the request's change is read (reviewing-a-request). A session that
+/// names the request reads its own worktree, and a session of another request
+/// is refused. A call with no session reads the worktree of the live reviewer,
+/// else of the live keeper, else one that an ended session left on disk. With
+/// no such worktree the commits of the request are read in the repository
+/// itself.
 pub(super) async fn read_change(
     state: &AppState,
     headers: &HeaderMap,
@@ -1233,7 +1237,8 @@ pub(super) async fn readable_head(state: &AppState, dir: &std::path::Path) -> Op
 /// read first: live before ended, and the reviewer before the keeper.
 async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<Vec<AgentSession>> {
     // The reviewer or keeper session of the request, and the agent of the
-    // task that opened it, which keeps it with no request of its own (030).
+    // task that opened it, which keeps it with no request of its own
+    // (workflows).
     let mut sessions = state
         .store
         .list_sessions(SessionFilter {
@@ -1253,7 +1258,7 @@ async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<V
                 ..Default::default()
             })
             .await?;
-        // Only the agent of the current column keeps it (030), not a
+        // Only the agent of the current column keeps it (workflows), not a
         // session of an earlier column.
         sessions.extend(task_sessions.into_iter().filter(|session| {
             session.seat() == Some(Seat::Agent)
@@ -1261,7 +1266,7 @@ async fn request_sessions(state: &AppState, row: &PullRequestRow) -> ApiResult<V
                 && session.task_agent_id.as_deref() == current.as_ref().map(|a| a.id.as_str())
         }));
     }
-    // An explainer reads the change and keeps nothing (044).
+    // An explainer reads the change and keeps nothing (explanations).
     sessions.retain(|session| session.seat() != Some(Seat::Explainer));
     sessions.sort_by_key(|session| {
         (
@@ -1439,7 +1444,7 @@ async fn landed_on(
 }
 
 /// Fetch `base` from `remote` in the checkout at `dir`, or take the answer of
-/// a recent read that did (026).
+/// a recent read that did (pull-requests).
 async fn shared_base_fetch(
     state: &AppState,
     dir: &std::path::Path,
@@ -1460,8 +1465,8 @@ async fn shared_base_fetch(
 
 /// The ref the change of `pull` is read against in `worktree`: the remote's
 /// copy of the base branch where the checkout holds one, else the local
-/// branch. The remote is fetched first, unless a recent read did (026). A
-/// merged request is read against what its merge landed on.
+/// branch. The remote is fetched first, unless a recent read did
+/// (pull-requests). A merged request is read against what its merge landed on.
 pub(super) async fn change_base(
     state: &AppState,
     worktree: &std::path::Path,
@@ -1562,10 +1567,11 @@ pub(super) async fn held_base(
     ))
 }
 
-/// Post one round of a review of a request, in the user's name (029): only
-/// its new findings, as one review of inline comments, each led by its
-/// priority. There is no summary of any kind. A round with an empty body and
-/// no finding is quiet: it records the reviewed revision and posts nothing. `request_changes` stands on a P0 or P1 finding, new or
+/// Post one round of a review of a request, in the user's name
+/// (reviewing-a-request): only its new findings, as one review of inline
+/// comments, each led by its priority. There is no summary of any kind. A round
+/// with an empty body and no finding is quiet: it records the reviewed revision
+/// and posts nothing. `request_changes` stands on a P0 or P1 finding, new or
 /// still open. Any other event is refused, an approval above all: the user
 /// gives every approval. What it posted is marked as the review's.
 #[utoipa::path(post, path = "/v1/pull-requests/{id}/reviews", tag = "pull-requests",
@@ -1609,7 +1615,8 @@ pub(super) async fn submit_review(
         ));
     }
     // A forge takes no change request on a request of its own author's: the
-    // review of a request of mine is a comment, whatever it found (029).
+    // review of a request of mine is a comment, whatever it found
+    // (reviewing-a-request).
     let request_changes = asked && row.role == "reviewer";
     let req_has_blocker = req
         .comments
@@ -1652,9 +1659,9 @@ pub(super) async fn submit_review(
         });
     }
     // An empty body with no finding is a quiet round: it has nothing new to
-    // say, so it records the reviewed revision and posts nothing (029). It
-    // reads nothing from the forge, so a forge that fails or a cold cache
-    // cannot keep the revision from being stored.
+    // say, so it records the reviewed revision and posts nothing
+    // (reviewing-a-request). It reads nothing from the forge, so a forge that
+    // fails or a cold cache cannot keep the revision from being stored.
     if req.body.is_empty() && comments.is_empty() && !asked {
         // A session with no worktree left reviewed the head it was told of.
         let reviewed_sha = match session_worktree(&session) {
@@ -1723,8 +1730,9 @@ pub(super) async fn submit_review(
         }
     }
     // The round reviewed the checkout, not the live forge head: a push
-    // fetched since starts no round, so the two can differ (029). A
-    // session with no worktree left falls back to the head it read.
+    // fetched since starts no round, so the two can differ
+    // (reviewing-a-request). A session with no worktree left falls back to the
+    // head it read.
     let reviewed_sha = match session_worktree(&session) {
         Some(worktree) => state
             .launcher
@@ -1805,8 +1813,9 @@ pub(super) async fn submit_review(
 }
 
 /// Mark what a review posted as the review's, and hold it beside the last
-/// read until the next fetch reads it back (029): posted under the user's
-/// login, yet on a request of their own the task's author answers it.
+/// read until the next fetch reads it back (reviewing-a-request): posted under
+/// the user's login, yet on a request of their own the task's author answers
+/// it.
 async fn hold_review_comments(
     state: &AppState,
     pull_request_id: &str,
@@ -1828,16 +1837,16 @@ async fn hold_review_comments(
 }
 
 /// Ask Ariadne to review any open request on the model the user picks,
-/// or stop asking (029). Authorship and GitHub review assignments do not
-/// restrict the ask. Asking starts one staffed task for the review, with no
-/// goal and no orchestrator, in one `review` column that Ariadne fixes: the
-/// model must be ranked inside that column's band, else 400. Asking again
-/// keeps the open task and moves its pin and skills. The session waits while
-/// the request is a draft. A review of the user's own request posts as a
-/// comment; other reviews may request changes. The task finishes when the
-/// request merges, and fails if the request closes. Stopping cancels the task and ends
-/// only the reviewer session, keeping any task or keeper that also works on
-/// the request.
+/// or stop asking (reviewing-a-request). Authorship and GitHub review
+/// assignments do not restrict the ask. Asking starts one staffed task for the
+/// review, with no goal and no orchestrator, in one `review` column that
+/// Ariadne fixes: the model must be ranked inside that column's band, else 400.
+/// Asking again keeps the open task and moves its pin and skills. The session
+/// waits while the request is a draft. A review of the user's own request posts
+/// as a comment; other reviews may request changes. The task finishes when the
+/// request merges, and fails if the request closes. Stopping cancels the task
+/// and ends only the reviewer session, keeping any task or keeper that also
+/// works on the request.
 #[utoipa::path(put, path = "/v1/repositories/{id}/pull-requests/{number}/ariadne-review", tag = "pull-requests",
     params(("id" = String, Path), ("number" = i64, Path)),
     request_body = AskReviewRequest,
@@ -1859,7 +1868,7 @@ pub(super) async fn ask_review(
     }
     let role = pulls::role(&pull.author_login, &forge);
     // One start or stop at a time on a request, and no scheduler pass reads
-    // the half of one (029).
+    // the half of one (reviewing-a-request).
     let _operation = state.store.pr_operation_lock(&id, number).await;
     let row = state.store.pull_request_by_number(&id, number).await?;
     let _admission = state.launcher.cfg.portable.admission.read().await;
@@ -1899,8 +1908,9 @@ pub(super) async fn ask_review(
             )
             .await?;
             check_operation_band(&state, &id, number, PrOperation::Review, &pin.model).await?;
-            // Each a skill a task agent is staffed on (017); `pr-reviewer`
-            // is loaded anyway, so it is not stored twice.
+            // Each a skill a task agent is staffed on
+            // (skills-and-staffed-agents); `pr-reviewer` is loaded anyway, so
+            // it is not stored twice.
             let mut skills: Vec<String> = Vec::new();
             for name in &req.skills {
                 if name == ariadne_store::defaults::PR_REVIEWER_SKILL || skills.contains(name) {
@@ -1935,11 +1945,11 @@ pub(super) async fn ask_review(
             return Ok(Json(forge_pull_dto(&id, pull, role, false)));
         }
     };
-    // The review is one staffed task with no goal (029). Starting keeps the
-    // open task where one is, so a repeat only moves its pin and skills;
-    // the task exists before the ask is written, so a scheduler pass
-    // that reads the ask finds its owner. A stop writes the ask first, so no
-    // pass starts a session for a review that is going away.
+    // The review is one staffed task with no goal (reviewing-a-request).
+    // Starting keeps the open task where one is, so a repeat only moves its pin
+    // and skills; the task exists before the ask is written, so a scheduler
+    // pass that reads the ask finds its owner. A stop writes the ask first, so
+    // no pass starts a session for a review that is going away.
     let row = match &pin {
         Some((pin, skills)) => {
             state
@@ -2059,13 +2069,13 @@ async fn check_operation_band(
 }
 
 /// Ask Ariadne to keep any open request by hand on the model the user
-/// picks, or stop asking (032), regardless of its author. Asking starts one
-/// staffed task for the babysit, with no goal and no orchestrator, in one
-/// `babysit` column that Ariadne fixes: the model must be ranked inside that
-/// column's band, else 400. Asking again keeps the open task and moves its
-/// pin and skills. A request a task already keeps is refused to avoid
-/// competing keepers. The task finishes when the request merges and fails on close.
-/// Stopping cancels the task and ends only the keeper session,
+/// picks, or stop asking (babysitting-a-request-by-hand), regardless of its
+/// author. Asking starts one staffed task for the babysit, with no goal and no
+/// orchestrator, in one `babysit` column that Ariadne fixes: the model must be
+/// ranked inside that column's band, else 400. Asking again keeps the open task
+/// and moves its pin and skills. A request a task already keeps is refused to
+/// avoid competing keepers. The task finishes when the request merges and fails
+/// on close. Stopping cancels the task and ends only the keeper session,
 /// preserving an asked review. Pushes use the head repository and remain
 /// subject to its permissions.
 #[utoipa::path(put, path = "/v1/repositories/{id}/pull-requests/{number}/ariadne-babysit", tag = "pull-requests",
@@ -2089,7 +2099,7 @@ pub(super) async fn ask_babysit(
     }
     let role = pulls::role(&pull.author_login, &forge);
     // One start or stop at a time on a request, and no scheduler pass reads
-    // the half of one (032).
+    // the half of one (babysitting-a-request-by-hand).
     let _operation = state.store.pr_operation_lock(&id, number).await;
     let row = state.store.pull_request_by_number(&id, number).await?;
     if row.as_ref().is_some_and(|row| row.origin_task_id.is_some()) {
@@ -2132,8 +2142,9 @@ pub(super) async fn ask_babysit(
             )
             .await?;
             check_operation_band(&state, &id, number, PrOperation::Babysit, &pin.model).await?;
-            // Each a skill a task agent is staffed on (017); `pr-babysit`
-            // is loaded anyway, so it is not stored twice.
+            // Each a skill a task agent is staffed on
+            // (skills-and-staffed-agents); `pr-babysit` is loaded anyway, so it
+            // is not stored twice.
             let mut skills: Vec<String> = Vec::new();
             for name in &req.skills {
                 if name == ariadne_store::defaults::PR_BABYSIT_SKILL || skills.contains(name) {
@@ -2166,11 +2177,12 @@ pub(super) async fn ask_babysit(
             return Ok(Json(forge_pull_dto(&id, pull, role, false)));
         }
     };
-    // The babysit is one staffed task with no goal (032). Starting keeps the
-    // open task where one is, so a repeat only moves its pin and skills;
-    // the task exists before the ask is written, so a scheduler pass
-    // that reads the ask finds its owner. A stop writes the ask first, so no
-    // pass starts a session for a babysit that is going away.
+    // The babysit is one staffed task with no goal
+    // (babysitting-a-request-by-hand). Starting keeps the open task where one
+    // is, so a repeat only moves its pin and skills; the task exists before the
+    // ask is written, so a scheduler pass that reads the ask finds its owner. A
+    // stop writes the ask first, so no pass starts a session for a babysit that
+    // is going away.
     let row = match &pin {
         Some((pin, skills)) => {
             state

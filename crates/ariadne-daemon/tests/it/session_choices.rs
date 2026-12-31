@@ -1,5 +1,6 @@
-//! A user changes the mode and the config options of a live session (021,
-//! rule 27). The agent is the scriptable stub (`common::acp`).
+//! A user changes the mode and the config options of a live session
+//! (acp-runtime, "Change of a live session setting"). The agent is the
+//! scriptable stub (`common::acp`).
 
 use crate::common;
 

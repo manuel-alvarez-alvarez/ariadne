@@ -23,8 +23,9 @@ use super::*;
 /// optional one never does. The skill names no step call: the agent seat's
 /// supplement maps returning and passing the work to `fail_step` and
 /// `complete_step`, and the reviewer seat's hands the round to
-/// `pr-reviewer`, since a review session (029) loads this skill beside it
-/// — 18 of 48 review goals did in November 2026 — and has neither tool.
+/// `pr-reviewer`, since a review session (reviewing-a-request) loads this skill
+/// beside it — 18 of 48 review goals did in November 2026 — and has neither
+/// tool.
 #[test]
 fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
     let text = unwrapped(default_skill_document("code-review").unwrap());
@@ -386,7 +387,8 @@ fn the_pr_reviewer_skill_ranks_its_findings_and_never_approves() {
     super::template::assert_names_no_ariadne_word(PR_REVIEWER_SKILL, raw);
 
     // The rules that left the skill have one owner: the reviewer seat's
-    // `pr-reviewer` supplement (006 rule 21).
+    // `pr-reviewer` supplement (prompts-and-simplified-technical-english,
+    // "Supplement of a skill and a seat").
     let supplement =
         unwrapped(skill_supplement(PR_REVIEWER_SKILL, ariadne_core::Seat::Reviewer).unwrap());
     for rule in [
@@ -414,10 +416,11 @@ fn the_pr_reviewer_skill_ranks_its_findings_and_never_approves() {
     assert_eq!(SkillSeat::of("pr-babysit"), SkillSeat::Task);
 }
 
-/// The `explainer` skill writes one walkthrough of a change (044 rule 23):
-/// it reads the whole diff and the files around it and writes nothing, step
-/// 1 is an overview with no anchor, each later step holds one idea, the
-/// change sets how many steps there are, and each step has a format.
+/// The `explainer` skill writes one walkthrough of a change (explanations,
+/// "Content of the explainer skill"): it reads the whole diff and the files
+/// around it and writes nothing, step 1 is an overview with no anchor, each
+/// later step holds one idea, the change sets how many steps there are, and
+/// each step has a format.
 #[test]
 fn the_explainer_skill_states_how_to_explain_a_change() {
     let text = unwrapped(default_skill_document(EXPLAINER_SKILL).unwrap());

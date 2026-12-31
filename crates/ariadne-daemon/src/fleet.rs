@@ -1,5 +1,6 @@
-//! The fleet states this daemon keeps for the sources that push them (041,
-//! part C, rules 51 and 52).
+//! The fleet states this daemon keeps for the sources that push them
+//! (daemon-link, part C, daemon-link, "One fleet state for each source", "File
+//! of the fleet states").
 //!
 //! One state for each source daemon ID: the one with the highest revision.
 //! The states are in `fleet.json` under the home, so a restart keeps them.

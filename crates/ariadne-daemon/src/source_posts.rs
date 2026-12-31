@@ -1,4 +1,4 @@
-//! The open event streams of source daemons, on a worker (039).
+//! The open event streams of source daemons, on a worker (posts-to-a-session).
 //!
 //! A worker has no call to its source: a post of a worker agent to the source
 //! orchestrator goes out as a `source_post` frame on an event stream that the

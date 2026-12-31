@@ -1,5 +1,5 @@
 //! Writes the price snapshot the daemon ships again, from models.dev:
-//! `cargo run -p ariadne-daemon --example price-snapshot` (045).
+//! `cargo run -p ariadne-daemon --example price-snapshot` (model-prices).
 
 use anyhow::Result;
 use chrono::{SecondsFormat, Utc};

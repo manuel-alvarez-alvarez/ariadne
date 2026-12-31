@@ -1,5 +1,5 @@
-//! The webhook tunnel (027): a smee.io channel relayed to the bound webhook
-//! listener, kept up, and switched on and off at run time.
+//! The webhook tunnel (webhooks-and-tunnel): a smee.io channel relayed to the
+//! bound webhook listener, kept up, and switched on and off at run time.
 //!
 //! The forge posts each delivery to the channel, and the channel streams it
 //! to the tunnel as a server-sent event, which the tunnel posts on to the
@@ -62,7 +62,7 @@ struct Inner {
     task: Mutex<Option<JoinHandle<()>>>,
     http: reqwest::Client,
     /// Posts to the listener directly: a proxy in the environment carries
-    /// the channel's stream, never the loopback delivery (027).
+    /// the channel's stream, never the loopback delivery (webhooks-and-tunnel).
     listener: reqwest::Client,
 }
 
@@ -437,7 +437,7 @@ impl Inner {
     /// here are its serialization, not necessarily the forge's. A forge's
     /// compact JSON usually survives that whole, and its signature holds; a
     /// body that does not, fails the listener's signature check, and that
-    /// delivery is lost (027).
+    /// delivery is lost (webhooks-and-tunnel).
     async fn forward(&self, listen: SocketAddr, data: &str) {
         let delivery: Delivery = match serde_json::from_str(data) {
             Ok(delivery) => delivery,

@@ -126,7 +126,8 @@ async fn ingest_event_inner(
     // ingest moved the row for it. A reconnect replays the setup of its
     // launch, `session_start` among it, and read again that would put an
     // idle agent back to `running` with no turn to end it — a goal's
-    // orchestrator would then never hear what its tasks need (009).
+    // orchestrator would then never hear what its tasks need
+    // (scheduler-attention-and-watchdogs).
     let mut replayed = false;
     let event = match relay_key {
         Some(key) => match store.create_event_once(new, key).await? {
@@ -172,7 +173,8 @@ async fn ingest_event_inner(
     }
 
     // Capture the agent-internal session id as soon as an event carries it.
-    // A subagent's event (021) names the child's session, never this one's.
+    // A subagent's event (acp-runtime) names the child's session, never this
+    // one's.
     if session.internal_session_id.is_none()
         && req.payload.get("subagent").is_none()
         && let Some(internal) = extract_internal_id(&req.payload)
@@ -234,21 +236,23 @@ async fn ingest_event_inner(
 
     // The end of an agent's process is no word from the agent: the runtime
     // reports its going, and a launch that went before it ever spoke is one
-    // that died on arrival (009) — which stamping its activity here would
-    // hide, and a goal would start that agent again every tick.
+    // that died on arrival (scheduler-attention-and-watchdogs) — which stamping
+    // its activity here would hide, and a goal would start that agent again
+    // every tick.
     //
     // A `session.diagnosis` is no word from the agent either: it is the
     // advisory classifier's own, read well after the session ended, and
-    // must never read as activity (024).
+    // must never read as activity (advisory-failure-diagnosis).
     //
     // Nor is a running call's stored progress, or the end the daemon stores
-    // for a call a turn left open (021, rule 7): the clock keeps the pace it
-    // had before the daemon stored either, so a call that only reports
-    // progress is stalled as soon as it was before.
+    // for a call a turn left open (acp-runtime, "No activity stamp from
+    // progress or abandonment"): the clock keeps the pace it had before the
+    // daemon stored either, so a call that only reports progress is stalled as
+    // soon as it was before.
     //
     // Nor is the replay of an event the daemon stopped over: the clock it
     // stamped before then stays, and one it never reached is not made up
-    // from the reconnect (021, rule 19).
+    // from the reconnect (acp-runtime, "Replayed effect").
     if !replayed
         && !matches!(
             req.kind.as_str(),

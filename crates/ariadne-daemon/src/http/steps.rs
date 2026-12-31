@@ -21,8 +21,8 @@ pub(super) async fn current_agent(state: &AppState, ctx: &CallCtx, task: &Task) 
     }
     let agent_id = session.task_agent_id.as_deref().ok_or_else(refused)?;
     // The agent of the current column, or of the column it runs in the
-    // session of (030). A task with no workflow has no column, and its one
-    // agent works it whole.
+    // session of (workflows). A task with no workflow has no column, and its
+    // one agent works it whole.
     match state.store.current_column_agent(task).await? {
         Some(current) if current.id == agent_id => Ok(()),
         _ => Err(refused()),

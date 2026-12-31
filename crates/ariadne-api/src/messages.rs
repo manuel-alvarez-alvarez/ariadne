@@ -1,4 +1,5 @@
-//! Post DTOs: what one agent posts to the live session of another (039).
+//! Post DTOs: what one agent posts to the live session of another
+//! (posts-to-a-session).
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -15,7 +16,8 @@ pub struct PostToSessionRequest {
 
 /// Answer of `POST /v1/tasks/{id}/posts` and of
 /// `POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its
-/// recipient at the moment the daemon queued it (039 rule 21).
+/// recipient at the moment the daemon queued it (posts-to-a-session, "arrives
+/// of a receipt").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PostReceiptDto {
     pub arrives: PostArrival,
