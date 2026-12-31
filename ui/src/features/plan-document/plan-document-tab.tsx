@@ -124,8 +124,9 @@ function Problems({ document }: { document: PlanDocumentDto }) {
       aria-label={`Problems of revision ${document.revision}`}
       className="max-h-32 shrink-0 overflow-y-auto rounded-md border px-3 py-2 text-sm"
     >
-      {document.problems.map(({ line, message }) => (
-        <li key={`${line} ${message}`} className="flex gap-2">
+      {document.problems.map(({ line, message }, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two problems can say the same of one line
+        <li key={`${line} ${index} ${message}`} className="flex gap-2">
           <span className="shrink-0 text-muted-foreground tabular-nums">Line {line}</span>
           <span className="min-w-0 break-words">{message}</span>
         </li>
@@ -158,9 +159,17 @@ function PlanDocumentEditor({
   const newer = document.revision > base.revision
   // The new revision holds this very text, or the draft holds no edit to lose.
   const follows = newer && (!dirty || document.text === text)
+  // The refusal of a save was of the old revision, so it goes with it.
+  const { isError: refused, reset: dropRefusal } = save
   useEffect(() => {
-    if (follows) setDraft(key, { base: document, text: document.text })
-  }, [follows, key, document, setDraft])
+    if (!follows) return
+    if (refused) dropRefusal()
+    setDraft(key, { base: document, text: document.text })
+  }, [follows, key, document, setDraft, refused, dropRefusal])
+  function rebase(next: string) {
+    dropRefusal()
+    setDraft(key, { base: document, text: next })
+  }
   // While a save is under way, a new revision is likely the one it made.
   const changedElsewhere = newer && !follows && !save.isPending
 
@@ -201,18 +210,10 @@ function PlanDocumentEditor({
               save of your draft replaces the new version.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDraft(key, { base: document, text: document.text })}
-              >
+              <Button size="sm" variant="outline" onClick={() => rebase(document.text)}>
                 Load new version
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDraft(key, { base: document, text })}
-              >
+              <Button size="sm" variant="outline" onClick={() => rebase(text)}>
                 Keep my draft
               </Button>
             </div>

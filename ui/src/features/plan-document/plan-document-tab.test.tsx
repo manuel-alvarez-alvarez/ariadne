@@ -5,7 +5,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 
 import { type PlanDocumentDto, qk } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
@@ -77,6 +77,16 @@ it("shows the rendered document with its revision, its author and its problems",
     "Line 5the first problem",
     "Line 7the second problem",
   ])
+})
+
+it("lists each of two problems that say the same of one line", () => {
+  const problem = { line: 5, message: "`Skills` has an empty name in its list" }
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+  show(aPlanDocument({ text: TEXT, problems: [problem, problem] }))
+
+  expect(screen.getAllByText(problem.message)).toHaveLength(2)
+  expect(errors).not.toHaveBeenCalled()
+  errors.mockRestore()
 })
 
 it("says that there is no document yet, and starts one", async () => {
@@ -196,6 +206,41 @@ it("says why the daemon refused a save, and keeps the draft", async () => {
 
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("not yours to save"))
   expect(editor().textContent).toBe("mine and theirs")
+})
+
+it.each(["Keep my draft", "Load new version"])(
+  "drops the refusal of a save on an old revision after %s",
+  async (choice) => {
+    daemonFetch.mockImplementation(async (input) =>
+      (input as Request).method === "PUT"
+        ? errorResponse(409, "conflict", "the plan document is at revision 2, not 1")
+        : jsonResponse(aPlanDocument({ revision: 2, text: "theirs again" })),
+    )
+    show(aPlanDocument({ text: "theirs" }))
+    press("Edit")
+    await typed("mine and ")
+    press("Save")
+    await screen.findByText("The plan document changed elsewhere")
+
+    press(choice)
+    expect(await screen.findByText("Revision 2")).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  },
+)
+
+it("drops the refusal of a save when the other save holds the same text", async () => {
+  daemonFetch.mockImplementation(async (input) =>
+    (input as Request).method === "PUT"
+      ? errorResponse(409, "conflict", "the plan document is at revision 2, not 1")
+      : jsonResponse(aPlanDocument({ revision: 2, text: "mine and theirs" })),
+  )
+  show(aPlanDocument({ text: "theirs" }))
+  press("Edit")
+  await typed("mine and ")
+  press("Save")
+
+  expect(await screen.findByText("Revision 2")).toBeTruthy()
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
 })
 
 it("takes no edit once the goal has left planning, and keeps a draft readable", async () => {
