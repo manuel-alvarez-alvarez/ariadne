@@ -11,7 +11,7 @@ A requirement that two rules state is in the row of each one.
 | Desktop header: 1 | Attention count in the header<br>Hidden header indicator<br>Retry for a pending or unavailable read<br>Known items of a partial read<br>Retry action of a partial read |
 | Desktop header: 2 | Popover of the header indicator<br>Popover after a selected target<br>Meaning of a popover target<br>Escape on the popover<br>Focus after Escape |
 | Desktop header: 3 | Data of the popover<br>No poll by the popover<br>Header during a scroll |
-| Desktop header: 4 | Attention blocks on the Goals board<br>Header during a scroll |
+| Desktop header: 4 | Attention blocks on the Goals board |
 | Behavior: 1 | Attention route<br>Items of the list<br>Completeness of the list<br>Failed producer |
 | Behavior: 2 | Fields of an attention item<br>Open of a target<br>Meaning of producer and reason |
 | Behavior: 3 | Grouping on a reliable cause<br>Unknown items stay apart<br>Id from the shared key<br>Parts of the recovery ids<br>Grouping of quota items<br>Item for a descriptor-limit failure<br>Item for a missing forge CLI |
