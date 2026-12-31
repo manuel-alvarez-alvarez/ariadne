@@ -1,10 +1,10 @@
 /**
- * What was spent, and by whom — the way tokens are shown on every screen but
- * the goals board, whose columns have a compact form (`token-total.tsx`).
+ * What was spent, and by whom — the way tokens are shown on every screen.
  *
  * A figure is the pair, what went to the agent and what came back, and what
  * that cost, as `↑1.2M 89.1% ↓45k $1.42`. The pair is always there; the cost
- * only where the daemon has one. Two numbers rather than one because they are two different
+ * only where the daemon has one, and in a column of its own on the goals board
+ * ({@link CostTotal}). Two numbers rather than one because they are two different
  * costs and they move independently, and an arrow rather than a word because
  * this sits in a lane header, a table cell and a panel column, none of which
  * has room for "in" and "out" spelled out on every row. The arrows point the
@@ -58,7 +58,7 @@ const FIGURE = "inline-flex items-center gap-2 tabular-nums"
 /**
  * One entity's tokens: a session's, a task's, a goal's.
  *
- * Every screen but the board renders a figure this way, so a count reads the same in a table
+ * Every screen renders a figure this way, so a count reads the same in a table
  * cell as it does in a panel — and the pair is always both halves, zeros
  * included. A session that has reported nothing has spent nothing, which is a
  * number; a dash would say the daemon has no answer.
@@ -66,12 +66,18 @@ const FIGURE = "inline-flex items-center gap-2 tabular-nums"
 export function TokenFigure({
   usage,
   rows,
+  loading,
+  cost = true,
   className,
   tabIndex,
 }: {
   usage: TokenUsage
   /** The agents behind a total, listed under its named halves in the hint. */
   rows?: UsageRow[]
+  /** The rows are being read. */
+  loading?: boolean
+  /** Pass false where the cost has a column of its own. */
+  cost?: boolean
   className?: string
   /** Pass -1 where the figure sits inside a link and must not be a tab stop. */
   tabIndex?: number
@@ -79,15 +85,32 @@ export function TokenFigure({
   return (
     <Tooltip>
       <TooltipTrigger tabIndex={tabIndex} render={<span className={cn(FIGURE, className)} />}>
-        <TokenHalves usage={usage} />
+        <TokenHalves usage={usage} cost={cost} />
       </TooltipTrigger>
-      <UsageHint usage={usage} rows={rows} />
+      <UsageHint usage={usage} rows={rows} loading={loading} />
     </Tooltip>
   )
 }
 
+/** The cost of a `usage` object in a column of its own, or a dash where the daemon has none. */
+export function CostTotal({ usage }: { usage: TokenUsage }) {
+  const cost = formatCost(usage)
+  if (!cost)
+    return (
+      <span aria-hidden className="opacity-60">
+        —
+      </span>
+    )
+  return (
+    <span data-cost className="tabular-nums">
+      <span className="sr-only">{usage.cost_estimated ? "estimated cost " : "cost "}</span>
+      {cost}
+    </span>
+  )
+}
+
 /** What a figure's tooltip says: the named halves, then who spent what. */
-export function UsageHint({
+function UsageHint({
   usage,
   rows,
   loading = false,
@@ -139,8 +162,15 @@ export function UsageHint({
  * spacing is the whole reading: loosen it and the figure becomes three numbers
  * in a row, one of which happens to be a percentage of another.
  */
-export function TokenHalves({ usage }: { usage: TokenUsage }) {
-  const cost = formatCost(usage)
+export function TokenHalves({
+  usage,
+  cost: withCost = true,
+}: {
+  usage: TokenUsage
+  /** Pass false where the cost has a column of its own. */
+  cost?: boolean
+}) {
+  const cost = withCost && formatCost(usage)
   return (
     <>
       <span className="inline-flex items-center gap-0.5">

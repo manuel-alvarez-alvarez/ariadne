@@ -28,14 +28,13 @@ import {
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
-import { stepUsageRows, type UsageRow } from "@/components/token-figure"
-import { CostTotal, TokenTotal } from "@/components/token-total"
+import { CostTotal, stepUsageRows, TokenFigure, type UsageRow } from "@/components/token-figure"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { paths, useTaskPanelTo } from "@/routes/paths"
-import { BOARD_LINE, COLUMN, rowStart } from "./board-columns"
+import { BOARD_FIGURE, BOARD_LINE, COLUMN, rowStart } from "./board-columns"
 import { type Dependency, DependencyMark } from "./dependency-mark"
 import { OriginalMark, type OriginalTask } from "./original-mark"
 import { Pipeline } from "./pipeline"
@@ -223,8 +222,10 @@ export function TaskRow({
           <Pipeline task={task} looked={looked} steps={steps} host={host} />
         </span>
         <span data-column="tokens" className={COLUMN.tokens}>
-          <TokenTotal
+          <TokenFigure
             usage={task.usage}
+            cost={false}
+            className={BOARD_FIGURE}
             rows={looked.task && stepLines(looked.task.usage, steps)}
             loading={!looked.failed}
             tabIndex={NOT_A_STOP}

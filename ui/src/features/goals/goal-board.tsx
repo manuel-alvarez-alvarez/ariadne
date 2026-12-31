@@ -13,7 +13,7 @@
  * shown task the line and one muted line that says why.
  *
  * The board is one grid and every line a subgrid of it (`board-columns.tsx`),
- * so the goal's token total sits in the token column over its rows' figures.
+ * so the goal's token figure sits in the token column over its rows' figures.
  * From the 33.9rem floor up the board never scrolls sideways: a narrow board hides
  * whole columns. Below the floor it scrolls sideways and cuts none.
  */
@@ -39,8 +39,7 @@ import { PageHeaderLead } from "@/components/page-header"
 import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
 import { SectionTitle } from "@/components/section-title"
 import { StatusIcon } from "@/components/status-icon"
-import { goalUsageRows } from "@/components/token-figure"
-import { CostTotal, TokenTotal } from "@/components/token-total"
+import { CostTotal, goalUsageRows, TokenFigure } from "@/components/token-figure"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -56,6 +55,7 @@ import { type SessionAttention, SessionAttentionBadge } from "@/features/session
 import {
   BOARD_COLUMNS,
   BOARD_CONTAINER,
+  BOARD_FIGURE,
   BOARD_LINE,
   BoardHead,
   boardMarksWidth,
@@ -856,7 +856,7 @@ function GoalLine({
       data-goal-folded={collapsed ? "" : undefined}
       className={cn(BOARD_LINE, "h-7 text-xs")}
     >
-      {/* Clipped, so a very narrow board never draws it over the token total;
+      {/* Clipped, so a very narrow board never draws it over the token figure;
           the padding keeps the chevron's and the link's focus rings inside. */}
       <div className="col-span-4 -ml-[3px] flex min-w-0 items-center gap-2 overflow-hidden py-[3px] pl-[3px] whitespace-nowrap">
         <FoldToggle
@@ -875,8 +875,10 @@ function GoalLine({
           orchestrator and every column's agents. The hint behind it names the
           halves and splits the total by who spent it. */}
       <span data-column="tokens" className={cn(COLUMN.tokens, "text-muted-foreground")}>
-        <TokenTotal
+        <TokenFigure
           usage={goal.usage.total}
+          cost={false}
+          className={BOARD_FIGURE}
           rows={goalUsageRows(goal.usage, (step) => stepTitle(goal.steps, step))}
         />
       </span>

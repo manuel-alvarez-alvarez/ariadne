@@ -4019,16 +4019,16 @@ content blocks that are not text.
        the model of its one agent (012) in place of the marks. The row of a
        daemon older than that field names no model until the whole task is
        read, which the pointer or the focus on the row starts.
-     - Tokens: one figure, the input tokens plus the output tokens of the
-       task's `usage`. Its tooltip gives the input, the cached share, the
-       output, the cost, and one line for each step: what its agent spent,
-       "shares <title>" for a shared column, or "not started".
+     - Tokens: the `↑input share ↓output` figure of the task's `usage`, as on
+       each other screen, without its cost. Its tooltip gives the input, the
+       cached share, the output, the cost, and one line for each step: what its
+       agent spent, "shares <title>" for a shared column, or "not started".
      - Cost: the cost of rule 31a, at the right of its column. A dash stands
        for an empty cost.
      - Updated: the last activity of rule 39, as a short age such as "12m".
      - PR: `#number` as a link that opens the request.
-     - The goal line has the daemon's own token total and cost of the goal in
-       the Tokens and Cost columns. The app adds up no usage of tasks, goals
+     - The goal line has the same figure and cost, from the daemon's own total
+       of the goal, in the Tokens and Cost columns. The app adds up no usage of tasks, goals
        or sessions, and so shows no total of the whole board.
      - A row is one link to `?task=` with one tab stop. The goal link, the PR
        link, the menu button of rule 129 and the mark of rule 145 are outside
@@ -4046,7 +4046,8 @@ content blocks that are not text.
        show at each board width, and so does the menu button. The marks, the
        figures and the names of the shown columns are never cut. The title
        gives up its width first, and ends in an ellipsis. Its column keeps
-       11rem, or 15rem with the `Tree` of rule 144 on.
+       11rem, or 13.5rem with the `Tree` of rule 144 on. Below 40rem the output of
+       a token figure stands under its input, in the same 28px line.
      - The marks of a workflow keep their full size where they fit. The marks
        of a long one are smaller, and stand on two or more lines in the row's
        28px. These run from left to right and back in turn, so a line still
@@ -4498,16 +4499,17 @@ content blocks that are not text.
   `says in the tooltip of a mark what the step is and who works it, with a link to the session`,
   `names the model of a task with no workflow in the Workflow cell`,
   `names the model from the whole task, once read, where the row of an older daemon has none`,
-  `shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`,
+  `shows the input, the cached share and the output of a task, the cost in its own column, and a dash for no cost`,
   `gives the halves, the cached share, the cost and one line for each step in the tooltip of the tokens`,
   `shows the last activity as a short age, and the request as a link that opens it` and
-  `shows the daemon's own token total and cost of a goal on its line, and adds up none`.
+  `shows the daemon's own tokens and cost of a goal on its line, and adds up none`.
 - Rules 141 and 142 in a browser, in
   `ui/src/features/goals/goal-board.browser.test.tsx`:
   `keeps a row on one line of 28 px, with nothing cut or scrolled, at %srem`,
   `keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s`,
   `shows the name of the current step from 60rem wide up: %srem, %s`,
   `keeps the longest spelling of a cost whole on the narrowest board`,
+  `puts the output of a token figure under its input below 40rem: %srem, %s`,
   `scrolls sideways below 33.9rem, and cuts no column more`,
   `starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns`,
   `joins the marks of a pipeline with a line, and keeps all nine of a long workflow` and
@@ -5586,7 +5588,7 @@ content blocks that are not text.
   `::marks an estimate, and says it in the name and in the hint`,
   `::says no estimate in the hint of a cost that is not one`,
   `::shows no figure, no zero and no hint line for an empty cost`;
-  `ui/src/features/goals/goal-board.test.tsx::shows the input plus the output as one token figure, the cost beside it, and a dash for no cost`;
+  `ui/src/features/goals/goal-board.test.tsx::shows the input, the cached share and the output of a task, the cost in its own column, and a dash for no cost`;
   `ui/src/features/tasks/task-card.test.tsx::shows the cost beside the tokens of a card, and says it to the link's description`,
   `::shows no cost figure on a card whose cost is empty`;
   `ui/src/features/sessions/sessions-page.test.tsx::shows the cost beside the tokens of a session, and no figure for an empty one`;
