@@ -38,7 +38,9 @@ in the root [`AGENTS.md`](../AGENTS.md).
   no global install. Call the CLI only through it. The validator command is
   `scripts/openspec.sh validate --all --strict`: the pre-push hook runs it for a
   push that changes `openspec/` or this script, for each main push and with
-  `--all`, and CI runs it on each pull request and each push to `main`.
+  `--all`, and CI runs it on each pull request and each push to `main`. For a
+  push, the hook validates the tree of the outgoing commit; by hand, it
+  validates the working copy.
 - `install-githooks.sh` — sets `core.hooksPath` to `.githooks` from the
   repository root, so the hooks under `.githooks/` run; a repeat run that
   finds the setting already there changes nothing. See the root
@@ -136,9 +138,12 @@ in the root [`AGENTS.md`](../AGENTS.md).
   Rust area waits for the ui area to start), `interrupt` (a stopped hook
   stops the area still running), `fail` (a
   stand-in that exits 1 fails the hook and prints the failed command),
-  `openspec-push`, `openspec-pin-push` (a changed spec, or a changed
-  `openspec.sh`, runs the OpenSpec validator alone), `openspec-fail` (a failed
-  validation fails the hook), `openspec-telemetry` (`openspec.sh` calls `npx`
+  `openspec-push`, `openspec-pin-push`, `openspec-move-push` (a push that only
+  changes a spec, only changes `openspec.sh`, or only moves a file from
+  `openspec/` to `docs/` runs the OpenSpec validator and no other check),
+  `openspec-fail` (a failed validation fails the hook), `openspec-outgoing` (the
+  hook validates the outgoing commit and not the working copy),
+  `openspec-telemetry` (`openspec.sh` calls `npx`
   with the pinned version and the telemetry off).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for

@@ -2,8 +2,8 @@
 
 ## Purpose
 
-A goal in planning holds one plan document. It is one Markdown text with the
-decisions of the plan and one section for each task. The user and the
+A plan document is the plan of a goal in planning. It is a Markdown text with
+the decisions of the plan and one section for each task. The user and the
 orchestrator edit the same document, and the daemon checks each save. The user
 approves one revision, and the daemon creates its tasks and starts the goal.
 
@@ -29,6 +29,14 @@ Out of scope:
 - the shapes of its tools `read_plan` and `write_plan` ([[mcp-tool-surface]])
 
 ## Requirements
+
+### Requirement: One plan document for each goal
+A goal in planning SHALL hold one plan document.
+
+#### Scenario: Two authors of one goal
+- **GIVEN** a goal in planning whose orchestrator saved revision 1
+- **WHEN** the user saves a text on revision 1
+- **THEN** the text is revision 2 of the same plan document
 
 ### Requirement: Title of a plan document
 A plan document SHALL have one title of the form `# Plan: <goal title>`. The
@@ -526,7 +534,8 @@ other session gets 403.
 - **THEN** the daemon stores the revision
 
 #### Scenario: A save by a different session
-- **WHEN** a session that is not the orchestrator of the goal saves a text
+- **WHEN** a session of a task agent, or the orchestrator of another goal, saves
+  a text
 - **THEN** the daemon answers 403
 
 ### Requirement: Save outside planning
@@ -774,9 +783,17 @@ repository of the task.
 - **WHEN** a save has a task that names that host
 - **THEN** the `Host:` line is a problem
 
-### Requirement: Catalogs of a far host
-The catalogs of the far host SHALL have the skills, the models, turned on, and
-the efforts of its task.
+### Requirement: Skills of a far host
+The skill catalog of the far host SHALL have the skills of its task.
+
+#### Scenario: A skill that the far host does not have
+- **GIVEN** a ready far host that takes far tasks and holds the repository
+- **WHEN** a save has a task that names the host and a skill that the host does
+  not have
+- **THEN** the `Skills:` line is a problem
+
+### Requirement: Models of a far host
+The model catalog of the far host SHALL have the models of its task, turned on.
 
 #### Scenario: A model that the far host does not have
 - **GIVEN** a ready far host that takes far tasks and holds the repository
@@ -784,12 +801,19 @@ the efforts of its task.
   not have
 - **THEN** the `Model:` line is a problem
 
-#### Scenario: An effort and a skill that the far host does not have
+#### Scenario: A model that is off on the far host
+- **GIVEN** a ready far host with a model that is off there
+- **WHEN** a save has a task that names the host and that model
+- **THEN** the `Model:` line is a problem
+
+### Requirement: Efforts of a far host
+The model catalog of the far host SHALL have the efforts of its task.
+
+#### Scenario: An effort that the far host does not have
 - **GIVEN** a ready far host that takes far tasks and holds the repository
-- **WHEN** a save has a task that names the host, an unknown effort and an
-  unknown skill
+- **WHEN** a save has a task that names the host and an effort that its model
+  does not have there
 - **THEN** the `Effort:` line is a problem
-- **AND** the `Skills:` line is a problem
 
 ### Requirement: One host for all models of a task
 A task that names no host SHALL need one host that can run all its models, also
@@ -876,8 +900,7 @@ author saved, or null.
 - **THEN** `other_author_revision` is null
 
 ### Requirement: Review field of a read
-`review` SHALL be the live review state (see "Review state in reads and
-events"), or null.
+`review` SHALL be the live review state (see "Review state in reads"), or null.
 
 #### Scenario: No review
 - **GIVEN** a goal in planning with no review that runs
@@ -910,14 +933,21 @@ and no problems.
 - **THEN** the answer has the revision 0 and an empty text
 - **AND** the answer has no author and no problems
 
-### Requirement: Route of a save
-`PUT /v1/goals/{id}/plan` SHALL take `text` and `base_revision` and give the
-shape of the read.
+### Requirement: Request of a save
+`PUT /v1/goals/{id}/plan` SHALL take `text` and `base_revision`.
 
 #### Scenario: A save through the route
 - **GIVEN** a document at revision 1
 - **WHEN** the user sends `PUT /v1/goals/{id}/plan` with a `text` and the
   `base_revision` 1
+- **THEN** the daemon stores the text as revision 2
+
+### Requirement: Answer of a save
+A save SHALL give the shape of the read (see "Read of the plan document").
+
+#### Scenario: A stored save
+- **GIVEN** a document at revision 1
+- **WHEN** the user saves a text on revision 1
 - **THEN** the answer is the `PlanDocumentDto` of revision 2
 
 ### Requirement: Event of a save
@@ -993,14 +1023,21 @@ The Plan tab SHALL offer Edit while the goal is in planning.
 - **WHEN** the user opens the Plan tab
 - **THEN** the tab has no Edit button
 
-### Requirement: Edit mode
-Edit mode SHALL show the text and mark each problem at its line.
+### Requirement: Text in edit mode
+Edit mode SHALL show the text of the document.
+
+#### Scenario: A document at revision 2
+- **GIVEN** a document at revision 2
+- **WHEN** the user selects Edit
+- **THEN** the editor shows the text of revision 2
+
+### Requirement: Marks in edit mode
+Edit mode SHALL mark each problem at its line.
 
 #### Scenario: A revision with a problem on line 6
 - **GIVEN** a revision with a problem on line 6
 - **WHEN** the user selects Edit
-- **THEN** the editor shows the text of the revision
-- **AND** line 6 has a mark
+- **THEN** line 6 of the editor has a mark
 
 ### Requirement: Marks that move with the text
 The mark of a problem SHALL move with its line while the text changes.
@@ -1031,14 +1068,21 @@ The editor SHALL stay open on the new revision after a save.
 - **WHEN** the user selects Save and the daemon stores revision 3
 - **THEN** the editor stays open on revision 3
 
-### Requirement: Refused save in the Plan tab
-A refused save SHALL show the reason and keep the draft.
+### Requirement: Reason of a refused save
+A refused save SHALL show the reason.
 
 #### Scenario: A save that the daemon refuses
 - **GIVEN** a draft with edits
 - **WHEN** the user selects Save and the daemon refuses the save
 - **THEN** the tab shows the reason of the daemon
-- **AND** the editor still has the draft
+
+### Requirement: Draft after a refused save
+A refused save SHALL keep the draft.
+
+#### Scenario: A save that the daemon refuses
+- **GIVEN** a draft with edits
+- **WHEN** the user selects Save and the daemon refuses the save
+- **THEN** the editor still has the draft
 
 ### Requirement: Save by a different author
 The Plan tab SHALL show a save by a different author without a reload.
@@ -1118,14 +1162,20 @@ A draft SHALL be lost when the app closes.
 - **THEN** the Plan tab has no draft
 
 ### Requirement: Draft after planning
-When the goal leaves planning, a draft SHALL stay readable, and the user cannot
-save it.
+When the goal leaves planning, a draft SHALL stay readable.
 
 #### Scenario: A goal that leaves planning during an edit
 - **GIVEN** a draft with edits
 - **WHEN** the goal leaves planning
 - **THEN** the tab still shows the text of the draft
-- **AND** the user cannot save the draft
+
+### Requirement: Save of a draft after planning
+When the goal leaves planning, the user SHALL NOT be able to save a draft.
+
+#### Scenario: A goal that leaves planning during an edit
+- **GIVEN** a draft with edits
+- **WHEN** the goal leaves planning
+- **THEN** the user cannot save the draft
 
 ### Requirement: Scroll inside the pane
 The document and the editor SHALL scroll inside the pane.
@@ -1229,14 +1279,20 @@ save (see "Author in the check").
 - **THEN** the check finds a problem
 
 ### Requirement: Problem at the approval
-A problem that the check finds at the approval SHALL refuse the approval, and
-the message gives each problem with its line.
+A problem that the check finds at the approval SHALL refuse the approval.
+
+#### Scenario: A new problem
+- **GIVEN** a revision that had no problem at its save and has a problem now
+- **WHEN** the user approves the revision
+- **THEN** the daemon refuses the approval
+
+### Requirement: Message of a problem at the approval
+The message of that refusal SHALL give each problem with its line.
 
 #### Scenario: Two new problems
 - **GIVEN** a revision that had no problem at its save and has two problems now
 - **WHEN** the user approves the revision
-- **THEN** the daemon refuses the approval
-- **AND** the message has the two problems, each with its line
+- **THEN** the message has the two problems, each with its line
 
 ### Requirement: Problems of a revision after its approval check
 The problems of the revision SHALL stay as they are after the check at the
@@ -1322,8 +1378,8 @@ A task that names a far host SHALL be a draft on its worker ([[hosts#102]],
 - **AND** the task starts there after the approval
 
 ### Requirement: Draft before the write
-The daemon SHALL send each draft before the write of the approval (see "One
-write for an approval").
+The daemon SHALL send each draft before the write of the approval
+(see "One write for an approval").
 
 #### Scenario: A plan with a far task and a local task
 - **GIVEN** a plan with a task that names a far host and a task on the local
@@ -1349,13 +1405,18 @@ A worker that refuses a draft SHALL refuse the approval.
 - **AND** the goal has no new task and is still in planning
 
 ### Requirement: Revoke of the drafts
-When a worker refuses a draft, the daemon SHALL revoke the drafts of the
+When the approval is refused, the daemon SHALL revoke the drafts of the
 approval, also after a stop ([[hosts#138]]).
 
 #### Scenario: A draft that another worker accepted
 - **GIVEN** an approval with a draft that a worker accepted
 - **WHEN** a worker refuses another draft of the approval
 - **THEN** the accepted draft is cancelled on its worker
+
+#### Scenario: A save during the approval
+- **GIVEN** an approval of revision 1 with a draft that a worker holds
+- **WHEN** a save stores revision 2, and the daemon refuses the approval
+- **THEN** the draft is cancelled on its worker
 
 #### Scenario: A stop before the revoke
 - **GIVEN** a refused approval with a draft that is not revoked
@@ -1364,22 +1425,36 @@ approval, also after a stop ([[hosts#138]]).
 
 ### Requirement: Answer of a worker that the draft does not name
 Where a worker answers that the draft does not name, the daemon SHALL refuse the
-approval and send that worker the revoke.
+approval.
 
 #### Scenario: A draft that reaches another worker
 - **GIVEN** a draft that names the worker `worker-a`
 - **WHEN** another worker takes the draft and answers
 - **THEN** the daemon refuses the approval
-- **AND** the draft is cancelled on the worker that took it
+
+### Requirement: Revoke at a worker that the draft does not name
+A worker that answers and that the draft does not name SHALL get the revoke.
+
+#### Scenario: A draft that another worker took
+- **GIVEN** a draft that names the worker `worker-a`
+- **WHEN** another worker takes the draft and answers
+- **THEN** the draft is cancelled on the worker that took it
 
 ### Requirement: Lost answer of a worker
-A lost answer of a worker SHALL be no refusal: the plan starts, and the follower
-of the host sends the same draft again.
+A lost answer of a worker SHALL be no refusal, and the plan starts.
 
 #### Scenario: An answer that does not arrive
 - **GIVEN** a plan with a task that names a far host
 - **WHEN** the worker takes the draft and its answer is lost
 - **THEN** the daemon approves the plan
+
+### Requirement: Draft again after a lost answer
+After a lost answer, the follower of the host SHALL send the same draft again.
+
+#### Scenario: An answer that does not arrive
+- **GIVEN** a plan with a task that names a far host
+- **WHEN** the worker takes the draft and its answer is lost
+- **THEN** the follower of the host sends the draft again
 - **AND** the worker has one task, and that task starts
 
 ### Requirement: Approval as the only start of a plan
@@ -1539,12 +1614,19 @@ The Plan tab of one goal SHALL show nothing of the approval of another.
 
 ### Requirement: Plan tab after the approval
 After the approval, the Plan tab SHALL show the approved revision, marked
-Approved, with no Edit and no Approve.
+Approved.
 
 #### Scenario: An approved plan
 - **WHEN** the user approves revision 2
 - **THEN** the tab shows revision 2 with the mark Approved
-- **AND** the tab has no Edit button and no Approve button
+
+### Requirement: Buttons after the approval
+After the approval, the Plan tab SHALL have no Edit and no Approve.
+
+#### Scenario: An approved plan
+- **WHEN** the user approves revision 2
+- **THEN** the tab has no Edit button
+- **AND** the tab has no Approve button
 
 ### Requirement: Draft with no edit at the approval
 At the approval, an open draft with no edit SHALL close.
@@ -1566,13 +1648,23 @@ discards it (see "Draft after planning").
 - **AND** the tab shows the approved revision after the user discards the draft
 
 ### Requirement: Send back for review
-`POST /v1/goals/{id}/plan/review` SHALL take `revision` and return the live
-review state, a `PlanReviewDto` with `revision` and `session_id`.
+`POST /v1/goals/{id}/plan/review` SHALL take the `revision` that the user sends
+back.
 
 #### Scenario: A send back of the last revision
 - **GIVEN** a goal in planning with a live orchestrator and a document at
   revision 2
 - **WHEN** the user sends the request with the `revision` 2
+- **THEN** the orchestrator reviews revision 2
+
+### Requirement: Answer of a send back
+A send back SHALL return the live review state, a `PlanReviewDto` with
+`revision` and `session_id`.
+
+#### Scenario: A send back of revision 2
+- **GIVEN** a goal in planning with a live orchestrator and a document at
+  revision 2
+- **WHEN** the user sends revision 2 back
 - **THEN** the answer has the `revision` 2 and the `session_id` of the
   orchestrator
 
@@ -1646,39 +1738,53 @@ live review state.
 - **THEN** the daemon publishes one `plan_document_updated` event
 - **AND** the `review` of the event has the revision and the session
 
-### Requirement: Review state in reads and events
-While the review turn runs, each read of the plan document and each
-`plan_document_updated` event SHALL carry the live review state. This holds
-after a daemon restart that reconnects to a relay that runs the turn.
+### Requirement: Review state in reads
+While the review turn runs, each read of the plan document SHALL carry the live
+review state, also after a daemon restart that reconnects to a relay that runs
+the turn.
 
-#### Scenario: A save of the orchestrator during the review
+#### Scenario: A read during the review
 - **GIVEN** a review that runs
-- **WHEN** the orchestrator saves a revision
-- **THEN** the event of the save has the live review state
+- **WHEN** a client reads the document
+- **THEN** `review` has the revision and the session of the review
 
 #### Scenario: A daemon restart during the review
 - **GIVEN** a review whose turn runs in a relay
 - **WHEN** the daemon restarts and reconnects to the relay
 - **THEN** a read of the document has the live review state
 
-### Requirement: User save and approval during a review
-While the review turn runs, the daemon SHALL refuse a save and an approval by
-the user with 409.
+### Requirement: Review state in events
+While the review turn runs, each `plan_document_updated` event SHALL carry the
+live review state, also after a daemon restart that reconnects to a relay that
+runs the turn.
+
+#### Scenario: A save of the orchestrator during the review
+- **GIVEN** a review that runs
+- **WHEN** the orchestrator saves a revision
+- **THEN** the event of the save has the live review state
+
+### Requirement: User save during a review
+While the review turn runs, the daemon SHALL refuse a save by the user with 409,
+also a save whose check started before the review.
 
 #### Scenario: A save by the user
 - **GIVEN** a review that runs
 - **WHEN** the user saves a text on the last revision
 - **THEN** the daemon answers 409
 
-#### Scenario: An approval by the user
-- **GIVEN** a review that runs
-- **WHEN** the user approves the last revision
-- **THEN** the daemon answers 409
-
 #### Scenario: A save whose check started before the review
 - **GIVEN** a save by the user whose check runs
 - **WHEN** a review starts before the check ends
 - **THEN** the daemon answers the save with 409
+
+### Requirement: User approval during a review
+While the review turn runs, the daemon SHALL refuse an approval by the user with
+409.
+
+#### Scenario: An approval by the user
+- **GIVEN** a review that runs
+- **WHEN** the user approves the last revision
+- **THEN** the daemon answers 409
 
 ### Requirement: Orchestrator save during a review
 The orchestrator SHALL still save new revisions during its review turn.
@@ -1717,13 +1823,21 @@ event with `review: null`.
 - **THEN** the daemon publishes one `plan_document_updated` event with
   `review: null`
 
-### Requirement: User save and approval after a review
-After the end of a review, user saves and approvals SHALL work again.
+### Requirement: User save after a review
+After the end of a review, a save by the user SHALL work again.
 
 #### Scenario: A save after the review
 - **GIVEN** a review that ended
 - **WHEN** the user saves a text on the last revision
 - **THEN** the daemon stores a new revision
+
+### Requirement: User approval after a review
+After the end of a review, an approval by the user SHALL work again.
+
+#### Scenario: An approval after the review
+- **GIVEN** a review that ended, and a last revision with no problem
+- **WHEN** the user approves the last revision
+- **THEN** the daemon approves the revision
 
 ### Requirement: Send back button
 The Plan tab SHALL have a `Send back` button beside `Approve` while the goal is
@@ -1781,14 +1895,37 @@ While a review runs, the Plan tab SHALL show that state.
 - **THEN** the tab shows that a review runs
 - **AND** the tab does not show it after the review ends
 
-### Requirement: Buttons during a review
-While a review runs, the Plan tab SHALL disable `Edit`, `Save`, `Send back` and
-`Approve`.
+### Requirement: Edit during a review
+While a review runs, the Plan tab SHALL disable `Edit`.
 
-#### Scenario: A review that runs
+#### Scenario: The document on screen
 - **GIVEN** a review that runs
-- **WHEN** the user looks at the tab
-- **THEN** `Edit`, `Save`, `Send back` and `Approve` are off when they show
+- **WHEN** the user looks at the document in the tab
+- **THEN** `Edit` is off
+
+### Requirement: Save button during a review
+While a review runs, the Plan tab SHALL disable `Save`.
+
+#### Scenario: An open editor
+- **GIVEN** an open editor with edits
+- **WHEN** a review starts
+- **THEN** `Save` is off
+
+### Requirement: Send back button during a review
+While a review runs, the Plan tab SHALL disable `Send back`.
+
+#### Scenario: The document on screen
+- **GIVEN** a review that runs
+- **WHEN** the user looks at the document in the tab
+- **THEN** `Send back` is off
+
+### Requirement: Approve button during a review
+While a review runs, the Plan tab SHALL disable `Approve`.
+
+#### Scenario: A revision with no problem
+- **GIVEN** a review that runs on a revision with no problem
+- **WHEN** the user looks at the document in the tab
+- **THEN** `Approve` is off
 
 ### Requirement: Changes view
 A `Changes` toggle in the Plan tab SHALL show the difference between the last

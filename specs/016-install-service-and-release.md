@@ -278,12 +278,14 @@ Out: what the daemon does once running (009, 012).
     Other open requests then have `shutdown_drain` (10 seconds) to finish; a connection still open after that is dropped.
     `GET /v1/health` carries the answering process's `pid`.
     On exit the daemon removes the socket file only while it is still the file it bound, and the pidfile only while it still holds its own pid.
+    A daemon started after this one closed its listeners keeps both files.
 25. `scripts/openspec.sh validate --all --strict` validates the tree under `openspec/`.
     The pre-push hook runs it for a push that changes that tree or the script, for each main push and with `--all`.
+    A path that moves out of that tree counts as a change. For a push, the hook validates the tree of the outgoing
+    commit. By hand, it validates the working copy.
     CI runs it on each pull request and on each push to `main`.
     The script pins the version of the OpenSpec CLI and runs it through `npx`, so a host needs Node and no global install.
     It turns the telemetry of the CLI off on each call.
-    A daemon started after this one closed its listeners keeps both files.
 
 ### Verified release updates
 
@@ -413,11 +415,13 @@ Out: what the daemon does once running (009, 012).
   commit types from release notes. The pre-commit hook runs its section test
   when the config changes (`scripts/tests/release-please-config.sh`,
   `scripts/tests/githooks.sh`: `release-please-config-commit`).
-- A push that changes `openspec/` or `scripts/openspec.sh` runs the OpenSpec
-  validator alone, and a failed validation fails the hook. The script calls
-  `npx` with the pinned version and the telemetry off
-  (`scripts/tests/githooks.sh`: `openspec-push`, `openspec-pin-push`,
-  `openspec-fail`, `openspec-telemetry`). A main push and `--all` run the
+- A push that changes `openspec/` or `scripts/openspec.sh` and no other area runs
+  the OpenSpec validator and no other check, also when a file moves out of
+  `openspec/`. A failed validation fails the hook. The hook reads the outgoing
+  commit and not the working copy. The script calls `npx` with the pinned
+  version and the telemetry off (`scripts/tests/githooks.sh`: `openspec-push`,
+  `openspec-pin-push`, `openspec-move-push`, `openspec-fail`,
+  `openspec-outgoing`, `openspec-telemetry`). A main push and `--all` run the
   validator too (`main-push`, `all`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates

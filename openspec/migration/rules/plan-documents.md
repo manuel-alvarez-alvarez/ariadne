@@ -2,10 +2,11 @@
 
 Each row maps a rule of `specs/046-plan-documents.md` to the requirements of
 `openspec/specs/plan-documents/spec.md` that hold it. The main requirement of
-the rule comes first.
+the rule comes first. `Introduction` is the text before the first heading.
 
 | Old rule | Requirements |
 | --- | --- |
+| Introduction | One plan document for each goal |
 | 1 | Title of a plan document<br>Title before each section |
 | 2 | Summary and Decisions sections<br>Order of Summary and Decisions<br>Empty Summary and Decisions text |
 | 3 | Task section<br>Task sections after Summary and Decisions<br>One task or more |
@@ -35,38 +36,38 @@ the rule comes first.
 | 27 | Agent for each column<br>Column in the session of another column |
 | 28 | Skills that the check reads<br>Skill in the catalog<br>Skill that a task agent can load |
 | 29 | Task on the local host<br>Hand-typed model<br>Model that is off from the orchestrator<br>Model that is off from the user |
-| 30 | Task on a far host<br>State of a far host<br>Catalogs of a far host |
+| 30 | Task on a far host<br>State of a far host<br>Skills of a far host<br>Models of a far host<br>Efforts of a far host |
 | 31 | One host for all models of a task<br>Model that no host runs<br>Models with no common host |
 | 32 | Efforts of a task that names no host<br>Efforts that a far host checks |
 | 33 | Read of the plan document<br>Last revision of the other author<br>Review field of a read<br>Read of an older revision<br>Read of a revision that does not exist |
 | 34 | Read before the first save |
-| 35 | Route of a save |
+| 35 | Request of a save<br>Answer of a save |
 | 36 | Event of a save<br>Scope of the plan document event<br>No event for a refused save |
 | 37 | Plan tab of the orchestrator session<br>No Plan tab in another session |
 | 38 | Facts in the Plan tab<br>Problems in the Plan tab |
-| 39 | Edit button<br>Edit mode<br>Marks that move with the text |
-| 40 | Save from the Plan tab<br>Editor after a save<br>Refused save in the Plan tab |
+| 39 | Edit button<br>Text in edit mode<br>Marks in edit mode<br>Marks that move with the text |
+| 40 | Save from the Plan tab<br>Editor after a save<br>Reason of a refused save<br>Draft after a refused save |
 | 41 | Save by a different author<br>Draft with no edit |
 | 42 | Draft with edits when the document changes<br>Choice between a draft and a new revision<br>Draft that the user keeps<br>Save before the choice |
-| 43 | Draft behind another tab or screen<br>Draft when the app closes<br>Draft after planning |
+| 43 | Draft behind another tab or screen<br>Draft when the app closes<br>Draft after planning<br>Save of a draft after planning |
 | 44 | Scroll inside the pane<br>Long lines in the pane |
 | 45 | Approval of a revision<br>Answer of an approval |
 | 46 | Only the user approves |
 | 47 | Refused approval<br>State after a refused approval |
-| 48 | Check at the approval<br>Problem at the approval<br>Problems of a revision after its approval check |
+| 48 | Check at the approval<br>Problem at the approval<br>Message of a problem at the approval<br>Problems of a revision after its approval check |
 | 49 | One write for an approval<br>Approval whose caller hangs up |
 | 50 | Task from a plan<br>Task from a plan that names no host<br>Description of a task from a plan<br>Ticket section with no text |
-| 51 | Draft on the worker of a far host<br>Draft before the write<br>Record of a draft<br>Worker that refuses a draft<br>Revoke of the drafts<br>Answer of a worker that the draft does not name<br>Lost answer of a worker |
+| 51 | Draft on the worker of a far host<br>Draft before the write<br>Record of a draft<br>Worker that refuses a draft<br>Revoke of the drafts<br>Answer of a worker that the draft does not name<br>Revoke at a worker that the draft does not name<br>Lost answer of a worker<br>Draft again after a lost answer |
 | 52 | Approval as the only start of a plan<br>Start of the tasks<br>End of plan mode<br>Earlier task of the goal<br>Earlier task with a column that has no agent |
 | 53 | Record of the approved revision<br>Event of an approval<br>Save after an approval |
 | 54 | News of the start<br>News with no live orchestrator |
 | 55 | Approve button<br>Revision that the button approves<br>Approve button that is off<br>Refused approval in the Plan tab<br>Approval of another goal |
-| 56 | Plan tab after the approval<br>Draft with no edit at the approval<br>Draft with edits at the approval |
-| 57 | Send back for review<br>Only the user sends back |
+| 56 | Plan tab after the approval<br>Buttons after the approval<br>Draft with no edit at the approval<br>Draft with edits at the approval |
+| 57 | Send back for review<br>Answer of a send back<br>Only the user sends back |
 | 58 | Refused send back |
 | 59 | Content of a send back |
-| 60 | Event of a review that starts<br>Review state in reads and events<br>User save and approval during a review<br>Orchestrator save during a review |
-| 61 | End of a review<br>Event of a review that ends<br>User save and approval after a review |
+| 60 | Event of a review that starts<br>Review state in reads<br>Review state in events<br>User save during a review<br>User approval during a review<br>Orchestrator save during a review |
+| 61 | End of a review<br>Event of a review that ends<br>User save after a review<br>User approval after a review |
 | 62 | Send back button<br>No note with a send back<br>Send back button that is off<br>Refused send back in the Plan tab |
-| 63 | Review state in the Plan tab<br>Buttons during a review |
+| 63 | Review state in the Plan tab<br>Edit during a review<br>Save button during a review<br>Send back button during a review<br>Approve button during a review |
 | 64 | Changes view<br>Layout of the Changes view<br>Changes toggle that is off |

@@ -49,9 +49,14 @@ keep the statement and name the disagreement in the task report.
 | **Sources** | Nowhere. The old file has it. |
 | Text about the history of the spec, such as the rules that it replaced | Nowhere |
 
-`## Purpose` and `## Requirements` are the only two level-two headings. OpenSpec
-accepts another section, but its format does not define one, and an archive that
-retires a capability refuses a spec that has one.
+The table gives each part one place, so that each migrated spec has the same
+form. OpenSpec needs `## Purpose` and `## Requirements`, and it accepts other
+level-two sections too. A later change can add one.
+
+One archive step reads the other sections. A change that removes the last
+requirement of a capability retires it and deletes its `spec.md`. The archive
+refuses that while the spec has text outside its title, its Purpose and its
+requirements. Move that text first, or delete the spec by hand.
 
 ## What `--strict` refuses
 
@@ -79,38 +84,60 @@ It replaces the whole block of a modified requirement.
 
 1. A rule with one behavior gives one requirement. A rule with more than one
    behavior gives one requirement for each behavior.
-2. A behavior is one outcome that a tester can see fail while the rest of the
-   rule holds. A list of conditions with the same outcome is one behavior, and
-   each condition gets a scenario. A condition, an exception or a reason stays
-   with the behavior that it qualifies.
+2. A behavior is one subject with one outcome. Use these cases to count:
+   - Two subjects are two behaviors, also with the same outcome. "The daemon
+     refuses a save and an approval" gives two requirements.
+   - Two outcomes are two behaviors, also of one event. "A refusal shows the
+     reason and keeps the draft" gives two requirements.
+   - One subject and one outcome with a list of conditions is one behavior.
+     "An approval gets 409 when A, when B and when C" gives one requirement, and
+     each condition gets a scenario.
+   - The fields of one answer, one record or one view are one behavior. A field
+     with a rule of its own gives one more requirement.
+   - A condition, an exception or a reason stays with the behavior that it
+     qualifies.
 3. Each statement of a rule goes in exactly one requirement. Do not leave a
    statement out, do not add one, and do not say one two times.
-4. Put `SHALL` or `MUST` in the sentence that states the behavior. A statement
-   that the old spec gives as a recommendation gets `SHOULD`, and one that it
-   gives as an option gets `MAY`. The strict check also needs a `SHALL` or a
-   `MUST` in that requirement, so state the part that always holds with it.
-   For example: "The daemon SHALL accept a section with no text."
+4. Put `SHALL` or `MUST` in the sentence that states the behavior. Keep the force
+   of the old statement. The strict check needs a `SHALL` or a `MUST` in each
+   requirement, so a recommendation and an option need a second sentence. It is
+   the part of the RFC 2119 meaning of the keyword that always holds, and not
+   new content. The two sentences are one behavior:
+   - A recommendation: "The daemon SHOULD wait for the relay. A different course
+     MUST have a valid reason."
+   - An option: "A client MAY send no host. The daemon SHALL accept a request
+     with a host and one without it."
 5. Keep the names that a user or another program sees: routes, fields, events,
    commands, flags, settings, file paths, statuses and button labels. Where a
    statement names an internal function, type, table or source file, say what
    that part does in its place.
-6. Where the text has more than 500 characters, split it into more behaviors,
-   or move examples and edge cases into scenarios. Do not cut a statement.
-7. Where one long list or table is one behavior and does not fit, give each
-   group of its rows a requirement.
+6. Do not cut a statement and do not divide a behavior because its text has more
+   than 500 characters. Take these steps in this order, until the text fits:
+   1. Count the behaviors again by rule 2, and give each one its requirement.
+   2. Move the examples and the edge cases into scenarios.
+   3. Put the list, the table or the rest of the detail whole in a fenced code
+      block of the requirement. Start with one sentence that has the `SHALL`,
+      such as "Each event SHALL have the payload of its kind in this table:".
+      The characters of a code block do not count, and an archive keeps it.
+7. A list or a table that is one behavior stays whole in one requirement. A table
+   whose rows are different behaviors, such as one route in each row, gives one
+   requirement for each row.
 8. Give each requirement a short title that names its behavior. The title is
    unique in the spec. Other text refers to it, so do not put a rule number in
    it.
-9. Keep the order of the old rules. The first requirement of a rule is its main
-   one, which other text refers to when it means the whole rule.
+9. Keep the order of the old rules, and in a rule keep the order of its
+   statements. The main requirement of a rule is the one that holds the first
+   normative statement of the rule. Other text refers to it when it means the
+   whole rule.
 
 ## Scenarios
 
 1. Each requirement has one scenario or more. Each scenario starts with
    `#### Scenario:` and the name of its case.
-2. Its steps are list items: `- **GIVEN**` for the state, `- **WHEN**` for the
-   event, `- **THEN**` for the outcome, and `- **AND**` for one more of the
-   step before it. `GIVEN` is optional.
+2. Its steps are `GIVEN` for the state, `WHEN` for the event, `THEN` for the
+   outcome, and `AND` for one more of the step before it. A scenario needs a
+   `THEN`, and a `GIVEN` or a `WHEN`. OpenSpec accepts a plain keyword and a bold
+   one, such as `- WHEN` and `- **WHEN**`.
 3. An acceptance criterion gives the outcome of a scenario. Put the scenario
    under the requirement that states that outcome. A criterion that names more
    than one rule gives a scenario to each one that it proves.
@@ -153,7 +180,8 @@ whole new spec.
 
 `rules/<capability>.md` has a table with one row for each old rule and two
 columns: the key of the rule, and the titles of its requirements with `<br>`
-between them. The main title comes first. Each requirement of the spec is in
+between them. The main title comes first, by rule 9 of
+[Requirements](#requirements). Each requirement of the spec is in
 exactly one row.
 
 The key is the number of the old rule as the old spec writes it, such as `12` or

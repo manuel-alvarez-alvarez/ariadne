@@ -47,6 +47,7 @@ setup_repo() {
     printf 'dashboard\n' > "$TEST_ROOT/repo/ui/dashboard/package.json"
     printf '# seeded\n' > "$TEST_ROOT/repo/docs/seeded.md"
     printf '# seeded\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+    printf 'schema: spec-driven\n' > "$TEST_ROOT/repo/openspec/config.yaml"
     # The real wrapper: the stand-in npx logs the version it pins.
     cp "$REPO_DIR/scripts/openspec.sh" "$TEST_ROOT/repo/scripts/openspec.sh"
     chmod 755 "$TEST_ROOT/repo/scripts/openspec.sh"
@@ -414,14 +415,19 @@ case "$test_case" in
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
         assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
         ;;
-    openspec-push|openspec-pin-push|openspec-fail)
-        # A change of a spec, and of the script that pins the CLI, runs the
-        # validator alone. A failed validation fails the hook.
+    openspec-push|openspec-pin-push|openspec-move-push|openspec-fail)
+        # A change of a spec or of the script that pins the CLI, or a file that
+        # leaves openspec/, runs the validator and no other check. A failed
+        # validation fails the hook.
         setup_repo
         base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
         changed=openspec/specs/seeded/spec.md
         [ "$test_case" = openspec-pin-push ] && changed=scripts/openspec.sh
-        printf '\n# changed\n' >> "$TEST_ROOT/repo/$changed"
+        if [ "$test_case" = openspec-move-push ]; then
+            git -C "$TEST_ROOT/repo" mv "$changed" docs/moved.md
+        else
+            printf '\n# changed\n' >> "$TEST_ROOT/repo/$changed"
+        fi
         git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change"
         head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
         rm -f "$TEST_ROOT/commands"
@@ -433,6 +439,34 @@ case "$test_case" in
         else
             [ "$test_case" = openspec-fail ]
             grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        fi
+        ;;
+    openspec-outgoing)
+        # The stand-in validator refuses a tree whose spec says INVALID.
+        setup_repo
+        spec="$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        printf '#!/bin/sh\n! grep -r INVALID openspec\n' > "$TEST_ROOT/bin/npx"
+        push_spec() {
+            printf 'refs/heads/topic %s refs/heads/topic %s\n' \
+                "$(git -C "$TEST_ROOT/repo" rev-parse HEAD)" "$1" \
+                | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        }
+        valid="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'INVALID\n' > "$spec"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): break the spec"
+        invalid="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        # A valid working copy does not cover an invalid outgoing commit.
+        printf '# fixed\n' > "$spec"
+        if push_spec "$valid"; then false; fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        # An invalid working copy does not stop a valid outgoing commit.
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): fix the spec"
+        printf 'INVALID\n' > "$spec"
+        push_spec "$invalid"
+        # A run by hand reads the working copy.
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        if "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1; then
+            false
         fi
         ;;
     openspec-telemetry)
