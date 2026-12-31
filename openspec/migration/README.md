@@ -42,7 +42,10 @@ These facts are from tests of `validate --all --strict` with CLI version 2.5.0.
 | Text in a spec | Result |
 | --- | --- |
 | A requirement text of more than 500 characters | Refused |
-| A requirement text with no `MUST`, or with `MUST` only in its title | Refused |
+| A requirement text with `SHALL` or `MUST` | Accepted |
+| A requirement text with no `SHALL` and no `MUST`, or with one only in its title | Refused |
+| A requirement text with `SHOULD` or `MAY` as its only keyword | Refused |
+| A requirement text with `SHOULD` or `MAY` beside a `SHALL` or a `MUST` | Accepted |
 | A requirement with no scenario | Refused |
 | A scenario with no `WHEN` or `GIVEN`, or with no `THEN` | Refused |
 | Two requirements with the same title | Refused |
@@ -116,12 +119,13 @@ Out of scope:
 ## Requirements
 
 ### Requirement: <title>
-<text with MUST>
+<text with SHALL or MUST>
 
 #### Scenario: <case>
-- **WHEN** <condition>
+- **GIVEN** <state before the event>
+- **WHEN** <event>
 - **THEN** <result>
-- **AND** <result>
+- **AND** <one more result>
 ```
 
 ## Requirements
@@ -131,10 +135,8 @@ Out of scope:
 3. Give the requirement a title of two to eight words that names its behavior.
    The title is unique in the spec. It has no backtick, no vertical bar, no `#`
    and no reference.
-4. Write each obligation with `MUST` or `MUST NOT`. Never write `SHALL`,
-   "should" or "may". Write "can" for a permission. Write a prohibition as "The
-   tab MUST NOT show it". Do not write "No tab MUST show it", which can mean that
-   nothing obliges the tab.
+4. Give each obligation, recommendation and option its keyword (see
+   [The keywords](#the-keywords)). A sentence that only explains needs none.
 5. Keep each name and value of a contract exactly:
    - a route, a field, a type of the API and an event
    - a configuration key, a flag and a status code
@@ -143,14 +145,49 @@ Out of scope:
    behavior that it has. Keep the name of a file that the user sees.
 7. Keep a text that the program shows exactly.
 
+### The keywords
+
+A requirement uses the RFC 2119 keywords of OpenSpec, in capitals. The OpenSpec
+pages [Concepts](https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md)
+and [Writing specs](https://github.com/Fission-AI/OpenSpec/blob/main/docs/writing-specs.md)
+define them:
+
+| Keyword | Meaning |
+| --- | --- |
+| `SHALL`, `MUST` | An absolute requirement. The two words have one meaning, and each one is correct. |
+| `SHALL NOT`, `MUST NOT` | An absolute prohibition. |
+| `SHOULD`, `SHOULD NOT` | A strong recommendation. A justified exception is possible. |
+| `MAY` | An option. |
+
+An old rule states most of its behavior with no keyword. Select the keyword from
+the meaning:
+
+| The old rule | Keyword |
+| --- | --- |
+| It says what the program does: "The daemon stores each save." | `SHALL` or `MUST` |
+| It says what the program does not do, or what a person or a client cannot do | `SHALL NOT` or `MUST NOT` |
+| It gives a permission or an option: "The user can name one", "Each field is optional" | `MAY` |
+| It gives a recommendation, and it permits an exception | `SHOULD` |
+
+- Use `SHALL` or `MUST` by default. Do not make a rule weaker: a rule with no
+  exception is not a `SHOULD`.
+- Keep "can" where it states an ability and not a permission, such as "a host that
+  can run the model".
+- Write a prohibition as "The tab MUST NOT show it". "No tab MUST show it" can mean
+  that nothing obliges the tab.
+- Each requirement text needs one `SHALL` or `MUST`, or the validator refuses it.
+  Where a rule only gives an option or a recommendation, also state what the
+  program does with it. For example: "A task MAY omit the field. The daemon MUST
+  accept a task without it."
+
 ### A rule of more than 500 characters
 
 Do these steps in this order. Stop when the text fits.
 
 1. Remove the words that repeat a different sentence. Do not remove a condition.
-2. Move each special case into a scenario: its condition is the `WHEN`, and its
-   result is the `THEN`. A scenario is part of the requirement, so the rule stays
-   in one requirement.
+2. Move each special case into a scenario: its condition is the `GIVEN` and the
+   `WHEN`, and its result is the `THEN`. A scenario is part of the requirement, so
+   the rule stays in one requirement.
 3. Move each table, and each long list of fields, into a scenario.
 4. Where the rule states more than one behavior, write one requirement for each
    behavior. Each statement of the rule is in exactly one of them. The rule map
@@ -170,12 +207,18 @@ document" shows step 3.
    the key `Acceptance criteria, text <n>` in the rule map.
 5. Where a requirement has no criterion, take the scenario from the rule itself.
    Do not invent a value or a result.
-6. Give in the `WHEN` each condition that the result needs. Include the
-   conditions that the rule itself has, such as "a task with `Host: local`". Ask
-   if a different rule can give a different result for the same `WHEN`. If it can,
-   add the condition.
-7. Name the case in the title. "A stale base" is correct. "Test 2" is not.
-8. Write facts in a scenario, in the present tense. `MUST` is not necessary there.
+6. Write each scenario in the full form of OpenSpec, with its lines in this order:
+   - `GIVEN`: the state before the event. Each scenario has one.
+   - `WHEN`: the event. It is one action of a person, a client or the program.
+   - `THEN`: the result that a person or a client can see.
+   - `AND`: one more state, event or result, below the line that it continues.
+7. Give in the `GIVEN` and the `WHEN` each condition that the result needs. Include
+   the conditions that the rule itself has, such as "a task with `Host: local`".
+   Ask if a different rule can give a different result for the same two lines. If
+   it can, add the condition.
+8. Name the case in the title. "A stale base" is correct. "Test 2" is not.
+9. Write facts in a scenario, in the present tense. A keyword is not necessary
+   there.
 
 Where a rule and its test do not agree, keep the rule. Report the difference in
 your task report.
@@ -270,7 +313,7 @@ table that is true:
 
 | The text | What you write |
 | --- | --- |
-| It says what the program does, shows or does not have now | A requirement. Write an absence with `MUST NOT`. |
+| It says what the program does, shows or does not have now | A requirement. Write an absence with `SHALL NOT` or `MUST NOT`. |
 | It only says that other rules hold the behavior now | `None: see` and the title of that rule. For a range of rules, use the first one. |
 | It only says that the rule or its number is gone | `None: removed` |
 
@@ -318,8 +361,14 @@ Set `c` to the capability name, and run each command from the repository root.
 ```sh
 scripts/openspec.sh validate --all --strict
 
-# No SHALL and no test path. It prints nothing.
-grep -nE '\bSHALL\b|::' "openspec/specs/$c/spec.md"
+# No test path. It prints nothing.
+grep -n '::' "openspec/specs/$c/spec.md"
+
+# Each scenario has its GIVEN, WHEN and THEN lines in order. It prints nothing.
+awk '/^#### Scenario: / { if (t && s != "GWT") print t; t = $0; s = "" }
+  /^### / { if (t && s != "GWT") print t; t = "" }
+  t && /^- \*\*(GIVEN|WHEN|THEN)\*\*/ { s = s substr($0, 5, 1) }
+  END { if (t && s != "GWT") print t }' "openspec/specs/$c/spec.md"
 
 # The map and the spec have the same titles. It prints nothing.
 diff <(sed -n 's/^### Requirement: //p' "openspec/specs/$c/spec.md" | sort) \
